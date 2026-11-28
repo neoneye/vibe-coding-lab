@@ -7,7 +7,7 @@ browser (three.js is loaded from a CDN).
 
 ## Figures after people's measurements
 
-The Model page has a second row of figures, **After a person's measurements**, under Woman or Man. Each is built from published numbers; a note under the row says where they come from and how much is published. What is not published is filled in from a standard figure of that height. The page opens on the first of them.
+The Model page has a second row of figures, **After a person's measurements**, under Woman or Man. Each is built from published numbers; a note under the row says where they come from and how much is published. What is not published is filled in from a standard figure of that height.
 
 | Figure | Published and used (cm) | Filled in |
 |---|---|---|
