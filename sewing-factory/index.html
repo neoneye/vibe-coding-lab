@@ -246,13 +246,13 @@ const SF = {};
 
   // -------- measurements
   SF.MEASURES = [
-    { key: 'height', label: 'Height', min: 150, max: 200, step: 1 },
+    { key: 'height', label: 'Height', min: 150, max: 275, step: 1 },
     { key: 'chest', label: 'Chest / bust', min: 74, max: 160, step: 1 },
     { key: 'waist', label: 'Waist', min: 52, max: 150, step: 1 },
     { key: 'hip', label: 'Hip', min: 80, max: 165, step: 1 },
-    { key: 'shoulder', label: 'Shoulder width', min: 32, max: 62, step: 0.5 },
-    { key: 'inseam', label: 'Inside leg', min: 64, max: 106, step: 1 },
-    { key: 'arm', label: 'Arm length', min: 50, max: 70, step: 0.5 },
+    { key: 'shoulder', label: 'Shoulder width', min: 32, max: 70, step: 0.5 },
+    { key: 'inseam', label: 'Inside leg', min: 64, max: 150, step: 1 },
+    { key: 'arm', label: 'Arm length', min: 50, max: 90, step: 0.5 },
   ];
   // Shape of the bust; the bust girth itself is the "Chest / bust" measurement above.
   SF.BUST = [
@@ -326,6 +326,8 @@ const SF = {};
       ...shape({ bustDist: 26, underRatio: 80, seat: 2.2, head: 102 }), backLen: 47, waistKnee: 58, kneeAnkle: 46, neckG: 50, upperArmG: 56, forearmG: 45, wristG: 19, thighG: 72, kneeG: 43, calfG: 51, ankleG: 25, kChest: 0.6, kWaist: 0.8, kHip: 0.75 },
     dabe: { name: 'Jeff Dabe', sex: 'Man', size: 'Jeff Dabe', person: true, std: 'published: height 175, forearm 49 round; hands and the rest of the figure are estimates', height: 175, chest: 106, waist: 94, hip: 103, shoulder: 46.5, inseam: 80, arm: 64,
       ...shape({ bustDist: 20, underRatio: 95, seat: 1.8 }), upperArmG: 40, forearmG: 49, wristG: 27, handK: 1.45 },
+    wadlow: { name: 'Robert Wadlow', sex: 'Man', size: 'Robert Wadlow', person: true, std: 'the tallest man ever measured: height 272, feet 47 long, arm span 288 (arm length worked out from it); girths, inside leg and shoulders are estimates scaled from a standard figure', height: 272, chest: 150, waist: 132, hip: 153, shoulder: 67, inseam: 145, arm: 82,
+      ...shape({ bustDist: 26, underRatio: 95, seat: 1.8, head: 85 }), footLen: 47 },
     monroe: { name: 'Marilyn Monroe', sex: 'Woman', size: 'Marilyn Monroe', person: true, std: 'dressmaker\u2019s figures as commonly quoted (unverified): height 166, bust 89, waist 56, hips 89; the rest are estimates', height: 166, chest: 89, waist: 56, hip: 89, shoulder: 37, inseam: 76, arm: 57,
       ...shape({ bust: 4.6, bustDist: 17.5, underRatio: 85, seat: 3 }) },
     campbell: { name: 'Naomi Campbell', sex: 'Woman', size: 'Naomi Campbell', person: true, std: 'agency card: height 178, bust 86, waist 64, hips 91; the rest are estimates', height: 178, chest: 86, waist: 64, hip: 91, shoulder: 39, inseam: 86, arm: 61,
@@ -353,6 +355,8 @@ const SF = {};
   SF.makeBody = function (M0) {
     const M = { ...M0 };
     const H = M.height;
+    /* On a very tall figure the pelvis rounds in over a greater height, as everything else on it is larger. Up to 190 cm it is the standard 6 cm. */
+    const big = Math.max(1, H / 190), CAPH = 6 * big;
     M.inseam = clamp(M.inseam, 0.41 * H, 0.56 * H);
     const y = {};
     y.crotch = M.inseam; y.neck = 0.86 * H;
@@ -509,7 +513,7 @@ const SF = {};
     // between the legs ends in an arch, and above it the two sides share a strip along the centre plane: the
     // crotch, which has length from front to back. Without that strip the legs met in a single point, with a pit
     // in front of it and behind it.
-    const archH = 5, inF = 0.35, pStar = Math.acos(1 - inF) / TAU;
+    const archH = 5 * big, inF = 0.35, pStar = Math.acos(1 - inF) / TAU;
     const shiftIn = q => { const t = clamp((q - (y.crotch - archH)) / archH, 0, 1); return (gapH + inF * legTop.rx) * t * t * (3 - 2 * t); };
     // the ring meets the centre plane tangentially (a rounded lip), not at an angle, which showed as a pinched crease
     const ringX = (S, cs, q, lo = 0) => { const d = S.cx - S.rx * cs - shiftIn(q) * smooth(0, 0.45, cs) + 0.5 - lo; return lo + (d <= 0 ? 0 : d * d / (d + 0.5)); };
@@ -991,18 +995,20 @@ const SF = {};
     };
     // o.vband: the waistband dips to a V at the centre front, and the front legs are cut down to meet it
     const dip = o.vband ? 3.2 : 0, vF = th => dip * Math.exp(-Math.pow(th / 0.85, 2)), topF = p => yTop - vF(p * PI);
+    /* a longer leg needs more rows, or the cloth cuts straight across where the body turns quickly at the crotch */
+    const rowK = clamp(Math.pow((yTop - yH) / 105, 1.8), 1, 3);
     const pieces = [], trims = [], sC = frac(yc, yH, topF(0));
     const yk = [yTop - 3, yTop - 7.5];
     for (const sgn of [1, -1]) {
       const s = sgn > 0 ? 'L' : 'R', side = sgn > 0 ? 'left' : 'right', ch = lowerChart(body, shell, legG, sgn);
       pieces.push({
-        id: 'front' + s, name: `Front leg, ${side}`, chart: ch, grain: 0.25, nu: o.smooth ? 56 : 22, nv: o.smooth ? 60 : 34,
+        id: 'front' + s, name: `Front leg, ${side}`, chart: ch, grain: 0.25, nu: o.smooth ? 56 : 22, nv: Math.round((o.smooth ? 60 : 34) * rowK),
         B: u => [0.5 * u, hemQ(0.5 * u)], T: u => [0.5 * u, topF(0.5 * u)], L: lin([0, yH], [0, topF(0)]), R: lin([0.5, yH + cut], [0.5, topF(0.5)]),
         segs: { inseam: ['L', 0, sC], rise: ['L', sC, 1], side: ['R', 0, 1], hem: ['B', 0, 1], waist: ['T', 0, 1] },
       });
       const yT = jeans ? yk : [yTop, yTop], sB = frac(yc, yH, yT[1]);
       pieces.push({
-        id: 'back' + s, name: `Back leg, ${side}`, chart: ch, grain: 0.75, nu: o.smooth ? 56 : 22, nv: o.smooth ? 60 : 34,
+        id: 'back' + s, name: `Back leg, ${side}`, chart: ch, grain: 0.75, nu: o.smooth ? 56 : 22, nv: Math.round((o.smooth ? 60 : 34) * rowK),
         B: u => [0.5 + 0.5 * u, hemQ(0.5 + 0.5 * u)], T: lin([0.5, yT[0]], [1, yT[1]]), L: lin([0.5, yH + cut], [0.5, yT[0]]), R: lin([1, yH], [1, yT[1]]),
         segs: { side: ['L', 0, 1], inseam: ['R', 0, sB], seat: ['R', sB, 1], hem: ['B', 0, 1], top: ['T', 0, 1] },
       });
@@ -5609,7 +5615,7 @@ function shoeMats() {
   });
 }
 function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose trouser legs come down to this height, over the boot
-  const L = 0.152 * b.M.height, k = L / 25.5, hA = b.y.ankle, S = b.legSect(hA), xa = 0.25 * L, xb = 0.72 * L;
+  const L = b.M.footLen || 0.152 * b.M.height /* footLen: a foot length given in cm */, k = L / 25.5, hA = b.y.ankle, S = b.legSect(hA), xa = 0.25 * L, xb = 0.72 * L;
   const al = Math.asin(clamp(heel / (0.67 * L), 0, 0.85));
   const bend = p => {
     const a = al * (1 - smooth(xb - 0.07 * L, xb + 0.03 * L, p[0])), dx = p[0] - xb, c = Math.cos(a), sn = Math.sin(a);
@@ -5907,7 +5913,7 @@ function buildRobot(b, head, hr, hy, footAt = {}) {
     const hip = P([sgn * b.pivX, yc + 3, b.legSect(yc).cz]); knob(hip, 5.2); pin(hip, 12.5, 0.5);
     leg(y.knee + 4.5, yc - 3.5); const kn = cen(y.knee + 0.5), kr = b.legSect(y.knee).rx; knob(kn, kr * 0.82); pin(kn, kr * 1.9);
     leg(y.ankle + 3.2, y.knee - 4); const an = cen(y.ankle + 0.6), ar = b.legSect(y.ankle).rx; knob(an, ar * 0.85); pin(an, ar * 1.9, 0.36);
-    const ft = footAt[sgn], L = 0.152 * H;
+    const ft = footAt[sgn], L = S.M.footLen || 0.152 * H;
     if (ft) { const k = L / 25.5; knob(ft(-0.12 * L, 0, 2.4 * k), 2.6 * k, 2.2 * k, 3 * k); for (let i = 0; i < 6; i++) { const d = lerp(0.02, 0.56, i / 5) * L, p = ft(d, 0.3 * k, lerp(3.6, 1.5, i / 5) * k); knob(p, lerp(3, 4.2, Math.sin(PI * i / 5)) * k, lerp(3.4, 1.3, i / 5) * k, 2.3 * k); } }
   }
   return G;
@@ -5962,7 +5968,7 @@ function buildSkeleton(b, head, hr, hy, footAt = {}) {
     tube([[K[0] + sgn * 2.6, K[1] - 3.6, K[2] - 1.1], [lerp(K[0], A[0], 0.5) + sgn * 2.2, lerp(K[1], A[1], 0.5), lerp(K[2], A[2], 0.5) - 1], [A[0] + sgn * 1.9, A[1] - 1.2, A[2] - 0.6]].map(P), 0.5, 24);
     knob(P([A[0] + sgn * 1.9, A[1] - 1.3, A[2] - 0.5]), 0.9, 1.2, 0.9); knob(P([A[0] - sgn * 1.6, A[1] - 0.6, A[2]]), 1, 1.1, 1);
     // foot: heel bone, five metatarsals and toes, on the floor under the posed ankle
-    const Ap = P(A), fl = Ap[1] - A[1], L = 0.152 * H, fx = sgn * Math.sin(0.13), fz = Math.cos(0.13), ft = footAt[sgn] || ((d, w, h) => [Ap[0] + fx * d + sgn * fz * w, fl + h, Ap[2] + fz * d - sgn * fx * w]);   // the posed foot's own frame, so the bones tilt with a raised heel
+    const Ap = P(A), fl = Ap[1] - A[1], L = S.M.footLen || 0.152 * H, fx = sgn * Math.sin(0.13), fz = Math.cos(0.13), ft = footAt[sgn] || ((d, w, h) => [Ap[0] + fx * d + sgn * fz * w, fl + h, Ap[2] + fz * d - sgn * fx * w]);   // the posed foot's own frame, so the bones tilt with a raised heel
     knob(ft(-0.13 * L, 0, 2.6), 2, 2.2, 3.4); knob(ft(0.02 * L, 0, 4.6), 2.2, 1.8, 2.6);
     for (let i = 0; i < 5; i++) { const w = lerp(-2.9, 3.3, i / 4) * (L / 25.5), len = [0.5, 0.49, 0.46, 0.42, 0.38][i] * L; tube([ft(0.12 * L, w * 0.6, 3.6), ft(len, w, 1.3)], i ? 0.42 : 0.6, 6); tube([ft(len + 0.6, w, 1.1), ft(len + [0.19, 0.2, 0.18, 0.16, 0.13][i] * L, w * 1.04, 0.8)], i ? 0.34 : 0.5, 6); }
     // shoulder girdle and arm
@@ -6316,7 +6322,7 @@ function showStitches() {
 // -------- cameras
 let tween = null;
 function camFor(stage) {
-  const H = body.M.height, asp = camera.aspect, far = Math.max(1, 0.78 / asp);
+  const H = body.M.height, asp = camera.aspect, far = Math.max(1, 0.78 / asp) * Math.max(1, H / 190);   /* a very tall figure is looked at from further off, so it still fits */
   if (stage === 5) { const len = marker.length + 34, cx = TX0 + 12 + len / 2 - 4, cz = -marker.width / 2 + marker.used / 2, d = Math.max(len / asp, marker.used + 26) * 1.78 + 40; return { pos: [cx - 0.001, TY + d, cz + d * 0.2], target: [cx, TY, cz] }; }
   if (stage === 6) return { pos: [150 * far, H * 0.66, 330 * far], target: [0, H * 0.5, 0] };
   return { pos: [70 * far, H * 0.6, 390 * far], target: [0, H * 0.5, 0] };
