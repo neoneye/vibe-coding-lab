@@ -15,6 +15,7 @@ The Model page has a second row of figures, **After a person's measurements**, u
 | Jeff Dabe | height 175, forearm 49 round | everything else: a standard man of that height, with large hands by eye |
 | Robert Wadlow | height 272, feet 47 long, arm span 288 (the arm length is worked out from it) | chest, waist, hips, shoulders and inside leg, scaled up from a standard man; hands follow the height |
 | Marilyn Monroe | height 166, bust 89, waist 56, hips 89 (the dressmaker's figures as commonly quoted; unverified) | shoulders, arm, inside leg, shape of the bust |
+| Maci Currin | height 208, legs 135 and 134 long (measured to the hip) | inside leg 116, the longest the figure allows at that height; girths, shoulders and arm |
 | Naomi Campbell | height 178, bust 86, waist 64, hips 91 (agency card) | shoulders, arm, inside leg |
 
 Standard figures derive most of their shape from height, chest, waist and hip. These figures can also set, in centimetres: back length, waist to knee, knee to ankle, the girths of the neck, upper arm, forearm, wrist, thigh, knee, calf and ankle, the depth of the chest, waist and hip sections, a hand size and a foot length. The height slider now runs to 275 cm, and the camera stands further back for a very tall figure. A figure has no setting for the elbow's place along the arm, for front chest width and back width as separate numbers, or for head girth and foot width.
