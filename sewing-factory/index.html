@@ -5433,7 +5433,7 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
   };
   const A = bend([xa, hA, 0]), lift = A[1] - hA, ang = 0.13;
   const f = [sgn * Math.sin(ang), 0, Math.cos(ang)], l = [sgn * Math.cos(ang), 0, -Math.sin(ang)];
-  const K = b.poseLeg(sgn, [sgn * S.cx, hA, S.cz]), up = K[1] - hA;   // the ankle after the stance; the foot stays flat under it
+  const K = b.poseLeg(sgn, [sgn * S.cx, hA, S.cz]), up = K[1] - hA, rise = up;   // the ankle after the stance; the foot stays flat under it (rise: the same, under a name the foot's own code does not reuse)
   const place = p => { const q = bend(p), dx = q[0] - A[0]; return [K[0] + f[0] * dx + l[0] * q[2], q[1] - lift + up, S.cz + f[2] * dx + l[2] * q[2]]; };
   const half = SF.pchip([0, 0.04, 0.12, 0.4, 0.7, 0.8, 0.84], [0.02, 2.3, 3.2, 3.5, 4.75, 4.6, 3.2].map(v => v * k));
   const ankleW = S.rx + 0.25;
@@ -5449,9 +5449,23 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
     if (sn < 0.3) y += arch * (1 - Math.max(0, sn) / 0.3);
     if (s < 0.1 && sn < 0) y += 1.6 * k * Math.pow(1 - s / 0.1, 2) * -sn;      // rounded underside of the heel
     y = 2.2 * k + (y - 2.2 * k) * g;                                             // the back of the heel closes to a rounded end
-    return place([s * L - 0.33 * (z - zBig) * smooth(0.45, 0.84, s), y, z]);
+    // Inside a boot the foot is left as it was: the boot is fitted round that shape, and hides the ankle anyway.
+    // Round the ankle the foot is drawn up along the leg and in onto it, the more the nearer it lies to the leg, so
+    // the foot runs into the lower leg through a hollow curve; it used to stop in a rim a little wider than the leg.
+    const q = bend([s * L - 0.33 * (z - zBig) * smooth(0.45, 0.84, s), y, z]), ex = (q[0] - A[0]) / S.rz, ez = q[2] / S.rx, rn = Math.hypot(ex, ez) || 1e-6;
+    const w = (shoe && shoe.kind === 'boot' ? 0 : 1) * smooth(A[1] - (ex < 0 ? lerp(3.6, 5.4, Math.min(1, -ex)) : 3.6) * k, A[1] - 0.3 * k, q[1]) * Math.pow(1 - clamp((rn - 1) / (ex < 0 ? 1.15 : 0.6), 0, 1), 2);   // reaching further back than forward: the heel rises into the tendon behind the ankle
+    q[1] += 4.5 * k * w;
+    const dx = q[0] - A[0], P = [K[0] + f[0] * dx + l[0] * q[2], q[1] - lift + rise, S.cz + f[2] * dx + l[2] * q[2]];
+    if (w > 0) {   // onto the leg as it stands at that height: the leg leans and widens on its way up, so each height has its own centre and width
+      const S2 = b.legSect(P[1] - rise), C = b.poseLeg(sgn, [sgn * S2.cx, P[1] - rise, S2.cz]), ax = (P[0] - C[0]) / S2.rx, az = (P[2] - C[2]) / S2.rz, r2 = Math.hypot(ax, az) || 1e-6;
+      if (r2 > 0.88) { const fc = lerp(1, 0.88 / r2, w); P[0] = C[0] + (P[0] - C[0]) * fc; P[2] = C[2] + (P[2] - C[2]) * fc; }
+      const nx = ax / S2.rx, nz = az / S2.rz, nl = Math.hypot(nx, nz) || 1; drawn.push([w, nx / nl, nz / nl]);
+    } else drawn.push(null);
+    return P;
   };
-  const parts = [gridGeo(28, 44, body, true)];
+  const drawn = [], parts = [shoe && shoe.kind === 'boot' ? gridGeo(28, 44, body, true) : gridGeo(48, 96, body, true)];   // fine enough for the curve round the ankle; inside a boot the foot keeps the coarser mesh the boot was fitted to
+  // where it was drawn up, the foot is shaded as the leg is (facing straight out from the leg), so the light does not break at the join
+  { const N = parts[0].attributes.normal; for (let i = 0; i < drawn.length && i < N.count; i++) { const d = drawn[i]; if (!d) continue; const t = smooth(0.05, 0.4, d[0]), x = lerp(N.getX(i), d[1], t), yy = lerp(N.getY(i), -0.05, t), z = lerp(N.getZ(i), d[2], t), ln = Math.hypot(x, yy, z) || 1; N.setXYZ(i, x / ln, yy / ln, z / ln); } }
   const toes = [[-3.1, 5.6, 1.3], [-1.05, 5.5, 1.05], [0.65, 5.0, 1.0], [2.2, 4.4, 0.95], [3.6, 3.7, 0.9]];   // z, length, radius: big toe on the inside
   for (const [tz, tl, tr] of toes) {
     const x0 = rootX(tz * k + mid(0.84)) - 2.2 * k;   // rooted well inside the foot, so no edge shows where a toe begins
@@ -5799,7 +5813,8 @@ function buildFigure() {
     { const P = tg.attributes.position, N = tg.attributes.normal; for (let k = 0; k < P.count; k++) { const t = smooth(y.neck - 4, y.neck + 1.3, P.getY(k)); if (!t) continue; const px = P.getX(k), pz = P.getZ(k), bb = pz > 0 ? 0.95 : 1.05, nz = pz / (bb * bb), nl = Math.hypot(px, nz) || 1, x = lerp(N.getX(k), px / nl, t), yy = lerp(N.getY(k), 0, t), z = lerp(N.getZ(k), nz / nl, t), l = Math.hypot(x, yy, z) || 1; N.setXYZ(k, x / l, yy / l, z / l); } }
     figure.add(new THREE.Mesh(tg, skin));
     for (const sgn of [1, -1]) {
-      const yv = v => v < 0.42 ? lerp(y.ankle - 2.5, y.crotch - 9, v / 0.42) : lerp(y.crotch - 9, yJ, (v - 0.42) / 0.58);   // most of the rows go where the shape turns quickly, round the crotch
+      const legLow = SHOES[S.shoe] && SHOES[S.shoe].heel > 0 ? 2.5 : 1.3;   // the foot is drawn up round the ankle and hides the leg's end there, so the leg stops just under the ankle (further down it showed through the heel). On a raised heel the foot tips away from the leg, and the leg runs on down into it as before
+      const yv = v => v < 0.42 ? lerp(y.ankle - legLow, y.crotch - 9, v / 0.42) : lerp(y.crotch - 9, yJ, (v - 0.42) / 0.58);   // most of the rows go where the shape turns quickly, round the crotch
       const lg = gridGeo(NTH / 2, NLV, (u, v) => b.leg(sgn, sgn > 0 ? u : 1 - u, yv(v)), true), ln = lg.attributes.normal, W = NTH / 2 + 1;
       for (let i = 0; i < W; i++) { const n = jn(sgn * (sgn > 0 ? i : NTH / 2 - i) / (NTH / 2) * PI); ln.setXYZ(NLV * W + i, n.x, n.y, n.z); }
       // above the crotch line the ring is open along the centre line, where it meets the other side: the normals there lie in the centre plane
