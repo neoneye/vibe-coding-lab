@@ -247,7 +247,7 @@ const SF = {};
     { key: 'chest', label: 'Chest / bust', min: 74, max: 160, step: 1 },
     { key: 'waist', label: 'Waist', min: 52, max: 150, step: 1 },
     { key: 'hip', label: 'Hip', min: 80, max: 165, step: 1 },
-    { key: 'shoulder', label: 'Shoulder width', min: 32, max: 58, step: 0.5 },
+    { key: 'shoulder', label: 'Shoulder width', min: 32, max: 62, step: 0.5 },
     { key: 'inseam', label: 'Inside leg', min: 64, max: 106, step: 1 },
     { key: 'arm', label: 'Arm length', min: 50, max: 70, step: 0.5 },
   ];
@@ -317,6 +317,9 @@ const SF = {};
     w: { name: 'Woman M', sex: 'Woman', size: 'Medium', std: 'EN 13402: bust 92', height: 168, chest: 92, waist: 76, hip: 100, shoulder: 38.5, inseam: 78, arm: 58, ...shape({ bust: 3.6, bustDist: 17.5, underRatio: 85, seat: 2.6 }) },
     m: { name: 'Man M', sex: 'Man', size: 'Medium', std: 'EN 13402: chest 100', height: 176, chest: 100, waist: 88, hip: 102, shoulder: 45, inseam: 81, arm: 65, ...shape({ bustDist: 20, underRatio: 95, seat: 1.8 }) },
     wl: { name: 'Woman 3XL', sex: 'Woman', size: 'Large', std: 'EN 13402: bust 140', height: 168, chest: 140, waist: 124, hip: 142, shoulder: 43, inseam: 76, arm: 59, ...shape({ bust: 5.5, bustDist: 22, bustSpread: 125, bustLow: 7.5, underRatio: 90, seat: 3.6, seatLow: 7.5 }) },
+    // A person's own measurements, as given (in cm). What the figure can take directly is set here; see the README for what it cannot.
+    fr: { name: 'Man, own measurements', sex: 'Man', size: 'Measured', std: 'measured: height 188, chest 145, waist 86, seat 102', height: 188, chest: 145, waist: 86, hip: 102, shoulder: 60, inseam: 87, arm: 66,
+      ...shape({ bustDist: 26, underRatio: 80, seat: 2.2, head: 102 }), backLen: 47, waistKnee: 58, kneeAnkle: 46, neckG: 50, upperArmG: 56, forearmG: 45, wristG: 19, thighG: 72, kneeG: 43, calfG: 51, ankleG: 25, kChest: 0.6, kWaist: 0.8, kHip: 0.75 },
     ml: { name: 'Man 3XL', sex: 'Man', size: 'Large', std: 'EN 13402: chest 138', height: 184, chest: 138, waist: 126, hip: 134, shoulder: 52, inseam: 82, arm: 67, ...shape({ bustDist: 24, underRatio: 96, seat: 2.4 }) },
   };
   // Stylised long-legged figures kept for the tests only (not offered in the page).
@@ -348,8 +351,14 @@ const SF = {};
     y.under = y.crotch + 0.6 * span - 0.105 * span + Math.min(0, M.bustHeight || 0); y.armpit = y.crotch + 0.7 * span;
     y.shoulder = y.neck - 4.6 * (M.shoulder / 40);
     y.knee = 0.285 * H; y.calf = 0.2 * H; y.ankle = 0.05 * H;
+    // A figure taken from a person's own tape measurements may give these directly, where the standard figures derive
+    // them from the height: backLen (nape to waist), waistKnee, kneeAnkle, and below the girths and depths of the same kind.
+    if (M.backLen) y.waist = clamp(y.neck - M.backLen, y.hip + 6, y.under - 3);
+    if (M.waistKnee) y.knee = clamp(y.waist - M.waistKnee, 0.2 * H, y.crotch - 12);
+    if (M.kneeAnkle) y.ankle = clamp(y.knee - M.kneeAnkle, 0.03 * H, 0.09 * H);
+    if (M.waistKnee || M.kneeAnkle) y.calf = lerp(y.ankle, y.knee, 0.64);
     y.chin = 0.875 * H; y.top = H;
-    const neckR = (34 + 0.22 * (M.chest - 88)) / TAU * 1.08;
+    const neckR = M.neckG ? M.neckG / TAU : (34 + 0.22 * (M.chest - 88)) / TAU * 1.08;
     const bust = M.bust || 0;
     // angle of the bust point round the torso, from the distance between the two points
     const bustTh = Math.asin(clamp((M.bustDist ?? 17) / 2 / (M.chest * 0.159), 0.2, 0.95));
@@ -384,10 +393,10 @@ const SF = {};
     const kc = M.chest / 92;
     const keys = [
       [y.crotch, ...solve(M.hip * 0.955, 0.66, 0.46, y.crotch)],
-      [y.hip, ...solve(M.hip, 0.67, 0.45, y.hip)],
-      [y.waist, ...solve(M.waist, 0.76, 0.53, y.waist)],
+      [y.hip, ...solve(M.hip, M.kHip || 0.67, 0.45, y.hip)],
+      [y.waist, ...solve(M.waist, M.kWaist || 0.76, 0.53, y.waist)],
       [y.under, ...solve(M.chest * clamp(M.underRatio ?? 85, 60, 100) / 100, 0.74, 0.52, y.under)],   // a share of the bust girth, so it can never bulge out past the bust
-      [y.bust, ...solve(M.chest, 0.72, 0.52, y.bust)],
+      [y.bust, ...solve(M.chest, M.kChest || 0.72, 0.52, y.bust)],
       [y.armpit, ...solve(M.chest * (bust > 0 ? 0.93 : 0.97), 0.68, 0.5, y.armpit)],
       [y.shoulder, M.shoulder / 2 - 1, 6.1 * kc, 7.3 * kc],   // enough depth at the collarbones and shoulder blades for the top to be round, not a ridge
       [y.neck, neckR, neckR * 0.95, neckR * 1.05],
@@ -427,8 +436,11 @@ const SF = {};
     const circ = (f, pct) => f * M.hip / TAU * (pct ?? 100) / 100;
     const ymid = lerp(y.knee, y.crotch, 0.55);
     const lys = [0, y.ankle, y.calf, y.knee, ymid, y.crotch];
-    const frx = SF.pchip(lys, [circ(0.23, M.ankle), circ(0.225, M.ankle), circ(0.37, M.calf), circ(0.385, M.knee), circ(0.48, M.thigh), legTop.rx]);
-    const frz = SF.pchip(lys, [circ(0.23, M.ankle), circ(0.225, M.ankle), circ(0.37, M.calf), circ(0.385, M.knee), circ(0.6, M.thigh), legTop.rz]);
+    /* a leg girth given in cm (thighG, kneeG, calfG, ankleG) sets that section's size outright; its shape stays the figure's own */
+    const legK = (fx, fz, pct, G) => { const rx = circ(fx, pct), rz = circ(fz, pct), k = G ? G / (TAU * Math.sqrt((rx * rx + rz * rz) / 2)) : 1; return [rx * k, rz * k]; };
+    const lA = legK(0.23, 0.23, M.ankle, M.ankleG), lA2 = legK(0.225, 0.225, M.ankle, M.ankleG), lC = legK(0.37, 0.37, M.calf, M.calfG), lK = legK(0.385, 0.385, M.knee, M.kneeG), lT = legK(0.48, 0.6, M.thigh, M.thighG);
+    const frx = SF.pchip(lys, [lA[0], lA2[0], lC[0], lK[0], lT[0], legTop.rx]);
+    const frz = SF.pchip(lys, [lA[1], lA2[1], lC[1], lK[1], lT[1], legTop.rz]);
     const fxi = SF.pchip(lys, [0.19 * c0[1], 0.19 * c0[1], 0.08 * c0[1], 0.085 * c0[1], Math.max(0.3, 0.8 * gapH), gapH]);
     const legGirth = yy => PI * (frx(yy) + frz(yy));
     const legSect = yy => {
@@ -525,7 +537,10 @@ const SF = {};
 
     // -------- arms: th = 0 is the outside of the arm, ±π the underarm, positive th is the front.
     // Pose: armOut swings the arm away from the body, armFwd swings it forwards, elbow bends the forearm forwards.
-    const armR = SF.pchip([0, 0.5 * M.arm, M.arm], [M.chest * 0.052, M.chest * 0.043, M.chest * 0.031]);
+    /* arm girths in cm (upperArmG at the biceps, forearmG at its fullest, wristG), where given */
+    const armR = M.upperArmG || M.forearmG || M.wristG
+      ? (() => { const uR = (M.upperArmG || M.chest * 0.052 * TAU) / TAU, fR = (M.forearmG || M.chest * 0.043 * TAU) / TAU, wR = (M.wristG || M.chest * 0.031 * TAU) / TAU; return SF.pchip([0, 0.27 * M.arm, 0.5 * M.arm, 0.63 * M.arm, M.arm], [Math.min(uR, M.chest * 0.055), uR, 0.5 * (uR + fR) * 0.84, fR, wR]); })()
+      : SF.pchip([0, 0.5 * M.arm, M.arm], [M.chest * 0.052, M.chest * 0.043, M.chest * 0.031]);
     const P0 = Object.fromEntries(SF.POSE.map(d => [d.key, d.def]));
     const makeArms = pose => {
       const tE = 0.5 * M.arm;
@@ -1191,7 +1206,7 @@ const SF = {};
         segs: { cap: ['T', 0, 1], underA: ['L', 0, 1], underB: ['R', 0, 1], wrist: ['B', 0, 1] }, weld: { fn: hole, fill: (u, k) => { const a = lerp(-PI, PI, u), q = lerp(yU, yS, (1 + Math.cos(a)) / 2); return shell(sgn * (H - k * sc(q) * Math.sign(Math.sin(a))), q); } /* the garment's surface inside the armhole: k = 1 is the armhole edge, 0 its middle line */, depth: long ? 0.4 : 0.8 },
       });
       if (long) {
-        const rc = t => body.armR(body.M.arm - 2) + 1.5, cc = armChart(body, rc, sgn), t0 = tEnd - 0.4, t1 = tEnd + cuffH - 0.4, a0 = -PI * 0.5, a1 = a0 + TAU + 0.5;
+        const rcW = Math.max(body.armR(body.M.arm - 2) + 1.5, rg(tEnd) * TAU / (TAU + 0.5) * 0.975) /* long enough for the sleeve end it is sewn to: on an arm that tapers steeply to the wrist the sleeve end is much the larger, more than can be eased in */, rc = t => rcW, cc = armChart(body, rc, sgn), t0 = tEnd - 0.4, t1 = tEnd + cuffH - 0.4, a0 = -PI * 0.5, a1 = a0 + TAU + 0.5;
         pieces.push({ id: 'cuff' + s, name: `Cuff, ${side}`, chart: cc, grain: a0 + PI, nu: 22, nv: 3, layer: 1, rot: true, B: lin([a0, t1], [a1, t1]), T: lin([a0, t0], [a1, t0]), L: lin([a0, t1], [a0, t0]), R: lin([a1, t1], [a1, t0]) });
         const P = cc.f(a1 - 0.25, (t0 + t1) / 2), n = norm(SF.vec.sub(P, body.armPoint(sgn, 0, (t0 + t1) / 2, 0)));
         trims.push(button('cbtn' + s, 'cuff' + s, [P[0] + n[0] * 0.5, P[1] + n[1] * 0.5, P[2] + n[2] * 0.5], n, 0.55, jk ? 'tack' : un ? 'dark' : 'sewn'));
@@ -2473,6 +2488,8 @@ const SF = {};
       if (extra.length) keep.push({ name: 'Attach the trims', machine: 'lock', seam: 'topstitch', bring: extra, stitch: U.panels ? ['panelL', 'panelR'].flatMap(p => ['l', 'r', 'b', 't'].map(e => ({ e: p + '.' + e, in: 0.35 }))) : [],
         note: [U.panels ? 'A flat panel is topstitched on each side of the chest, its edges turned under.' : '', U.epaulettes ? 'A dark strap lies along each shoulder, stitched down at the neck end and at the shoulder point.' : '', U.tapes ? 'A woven tape is stitched to the chest above the bust.' : '', U.patch ? 'A badge is stitched to the upper sleeve.' : '', U.belt ? 'The belt is separate: it is worn over the finished garment and closes with a buckle.' : ''].filter(Boolean).join(' ') });
       if (U.vneck) { const pl = keep.find(q => /placket/.test(q.name)); if (pl) Object.assign(pl, { name: 'Lap the fronts', stitch: [{ e: 'placket.r', in: 0.3 }, { e: 'placket.r', in: 0.9 }, { e: 'placket.t', in: 0.3 }], caught: [...(pl.caught || []), 'placket.l'], note: 'The fronts do not meet edge to edge: the right front is cut wider and laps over the left, so its edge lies beside the buttons, not on them. That edge is the V of the neck carried on across the centre and down to the hem; it is turned in over a facing and topstitched twice. The left front runs on behind it and carries the buttons. Here the fronts are cut to the centre and the overlap is laid on as its own strip.' }); }
+      /* a uniform's collar is open at the front: its two short ends are turned in and stitched shut with the collar itself */
+      { const co = keep.find(q => /collar/i.test(q.name)); if (co && pieces.some(q => q.id === 'collar')) co.caught = [...new Set([...(co.caught || []), 'collar.l', 'collar.r'])]; }
       if (U.cuffs) { const hem = keep.findIndex(q => (q.stitch || []).some(t => /^sleeve[LR]\.wrist$/.test(t.e || t)));
         if (hem >= 0) { const q = keep[hem]; q.stitch = q.stitch.filter(t => !/^sleeve[LR]\.wrist$/.test(t.e || t)); if (/sleeves/.test(q.name)) { q.name = 'Hem the jacket'; } }
         keep.splice(hem < 0 ? keep.length : hem + 1, 0, { name: 'Make the cuffs and turn them back', machine: 'lock', seam: 'superimposed', bring: ['cuffL', 'cuffR'], joins: ['L', 'R'].flatMap(c => [J(`cuff${c}.l`, `cuff${c}.r`), J(`cuff${c}.b`, `sleeve${c}.wrist`, 0.2)]), stitch: ['L', 'R'].map(c => ({ e: `cuff${c}.t`, in: 0.4 })), note: 'Each cuff is a band closed into a ring, faced, and sewn to the end of the sleeve with its right side against the sleeve\'s inside. Folded up, it lies on the outside of the sleeve with its right side showing, and the seam is hidden in the fold. A row of stitching holds its free edge.' }); }
@@ -5156,7 +5173,7 @@ const TY = 86, TX0 = 105;                      // table height, near end of the 
 
 // -------- state
 const S = {
-  stage: (n => n === 6 ? (Q.get('tab') === 'sew' ? 6 : Q.get('tab') === 'export' ? 8 : 7) : n === 5 ? (Q.get('tab') === 'customize' ? 5 : 4) : [2, 3, 4].includes(n) ? n - 1 : 9)(+Q.get('stage')), /* The link's &stage= counts the six pages: 1 Studio, 2 Model, 3 Pose, 4 Shoes, 5 Cloth, 6 Finished. Inside, the stages keep their own numbers: Studio 9, Model 1, Pose 2, Shoes 3; Cloth has Type (4) and Customize (5); Finished has the finished view (7), Sew (6) and Export (8). */ form: ({ w3: 'wl', m3: 'ml', ag: 'w', ab: 'm' })[Q.get('form')] || (SF.FORMS[Q.get('form')] ? Q.get('form') : 'w'), mode: Q.get('mode') === 'stand' ? 'stand' : 'figure', xray: Q.has('xray'), xrayKind: Q.get('xray') === 'robot' ? 'robot' : 'bones', shoe: Q.get('shoe') || 'none', headTurn: +(Q.get('headTurn') || 0), headNod: +(Q.get('headNod') || 0), M: null, garment: Q.get('g') || 'jeans', fit: {}, fabric: null, over: {}, thread: '#c98a2b',
+  stage: (n => n === 6 ? (Q.get('tab') === 'sew' ? 6 : Q.get('tab') === 'export' ? 8 : 7) : n === 5 ? (Q.get('tab') === 'customize' ? 5 : 4) : [2, 3, 4].includes(n) ? n - 1 : 9)(+Q.get('stage')), /* The link's &stage= counts the six pages: 1 Studio, 2 Model, 3 Pose, 4 Shoes, 5 Cloth, 6 Finished. Inside, the stages keep their own numbers: Studio 9, Model 1, Pose 2, Shoes 3; Cloth has Type (4) and Customize (5); Finished has the finished view (7), Sew (6) and Export (8). */ form: ({ w3: 'wl', m3: 'ml', ag: 'w', ab: 'm' })[Q.get('form')] || (SF.FORMS[Q.get('form')] ? Q.get('form') : 'fr') /* on this branch the page opens on the measured figure */, mode: Q.get('mode') === 'stand' ? 'stand' : 'figure', xray: Q.has('xray'), xrayKind: Q.get('xray') === 'robot' ? 'robot' : 'bones', shoe: Q.get('shoe') || 'none', headTurn: +(Q.get('headTurn') || 0), headNod: +(Q.get('headNod') || 0), M: null, garment: Q.get('g') || 'jeans', fit: {}, fabric: null, over: {}, thread: '#c98a2b',
   dress: Q.get('dress') !== '0', animPose: false, temp: 0.5, sel: null, op: +(Q.get('op') || 0), opT: +(Q.get('t') || 0), playing: false, lineSpeed: 1, turn: false, wait: 0,
 };
 S.M = { ...SF.FORMS[S.form] };
@@ -6401,8 +6418,8 @@ function slider(parent, d, get, set) {
 function uiMeasures() {
   const f = $('forms'); f.innerHTML = '';
   const cur = SF.FORMS[S.form], sz = $('sizes'); sz.innerHTML = '';
-  const pick = (el, key, names) => { for (const name of names) { const b = document.createElement('button'), k = Object.keys(SF.FORMS).find(i => SF.FORMS[i][key] === name && Object.entries({ sex: cur.sex, size: cur.size, [key]: name }).every(([a, v]) => SF.FORMS[i][a] === v)), F = SF.FORMS[k]; b.textContent = name; b.title = F.std; b.className = cur[key] === name ? 'on' : ''; b.onclick = () => { const pose = Object.fromEntries([...SF.POSE, ...SF.POSE_R].filter(d => S.M[d.key] !== undefined).map(d => [d.key, S.M[d.key]])); S.form = k; S.M = { ...F, ...pose }; needBody = true; uiMeasures(); }; el.appendChild(b); } };
-  pick(f, 'sex', ['Woman', 'Man']); pick(sz, 'size', ['Medium', 'Large']);
+  const pick = (el, key, names) => { for (const name of names) { const b = document.createElement('button'), k = Object.keys(SF.FORMS).find(i => SF.FORMS[i][key] === name && Object.entries({ sex: cur.sex, size: cur.size, [key]: name }).every(([a, v]) => SF.FORMS[i][a] === v)) || Object.keys(SF.FORMS).find(i => SF.FORMS[i][key] === name), F = SF.FORMS[k]; b.textContent = name; b.title = F.std; b.className = cur[key] === name ? 'on' : ''; b.onclick = () => { const pose = Object.fromEntries([...SF.POSE, ...SF.POSE_R].filter(d => S.M[d.key] !== undefined).map(d => [d.key, S.M[d.key]])); S.form = k; S.M = { ...F, ...pose }; needBody = true; uiMeasures(); }; el.appendChild(b); } };
+  pick(f, 'sex', ['Woman', 'Man']); pick(sz, 'size', [...new Set(Object.values(SF.FORMS).filter(F => F.sex === cur.sex).map(F => F.size))]);
   const md = $('modes'); md.innerHTML = '';
   for (const [k, name] of [['figure', 'Full figure'], ['stand', 'Dress form on a stand']]) { const b = document.createElement('button'); b.textContent = name; b.className = S.mode === k ? 'on' : ''; b.onclick = () => { S.mode = k; needBody = true; uiMeasures(); }; md.appendChild(b); }
   $('modeNote').textContent = S.mode === 'stand' ? 'A tailor\u2019s dress form: torso only. Trousers and swimwear need the crotch free, so for those the form hangs from a rail instead of standing on its pole. Sleeves and trouser legs hang empty.' : '';

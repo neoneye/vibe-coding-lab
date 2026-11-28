@@ -4,6 +4,17 @@ How flat pieces of cloth become a garment, and what each industrial sewing
 machine on the line actually does with its threads. Open `index.html` in a
 browser (three.js is loaded from a CDN).
 
+
+## The measured figure (this branch)
+
+On this branch the page opens on **Man, own measurements**, a figure built from one person's tape measurements (Model page: Man, Measured). Standard figures derive most of their shape from height, chest, waist and hip; this one also sets, in centimetres:
+
+- lengths: back length (nape to waist) 47, waist to knee 58, knee to ankle 46, arm 66 (shoulder to elbow 37 plus elbow to wrist 29), inside leg 87
+- girths: neck 50, upper arm 56, forearm 45, wrist 19, thigh 72, knee 43, calf 51, ankle 25
+- depth of the chest, waist and hip sections, chosen so the widths and depths come out near the given ones (chest about 56 x 33.5, waist 30 x 24, hip 36 x 27)
+
+Not taken, because the figure has no setting for them: where the elbow sits along the arm (it stays at the middle), front chest width and back width as separate numbers, head girth (the head is scaled to the 24 cm head height), and hand and foot sizes (both follow the height; the foot comes out at 28.6 cm against 29).
+
 ## Six stages
 
 1. **Studio.** Picks the backdrop the figure stands in front of: the plain
