@@ -3514,7 +3514,10 @@ const SF = {};
     camo: { name: 'Camouflage', ground: '#6b7046' },
   };
   SF.hexRgb = h => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
-  const mix = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+  // A colour may carry a fourth value, how much cloth is there (1 unless given): mixing with SKIN, which has none,
+  // leaves a hole. The tile then has see-through pixels, and whatever the figure's skin is shows in them.
+  const mix = (a, b, t) => { const c = [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]; if (a.length > 3 || b.length > 3) c.push(lerp(a[3] ?? 1, b[3] ?? 1, t)); return c; };
+  const SKIN = [216, 208, 195, 0];
   const lum = c => (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255;
   function hash2(ix, iy, seed, k = 0) {
     let h = Math.imul(ix, 374761393) ^ Math.imul(iy, 668265263) ^ Math.imul(seed + k * 1013, 2246822519);
@@ -3631,7 +3634,7 @@ const SF = {};
   // an open net of diamonds, N across a tile and a little taller than wide; what shows in the holes is the skin
   function netAt(x, y, g, N) {
     const u = x * N, v = y * N * 0.75, a = u + v - Math.floor(u + v), b = u - v - Math.floor(u - v), w = 0.05 + 0.003 * N;
-    return mix([216, 208, 195], g, Math.max(smooth(w, w * 0.5, Math.min(a, 1 - a)), smooth(w, w * 0.5, Math.min(b, 1 - b))));
+    return mix(SKIN, g, Math.max(smooth(w, w * 0.5, Math.min(a, 1 - a)), smooth(w, w * 0.5, Math.min(b, 1 - b))));
   }
   function printAt(print, x, y, g) {
     switch (print) {
@@ -3642,7 +3645,7 @@ const SF = {};
       // heather yarn: fibres of two shades spun together, which shows as short flecks along the courses
       case 'melange': { const i = Math.floor(x * 512), j = Math.floor(y * 512), a = hash2(i >> 2, j, 5), b = hash2(i >> 3, j >> 1, 6); return mix(mix(g, [235, 238, 245], 0.34 * a * a), [20, 22, 30], 0.22 * b * b); }
       // open mesh: a lattice of diamond holes; what shows through them is the skin
-      case 'mesh': { const N = 20, u = x * N, v = y * 16, r = Math.floor(v), fx = Math.abs((((u + (r & 1) * 0.5) % 1) + 1) % 1 - 0.5), fy = Math.abs(v - r - 0.5); return mix(g, [205, 186, 168], smooth(0.5, 0.36, fx * 1.25 + fy)); }
+      case 'mesh': { const N = 20, u = x * N, v = y * 16, r = Math.floor(v), fx = Math.abs((((u + (r & 1) * 0.5) % 1) + 1) % 1 - 0.5), fy = Math.abs(v - r - 0.5); return mix(g, SKIN, smooth(0.5, 0.36, fx * 1.25 + fy)); }
       case 'zebra': return mix(g, [22, 20, 20], zebraAt(x, y));
       case 'leopard': { const [p, inn] = leopardAt(x, y); return mix(mix(g, [150, 92, 40], inn * 0.85), [34, 22, 16], p); }
       case 'pinkleopard': { const [p, inn] = leopardAt(x, y); return mix(mix(g, [240, 84, 104], inn * 0.9), [26, 16, 20], p); }
@@ -3676,7 +3679,7 @@ const SF = {};
       case 'lasercut': {   // pairs of leaf-shaped holes along the lines of a diamond lattice; the skin shows through them
         const a = (x + y) * 2, b = (x - y) * 2; let hole = 0;
         for (const [p, t] of [[a, b], [b, a]]) { const dl = Math.abs(p - Math.round(p)), near = Math.abs(t - Math.round(t)); if (near < 0.13 || near > 0.46) continue; const tt = t * 6, s = tt - Math.floor(tt) - 0.5; hole = Math.max(hole, smooth(1, 0.75, Math.pow(s / 0.38, 2) + Math.pow((dl - 0.075 - 0.05 * s) / 0.045, 2))); }
-        return mix(g, [216, 208, 195], hole); }
+        return mix(g, SKIN, hole); }
       case 'yincats': {   // One picture for the whole front, built like a yin-yang: the left half dark, the right half white, and
         // each half swelling into a round head on the other's side. Turned half round about its middle the picture is the
         // same with the two colours exchanged, exactly: the white cat is the dark cat's shape evaluated at the opposite point.
@@ -3733,9 +3736,9 @@ const SF = {};
         return mix(netAt(x, y, g, 36), g, Math.max(smooth(0.11, 0.06, big), smooth(0.06, 0.03, col))); }
       case 'meshswirl': {   // one picture for a whole front: the solid cloth, with curved bands of sheer mesh sweeping down each side
         const X = Math.abs(x - 0.5), sw = X * 3.4 + (y - 0.42) * 2.1 + 0.25 * Math.sin(y * 7), f = sw - Math.floor(sw), band = y > 0.34 && y < 0.93 && X > 0.07 ? smooth(0.42, 0.5, f) * smooth(0.88, 0.8, f) : 0;
-        const dot = ((Math.floor(x * 90) + Math.floor(y * 130)) & 1) ? 0.5 : 0.3; return mix(g, mix([216, 208, 195], g, dot), band); }
-      case 'ladder': { const u = x * 4, fx = Math.abs(u - Math.floor(u) - 0.5), v = y * 26, fy = v - Math.floor(v); return fx < 0.035 && fy < 0.62 ? [216, 208, 195] : fx < 0.06 ? mix(g, [0, 0, 0], 0.12) : g; }   // lines of small slots, like the rungs of a ladder; the skin shows through
-      case 'sheerv': { const X = Math.abs(x - 0.5), w = 0.012 + 0.125 * Math.max(0, 1 - y * 1.04); if (X > w) return g; const dot = ((Math.floor(x * 110) + Math.floor(y * 150)) & 1) ? 0.42 : 0.2; return mix([216, 208, 195], g, dot); }   // one picture for a whole front: a V of sheer mesh from the neck to a point at the crotch
+        const dot = ((Math.floor(x * 90) + Math.floor(y * 130)) & 1) ? 0.5 : 0.3; return mix(g, mix(SKIN, g, dot), band); }
+      case 'ladder': { const u = x * 4, fx = Math.abs(u - Math.floor(u) - 0.5), v = y * 26, fy = v - Math.floor(v); return fx < 0.035 && fy < 0.62 ? SKIN : fx < 0.06 ? mix(g, [0, 0, 0], 0.12) : g; }   // lines of small slots, like the rungs of a ladder; the skin shows through
+      case 'sheerv': { const X = Math.abs(x - 0.5), w = 0.012 + 0.125 * Math.max(0, 1 - y * 1.04); if (X > w) return g; const dot = ((Math.floor(x * 110) + Math.floor(y * 150)) & 1) ? 0.42 : 0.2; return mix(SKIN, g, dot); }   // one picture for a whole front: a V of sheer mesh from the neck to a point at the crotch
       case 'vestsuit': {   // one picture for a whole front: a waistcoat with buttons, open at the top over a white shirt and a dark tie
         const X = x - 0.5, AX = Math.abs(X), open = y < 0.34 && AX < 0.17 * (1 - y / 0.34) + 0.004;
         if (open) return AX < 0.022 + 0.012 * Math.sin(y * 9) ? [26, 26, 32] : [247, 247, 245];
@@ -3746,7 +3749,7 @@ const SF = {};
       case 'yokeblock': { const AX = Math.abs(x - 0.5); return y < 0.4 - 0.1 * Math.cos(AX * 6.2) ? [226, 190, 52] : AX > 0.4 ? [245, 245, 242] : g; }   // one picture for a whole bodice piece: a yellow yoke across the top and a white stripe down each side
       case 'tiers': { const v = y * 16, f = v - Math.floor(v); return mix(mix(g, [0, 0, 0], 0.34 * smooth(0.16, 0, f)), [255, 255, 255], 0.1 * smooth(0.5, 1, f)); }   // overlapping strips: a shadow under each fold, a little light on its edge; 16 per tile, so the tile wraps
       case 'lace': { const u = x * 12, v = y * 12, r = Math.floor(v), fx = u + (r & 1) * 0.5 - Math.floor(u + (r & 1) * 0.5) - 0.5, fy = v - r - 0.5, d = Math.hypot(fx, fy), pet = Math.abs(Math.cos(3 * Math.atan2(fy, fx))); return mix(g, [255, 255, 255], 0.2 * smooth(0.2, 0.08, Math.abs(d - 0.3 - 0.1 * pet)) + 0.1 * smooth(0.1, 0.02, d)); }   // a net of scalloped rings with a dot in each, a little lighter than the ground
-      case 'eyelet': { const u = x * 16, v = y * 16, r = Math.floor(v), fx = u + (r & 1) * 0.5, d = Math.hypot(fx - Math.floor(fx) - 0.5, v - r - 0.5); return d < 0.3 ? [198, 178, 160] : mix(g, [255, 255, 255], 0.5 * smooth(0.44, 0.31, d)); }   // punched holes (the skin shows through), each ringed with stitching
+      case 'eyelet': { const u = x * 16, v = y * 16, r = Math.floor(v), fx = u + (r & 1) * 0.5, d = Math.hypot(fx - Math.floor(fx) - 0.5, v - r - 0.5); return d < 0.3 ? SKIN : mix(g, [255, 255, 255], 0.5 * smooth(0.44, 0.31, d)); }   // punched holes (the skin shows through), each ringed with stitching
       case 'stripes': { const k = smooth(0.04, 0.07, Math.abs(wrapD(x * 16)) ); return mix(lum(g) > 0.6 ? [70, 100, 160] : [240, 238, 230], g, k); }
       case 'gingham': { const a = (x * 12 + 0.25) % 1 < 0.5 ? 1 : 0, b = (y * 12 + 0.25) % 1 < 0.5 ? 1 : 0; return mix([250, 250, 246], g, (a + b) / 2 * 0.92 + 0.04); }
       case 'floral': return floralAt(x, y, g);
@@ -3790,7 +3793,9 @@ const SF = {};
       let w = weaveAt(cloth.weave, i, j, S);
       if (ox && w > 1) c = mix(c, [250, 250, 250], 0.45);
       const k = 4 * (j * S + i);
-      out[k] = c[0] * w; out[k + 1] = c[1] * w; out[k + 2] = c[2] * w; out[k + 3] = 255;
+      const a = c.length > 3 ? clamp(c[3], 0, 1) : 1;
+      if (a < 1) c = a > 0.02 ? [(c[0] - (1 - a) * SKIN[0]) / a, (c[1] - (1 - a) * SKIN[1]) / a, (c[2] - (1 - a) * SKIN[2]) / a] : g;   // the cloth's own colour at a hole's edge, with the stand-in for skin taken out again
+      out[k] = c[0] * w; out[k + 1] = c[1] * w; out[k + 2] = c[2] * w; out[k + 3] = Math.round(255 * a);
     }
     return out;
   };
@@ -5801,7 +5806,7 @@ function buildFigure() {
       for (let j = 0; j < NLV; j++) if (yv(j / NLV) > y.crotch) for (const i of [0, W - 1]) { const k = j * W + i, a = j * W + (i ? W - 2 : 1), ny = ln.getY(a), nz = ln.getZ(a), l = Math.hypot(ny, nz) || 1; ln.setXYZ(k, 0, ny / l, nz / l); }
       figure.add(new THREE.Mesh(lg, skin));
       const shoe = SHOES[S.shoe] && SHOES[S.shoe].kind ? SHOES[S.shoe] : null;
-      const ft = footParts(b, sgn, shoe ? shoe.heel : 0, shoe, garment && garment.legs && garment.legs.loose ? garment.legs.hem + 0.6 : Infinity); lift = sgn > 0 ? ft.lift : Math.max(lift, ft.lift) /* with the legs posed differently, the figure stands on the lower foot */; footX = Math.max(footX, ft.footX); footAt[sgn] = ft.at; const sock = garment && garment.legs && garment.legs.sock && S.dress !== false ? (sockMat = sockMat || Object.assign(new THREE.MeshStandardMaterial({ roughness: 0.8 }), { userData: { shared: true } }), sockMat.map = fabTex(fabOf('legL')), sockMat) : null;   /* a stocking's foot: the figure's own foot in the stocking's cloth */ for (const g of ft.parts) figure.add(new THREE.Mesh(g, sock || skin)); for (const m of ft.balls) figure.add(m);
+      const ft = footParts(b, sgn, shoe ? shoe.heel : 0, shoe, garment && garment.legs && garment.legs.loose ? garment.legs.hem + 0.6 : Infinity); lift = sgn > 0 ? ft.lift : Math.max(lift, ft.lift) /* with the legs posed differently, the figure stands on the lower foot */; footX = Math.max(footX, ft.footX); footAt[sgn] = ft.at; const sock = garment && garment.legs && garment.legs.sock && S.dress !== false ? (sockMat = sockMat || Object.assign(new THREE.MeshStandardMaterial({ roughness: 0.8 }), { userData: { shared: true } }), sockMat.map = fabTex(fabOf('legL')), sockOpen(), sockMat) : null;   /* a stocking's foot: the figure's own foot in the stocking's cloth */ for (const g of ft.parts) { figure.add(new THREE.Mesh(g, sock && !sock.map.userData.open ? sock : skin)); if (sock && sock.map.userData.open) { const ov = new THREE.Mesh(g, sock); ov.userData.keepGeo = true; ov.renderOrder = 2; figure.add(ov); } }   // a net or lace foot: the skin's own foot, with the stocking drawn over it so the skin shows in the holes for (const m of ft.balls) figure.add(m);
       for (const w of ft.worn) figure.add(new THREE.Mesh(w.geo, w.mat));
       // Shoulder: the arm grows out of the torso like modelled clay. The first rows of this surface lie on the
       // torso itself (a loop round the shoulder that shrinks), so it starts flush and with the torso's own shading;
@@ -5878,11 +5883,13 @@ function photoCloth(mat, cl) {
   };
 }
 let sockMat = null;
+function sockOpen() { const open = !!(sockMat.map && sockMat.map.userData.open); if (sockMat.transparent !== open) { sockMat.transparent = open; sockMat.depthWrite = !open; sockMat.alphaTest = open ? 0.04 : 0; sockMat.polygonOffset = open; sockMat.polygonOffsetFactor = -2; sockMat.polygonOffsetUnits = -2; sockMat.needsUpdate = true; } }
 function fabTex(f) {
   const k = fabKey(f); if (texCache.has(k)) return texCache.get(k);
   const N = 512, c = document.createElement('canvas'); c.width = c.height = N;
   c.getContext('2d').putImageData(new ImageData(SF.fabricTile(f.cloth, f.print, f.colour, N), N, N), 0, 0);
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO;
+  { const d = c.getContext('2d').getImageData(0, 0, N, N).data; let open = false; for (let i = 3; i < d.length; i += 4 * 7) if (d[i] < 250) { open = true; break; } t.userData.open = open; }   // a net, lace or punched cloth: its holes are really holes
   texCache.set(k, t); if (texCache.size > 40) { const first = texCache.keys().next().value; texCache.get(first).dispose(); texCache.delete(first); }
   return t;
 }
@@ -6062,8 +6069,8 @@ function movePieces(dt) {
   }
   // pieces still waiting for their operation are ghosted, so they do not hide the work
   for (const o of objs) {
-    const sheer = o.p.spec.kind === 'zip' ? 1 : (SF.CLOTHS[fabOf(o.p.id).cloth] || {}).sheer || 1, op = (S.stage === 6 ? lerp(0.34, 1, ease(o.w)) : 1) * sheer, m = o.mesh.material;   /* a sheer cloth is drawn half see-through */
-    if (m.opacity !== op) { const t = op < 1; if (m.transparent !== t) { m.transparent = t; m.depthWrite = !t; m.needsUpdate = true; } m.opacity = op; o.mesh.renderOrder = t ? 2 : 0; }
+    const sheer = o.p.spec.kind === 'zip' ? 1 : (SF.CLOTHS[fabOf(o.p.id).cloth] || {}).sheer || 1, op = (S.stage === 6 ? lerp(0.34, 1, ease(o.w)) : 1) * sheer, m = o.mesh.material, open = !!(m.map && m.map.userData.open);   /* a sheer cloth is drawn half see-through; a cloth with holes shows whatever is behind them */
+    { const t = op < 1 || open; if (m.transparent !== t) { m.transparent = t; m.depthWrite = !t; m.needsUpdate = true; } if (m.opacity !== op) m.opacity = op; if (m.alphaTest !== (open ? 0.04 : 0)) { m.alphaTest = open ? 0.04 : 0; m.needsUpdate = true; } o.mesh.renderOrder = t ? 2 : 0; }
   }
   for (const o of trimObjs) {
     if (!step(o, 1.1)) continue; o.dirty = false;
@@ -6181,7 +6188,7 @@ function rebuild() {
   }
 }
 function retexture() {
-  if (sockMat && garment && garment.byId.legL) sockMat.map = fabTex(fabOf('legL'));
+  if (sockMat && garment && garment.byId.legL) { const was = !!(sockMat.map && sockMat.map.userData.open); sockMat.map = fabTex(fabOf('legL')); sockOpen(); if (was !== sockMat.map.userData.open) needBody = true; }   // a change between solid and open cloth changes how the foot is built
   for (const o of objs) if (o.p.spec.kind !== 'zip') { const f = fabOf(o.p.id); o.mesh.material.map = fabTex(f); o.mesh.material.roughness = SF.CLOTHS[f.cloth].rough; if (o.mesh.material.userData.uPhoto) o.mesh.material.userData.uPhoto.value = SF.CLOTHS[f.cloth].photo ? 1 : 0; o.mesh.material.metalness = SF.CLOTHS[f.cloth].metal || 0; o.mesh.material.iridescence = SF.CLOTHS[f.cloth].irid || 0; o.mesh.material.iridescenceThicknessMap = SF.CLOTHS[f.cloth].irid && (!SF.CLOTHS[f.cloth].metal || SF.CLOTHS[f.cloth].flat) ? iridMap() : null; o.mesh.material.iridescenceIOR = SF.CLOTHS[f.cloth].metal ? 1.6 : 2.3; o.mesh.material.envMap = clothEnv(SF.CLOTHS[f.cloth]); o.mesh.material.normalMap = clothRelief(SF.CLOTHS[f.cloth]); o.mesh.material.needsUpdate = true; }
   for (const m of lineMats) m.color.set(S.thread);
   for (const o of trimObjs) for (const [k, id] of o.mesh.userData.knots || []) k.material.color.set(fabOf(id).colour);
