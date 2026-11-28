@@ -836,12 +836,14 @@ platform heels, knee boots, leopard over-the-knee boots, green hazmat boots,
 yellow platform knee boots (block heel, square toe, a white zip up the inside
 of the leg), black Chelsea rain boots (ankle height, elastic gores at both
 sides, a pull tab at the back), white split-toe ankle boots (a round heel and
-a notched toe with a groove between the big toe and the rest) or chunky
+a notched toe with a groove between the big toe and the rest), tall black
+patrol boots (to below the knee, laced over the instep), black cap-toe shoes
+(low, laced, a seam across the toe) or chunky
 platform boots (or barefoot). They are not
 part of the factory line: nothing is cut or sewn, and they stay on at every
 stage, so garments can be tried with them. Each shoe sets the heel height the
 foot is posed at and the thickness under it, and the figure stands that much
-taller. The dress form has no feet and wears none. `&shoe=flipflops|heels|boots|otk|hazmat|yellowboots|rainboots|tabi|chunky`.
+taller. The dress form has no feet and wears none. `&shoe=flipflops|heels|boots|otk|hazmat|yellowboots|rainboots|tabi|patrolboots|derby|chunky`.
 
 ## The shoulders
 
