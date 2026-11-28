@@ -15,7 +15,11 @@ browser (three.js is loaded from a CDN).
    two plain ears. A Head card shapes it with 21 sliders: size, skull width,
    depth, crown and base, jaw and chin, brow, eye sockets and their spacing,
    cheekbones, nose length, projection and width, mouth position, width and lip
-   fullness, ear size and angle, and how far the head blends into the neck. A Hair card gives the figure hair
+   fullness, ear size and angle, and how far the head blends into the neck. A Hands card draws the hands three ways:
+   ellipsoids (plain mitts), ball joints (a palm, four fingers and a thumb, each
+   bone a separate piece with a ball at every joint, like an artist's wooden hand)
+   or natural (the same bones run together, with no joint showing); `&hands=jointed`
+   or `&hands=natural` in a link. A Hair card gives the figure hair
    or leaves it hairless: three styles after wig-block references (two-tone long,
    black curls, brown waves), two colours used as one colour, split at the parting,
    on the tips or as streaks, and sliders for length, curl and volume. The hair is

@@ -118,6 +118,7 @@
         <div id="measures"></div>
       </div>
       <div class="card"><h2>Head</h2><div id="headP"></div></div>
+      <div class="card"><h2>Hands</h2><div class="seg" id="handModes"></div></div>
       <div class="card"><h2>Hair</h2><div id="hairTop"></div><div class="seg" id="hairStyles" style="margin-top:8px"></div><div id="hairP"></div></div>
       <div class="card"><h2>Bust</h2><div id="bustP"></div></div>
       <div class="card"><h2>Legs</h2><div id="legsP"></div><p id="legsOut" style="margin-top:8px"></p></div>
@@ -5047,6 +5048,7 @@ const S = {
   dress: Q.get('dress') !== '0', animPose: false, temp: 0.5, sel: null, op: +(Q.get('op') || 0), opT: +(Q.get('t') || 0), playing: false, lineSpeed: 1, turn: false, wait: 0,
 };
 S.M = { ...SF.FORMS[S.form] };
+S.hands = ['ellipsoid', 'jointed', 'natural'].includes(Q.get('hands')) ? Q.get('hands') : 'ellipsoid';
 const hairOf = id => ({ style: id, len: 38, curl: 0, vol: 30, c1: '#4b2a17', c2: '#ead6a8', mix: 'one', ...SF.HAIR_STYLES[id] });
 S.hair = hairOf(SF.HAIR_STYLES[Q.get('hair')] ? Q.get('hair') : 'none');
 const STILL = Q.has('still');
@@ -5057,13 +5059,14 @@ const STILL = Q.has('still');
 const LS_KEY = 'sewing-factory:measure:v1', M_DEFS = () => [...SF.MEASURES, ...SF.BUST, ...SF.LEGS, ...SF.HEAD, ...SF.POSE, ...SF.POSE_R];
 function saveSettings() {
   if (STILL) return;
-  try { localStorage.setItem(LS_KEY, JSON.stringify({ form: S.form, shoe: S.shoe, garment: S.garment, animPose: S.animPose, temp: S.temp, headTurn: S.headTurn, headNod: S.headNod, backdrop: S.backdrop, skin: S.skin, hair: (({ name, ...h }) => h)(S.hair), M: Object.fromEntries(M_DEFS().filter(d => d.key in S.M).map(d => [d.key, S.M[d.key]])) })); } catch (e) { /* no storage */ }
+  try { localStorage.setItem(LS_KEY, JSON.stringify({ form: S.form, shoe: S.shoe, garment: S.garment, animPose: S.animPose, temp: S.temp, headTurn: S.headTurn, headNod: S.headNod, hands: S.hands, backdrop: S.backdrop, skin: S.skin, hair: (({ name, ...h }) => h)(S.hair), M: Object.fromEntries(M_DEFS().filter(d => d.key in S.M).map(d => [d.key, S.M[d.key]])) })); } catch (e) { /* no storage */ }
 }
 if (!STILL) try {
   const o = JSON.parse(localStorage.getItem(LS_KEY) || 'null'), ok = (v, lo, hi) => typeof v === 'number' && isFinite(v) && v >= lo && v <= hi;
   // the shoe and the garment: each unless the link names its own (the shoe is checked against the shoe table further down)
   if (o && !Q.has('shoe') && typeof o.shoe === 'string') S.shoe = o.shoe;
   if (o && o.animPose === true) S.animPose = true;
+  if (o && !Q.has('hands') && ['ellipsoid', 'jointed', 'natural'].includes(o.hands)) S.hands = o.hands;
   if (o && !Q.has('hair') && o.hair && SF.HAIR_STYLES[o.hair.style]) {
     const h = hairOf(o.hair.style), hex = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
     for (const d of SF.HAIR) if (ok(o.hair[d.key], d.min, d.max)) h[d.key] = o.hair[d.key];
@@ -5390,6 +5393,45 @@ function buildHair(H, o) {   // H: the hair settings; o: { hr, hy, hs, pos, quat
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
   return { cap: capMesh, locks: new THREE.Mesh(g, hairMat()) };
+}
+// A hand with the bones of a real one: a palm, four fingers of three joints and a thumb of three, a little curled as a
+// resting hand is. It is built in its own frame (wrist at the origin, fingers along +y, the palm facing +x, the thumb
+// towards +z) for a figure 168 cm tall, and scaled and placed by the caller. `joints` draws it as an artist's wooden
+// hand does: each bone a separate piece with a ball between it and the next, and a ball at the wrist. Without it the
+// bones run into each other and no joint shows.
+let HAND_PALM = null, HAND_SEG = null;
+function handGroup(joints, wristR) {
+  const G = new THREE.Group(), add = (geo, sx, sy, sz, x, y, z) => { const m = new THREE.Mesh(geo, skin); m.userData.keepGeo = true; m.scale.set(sx, sy, sz); m.position.set(x, y, z); G.add(m); return m; };
+  if (!HAND_PALM) HAND_PALM = gridGeo(28, 26, (u, v) => {   // the palm: flat, wider at the knuckles than at the wrist, thicker at the heel of the thumb
+    const ph = TAU * u, c = Math.cos(ph), sn = Math.sin(ph), e = Math.sqrt(Math.max(0, 1 - Math.pow(2 * v - 1, 6))), sq = (t, q) => Math.sign(t) * Math.pow(Math.abs(t), q);
+    const yy = lerp(0.2, 9.9, v), w = lerp(2.9, 4.25, smooth(0, 0.75, v)), th = lerp(1.55, 1.25, v) + 0.45 * Math.exp(-Math.pow((v - 0.3) / 0.25, 2)) * Math.max(0, c) * Math.max(0, sn);
+    return [sq(c, 0.75) * th * e, yy - 0.5 * Math.pow(Math.abs(sn), 3) * (sn < 0 ? 1 : 0.2) * smooth(0.8, 1, v), sq(sn, 0.6) * w * e];
+  }, true);
+  if (!HAND_SEG) HAND_SEG = new THREE.CylinderGeometry(0.9, 1, 1, 16, 1).translate(0, 0.5, 0);   // one bone: unit long from its base, a little narrower at the far end
+  add(HAND_PALM, 1, 1, 1, 0, 0, 0);
+  add(SPHERE, wristR * (joints ? 1.0 : 0.98), wristR * (joints ? 0.9 : 1.3), wristR * (joints ? 1.0 : 0.98), 0, joints ? -0.2 : 0.3, 0);   // the wrist
+  // a chain of bones from a base point: each turns towards the palm by its own angle (about the hand's z axis)
+  const chain = (base, yaw, lean, lens, r, bends) => {
+    const P = new THREE.Group(); P.position.set(...base); P.rotation.set(0, 0, 0); P.rotateX(yaw); P.rotateZ(-lean); G.add(P); let at = P, rr = r;
+    lens.forEach((L, i) => {
+      const J = new THREE.Group(); J.rotation.z = -bends[i]; at.add(J);
+      const ball = (rad) => { const m = new THREE.Mesh(SPHERE, skin); m.userData.keepGeo = true; m.scale.setScalar(rad); J.add(m); };
+      const seg = new THREE.Mesh(HAND_SEG, skin); seg.userData.keepGeo = true;
+      if (joints) { ball(rr * 1.0); seg.scale.set(rr * 0.9, L - rr * 1.25, rr * 0.9); seg.position.y = rr * 0.72; }   // a ball, then the bone, standing clear of the next ball
+      else { ball(rr * 1.02); seg.scale.set(rr, L, rr); }
+      J.add(seg);
+      const nx = new THREE.Group(); nx.position.y = L; J.add(nx); at = nx; rr *= 0.9;
+      if (i === lens.length - 1) { const tip = new THREE.Mesh(SPHERE, skin); tip.userData.keepGeo = true; tip.scale.set(rr * (joints ? 0.9 : 1), rr * 1.25, rr * (joints ? 0.9 : 1)); nx.add(tip); if (joints) tip.position.y = -rr * 0.5; }
+    });
+  };
+  const D = PI / 180;
+  // fingers: where each starts on the palm, its splay, its three bones, its thickness, and how far each joint is curled
+  chain([0.1, 9.55, 2.95], -5 * D, 0, [3.5, 2.3, 1.9], 0.86, [10 * D, 16 * D, 9 * D]);     // index
+  chain([0.1, 9.85, 1.0], -1 * D, 0, [3.9, 2.6, 2.0], 0.9, [12 * D, 18 * D, 10 * D]);       // middle
+  chain([0.1, 9.6, -0.95], 3 * D, 0, [3.6, 2.4, 1.95], 0.84, [15 * D, 22 * D, 12 * D]);     // ring
+  chain([0.1, 8.9, -2.8], 8 * D, 0, [2.8, 1.8, 1.7], 0.72, [18 * D, 26 * D, 14 * D]);       // little
+  chain([0.85, 2.3, 2.55], -48 * D, 22 * D, [4.3, 3.1, 2.6], 1.12, [0, 14 * D, 18 * D]);    // thumb: from the heel of the hand, out to the side and a little across the palm
+  return G;
 }
 function ball(mat, sx, sy, sz, x, y, z) { const m = new THREE.Mesh(SPHERE, mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.userData.keepGeo = true; return m; }
 
@@ -5849,8 +5891,13 @@ function buildFigure() {
         return [lerp(T[0], A[0], w), lerp(T[1], A[1], w), lerp(T[2], A[2], w)];
       }, true), skin));
       figure.add(new THREE.Mesh(gridGeo(18, 24, (u, v) => b.armPoint(sgn, sgn > 0 ? TAU * u : -TAU * u, lerp(tJ, b.M.arm, v)), true), skin));
-      const hp = b.armPoint(sgn, 0, b.M.arm + 0.045 * H, 0), hand = ball(skin, 2.2, 0.052 * H, 3.6, hp[0], hp[1], hp[2]), hf = b.armFrame(sgn, b.M.arm);
-      const hx = new THREE.Vector3(...hf.A.u), hy2 = new THREE.Vector3(...hf.d).negate(); hand.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(hx, hy2, new THREE.Vector3().crossVectors(hx, hy2))); figure.add(hand);
+      const hp = b.armPoint(sgn, 0, b.M.arm + 0.045 * H, 0), hf = b.armFrame(sgn, b.M.arm), hx = new THREE.Vector3(...hf.A.u), hy2 = new THREE.Vector3(...hf.d).negate();
+      if (S.hands === 'ellipsoid') { const hand = ball(skin, 2.2, 0.052 * H, 3.6, hp[0], hp[1], hp[2]); hand.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(hx, hy2, new THREE.Vector3().crossVectors(hx, hy2))); figure.add(hand); }
+      else {   // a hand with fingers: wrist at the end of the arm, fingers on along it, the palm towards the body and the thumb forward
+        // the arm's side axis points away from the body on both arms, so the palm is turned to face it; the right hand is the left one mirrored
+        const kh = H / 168 * 1.08, yA = new THREE.Vector3(hp[0] - hf.c[0], hp[1] - hf.c[1], hp[2] - hf.c[2]).normalize(), xA = hx.clone().negate(), zA = new THREE.Vector3().crossVectors(xA, yA);
+        const hand = handGroup(S.hands === 'jointed', b.armR(b.M.arm) / kh); hand.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xA, yA, zA)); hand.position.set(...hf.c); hand.scale.set(kh, kh, kh * sgn); figure.add(hand);
+      }
     }
     const hr = (H - y.chin) / 2, hy = hr * 0.98 + 1.5, head = new THREE.Group(); head.position.set(0, y.chin - 1.5, 0.3);   // pivots at the top of the neck
     const hq = Object.fromEntries(SF.HEAD.map(d => [d.key, (b.M[d.key] ?? d.def) / (d.unit === '%' ? 100 : 1)]));
@@ -6280,6 +6327,8 @@ function uiMeasures() {
   rr(bp, () => { for (const d of SF.BUST) S.M[d.key] = rnd(d); }, () => { for (const d of SF.BUST) S.M[d.key] = F0[d.key] ?? d.def; });
   for (const d of SF.BUST) slider(bp, d, () => S.M[d.key] ?? d.def, v => { S.M[d.key] = v; needBody = true; });
   for (const d of SF.MEASURES) slider(m, d, () => S.M[d.key], v => { S.M[d.key] = v; needBody = true; });
+  // Hands: three ways to draw them.
+  { const hm = $('handModes'); hm.innerHTML = ''; for (const [id, label] of [['ellipsoid', 'Ellipsoids'], ['jointed', 'Ball joints'], ['natural', 'Natural']]) { const bt = document.createElement('button'); bt.textContent = label; bt.className = S.hands === id ? 'on' : ''; bt.onclick = () => { S.hands = id; needBody = true; saveSettings(); uiMeasures(); }; hm.appendChild(bt); } }
   // Skin: the finishes, then the colour and the sliders. These act on the one shared material, so nothing is rebuilt.
   { const top = $('skinTop'), st = $('skinStyles'), P = $('skinP'); top.innerHTML = ''; st.innerHTML = ''; P.innerHTML = ''; applySkin();
     rr(top, () => { const ids = Object.keys(SKINS), any = a => a[Math.floor(Math.random() * a.length)], base = SKINS[any(ids)]; S.skin.c = base.c; S.skin.metal = Math.random() < 0.35 ? 100 : 0; S.skin.gloss = S.skin.metal ? 55 + Math.round(Math.random() * 42) : Math.round(Math.random() * 80); S.skin.refl = S.skin.metal ? 90 + Math.round(Math.random() * 60) : Math.round(Math.random() * 90); S.skin.lacquer = S.skin.metal || Math.random() < 0.5 ? 0 : Math.round(Math.random() * 100); },
