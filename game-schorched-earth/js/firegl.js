@@ -478,15 +478,17 @@ vec3 fireEmit(float Tr, out float alpha) {
         hide();
     }
 
-    // The fireball of the impact. x, y in game px; H is the height of the frame.
-    function ignite(x, y, W, H) {
+    // The fireball of the impact. x, y in game px; H is the height of the frame;
+    // size 1 is that of a fire bomb.
+    function ignite(x, y, W, H, size) {
+        size = size || 1;
         if (!api.ok) return;
         if (!active()) reset();
         quiet = 0;
         var at = [x / W, 1 - y / H + 0.02];
-        draw(T.dye.write, 'splat', { uSrc: T.dye.read, uPoint: at, uR: 0.17, uAspect: T.aspect, uTime: time + x, uVal: [0.8, 1.6, 0.3, 0] });
+        draw(T.dye.write, 'splat', { uSrc: T.dye.read, uPoint: at, uR: 0.17 * size, uAspect: T.aspect, uTime: time + x, uVal: [0.8, 1.6, 0.3, 0] });
         T.dye.swap();
-        draw(T.vel.write, 'blast', { uSrc: T.vel.read, uPoint: at, uR: 0.2, uAspect: T.aspect, uOut: 1.8, uUp: 0.3 });
+        draw(T.vel.write, 'blast', { uSrc: T.vel.read, uPoint: at, uR: 0.2 * size, uAspect: T.aspect, uOut: 1.8 * size, uUp: 0.3 + (1 - size) * 0.9 });
         T.vel.swap();
     }
 

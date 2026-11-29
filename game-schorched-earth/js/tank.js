@@ -26,6 +26,8 @@ window.SE = window.SE || {};
         this.lastMiss = null; // {targetName, dx} — AI shot correction memory
         this.movesInRow = 0;  // turns in a row spent on driving
         this.air = null;      // while a twister has it, see hazards.js
+        this.frozen = 0;      // turns it will miss
+        this.thawed = false;  // it just missed one, and cannot be frozen again yet
         this.tilt = 0;        // rad, only drawn
         this.threatX = null;  // where an enemy shell landed close since the last turn
     }
@@ -134,6 +136,8 @@ window.SE = window.SE || {};
         ctx.fillStyle = '#333';
         ctx.fillRect(x - w / 2 - 1, y + h / 2 - 2, w + 2, 4);
         ctx.restore();
+
+        if (this.frozen > 0) SE.fx.drawIce(ctx, this);
 
         // label: name + hp
         ctx.font = '11px monospace';

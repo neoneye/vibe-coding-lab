@@ -16,6 +16,8 @@ require('./js/audio.js'); // must load without an AudioContext
 require('./js/hazards.js');
 require('./js/spectacle.js'); // must load without a DOM
 require('./js/fx.js');
+require('./js/elements-fx.js');
+require('./js/elements.js');
 require('./js/sim.js');
 require('./js/game.js');  // must load without touching the DOM
 
@@ -41,8 +43,8 @@ check('USA flag: 7 alternating stripes + starred canton',
 check('barrel contrast: light steel high up (dark sky), black low down',
     SE.game.barrelColorAt(60) === '#cfd8e4' &&
     SE.game.barrelColorAt(580) === '#000000');
-check('12 weapons, baby missile unlimited',
-    SE.WEAPONS.length === 12 && SE.WEAPONS[0].ammo === Infinity);
+check('17 weapons, baby missile unlimited',
+    SE.WEAPONS.length === 17 && SE.WEAPONS[0].ammo === Infinity);
 
 // --- terrain ---
 const rng = SE.mulberry32(1234);
@@ -315,12 +317,68 @@ check('a mole does not seek the tank that fired it', lonely.ev && lonely.p.drill
 const spent = flyMole(100, 380, 200, 200, new Float64Array(960).fill(300), [], null);
 check('a mole goes off when its range is used up', spent.ev && spent.ev.type === 'explode' && spent.ev.y < 600);
 
+// frost
+const onIce = at(560, tilt), beyond = at(800, tilt), chilly = worldOf(tilt, [onIce, beyond]);
+const fr = runHazard('frost', 500, chilly);
+check('frost freezes the tank it reaches and no other',
+    onIce.frozen === 1 && fr.events.some(e => e.type === 'freeze') && !beyond.frozen && lost(onIce) > 0);
+check('a tank slides downhill on ice and stops on a whole column',
+    onIce.x > 580 && Number.isInteger(onIce.x) && fr.t < 7);
+const again = Object.assign(at(480, firePlain), { thawed: true });
+runHazard('frost', 480, worldOf(firePlain, [again]));
+check('a tank that just missed a turn is not frozen again', !again.frozen && lost(again) > 0);
+
+// flood
+const valley = Float64Array.from(firePlain, (y, x) => 330 + 120 * Math.exp(-(((x - 480) / 70) ** 2)));
+const bottom = at(480, valley), above2 = at(800, valley), bank = at(400, valley);
+const fl = runHazard('flood', 440, worldOf(valley, [bottom, above2]));
+check('a flood drowns the tank in the valley and spares the one above',
+    lost(bottom) > 25 && bottom.alive && lost(above2) === 0);
+runHazard('flood', 385, worldOf(valley, [bank]));
+check('a flood carries a tank downhill', bank.x > 410);
+check('the water goes away', fl.t < 9.5);
+const tank0 = SE.hazards.start('flood', 480, 400, valley, { wind: 0, seed: 1 });
+const still = worldOf(valley, []);
+while (tank0.t < 3.5) SE.hazards.step(tank0, 1 / 120, still);
+const wetX = [...tank0.depth.keys()].filter(x => tank0.depth[x] > 4);
+const levels = wetX.map(x => valley[x] - tank0.depth[x]);
+check('water finds its level', wetX.length > 60 && Math.max(...levels) - Math.min(...levels) < 14);
+const held2 = sumOf(tank0.depth);
+check('water is neither made nor lost while it stays', Math.abs(held2 - SE.hazards.FLOOD.volume) < 0.06 * SE.hazards.FLOOD.volume);
+
+// volcano
+const vw = worldOf(firePlain, [at(530, firePlain), at(860, firePlain)]);
+const vo = runHazard('volcano', 480, vw);
+check('a volcano raises a cone with a crater', vw.hm[455] < 345 && vw.hm[480] > vw.hm[462] && vw.hm[800] > 390);
+check('a volcano throws its bombs and spills lava',
+    vo.events.filter(e => e.type === 'erupt').length === SE.hazards.VOLCANO.bombs &&
+    vo.events.some(e => e.type === 'blast') && vo.events.filter(e => e.type === 'fire').length === 2);
+check('lava is worst close by', lost(vw.tanks[0]) > lost(vw.tanks[1]));
+
+// swarm
+const hunter = at(300, firePlain), prey = at(560, firePlain), remote = at(920, firePlain);
+runHazard('swarm', 420, worldOf(firePlain, [hunter, prey, remote]), { owner: hunter });
+check('drones go for the tank in reach, not for the one that sent them',
+    lost(prey) > 30 && lost(hunter) === 0 && lost(remote) === 0);
+const overHill = at(610, ridge);
+runHazard('swarm', 370, worldOf(ridge, [overHill]));
+check('drones get over a hill', lost(overHill) > 15);
+
+// sunbeam
+const lit1 = at(500, firePlain), dark = at(640, firePlain), bw = worldOf(firePlain, [lit1, dark]);
+runHazard('beam', 480, bw);
+check('the beam burns what it sweeps over', lost(lit1) > 25 && lost(dark) === 0);
+check('the beam cuts a trench as long as its sweep', bw.hm[480] > 425 && bw.hm[420] > 425 && bw.hm[620] === 400);
+const under = at(480, peaks), bw2 = worldOf(peaks, [under]);
+runHazard('beam', 480, bw2);
+check('hills are no cover from the beam', lost(under) > 25);
+
 // all of them, on anything
 let sane = true, same = true, longest = 0;
 for (let s = 1; s <= 40; s++) {
     const g = SE.terrain.generate(960, 600, SE.mulberry32(s));
     const r = SE.mulberry32(s + 1000);
-    for (const kind of ['storm', 'quake', 'twister', 'hole']) {
+    for (const kind of ['storm', 'quake', 'twister', 'hole', 'frost', 'flood', 'volcano', 'swarm', 'beam']) {
         const make = () => worldOf(g, [120, 340, 560, 800].map(x => at(x, g)), (s % 21) - 10);
         const x = Math.floor(r() * 960);
         const a = make(), b = make();
@@ -340,7 +398,7 @@ for (let s = 1; s <= 40; s++) {
 }
 check('hazards leave a sane battlefield on any terrain', sane);
 check('hazards repeat with the same seed', same);
-check('no hazard outstays its welcome', longest < 9);
+check('no hazard outstays its welcome (' + longest.toFixed(1) + ' s)', longest < 9.5);
 
 // --- trials ---
 const trialTanks = [at(150, firePlain), at(700, firePlain)];

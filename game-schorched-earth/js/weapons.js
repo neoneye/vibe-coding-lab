@@ -3,7 +3,7 @@
 // downhill before exploding, 'mirv' splits into 5 warheads at apex,
 // 'fire' spills burning fuel that runs downhill (fire.js) and digs no crater,
 // 'mole' drills through the ground towards a tank, 'hazard' starts one of the
-// hazards of hazards.js. `price` is what the AI thinks a shot of it is worth.
+// hazards of hazards.js and elements.js. `price` is what the AI thinks a shot of it is worth.
 window.SE = window.SE || {};
 
 window.SE.WEAPONS = [
@@ -18,5 +18,10 @@ window.SE.WEAPONS = [
     { id: 'storm',       name: 'Storm',        radius: 16, maxDamage: 0,   ammo: 2,        type: 'hazard',  price: 6, hazard: 'storm' },
     { id: 'quake',       name: 'Quake',        radius: 16, maxDamage: 0,   ammo: 2,        type: 'hazard',  price: 4, hazard: 'quake' },
     { id: 'twister',     name: 'Twister',      radius: 16, maxDamage: 0,   ammo: 2,        type: 'hazard',  price: 20, hazard: 'twister' },
-    { id: 'blackHole',   name: 'Black Hole',   radius: 16, maxDamage: 0,   ammo: 1,        type: 'hazard',  price: 26, hazard: 'hole' }
+    { id: 'blackHole',   name: 'Black Hole',   radius: 16, maxDamage: 0,   ammo: 1,        type: 'hazard',  price: 26, hazard: 'hole' },
+    { id: 'frost',       name: 'Frost',        radius: 16, maxDamage: 0,   ammo: 2,        type: 'hazard',  price: 4,  hazard: 'frost' },
+    { id: 'flood',       name: 'Flood',        radius: 16, maxDamage: 0,   ammo: 2,        type: 'hazard',  price: 20, hazard: 'flood' },
+    { id: 'volcano',     name: 'Volcano',      radius: 16, maxDamage: 0,   ammo: 1,        type: 'hazard',  price: 18, hazard: 'volcano' },
+    { id: 'swarm',       name: 'Swarm',        radius: 16, maxDamage: 0,   ammo: 2,        type: 'hazard',  price: 24, hazard: 'swarm' },
+    { id: 'sunbeam',     name: 'Sunbeam',      radius: 16, maxDamage: 0,   ammo: 2,        type: 'hazard',  price: 14, hazard: 'beam' }
 ];

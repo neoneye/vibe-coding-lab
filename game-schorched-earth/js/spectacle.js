@@ -1,6 +1,6 @@
 // WebGL2 overlay for the weapons that bend or cover the scene: the black hole
-// with its lensing and disc, the twister's funnel, the storm cloud, and the
-// shock rings that run out through the picture. Looks only; the rules are in
+// with its lensing and disc, the twister's funnel, the storm cloud, the flood's
+// water, the sunbeam, and the shock rings that run out through the picture. Looks only; the rules are in
 // hazards.js. Without WebGL2 SE.spectacle.ok is false and fx.js draws plainer
 // versions.
 window.SE = window.SE || {};
@@ -12,6 +12,7 @@ window.SE = window.SE || {};
     var MAX_H = 1200;         // px, tallest the overlay is drawn
     var HORIZON = 19;         // px, size of a black hole
     var RINGS = 3;
+    var SHOWN = ['hole', 'twister', 'storm', 'flood', 'beam'];
 
     var VS = '#version 300 es\n' +
         'out vec2 vUv;\n' +
@@ -30,6 +31,9 @@ uniform vec4 uFunnel;     // x, ground y, height, strength
 uniform vec2 uLean;       // how far the top leans, spin direction
 uniform vec4 uCloud;      // x, y, half width, strength
 uniform vec2 uFlash;      // x, brightness
+uniform sampler2D uWater; // per column: surface y, depth, speed
+uniform float uWet;
+uniform vec4 uBeam;       // x, ground y, half width, strength
 const vec2 FRAME = vec2(${W}.0, ${H}.0);
 
 float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -102,6 +106,55 @@ void main() {
     col += vec3(1.0, 0.45, 0.15) * 0.16 * uHole.w * exp(-hr / 70.0);
   }
 
+  // water
+  if (uWet > 0.5) {
+    float fx = clamp(p.x - 0.5, 0.0, FRAME.x - 1.001);
+    vec4 wa = mix(texelFetch(uWater, ivec2(int(fx), 0), 0), texelFetch(uWater, ivec2(int(fx) + 1, 0), 0), fract(fx));
+    float depth = wa.g;
+    if (depth > 0.25) {
+      float soft = smoothstep(0.25, 1.5, depth);
+      float ripple = (vnoise(vec3(p.x * 0.09, uTime * 2.6, 1.0)) - 0.5) * 2.6 * min(1.0, depth / 8.0);
+      float t = p.y - (wa.r + ripple);                        // below the surface
+      float inside = smoothstep(-0.7, 0.7, t) * smoothstep(1.5, -0.5, t - depth - 1.0) * soft;
+      if (inside > 0.0) {
+        float flow = wa.b;
+        vec2 adv = vec2(p.x - flow * 0.35 * fract(uTime * 0.7), p.y);
+        vec2 bend = vec2(vnoise(vec3(p * 0.06, uTime * 1.7)), vnoise(vec3(p * 0.06 + 9.0, uTime * 1.7))) - 0.5;
+        vec3 w = scene(clamp(p + bend * 7.0, vec2(0.5), FRAME - 0.5));
+        float murk = clamp(t / 75.0, 0.0, 1.0);
+        w = w * mix(vec3(0.42, 0.66, 0.80), vec3(0.10, 0.22, 0.32), murk) + mix(vec3(0.05, 0.24, 0.36), vec3(0.01, 0.10, 0.22), murk);
+        // light playing through it
+        float ca = vnoise(vec3(p.x * 0.05 + bend.x * 2.0, p.y * 0.028, uTime * 1.2));
+        w += vec3(0.25, 0.42, 0.45) * pow(1.0 - abs(2.0 * ca - 1.0), 10.0) * exp(-t / 40.0) * 0.4;
+        // foam on what runs fast, and a bright line along the top
+        float fast = smoothstep(45.0, 190.0, abs(flow));
+        float fm = fbm(vec3(adv.x * 0.11, adv.y * 0.16, uTime * 2.2));
+        float foam = smoothstep(0.62 - 0.28 * fast, 0.8, fm + 0.25 * exp(-t / 5.0)) * (0.15 + 0.85 * fast) * exp(-t / (8.0 + 30.0 * fast));
+        w = mix(w, vec3(0.90, 0.96, 1.0), clamp(foam, 0.0, 0.92));
+        w += vec3(0.65, 0.8, 0.9) * exp(-pow((t - 0.8) / 1.3, 2.0)) * 0.6;
+        col = mix(col, w, inside);
+        cover = max(cover, inside);
+      }
+    }
+  }
+
+  // sunbeam
+  if (uBeam.w > 0.0) {
+    float bx = abs(p.x - uBeam.x), s = uBeam.w;
+    float above = smoothstep(uBeam.y + 10.0, uBeam.y - 4.0, p.y);
+    float st = fbm(vec3(p.x * 0.10, p.y * 0.012 - uTime * 9.0, uTime * 2.0));
+    float wide = uBeam.z * (0.85 + 0.3 * st);
+    float core = exp(-pow(bx / wide, 4.0));
+    float halo = exp(-bx / (uBeam.z * 2.6)) * (0.55 + 0.9 * st);
+    float around = smoothstep(uBeam.y + 110.0, uBeam.y - 30.0, p.y); // the glow dies away slowly
+    vec3 a = vec3(1.0, 0.97, 0.88) * core * 1.5 * above + vec3(1.0, 0.58, 0.16) * halo * 0.75 * around;
+    float g = length((p - uBeam.xy) * vec2(1.0, 1.25));
+    a += vec3(1.0, 0.62, 0.24) * exp(-g / 34.0) * 1.1 + vec3(0.5, 0.2, 0.05) * exp(-g / 110.0) * 0.6;
+    a += vec3(0.16, 0.09, 0.03) * exp(-bx / 200.0) * around;
+    col += a * s;
+    cover = max(cover, clamp(max(a.r, a.g) * s * 8.0, 0.0, 1.0));
+  }
+
   // storm cloud
   if (uCloud.w > 0.0) {
     vec2 q = (p - uCloud.xy) / vec2(uCloud.z * 1.35, 62.0);
@@ -158,6 +211,7 @@ void main() {
 }`;
 
     var gl = null, overlay = null, prog = null, loc = {}, tex = null, vao = null;
+    var water = null, waterData = new Float32Array(W * 4);
     var rings = [];
     var time = 0;
 
@@ -185,7 +239,7 @@ void main() {
             gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
             gl.linkProgram(prog);
             if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
-            ['uScene', 'uTime', 'uHole', 'uRing', 'uFunnel', 'uLean', 'uCloud', 'uFlash'].forEach(function (n) {
+            ['uScene', 'uTime', 'uHole', 'uRing', 'uFunnel', 'uLean', 'uCloud', 'uFlash', 'uWater', 'uWet', 'uBeam'].forEach(function (n) {
                 loc[n] = gl.getUniformLocation(prog, n);
             });
             vao = gl.createVertexArray();
@@ -195,6 +249,11 @@ void main() {
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            water = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D, water);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, W, 1, 0, gl.RGBA, gl.FLOAT, waterData);
             api.ok = true;
         } catch (e) {
             console.warn('effects without WebGL:', e.message);
@@ -217,17 +276,42 @@ void main() {
         rings = rings.filter(function (r) { r.t += dt; return r.t < r.life; });
     }
 
+    // The surface is smoothed a little, so that bumps of the ground do not show
+    // through thin water.
+    function fillWater(h, hm) {
+        for (var x = 0; x < W; x++) {
+            var s = 0, d = 0, n = 0;
+            for (var k = -5; k <= 5; k++) {
+                // where it is dry the ground is the surface, so that a front slopes down
+                var c = Math.max(0, Math.min(W - 1, x + k));
+                s += hm[c] - h.depth[c];
+                n++;
+            }
+            d = h.depth[x];
+            var surface = n ? s / n : hm[x];
+            waterData[x * 4] = surface;
+            waterData[x * 4 + 1] = d > 0.1 ? Math.max(0, hm[x] - surface) : 0;
+            waterData[x * 4 + 2] = d > 1 ? (h.flow[x] + h.flow[x + 1]) / 2 / d : 0;
+        }
+    }
+
     // scene: the game canvas, already drawn for this frame
-    function render(scene, hazards, wind) {
+    function render(scene, hazards, wind, hm) {
         if (!api.ok) return;
-        var shown = hazards.filter(function (h) { return h.kind !== 'quake'; });
+        var shown = hazards.filter(function (h) { return SHOWN.indexOf(h.kind) >= 0; });
         if (shown.length === 0 && rings.length === 0) {
             overlay.style.display = 'none';
             return;
         }
         var hole = [0, 0, 0, 0], funnel = [0, 0, 1, 0], lean = [0, 1], cloud = [0, 0, 1, 0], flash = [0, 0];
+        var beam = [0, 0, 1, 0], wet = 0;
         shown.forEach(function (h) {
             if (h.kind === 'hole') hole = [h.x, h.y, HORIZON, h.strength];
+            if (h.kind === 'beam') beam = [h.x, h.y, SE.hazards.BEAM.width * 0.75, h.strength];
+            if (h.kind === 'flood') {
+                wet = 1;
+                fillWater(h, hm);
+            }
             if (h.kind === 'twister') {
                 funnel = [h.x, h.y, Math.max(120, Math.min(440, h.y - 24)), h.strength];
                 lean = [wind * 5 + h.dir * 14, h.dir];
@@ -261,6 +345,15 @@ void main() {
         gl.uniform2fv(loc.uLean, lean);
         gl.uniform4fv(loc.uCloud, cloud);
         gl.uniform2fv(loc.uFlash, flash);
+        gl.uniform4fv(loc.uBeam, beam);
+        gl.uniform1f(loc.uWet, wet);
+        gl.uniform1i(loc.uWater, 1);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, water);
+        if (wet) {
+            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, 1, gl.RGBA, gl.FLOAT, waterData);
+        }
         gl.bindVertexArray(vao);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
     }

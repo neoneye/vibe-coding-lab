@@ -21,15 +21,19 @@ window.SE = window.SE || {};
     var MAX_DAMAGE = 95;   // per tank and bomb
     var REACH_Y = 16;      // px above or below the tank's ground that fire still reaches
 
-    function start(atX, hm) {
+    // volume and splash: for anything but the bomb
+    function start(atX, hm, volume, splash) {
+        volume = volume || VOLUME;
+        splash = splash || SPLASH;
         var width = hm.length;
         var x = Math.max(0, Math.min(width - 1, Math.round(atX)));
         var from = x, to = x;
-        while (from > 0 && from > x - SPLASH && hm[from - 1] > hm[x] - SPLASH_UP) from--;
-        while (to < width - 1 && to < x + SPLASH && hm[to + 1] > hm[x] - SPLASH_UP) to++;
+        while (from > 0 && from > x - splash && hm[from - 1] > hm[x] - SPLASH_UP) from--;
+        while (to < width - 1 && to < x + splash && hm[to + 1] > hm[x] - SPLASH_UP) to++;
         return {
             x: x,
             from: from, to: to, // the splash
+            volume: volume, splash: splash,
             fuel: new Float64Array(width),
             out: new Float64Array(width + 1), // flow over each column border, scratch
             lo: from, hi: to,                 // columns that may hold fuel
@@ -47,9 +51,9 @@ window.SE = window.SE || {};
         f.t += dt;
         if (f.t <= POUR_TIME + dt / 2) {
             // most of it where the bomb struck, thinning out to the sides
-            var share = VOLUME * dt / POUR_TIME / (SPLASH + 1);
+            var share = f.volume * dt / POUR_TIME / (f.splash + 1);
             for (x = f.from; x <= f.to; x++) {
-                fuel[x] += share * (1 - Math.abs(x - f.x) / (SPLASH + 1));
+                fuel[x] += share * (1 - Math.abs(x - f.x) / (f.splash + 1));
             }
             f.lo = Math.min(f.lo, f.from);
             f.hi = Math.max(f.hi, f.to);

@@ -11,7 +11,7 @@ window.SE = window.SE || {};
         var out = { hits: [], fire: null, hazard: null };
         if (weapon.type === 'hazard') {
             out.hazard = SE.hazards.start(weapon.hazard, x, y, w.hm,
-                { wind: w.wind, dir: proj && proj.vx < 0 ? -1 : 1, seed: seed });
+                { wind: w.wind, dir: proj && proj.vx < 0 ? -1 : 1, seed: seed, owner: proj && proj.shooter });
             return out;
         }
         out.hits = SE.applyExplosion(x, y, weapon, w.hm, w.tanks, w.H);
@@ -24,7 +24,7 @@ window.SE = window.SE || {};
     }
 
     // Fires `weapon` from tanks[me] on copies. Returns the hit points every
-    // tank would lose.
+    // tank would lose, and as .frozen which ones would miss a turn.
     function trial(tanks, me, angle, power, weapon, wind, hm, W, H) {
         var w = { hm: Float64Array.from(hm), tanks: tanks.map(copyTank), wind: wind, W: W, H: H };
         var shooter = w.tanks[me];
@@ -50,12 +50,20 @@ window.SE = window.SE || {};
             flying = next;
             fires = fires.filter(function (f) { SE.fire.step(f, dt, w.hm, w.tanks); return !f.done; });
             // hazards do not need steps this fine
-            if (i % 4 === 0) hazards = hazards.filter(function (z) { SE.hazards.step(z, dt * 4, w); return !z.done; });
+            if (i % 4 === 0) {
+                hazards = hazards.filter(function (z) {
+                    SE.hazards.step(z, dt * 4, w).forEach(function (ev) { if (ev.type === 'fire') fires.push(ev.fire); });
+                    return !z.done;
+                });
+            }
         }
-        return w.tanks.map(function (t, k) {
+        var lost = w.tanks.map(function (t, k) {
             var before = tanks[k].hp === undefined ? 100 : tanks[k].hp;
             return before - Math.max(0, t.hp);
         });
+        // which ones would miss a turn over it
+        lost.frozen = w.tanks.map(function (t, k) { return t.alive && !!t.frozen && !tanks[k].frozen; });
+        return lost;
     }
 
     SE.sim = { impact: impact, trial: trial };

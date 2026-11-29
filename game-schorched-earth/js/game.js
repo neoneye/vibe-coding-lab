@@ -217,6 +217,7 @@ window.SE = window.SE || {};
             hazards: [],                     // see SE.hazards
             hazardAcc: 0,                    // s not yet stepped
             scorch: new Float32Array(W),     // 0..1, how burnt each column looks
+            frost: new Float32Array(W),      // 0..1, and how icy
             explosions: [],
             floats: [],
             aiTimer: 0,
@@ -261,6 +262,14 @@ window.SE = window.SE || {};
         game.currentTarget = null;
         game.move = null;
         var tank = currentTank();
+        if (tank.frozen > 0) {
+            tank.frozen--;
+            tank.thawed = true;
+            game.phase = 'post';
+            game.postTimer = 1.4;
+            banner(tank.name + ' is frozen and misses a turn', 1300);
+            return;
+        }
         // if the selected weapon ran dry, hop to one with ammo
         if (tank.ammo[tank.weapon().id] <= 0) tank.cycleWeapon(1);
         if (tank.control === 'ai') {
@@ -307,6 +316,7 @@ window.SE = window.SE || {};
         if (tank.ammo[weapon.id] <= 0) return;
         tank.ammo[weapon.id]--;
         tank.movesInRow = 0;
+        tank.thawed = false;
         var m = tank.muzzle();
         var v = SE.physics.launchVelocity(tank.angle, tank.power);
         game.projectiles.push(new SE.Projectile({
@@ -352,7 +362,7 @@ window.SE = window.SE || {};
 
     // Craters and dirt piles are not scorched.
     function freshGround(x, radius) {
-        for (var c = Math.max(0, Math.ceil(x - radius)); c <= Math.min(W - 1, x + radius); c++) game.scorch[c] = 0;
+        for (var c = Math.max(0, Math.ceil(x - radius)); c <= Math.min(W - 1, x + radius); c++) game.scorch[c] = game.frost[c] = 0;
     }
 
     function world() {
@@ -397,11 +407,23 @@ window.SE = window.SE || {};
         } else if (ev.type === 'blast') {
             game.explosions.push({ x: ev.x, y: ev.y, maxR: ev.radius, t: 0, dur: 0.5, dirt: false });
             SE.audio.playExplosion(ev.radius, false);
-            SE.fx.rubble(ev.x, ev.y, 60, 330);
-            SE.fx.dust(ev.x, ev.y, 24, 150);
-            SE.fx.shake(9);
-            SE.spectacle.ring(ev.x, ev.y, 26, 1.1);
+            SE.fx.rubble(ev.x, ev.y, Math.round(ev.radius * 0.9), 130 + ev.radius * 3);
+            SE.fx.dust(ev.x, ev.y, Math.round(ev.radius * 0.35), 50 + ev.radius * 1.5);
+            SE.fx.shake(ev.radius * 0.14);
+            SE.spectacle.ring(ev.x, ev.y, ev.radius * 0.4, 0.4 + ev.radius * 0.01);
             freshGround(ev.x, ev.radius);
+        } else if (ev.type === 'freeze') {
+            SE.audio.playFreeze();
+        } else if (ev.type === 'fire') {
+            game.fires.push(ev.fire);
+            SE.fireGl.ignite(ev.fire.x, game.hm[ev.fire.x], W, H, 0.35);
+        } else if (ev.type === 'erupt') {
+            SE.audio.playErupt();
+            SE.fireGl.ignite(ev.x, ev.y - 10, W, H, 0.4);
+        } else if (ev.type === 'pop') {
+            SE.audio.playPop();
+            SE.fx.sparks(ev.x, ev.y, ev.dud ? 4 : 12, ev.dud ? 70 : 170);
+            if (!ev.dud) game.explosions.push({ x: ev.x, y: ev.y, maxR: 10, t: 0, dur: 0.25, dirt: false });
         } else if (ev.type === 'land') {
             SE.audio.playExplosion(22, true);
             SE.fx.dust(ev.tank.x, ev.tank.y + 6, 12, 60);
@@ -461,6 +483,7 @@ window.SE = window.SE || {};
     function driveAlong(steps) {
         var tank = currentTank();
         tank.movesInRow++;
+        tank.thawed = false;
         tank.lastMiss = null; // it aims from somewhere else now
         game.drive = { steps: steps, i: 0, part: 0, fromX: tank.x, fromY: tank.y, soundT: 0 };
         game.phase = 'drive';
@@ -825,7 +848,9 @@ window.SE = window.SE || {};
         game.fires.forEach(function (f) {
             for (var s = 0; s < steps && !f.done; s++) SE.fire.step(f, SIM_DT, game.hm, game.tanks);
             for (var x = f.lo; x <= f.hi; x++) {
-                if (f.fuel[x] > SE.fire.LIT) game.scorch[x] = Math.min(1, game.scorch[x] + dt * 1.5);
+                if (f.fuel[x] <= SE.fire.LIT) continue;
+                game.scorch[x] = Math.min(1, game.scorch[x] + dt * 1.5);
+                game.frost[x] = Math.max(0, game.frost[x] - dt * 3);
             }
             f.burned.forEach(function (dmg, tank) {
                 if (!f.done && tank.alive) return; // one number, when it is final
@@ -970,6 +995,7 @@ window.SE = window.SE || {};
             var shake = SE.fx.shakeOffset();
             ctx.translate(shake.x, shake.y);
             drawTerrain(game.hm, game.scorch);
+            SE.fx.drawFrost(ctx, game.hm, game.frost);
             SE.fx.drawBack(ctx, game);
             var active = currentTank();
             game.tanks.forEach(function (t) {
@@ -984,7 +1010,7 @@ window.SE = window.SE || {};
             game.explosions.forEach(drawExplosion);
             game.floats.forEach(drawFloat);
             updateHud();
-            SE.spectacle.render(canvas, game.hazards, game.wind);
+            SE.spectacle.render(canvas, game.hazards, game.wind, game.hm);
             SE.fireGl.render(canvas);
         } else if (menuTerrain) {
             drawTerrain(menuTerrain);

@@ -63,10 +63,15 @@ on its difficulty, and it does not dodge two turns in a row.
 | Quake | 2 | a wave runs out through the ground, levels peaks and hurts every tank within reach, hilltops most |
 | Twister | 2 | travels with the wind, picks tanks up and drops them somewhere else |
 | Black Hole | 1 | drags tanks and ground in, then collapses |
+| Frost | 2 | tanks it reaches miss their next turn (never two turns running) and slide downhill on the ice |
+| Flood | 2 | water that runs downhill, sweeps tanks along and drowns them where it is deep |
+| Volcano | 1 | raises a cone that throws lava bombs and spills burning lava |
+| Swarm | 2 | drones that fly over obstacles and dive on the tanks in reach |
+| Sunbeam | 2 | a beam from the sky sweeps past the mark and cuts a trench; hills are no cover |
 
-Ammo replenishes every round. Storm, Quake, Twister and Black Hole do not spare
-the tank that fired them. The AI tries every weapon it has on a copy of the
-battlefield and takes the one that is worth most.
+Ammo replenishes every round. The weapons from the Storm down, except the Swarm,
+do not spare the tank that fired them. The AI tries every weapon it has on a copy
+of the battlefield and takes the one that is worth most.
 
 Wind changes each turn and bends every shot. Terrain is fully destructible;
 tanks undermined by a blast fall and take fall damage.
@@ -77,9 +82,9 @@ The fire is drawn by `js/firegl.js`, a port of the GPU combustion simulation in
 [t2-fire](../t2-fire/) with the terrain solid to the gas. Without WebGL2 the game
 falls back to plain flames. What the fire hurts is decided in `js/fire.js`.
 
-The rules of the longer-lasting weapons are in `js/hazards.js` (pure, seeded, so
-the AI can try them); `js/spectacle.js` (WebGL2) and `js/fx.js` (canvas) draw
-them.
+The rules of the longer-lasting weapons are in `js/hazards.js` and
+`js/elements.js` (pure, seeded, so the AI can try them); `js/spectacle.js`
+(WebGL2), `js/fx.js` and `js/elements-fx.js` (canvas) draw them.
 
 Core math (terrain, ballistics, AI, fire, hazards) is pure functions — sanity-check with:
 

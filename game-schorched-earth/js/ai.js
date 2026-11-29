@@ -87,7 +87,8 @@ window.SE = window.SE || {};
                 lost.forEach(function (dmg, i) {
                     var hp = tanks[i].hp === undefined ? 100 : tanks[i].hp;
                     var kill = dmg >= hp ? 30 : 0;
-                    worth += (i === mine ? -1.5 * (dmg + 2 * kill) : dmg + kill) * (k === 0 ? 0.5 : 0.25);
+                    var stuck = lost.frozen[i] ? 24 : 0; // a turn it misses
+                    worth += (i === mine ? -1.5 * (dmg + 2 * kill + stuck) : dmg + kill + stuck) * (k === 0 ? 0.5 : 0.25);
                 });
             });
             // a little whim, so that equals take turns

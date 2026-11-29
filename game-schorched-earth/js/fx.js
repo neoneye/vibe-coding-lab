@@ -12,6 +12,8 @@ window.SE = window.SE || {};
     var clock = 0;
     var DIRT = ['#6b4a26', '#8a6a35', '#4e3519', '#a3814a'];
 
+    var kinds = {};    // hazard kind -> {emit, back, front, plain}, see elements-fx.js
+
     function reset() {
         parts = [];
         shakeAmp = 0;
@@ -21,7 +23,7 @@ window.SE = window.SE || {};
     function pick(list) { return list[Math.floor(Math.random() * list.length)]; }
 
     // kind: 'bit' falls, 'puff' grows and fades, 'spark' is a short bright streak,
-    // 'fall' is drawn into `into` (a hazard)
+    // 'fall' is drawn into `into` (a hazard), 'ember' glows and falls, 'flake' drifts
     function add(p) {
         if (parts.length < MAX) parts.push(Object.assign({ t: 0, vx: 0, vy: 0, size: 2, life: 1, kind: 'bit' }, p));
     }
@@ -78,12 +80,14 @@ window.SE = window.SE || {};
                 p.vx *= Math.exp(-dt * 2.5);
                 p.vy *= Math.exp(-dt * 2.5);
                 p.x += (p.vx + game.wind * 2) * dt;
+            } else if (p.kind === 'flake') {
+                p.x += (p.vx + Math.sin(p.t * 5 + p.life * 40) * 14 + game.wind * 2) * dt;
             } else {
-                p.vy += 420 * dt;
+                p.vy += (p.light ? 160 : 420) * dt;
                 p.x += p.vx * dt;
             }
             p.y += p.vy * dt;
-            return p.kind !== 'bit' || p.vy < 0 || p.y < ground(game, p.x) + 4;
+            return (p.kind !== 'bit' && p.kind !== 'ember') || p.vy < 0 || p.y < ground(game, p.x) + 4;
         });
     }
 
@@ -103,7 +107,9 @@ window.SE = window.SE || {};
 
     function emit(h, dt, game) {
         var n;
-        if (h.kind === 'hole' && h.strength > 0.2) {
+        if (kinds[h.kind]) {
+            kinds[h.kind].emit(h, dt, game);
+        } else if (h.kind === 'hole' && h.strength > 0.2) {
             for (n = dt * 190 * h.strength; n > 0 && Math.random() < n; n--) {
                 var x = h.x + rand(-1, 1) * rand(0.2, 1) * 190;
                 add({ kind: 'fall', x: x, y: ground(game, x) - 1, vx: 0, vy: rand(-30, -5), size: rand(1.2, 3), life: 3,
@@ -140,6 +146,7 @@ window.SE = window.SE || {};
             if (h.kind === 'quake') drawCracks(ctx, h, game);
             if (h.kind === 'twister') drawDebris(ctx, h, game, false);
             if (h.kind === 'storm') drawRain(ctx, h, game);
+            if (kinds[h.kind] && kinds[h.kind].back) kinds[h.kind].back(ctx, h, game);
         });
     }
 
@@ -152,6 +159,14 @@ window.SE = window.SE || {};
                 ctx.fillStyle = 'rgba(' + p.color + ',' + (0.38 * (1 - f)).toFixed(3) + ')';
                 ctx.beginPath();
                 ctx.arc(p.x, p.y, p.size * (0.7 + 1.6 * f), 0, 7);
+                ctx.fill();
+            } else if (p.kind === 'ember') {
+                ctx.fillStyle = 'rgba(' + p.color + ',' + (1 - f * f).toFixed(3) + ')';
+                ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+            } else if (p.kind === 'flake') {
+                ctx.fillStyle = 'rgba(' + p.color + ',' + (0.9 * Math.sin(Math.PI * f)).toFixed(3) + ')';
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.size, 0, 7);
                 ctx.fill();
             } else if (p.kind === 'spark') {
                 ctx.strokeStyle = 'rgba(' + p.color + ',' + (1 - f).toFixed(3) + ')';
@@ -169,7 +184,11 @@ window.SE = window.SE || {};
         });
         game.hazards.forEach(function (h) {
             if (h.kind === 'twister') drawDebris(ctx, h, game, true);
-            if (!SE.spectacle.ok) drawPlain(ctx, h);
+            if (kinds[h.kind] && kinds[h.kind].front) kinds[h.kind].front(ctx, h, game);
+            if (!SE.spectacle.ok) {
+                if (kinds[h.kind] && kinds[h.kind].plain) kinds[h.kind].plain(ctx, h, game);
+                drawPlain(ctx, h);
+            }
             if (h.kind === 'storm') drawBolts(ctx, h);
         });
     }
@@ -332,6 +351,7 @@ window.SE = window.SE || {};
 
     SE.fx = {
         reset: reset, update: update, drawBack: drawBack, drawFront: drawFront,
+        kinds: kinds, add: add, rand: rand, ground: ground,
         shake: shake, shakeOffset: shakeOffset, dust: dust, rubble: rubble, sparks: sparks
     };
 })(window.SE);

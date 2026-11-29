@@ -126,10 +126,15 @@ window.SE = window.SE || {};
         if (kind === 'quake') { sweep(60, 24, 1.8, 0.9); noiseBurst(220, 40, 1.6, 0.8); }
         if (kind === 'twister') noiseBurst(900, 250, 0.9, 0.3);
         if (kind === 'hole') { sweep(30, 170, 0.6, 0.5); sweep(900, 60, 0.7, 0.15); }
+        if (kind === 'frost') { noiseBurst(9000, 2500, 0.9, 0.3); sweep(2600, 900, 0.8, 0.08); }
+        if (kind === 'flood') { noiseBurst(1400, 300, 1.6, 0.6); sweep(80, 45, 1.2, 0.4); }
+        if (kind === 'volcano') { sweep(40, 70, 1.7, 0.8); noiseBurst(140, 260, 1.7, 0.8); }
+        if (kind === 'swarm') { noiseBurst(3000, 800, 0.25, 0.4); sweep(300, 900, 0.4, 0.12, 'square'); }
+        if (kind === 'beam') sweep(180, 1500, 1.1, 0.2);
     }
 
     // and how it goes on: a sound every so often, overlapping
-    var EVERY = { storm: 0.16, quake: 0.13, twister: 0.12, hole: 0.14 };
+    var EVERY = { storm: 0.16, quake: 0.13, twister: 0.12, hole: 0.14, frost: 0.2, flood: 0.15, volcano: 0.14, swarm: 0.09, beam: 0.1 };
     function playHazardOn(hz, dt) {
         hz.soundT = (hz.soundT || 0) - dt;
         if (hz.soundT > 0 || !ready()) return;
@@ -138,6 +143,11 @@ window.SE = window.SE || {};
         if (hz.kind === 'storm') noiseBurst(5200, 3600, 0.3, 0.035); // rain
         if (hz.kind === 'quake') { noiseBurst(160 + Math.random() * 120, 40, 0.35, 0.5); sweep(48, 26, 0.3, 0.35); }
         if (hz.kind === 'twister') noiseBurst(500 + 500 * Math.abs(Math.sin(hz.t * 2.3)), 350, 0.34, 0.2 * s + 0.01);
+        if (hz.kind === 'frost' && hz.t < 1.6) sweep(1800 + Math.random() * 2600, 1500, 0.08, 0.05); // crackling
+        if (hz.kind === 'flood') noiseBurst(700 + Math.random() * 500, 350, 0.35, hz.t < 4.6 ? 0.26 : 0.1);
+        if (hz.kind === 'volcano') { noiseBurst(170 + Math.random() * 80, 60, 0.4, 0.4); sweep(42, 30, 0.35, 0.3); }
+        if (hz.kind === 'swarm') sweep(230 + Math.random() * 160, 260, 0.12, 0.012 + 0.003 * hz.drones.length, 'sawtooth');
+        if (hz.kind === 'beam' && hz.strength > 0) { sweep(110, 105, 0.2, 0.3 * hz.strength + 0.01, 'sawtooth'); noiseBurst(4200, 1500, 0.18, 0.2 * hz.strength + 0.01); }
         if (hz.kind === 'hole') { sweep(44 + Math.random() * 6, 36, 0.4, 0.4 * s + 0.01); noiseBurst(260, 90, 0.3, 0.12 * s + 0.01); }
     }
 
@@ -152,6 +162,24 @@ window.SE = window.SE || {};
         if (!ready()) return;
         sweep(95 + Math.random() * 20, 70, 0.1, 0.14, 'sawtooth');
         noiseBurst(600, 180, 0.1, 0.14);
+    }
+
+    function playFreeze() {
+        if (!ready()) return;
+        sweep(3200, 1400, 0.25, 0.12);
+        noiseBurst(8000, 4000, 0.15, 0.25);
+    }
+
+    function playErupt() {
+        if (!ready()) return;
+        noiseBurst(500 + Math.random() * 300, 70, 0.45, 0.5);
+        sweep(85, 35, 0.35, 0.45);
+    }
+
+    function playPop() {
+        if (!ready()) return;
+        noiseBurst(3500, 500, 0.09, 0.28);
+        sweep(240, 90, 0.08, 0.16, 'square');
     }
 
     function playDeath() {
@@ -172,6 +200,9 @@ window.SE = window.SE || {};
         playHazardOn: playHazardOn,
         playThunder: playThunder,
         playDrill: playDrill,
+        playFreeze: playFreeze,
+        playErupt: playErupt,
+        playPop: playPop,
         playDeath: playDeath
     };
 })(window.SE);

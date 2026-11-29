@@ -376,8 +376,16 @@ window.SE = window.SE || {};
     // ------------------------------------------------------------- common
 
     var STEPS = { storm: stepStorm, quake: stepQuake, twister: stepTwister, hole: stepHole };
+    var INITS = {};
+
+    // Adds a kind: init(hz, hm, opts) and step(hz, dt, w) -> events.
+    function register(kind, init, step) {
+        INITS[kind] = init;
+        STEPS[kind] = step;
+    }
 
     // dir: which way the shell was going; wind decides for a twister if there is any.
+    // owner: the tank that fired it.
     function start(kind, x, y, hm, opts) {
         var rng = SE.mulberry32(opts.seed || 1);
         x = clamp(x, 0, hm.length - 1);
@@ -394,6 +402,7 @@ window.SE = window.SE || {};
             hz.y = hm[Math.round(x)];
         }
         if (kind === 'hole') { hz.y0 = y - HOLE.hover; hz.y = hz.y0; }
+        if (INITS[kind]) INITS[kind](hz, hm, opts);
         return hz;
     }
 
@@ -403,5 +412,10 @@ window.SE = window.SE || {};
         return STEPS[hz.kind](hz, dt, w);
     }
 
-    SE.hazards = { start: start, step: step, stormStrength: stormStrength, STORM: STORM, QUAKE: QUAKE, TWISTER: TWISTER, HOLE: HOLE };
+    SE.hazards = {
+        register: register,
+        helpers: { clamp: clamp, smooth: smooth, col: col, hurt: hurt, heat: heat, settleHeat: settleHeat, blast: blast, ride: ride },
+        start: start, step: step, stormStrength: stormStrength,
+        STORM: STORM, QUAKE: QUAKE, TWISTER: TWISTER, HOLE: HOLE
+    };
 })(window.SE);
