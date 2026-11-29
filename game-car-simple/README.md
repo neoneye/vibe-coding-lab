@@ -8,7 +8,8 @@ and if it passes the track.*
 - **Garage:** 11 sliders. Wheel sizes front and rear, wheel type (smooth, hex, gear, horse carriage, airless tire), motor speed and torque, leg length,
   chassis width and height, suspension, cargo, booster fuel.
 - **Run:** Space starts; Enter or a click starts and stops. Hold Space for the booster and use ← → to tilt.
-  M mutes sound and music (the help line shows "sound on" or "muted"), R restarts a run (also during the brief game-over
+  The Music switch at the top right turns the music on or off and leaves the other sounds. M mutes sound
+  and music (the help line shows "sound on" or "muted"), R restarts a run (also during the brief game-over
   pause), 1–5 picks an unlocked level. Stop and R keep the best score reached so far. Sound is suspended
   while the tab is hidden. The win flash is fast, like the 2016 prototype's; with the system setting
   "reduce motion" it is three slow flashes (200 ms each) instead.

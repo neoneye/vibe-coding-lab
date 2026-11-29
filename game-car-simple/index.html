@@ -41,6 +41,20 @@
     cursor: pointer; padding: 0; }
   #help { position: fixed; left: 12px; bottom: 8px; font-size: 12px; color: rgba(255,255,255,0.75); pointer-events: none; }
   #panel:not(.hidden) ~ #help { left: 312px; }
+  #music { position: fixed; top: 14px; right: 14px; display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+    background: #0000b4; border: 1px solid rgba(255,255,255,0.35); color: #fff; cursor: pointer;
+    font: 13px "Helvetica Neue", Helvetica, Arial, sans-serif; }
+  #music:focus-visible { outline: 3px solid #fff; }
+  #music i { position: relative; width: 32px; height: 18px; border-radius: 9px; background: rgba(255,255,255,0.3); }
+  #music i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; }
+  #music[aria-checked=true] { border-color: #ff0; color: #ff0; }
+  #music[aria-checked=true] i { background: #3d8bff; }
+  #music[aria-checked=true] i::after { left: 16px; }
+  @media (max-width: 480px) {  /* little room beside the panel: a note instead of the word */
+    #music { right: 4px; gap: 4px; padding: 6px; }
+    #music span { font-size: 0; }
+    #music span::before { content: "♪"; font-size: 15px; }
+  }
   #stats { position: fixed; right: 6px; bottom: 6px; padding: 2px 6px; background: rgba(0,0,0,0.25);
     font: 11px Menlo, Monaco, monospace; color: #fff; pointer-events: none; }
 </style>
@@ -56,6 +70,7 @@
   <button id="reset" type="button">reset car</button>
 </div>
 <button id="go" type="button">Start</button>
+<button id="music" type="button" role="switch" aria-checked="true" aria-label="Music" title="Music on/off"><span>Music</span><i></i></button>
 <div id="help">Space start/booster · Enter stop · ← → tilt · R restart · 1–5 level · M mute</div>
 <div id="stats"></div>
 <script id="shared-code">
@@ -255,7 +270,7 @@ const VehicleConfig = {
 const Save = {
   KEY: "lithium.v1",
   fresh() {
-    return { values: VehicleConfig.defaults(), unlocked: 1, best: [0, 0, 0, 0, 0], level: 0, muted: false };
+    return { values: VehicleConfig.defaults(), unlocked: 1, best: [0, 0, 0, 0, 0], level: 0, muted: false, music: true };
   },
   sanitize(raw) {
     const s = Save.fresh();
@@ -266,6 +281,7 @@ const Save = {
     if (Array.isArray(raw.best)) s.best = s.best.map((_, i) => int(raw.best[i], 0, 10, 0));
     s.level = int(raw.level, 0, s.unlocked - 1, 0);
     s.muted = !!raw.muted;
+    s.music = raw.music !== false;  // saves from before the switch have music on
     return s;
   },
 };
@@ -702,7 +718,8 @@ const LithiumTests = {
     });
     test("save sanitize survives junk", () => {
       const f = Save.fresh();
-      ok(f.unlocked === 1 && f.level === 0 && f.best.length === 5 && f.muted === false, "fresh");
+      ok(f.unlocked === 1 && f.level === 0 && f.best.length === 5 && f.muted === false && f.music === true, "fresh");
+      ok(Save.sanitize({}).music === true && Save.sanitize({ music: false }).music === false, "music");
       const s = Save.sanitize({ values: { cargo: 99 }, unlocked: 42, best: [3, "x", 99], level: 7, muted: 1 });
       ok(s.values.cargo === 6 && s.unlocked === 5, "values/unlocked");
       ok(JSON.stringify(s.best) === "[3,0,10,0,0]", "best " + JSON.stringify(s.best));
@@ -1113,7 +1130,7 @@ const ui = {
   fuel: document.getElementById("fuel"), fuelFill: document.getElementById("fuelFill"),
   panel: document.getElementById("panel"), levels: document.getElementById("levels"),
   sliders: document.getElementById("sliders"), reset: document.getElementById("reset"),
-  go: document.getElementById("go"), help: document.getElementById("help"), stats: document.getElementById("stats"),
+  go: document.getElementById("go"), help: document.getElementById("help"), music: document.getElementById("music"), stats: document.getElementById("stats"),
 };
 
 function rebuild() {
@@ -1255,8 +1272,9 @@ function winRun() {
 const keys = new Set();
 let spaceStarted = false;  // the press of Space that started this run is still held
 addEventListener("keydown", e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) { sound.ensure(); return; }  // leave browser shortcuts (Cmd+R, Cmd+1) alone
+  if (e.target === ui.music && /^(Space|Enter|NumpadEnter)$/.test(e.code)) return;  // reached with Tab: flip the switch
   sound.ensure();
-  if (e.metaKey || e.ctrlKey || e.altKey) return;  // leave browser shortcuts (Cmd+R, Cmd+1) alone
   if (e.code === "Enter" || e.code === "NumpadEnter") {
     e.preventDefault();
     if (e.repeat) return;
@@ -1271,7 +1289,7 @@ addEventListener("keydown", e => {
   if (e.code === "Space" && spaceStarted && e.repeat) { e.preventDefault(); return; }  // let go before it boosts
   // Space must not re-press a focused button (Stop leaves #go focused in some browsers).
   if (e.code === "Space" && e.target && e.target.tagName === "BUTTON") e.preventDefault();
-  if (e.code === "KeyM") { if (!e.repeat) { sound.toggleMute(); save.muted = sound.muted; persist(); updateHelp(); } return; }
+  if (e.code === "KeyM") { if (!e.repeat) { sound.toggleMute(); saveSound(); } return; }
   if (e.code === "KeyR" && (mode === "run" || mode === "over")) { if (!e.repeat) playerRestart(); return; }
   if (mode === "garage" && /^Digit[1-5]$/.test(e.code)) { setLevel(Number(e.code.slice(5)) - 1); return; }
   if (mode === "run" && ["Space", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.code)) {
@@ -1287,7 +1305,14 @@ document.addEventListener("visibilitychange", () => {
   if (!sound.ctx) return;
   if (document.hidden) sound.ctx.suspend(); else sound.ctx.resume();
 });
-addEventListener("pointerup", () => sound.ensure());  // a slider or level button starts the music too
+// A slider or level button starts the music too, but a click on the switch first sets it.
+addEventListener("pointerup", e => { if (!(e.target instanceof Element && e.target.closest("#music"))) sound.ensure(); });
+ui.music.addEventListener("click", e => {
+  if (e.detail) ui.music.blur();  // a mouse click must not leave the focus here, where Space flips the switch
+  sound.toggleMusic();
+  sound.ensure();
+  saveSound();
+});
 ui.go.addEventListener("click", e => {
   if (e.detail > 1) return;  // a double-click on Start must not immediately Stop
   sound.ensure();
@@ -1346,11 +1371,11 @@ function drawEffects(dt) {
 // ---- sound ----
 const MUSIC_VOL = 0.4;
 class Sound {
-  constructor(muted) { this.ctx = null; this.muted = muted; this.lastThump = 0; this.music = null; }
+  constructor(muted, musicOn) { this.ctx = null; this.muted = muted; this.musicOn = musicOn; this.lastThump = 0; this.music = null; }
   // The owner's song. A plain audio element: routed into Web Audio it would be silent on file://.
   // Browsers allow it only after a click or key press, so ensure() tries again on each.
   playMusic() {
-    if (this.muted || document.hidden) return;
+    if (this.muted || !this.musicOn || document.hidden) return;
     if (!this.music) {
       this.music = new Audio();
       this.music.preload = "none";
@@ -1427,16 +1452,25 @@ class Sound {
       o.start(t0 + i * 0.09); o.stop(t0 + i * 0.09 + 0.13);
     });
   }
-  toggleMute() {
-    this.muted = !this.muted;
+  setMuted(muted) {
+    this.muted = muted;
     if (this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.6, this.ctx.currentTime, 0.02);
     if (!this.muted) this.playMusic(); else if (this.music) this.music.pause();
   }
+  toggleMute() { this.setMuted(!this.muted); }
+  // The switch shows whether music plays. Switching it on while all is muted unmutes.
+  get musicPlays() { return this.musicOn && !this.muted; }
+  toggleMusic() {
+    this.musicOn = !this.musicPlays;
+    if (!this.musicOn) { if (this.music) this.music.pause(); } else this.setMuted(false);
+  }
 }
-const sound = new Sound(save.muted);
+const sound = new Sound(save.muted, save.music);
 const HELP_KEYS = ui.help.textContent;
 function updateHelp() { ui.help.textContent = HELP_KEYS + (sound.muted ? " · muted" : " · sound on"); }
-updateHelp();
+function updateSoundUi() { updateHelp(); ui.music.setAttribute("aria-checked", sound.musicPlays); }
+function saveSound() { save.muted = sound.muted; save.music = sound.musicOn; persist(); updateSoundUi(); }
+updateSoundUi();
 
 function tick() {
   if (mode === "garage") { sim.step(); return; }
