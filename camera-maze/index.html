@@ -122,6 +122,12 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     <h2>Look</h2>
     <div id="lookRows"></div>
     <label class="tog"><input type="checkbox" data-opt="hold"><span>Hold the view after a turn, while the head comes back</span></label>
+    <h2>Lens</h2>
+    <div class="row wide"><span>Lens</span><select id="optLens"><option value="normal">Normal</option><option value="fisheye">Fisheye</option></select></div>
+    <div id="normalBox"><div id="normalRows"></div></div>
+    <div id="fisheyeBox"><div id="fisheyeRows"></div>
+      <label class="tog"><input type="checkbox" data-opt="circle"><span>Show the whole round image</span></label>
+    </div>
     <h2>Walk</h2>
     <label class="tog"><input type="checkbox" data-opt="leanWalk"><span>Lean toward the screen to walk</span></label>
     <div id="walkRows"></div>
@@ -140,6 +146,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
       <kbd>C</kbd><span>centre: this pose is neutral</span>
       <kbd>P</kbd><span>pause the head control</span>
       <kbd>N</kbd><span>new maze</span>
+      <kbd>L</kbd><span>normal or fisheye lens</span>
       <kbd>M</kbd><span>map</span>
       <kbd>H</kbd><span>hide this panel</span>
       <kbd>F</kbd><span>full screen</span>
@@ -362,6 +369,17 @@ const MazeCore = (() => {
     get viewPitch() { return clamp(this.pitch + this.mousePitch, -1.35, 1.35); }
   }
 
+  // ---- Fisheye lens ----
+  // One family of radial lenses: r = tan(k a) / k for k > 0, r = a for k = 0 and r = sin(|k| a) / |k| for k < 0, where a
+  // is the angle from the middle of the view. k = 1 is an ordinary (rectilinear) picture, 1/2 stereographic,
+  // 0 equidistant and -1/2 equisolid.
+  const lensK = (curve) => 1 - curve / 100;
+  const lensRadius = (a, k) => (Math.abs(k) < 1e-4 ? a : k > 0 ? Math.tan(k * a) / k : Math.sin(-k * a) / -k);
+  const lensAngle = (r, k) => (Math.abs(k) < 1e-4 ? r : k > 0 ? Math.atan(k * r) / k : -k * r > 1 ? NaN : Math.asin(-k * r) / -k);
+  // Largest usable half angle: an ordinary picture cannot reach 90 degrees.
+  const lensLimit = (k) => Math.min(Math.PI, k > 1e-4 ? 82 * DEG / k : k < -1e-4 ? 90 * DEG / -k : Math.PI);
+  const lensHalf = (fov, k) => Math.min(fov / 2 * DEG, lensLimit(k));
+
   // ---- Demo: a synthetic head that finds the way out through the same controls ----
   class DemoHead {
     constructor(seed = 1) { this.R = rng(seed); this.h = { ...REST }; this.holdDir = 0; this.t = 0; }
@@ -390,7 +408,7 @@ const MazeCore = (() => {
     }
   }
 
-  return { DEG, PITCH, THICK, DIRS, DEFAULTS, REST, CHANNELS, TURN_SPAN, BACK_START, BODY_R, HEAD_R, EYE, clamp, wrapPi, rng, makeMaze, centre, cellAt, distances, path, index, moveCircle, clearance, headFromMatrix, meanHead, relative, OneEuro, HeadFilter, walkFromLean, lookOffset, turnFromYaw, Rig, DemoHead };
+  return { DEG, PITCH, THICK, DIRS, DEFAULTS, REST, CHANNELS, TURN_SPAN, BACK_START, BODY_R, HEAD_R, EYE, clamp, wrapPi, rng, makeMaze, centre, cellAt, distances, path, index, moveCircle, clearance, headFromMatrix, meanHead, relative, OneEuro, HeadFilter, walkFromLean, lookOffset, turnFromYaw, lensK, lensRadius, lensAngle, lensLimit, lensHalf, Rig, DemoHead };
 })();
 
 const CMTests = {
@@ -464,6 +482,18 @@ const CMTests = {
     const v0 = rig.yaw; for (let i = 0; i < 40; i++) rig.step(room, H({ yaw: 8 + (i % 2) }), {}, S, dt);
     check('held view ignores jitter', Math.abs(C.wrapPi(rig.yaw - v0)) < 1e-6);
 
+    // Lens: the radius grows with the angle, and the inverse undoes it.
+    for (let curve = 20; curve <= 150; curve += 10) {
+      const k = C.lensK(curve);
+      for (let i = 1, last = 0; i <= 50; i++) {
+        const a = C.lensLimit(k) * i / 51, r = C.lensRadius(a, k);
+        check('lens inverse', near(C.lensAngle(r, k), a, 1e-9), [curve, a]); check('lens grows', r > last); last = r;
+      }
+    }
+    check('stereographic', near(C.lensRadius(1, 0.5), 2 * Math.tan(0.5)) && near(C.lensRadius(1, -0.5), 2 * Math.sin(0.5)) && C.lensRadius(1, 0) === 1);
+    check('outside the lens', Number.isNaN(C.lensAngle(2.1, -0.5)));
+    check('flat lenses are limited', C.lensHalf(320, 0.8) < 103 * DEG && near(C.lensHalf(320, 0.5), 160 * DEG));
+
     // Nothing ever gets into a wall.
     for (let seed = 1; seed <= 8; seed++) {
       const m = C.makeMaze(7, 7, seed), R = C.rng(seed * 77), g = new C.Rig(), c = C.centre(m, m.start);
@@ -498,20 +528,23 @@ const CMTests = {
 </script>
 <script type="module">
 import * as THREE from 'three';
-const { DEG, clamp, wrapPi, rng, makeMaze, centre, cellAt, index, headFromMatrix, meanHead, relative, HeadFilter, walkFromLean, turnFromYaw, Rig, DemoHead, DEFAULTS, REST, TURN_SPAN, BACK_START } = MazeCore;
+const { DEG, clamp, wrapPi, rng, makeMaze, centre, cellAt, index, headFromMatrix, meanHead, relative, HeadFilter, walkFromLean, turnFromYaw, lensK, lensRadius, lensAngle, lensHalf, Rig, DemoHead, DEFAULTS, REST, TURN_SPAN, BACK_START } = MazeCore;
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const stage = $('stage'), video = $('video');
 
 // ---- Settings ----
 const KEY = 'camera-maze.v1';
-const BASE = { ...DEFAULTS, fov: 75, smooth: 45, hud: true, video: true, map: true, comfort: true, sound: true, theme: 'hedge', size: 8 };
+const BASE = { ...DEFAULTS, fov: 75, fisheye: true, feFov: 150, curve: 50, circle: false, smooth: 45, hud: true, video: true, map: true, comfort: true, sound: true, theme: 'hedge', size: 8 };
 const opt = { ...BASE };
 try {
   const o = JSON.parse(localStorage.getItem(KEY) || '{}');
   for (const k in BASE) if (typeof o[k] === typeof BASE[k]) opt[k] = o[k];
 } catch {}
 if (['hedge', 'stone', 'grid'].includes(params.get('theme'))) opt.theme = params.get('theme');
+for (const k of ['feFov', 'curve']) if (+params.get(k)) opt[k] = +params.get(k);
+if (params.has('lens')) opt.fisheye = params.get('lens') !== 'normal';
+if (params.has('circle')) opt.circle = params.get('circle') !== '0';
 if (['5', '8', '12', '18'].includes(params.get('size'))) opt.size = +params.get('size');
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(opt)); } catch {} };
 const SLIDERS = {
@@ -523,7 +556,13 @@ const SLIDERS = {
     ['turnAt', 'Turn from', 6, 25, 1, (v) => v + '°', 'Beyond this head angle you keep turning'],
     ['turnRate', 'Turn speed', 30, 200, 5, (v) => v + '°/s', 'Fastest turn'],
     ['smooth', 'Smoothing', 0, 150, 5, (v) => v + ' ms', 'More is calmer, less is quicker'],
-    ['fov', 'View angle', 55, 100, 1, (v) => v + '°', 'Vertical field of view'],
+  ],
+  normalRows: [
+    ['fov', 'View angle', 55, 110, 1, (v) => v + '°', 'Vertical field of view'],
+  ],
+  fisheyeRows: [
+    ['feFov', 'View angle', 80, 320, 5, (v) => { const a = Math.round(2 * lensHalf(v, lensK(opt.curve)) / DEG); return (a < v ? 'max ' : '') + a + '°'; }, 'Field of view across the longer side of the picture, or across the circle'],
+    ['curve', 'Curvature', 20, 150, 5, (v) => v + ' %', '0 % is an ordinary picture, 50 % stereographic, 100 % equidistant, 150 % equisolid'],
   ],
   walkRows: [
     ['speed', 'Speed', 0.8, 3.5, 0.1, (v) => v.toFixed(1) + ' m/s', 'Fastest walk'],
@@ -537,7 +576,7 @@ for (const [box, rows] of Object.entries(SLIDERS)) for (const [k, label, min, ma
   row.innerHTML = `<span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}"><output></output>`;
   const inp = row.querySelector('input'), out = row.querySelector('output');
   const show = () => { inp.value = opt[k]; out.textContent = fmt(opt[k]); };
-  inp.oninput = () => { opt[k] = +inp.value; out.textContent = fmt(opt[k]); save(); apply(); };
+  inp.oninput = () => { opt[k] = +inp.value; out.textContent = fmt(opt[k]); if (k === 'curve') refresh(); save(); apply(); };
   refreshers.push(show); $(box).append(row);
 }
 for (const el of document.querySelectorAll('[data-opt]')) {
@@ -545,9 +584,10 @@ for (const el of document.querySelectorAll('[data-opt]')) {
   refreshers.push(() => { el.checked = opt[k]; });
   el.onchange = () => { opt[k] = el.checked; save(); apply(); };
 }
-refreshers.push(() => { $('optTheme').value = opt.theme; $('optSize').value = String(opt.size); });
+refreshers.push(() => { $('optLens').value = opt.fisheye ? 'fisheye' : 'normal'; $('optTheme').value = opt.theme; $('optSize').value = String(opt.size); });
 
 // ---- Renderer ----
+let W = 0, H = 0;   // stage size in CSS pixels
 let renderer;
 try { renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: true, powerPreference: 'high-performance' }); }
 catch (e) { setStatus('This page needs WebGL: ' + (e.message || e), 'err'); throw e; }
@@ -557,6 +597,90 @@ renderer.shadowMap.autoUpdate = false;
 const camera = new THREE.PerspectiveCamera(opt.fov, 1, 0.05, 220);
 camera.rotation.order = 'YXZ';
 const ANISO = renderer.capabilities.getMaxAnisotropy();
+
+// Fog by distance instead of depth, so that it is the same in every direction of a wide view.
+THREE.ShaderChunk.fog_vertex = THREE.ShaderChunk.fog_vertex.replace('- mvPosition.z', 'length( mvPosition.xyz )');
+
+// ---- Fisheye lens ----
+// The surroundings are rendered into the faces of a cube around the camera (only those the lens sees), then the
+// picture looks up its direction for every pixel. Each face is a little larger than 90 degrees, which hides the seams.
+const FACES = [[[1, 0, 0], [0, 1, 0], [0, 0, -1]], [[0, 0, -1], [0, 1, 0], [-1, 0, 0]], [[0, 0, 1], [0, 1, 0], [1, 0, 0]],
+  [[1, 0, 0], [0, 0, 1], [0, 1, 0]], [[1, 0, 0], [0, 0, -1], [0, -1, 0]], [[-1, 0, 0], [0, 1, 0], [0, 0, 1]]]   // right, up, forward
+  .map(([r, u, f]) => { const V = (a) => new THREE.Vector3(...a); return { r: V(r), u: V(u), f: V(f), q: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(r), V(u), V(f).negate())) }; });
+const MARGIN = 1.04;
+const lens = { stale: true, n: 0, scratch: null, rts: FACES.map(() => null), need: FACES.map(() => false), cam: new THREE.PerspectiveCamera(2 * Math.atan(MARGIN) / DEG, 1, 0.05, 220) };
+const flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const quadVS = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+function quadScene(mat) { const s = new THREE.Scene(), m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat); m.frustumCulled = false; s.add(m); return s; }
+const copyMat = new THREE.ShaderMaterial({ uniforms: { t: { value: null } }, depthTest: false, depthWrite: false, toneMapped: false, vertexShader: quadVS, fragmentShader: 'uniform sampler2D t; varying vec2 vUv; void main() { gl_FragColor = texture2D(t, vUv); }' });
+const lensMat = new THREE.ShaderMaterial({
+  depthTest: false, depthWrite: false,
+  uniforms: { face: { value: FACES.map(() => null) }, right: { value: FACES.map((f) => f.r) }, up: { value: FACES.map((f) => f.u) }, fwd: { value: FACES.map((f) => f.f) }, ext: { value: new THREE.Vector2() }, k: { value: 0 }, maxA: { value: 3 }, px: { value: 0.001 } },
+  vertexShader: quadVS,
+  fragmentShader: `
+    uniform sampler2D face[6]; uniform vec3 right[6], up[6], fwd[6]; uniform vec2 ext; uniform float k, maxA, px; varying vec2 vUv;
+    void main() {
+      vec2 p = (vUv * 2.0 - 1.0) * ext; float r = length(p), a, ok = 1.0;
+      if (abs(k) < 1e-4) a = r;
+      else if (k > 0.0) a = atan(k * r) / k;
+      else { float s = -k * r; ok = step(s, 1.0); a = asin(min(s, 1.0)) / -k; }
+      vec3 d = vec3(r > 1e-6 ? p / r * sin(a) : vec2(0.0), -cos(a));
+      vec3 dx = dFdx(d), dy = dFdy(d), m = abs(d);
+      int i = m.z >= m.x && m.z >= m.y ? (d.z < 0.0 ? 0 : 5) : m.x >= m.y ? (d.x < 0.0 ? 1 : 2) : (d.y > 0.0 ? 3 : 4);
+      vec3 R = right[0], U = up[0], F = fwd[0];
+      for (int j = 1; j < 6; j++) if (j == i) { R = right[j]; U = up[j]; F = fwd[j]; }
+      float w = 1.0 / dot(d, F); vec2 q = vec2(dot(d, R), dot(d, U)) * w;
+      const float s = 0.5 / ${MARGIN.toFixed(3)};
+      vec2 uv = 0.5 + q * s, gx = (vec2(dot(dx, R), dot(dx, U)) - q * dot(dx, F)) * w * s, gy = (vec2(dot(dy, R), dot(dy, U)) - q * dot(dy, F)) * w * s;
+      vec4 c;
+      if (i == 0) c = textureGrad(face[0], uv, gx, gy); else if (i == 1) c = textureGrad(face[1], uv, gx, gy); else if (i == 2) c = textureGrad(face[2], uv, gx, gy);
+      else if (i == 3) c = textureGrad(face[3], uv, gx, gy); else if (i == 4) c = textureGrad(face[4], uv, gx, gy); else c = textureGrad(face[5], uv, gx, gy);
+      ok *= 1.0 - smoothstep(maxA - px * 1.5, maxA, a);
+      gl_FragColor = vec4(c.rgb * ok, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+});
+const copyScene = quadScene(copyMat), lensScene = quadScene(lensMat);
+function setupLens() {
+  lens.stale = false;
+  const k = lensK(opt.curve), half = lensHalf(opt.feFov, k), side = opt.circle ? Math.min(W, H) * 0.98 : Math.max(W, H);
+  const rad = lensRadius(half, k), unit = rad / (side / 2), dpr = renderer.getPixelRatio();   // lens radius per CSS pixel
+  const U = lensMat.uniforms;
+  U.ext.value.set(W / 2 * unit, H / 2 * unit); U.k.value = k; U.maxA.value = opt.circle ? half : Math.PI; U.px.value = unit / dpr;
+  // Cube faces as sharp as the middle of the picture.
+  const n = clamp(Math.ceil(2 * MARGIN * dpr / unit / 64) * 64, 384, 1536);
+  if (n !== lens.n) {
+    lens.n = n; lens.scratch?.dispose(); lens.rts.forEach((t) => t?.dispose()); lens.rts = FACES.map(() => null);
+    lens.scratch = new THREE.WebGLRenderTarget(n, n, { type: THREE.HalfFloatType, samples: 4 });
+  }
+  // Which faces the picture reaches into.
+  lens.need = FACES.map(() => false);
+  for (let y = 0; y <= 60; y++) for (let x = 0; x <= 60; x++) {
+    const px = (x / 30 - 1) * U.ext.value.x, py = (y / 30 - 1) * U.ext.value.y, r = Math.hypot(px, py), a = lensAngle(r, k);
+    if (!(a <= U.maxA.value + 0.03)) continue;
+    const s = r > 1e-9 ? Math.sin(a) / r : 0, d = new THREE.Vector3(px * s, py * s, -Math.cos(a)), big = Math.max(Math.abs(d.x), Math.abs(d.y), Math.abs(d.z));
+    FACES.forEach((f, i) => { if (d.dot(f.f) > big * 0.95) lens.need[i] = true; });
+  }
+  FACES.forEach((f, i) => {
+    if (lens.need[i] && !lens.rts[i]) lens.rts[i] = new THREE.WebGLRenderTarget(n, n, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+    if (!lens.need[i] && lens.rts[i]) { lens.rts[i].dispose(); lens.rts[i] = null; }
+    U.face.value[i] = (lens.rts[i] || lens.rts[0])?.texture || null;
+  });
+}
+function renderFisheye() {
+  if (lens.stale) setupLens();
+  camera.updateMatrixWorld();
+  lens.cam.position.copy(camera.position);
+  copyMat.uniforms.t.value = lens.scratch.texture;
+  FACES.forEach((f, i) => {
+    if (!lens.need[i]) return;
+    lens.cam.quaternion.copy(camera.quaternion).multiply(f.q);
+    renderer.setRenderTarget(lens.scratch); renderer.render(scene, lens.cam);
+    renderer.setRenderTarget(lens.rts[i]); renderer.render(copyScene, flat);
+  });
+  renderer.setRenderTarget(null); renderer.render(lensScene, flat);
+}
 
 // ---- Procedural textures ----
 // Tileable value noise on a p x p lattice.
@@ -846,8 +970,8 @@ function build() {
   // Soft column: brightest where the surface faces you, fading out at the rim and toward the top.
   const tall = name === 'stone' ? T.height : 7, beam = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, tall, 48, 1, true), new THREE.ShaderMaterial({
     uniforms: { k: { value: name === 'hedge' ? 0.5 : 0.42 } }, transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: 'varying vec2 v; varying vec3 n, p; void main() { v = uv; n = normalMatrix * normal; vec4 q = modelViewMatrix * vec4(position, 1.0); p = q.xyz; gl_Position = projectionMatrix * q; }',
-    fragmentShader: 'uniform float k; varying vec2 v; varying vec3 n, p; void main() { float f = pow(abs(dot(normalize(n.xz), normalize(p.xz))), 2.5); float e = pow(1.0 - v.y, 0.7) * smoothstep(0.0, 0.03, v.y); gl_FragColor = vec4(vec3(1.0, 0.86, 0.45) * f * e * k, 1.0); }',
+    vertexShader: 'varying vec2 v; varying vec3 n, p; void main() { v = uv; n = normal; p = (modelMatrix * vec4(position, 1.0)).xyz - cameraPosition; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'uniform float k; varying vec2 v; varying vec3 n, p; void main() { float f = pow(abs(dot(normalize(n.xz), normalize(p.xz))), 2.5); float e = pow(max(1.0 - v.y, 0.0), 0.7) * smoothstep(0.0, 0.03, v.y); gl_FragColor = vec4(vec3(1.0, 0.86, 0.45) * f * e * k, 1.0); }',
   }));
   beam.position.set(exitPos.x, tall / 2, exitPos.z); scene.add(beam);
   if (name !== 'hedge') { const l = new THREE.PointLight(0xffe6a0, 5, 3.2, 1.6); l.position.set(exitPos.x, 1.4, exitPos.z); scene.add(l); }
@@ -951,6 +1075,7 @@ addEventListener('keydown', (e) => {
   else if (k === 'p') togglePause();
   else if (k === 'n') newMaze(nextSeed());
   else if (k === 'm') { opt.map = !opt.map; save(); refresh(); apply(); }
+  else if (k === 'l') setLens(!opt.fisheye);
   else if (k === 'h') togglePanel();
   else if (k === 'f') fullScreen();
 });
@@ -968,6 +1093,7 @@ $('btnWalk').addEventListener('pointerdown', (e) => { down.add('f'); $('btnWalk'
 for (const ev of ['pointerup', 'pointercancel']) $('btnWalk').addEventListener(ev, () => down.delete('f'));
 $('btnWalk').addEventListener('contextmenu', (e) => e.preventDefault());
 
+function setLens(on) { opt.fisheye = on; save(); refresh(); apply(); }
 function togglePause() { paused = !paused; apply(); }
 function togglePanel() { $('panel').classList.toggle('off'); }
 function fullScreen() { if (document.fullscreenElement) document.exitFullscreen(); else $('app').requestFullscreen?.().catch(() => {}); }
@@ -978,7 +1104,8 @@ function apply() {
   $('btnPause').disabled = mode === 'keys'; $('btnCentre').disabled = mode === 'demo';
   $('hud').hidden = !opt.hud || mode === 'keys' || mode === 'none'; $('map').hidden = !opt.map || mode === 'none';
   $('btnWalk').classList.toggle('show', mode === 'keys' || (mode === 'camera' && !opt.leanWalk));
-  camera.fov = opt.fov; camera.updateProjectionMatrix();
+  $('normalBox').hidden = opt.fisheye; $('fisheyeBox').hidden = !opt.fisheye;
+  camera.fov = opt.fov; camera.updateProjectionMatrix(); lens.stale = true;
 }
 $('btnCamera').onclick = () => setMode('camera'); $('btnKeys').onclick = () => setMode('keys'); $('btnDemo').onclick = () => setMode('demo');
 for (const b of document.querySelectorAll('[data-mode]')) b.onclick = () => { setMode(b.dataset.mode); $('panel').classList.remove('off'); };
@@ -986,6 +1113,7 @@ $('btnCentre').onclick = startCentre; $('btnPause').onclick = togglePause; $('bt
 $('btnNew').onclick = () => newMaze(nextSeed()); $('btnRestart').onclick = () => { resetHead(); restart(); startCentre(); };
 $('optSeed').onchange = () => newMaze(clamp(Math.round(+$('optSeed').value) || 1, 1, 999999));
 $('optTheme').onchange = () => { opt.theme = $('optTheme').value; save(); build(); };
+$('optLens').onchange = () => setLens($('optLens').value === 'fisheye');
 $('optSize').onchange = () => { opt.size = +$('optSize').value; save(); newMaze(seed); };
 $('btnDefaults').onclick = () => { const { theme, size } = opt; Object.assign(opt, BASE, { theme, size }); save(); refresh(); apply(); };
 // Keep the arrow keys for walking after a button or checkbox was clicked.
@@ -1068,11 +1196,11 @@ function drawMap() {
 }
 
 // ---- Frame ----
-let W = 0, H = 0, last = performance.now(), comfort = 0;
+let last = performance.now(), comfort = 0;
 function resize() {
   const r = stage.getBoundingClientRect(), w = Math.max(1, Math.round(r.width)), h = Math.max(1, Math.round(r.height));
   if (w === W && h === H) return; W = w; H = h;
-  renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1)); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1)); renderer.setSize(w, h, false); lens.stale = true; camera.aspect = w / h; camera.updateProjectionMatrix();
 }
 function step(dt, now) {
   if (mode === 'camera') detect(now);
@@ -1108,9 +1236,10 @@ function draw(dt) {
   camera.position.set(rig.head.x, rig.head.y, rig.head.z); camera.rotation.set(rig.viewPitch, rig.yaw, rig.roll);
   if (lamp) {
     lamp.position.set(rig.head.x, rig.head.y + 0.12, rig.head.z);
+    lamp.angle = opt.fisheye ? 1.4 : 0.85;
     const c = Math.cos(rig.viewPitch); lampTarget.position.set(rig.head.x - Math.sin(rig.yaw) * c * 4, rig.head.y + Math.sin(rig.viewPitch) * 4, rig.head.z - Math.cos(rig.yaw) * c * 4);
   }
-  renderer.render(scene, camera);
+  if (opt.fisheye) renderFisheye(); else renderer.render(scene, camera);
   const want = opt.comfort && mode !== 'none' ? clamp((Math.abs(rig.turn) / DEG - 12) / 70, 0, 1) * 0.75 : 0;
   comfort += (want - comfort) * (1 - Math.exp(-dt / 0.2)); $('comfort').style.opacity = comfort.toFixed(3);
   if (!$('hud').hidden) drawHud();
