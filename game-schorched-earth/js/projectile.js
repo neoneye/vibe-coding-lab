@@ -118,7 +118,8 @@ window.SE = window.SE || {};
         for (var i = Math.max(0, this.trail.length - 40); i < this.trail.length; i++) {
             ctx.fillRect(this.trail[i].x - 1, this.trail[i].y - 1, 2, 2);
         }
-        ctx.fillStyle = this.weapon.type === 'dirt' ? '#c99b4a' : '#ff4444';
+        ctx.fillStyle = this.weapon.type === 'dirt' ? '#c99b4a'
+            : this.weapon.type === 'fire' ? '#ffa020' : '#ff4444';
         ctx.beginPath();
         ctx.arc(this.x, this.y, this.weapon.type === 'roller' && this.rolling ? 5 : 3.5, 0, Math.PI * 2);
         ctx.fill();
@@ -132,7 +133,7 @@ window.SE = window.SE || {};
         if (weapon.type === 'dirt') {
             SE.terrain.addDirt(hm, x, weapon.radius);
         } else {
-            SE.terrain.carve(hm, x, y, weapon.radius, H);
+            if (weapon.type !== 'fire') SE.terrain.carve(hm, x, y, weapon.radius, H);
             for (var i = 0; i < tanks.length; i++) {
                 var tank = tanks[i];
                 if (!tank.alive) continue;

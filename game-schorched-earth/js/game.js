@@ -213,6 +213,8 @@ window.SE = window.SE || {};
             turnPtr: (match.round - 1) % n - 1, // beginTurn advances first
             phase: 'idle',
             projectiles: [],
+            fires: [],                       // see SE.fire
+            scorch: new Float32Array(W),     // 0..1, how burnt each column looks
             explosions: [],
             floats: [],
             aiTimer: 0,
@@ -273,6 +275,14 @@ window.SE = window.SE || {};
             { x: me.x, y: me.y, ammo: me.ammo },
             { x: target.x, y: target.y, hp: target.hp },
             game.wind, game.hm, W, H, me.difficulty, lastMiss, Math.random);
+        var move = SE.ai.planMove(me, target, plan.predictedErr, game.wind, game.hm, W, H,
+            game.tanks, me.difficulty, Math.random);
+        me.threatX = null;
+        if (move) {
+            banner(me.name + (move.why === 'dodge' ? ' takes cover' : ' looks for a shot'), 1300);
+            driveAlong(move.steps);
+            return;
+        }
         me.angle = plan.angle;
         me.power = plan.power;
         for (var i = 0; i < SE.WEAPONS.length; i++) {
@@ -287,6 +297,7 @@ window.SE = window.SE || {};
         var weapon = tank.weapon();
         if (tank.ammo[weapon.id] <= 0) return;
         tank.ammo[weapon.id]--;
+        tank.movesInRow = 0;
         var m = tank.muzzle();
         var v = SE.physics.launchVelocity(tank.angle, tank.power);
         game.projectiles.push(new SE.Projectile({
@@ -297,7 +308,7 @@ window.SE = window.SE || {};
         game.phase = 'fire';
     }
 
-    function resolveExplosion(x, y, weapon) {
+    function resolveExplosion(x, y, weapon, shooter) {
         game.explosions.push({
             x: x, y: y,
             maxR: Math.max(14, weapon.radius),
@@ -306,6 +317,16 @@ window.SE = window.SE || {};
         });
         SE.audio.playExplosion(weapon.radius, weapon.type === 'dirt');
         game.shotExplosions.push(x);
+        if (weapon.type === 'fire') {
+            game.fires.push(SE.fire.start(x, W));
+        } else {
+            // fresh ground, or fresh dirt on top
+            for (var c = Math.max(0, Math.ceil(x - weapon.radius));
+                c <= Math.min(W - 1, x + weapon.radius); c++) game.scorch[c] = 0;
+        }
+        game.tanks.forEach(function (t) {
+            if (t !== shooter && Math.abs(t.x - x) < weapon.radius + 30) t.threatX = x;
+        });
         var hits = SE.applyExplosion(x, y, weapon, game.hm, game.tanks, H);
         hits.forEach(function (h) {
             game.floats.push({
@@ -361,8 +382,14 @@ window.SE = window.SE || {};
             banner('Pick a spot with ◀ ▶ first', 1200);
             return;
         }
-        var tank = currentTank();
         game.move = null;
+        driveAlong(steps);
+    }
+
+    function driveAlong(steps) {
+        var tank = currentTank();
+        tank.movesInRow++;
+        tank.lastMiss = null; // it aims from somewhere else now
         game.drive = { steps: steps, i: 0, part: 0, fromX: tank.x, fromY: tank.y, soundT: 0 };
         game.phase = 'drive';
         // what the AI learned about hitting this tank no longer holds
@@ -685,7 +712,8 @@ window.SE = window.SE || {};
             for (var s = 0; s < steps && game.projectiles.length; s++) {
                 stepProjectiles(SIM_DT);
             }
-            if (game.projectiles.length === 0) endOfShot();
+            if (game.fires.length) updateFires(steps, dt);
+            if (game.projectiles.length === 0 && game.fires.length === 0) endOfShot();
         } else if (game.phase === 'drive') {
             updateDrive(dt);
         } else if (game.phase === 'post') {
@@ -705,6 +733,24 @@ window.SE = window.SE || {};
         });
     }
 
+    function updateFires(steps, dt) {
+        game.fireSoundT = (game.fireSoundT || 0) - dt;
+        if (game.fireSoundT <= 0) { SE.audio.playBurn(); game.fireSoundT = 0.12; }
+        game.fires.forEach(function (f) {
+            for (var s = 0; s < steps && !f.done; s++) SE.fire.step(f, SIM_DT, game.hm, game.tanks);
+            for (var x = f.lo; x <= f.hi; x++) {
+                if (f.fuel[x] > SE.fire.LIT) game.scorch[x] = Math.min(1, game.scorch[x] + dt * 1.5);
+            }
+            f.burned.forEach(function (dmg, tank) {
+                if (!f.done && tank.alive) return; // one number, when it is final
+                f.burned.delete(tank);
+                game.floats.push({ x: tank.x, y: tank.y - 30, text: '-' + dmg + ' (fire)', t: 0 });
+            });
+        });
+        announceDeaths();
+        game.fires = game.fires.filter(function (f) { return !f.done; });
+    }
+
     function stepProjectiles(dt) {
         var survivors = [];
         game.projectiles.forEach(function (p) {
@@ -712,7 +758,7 @@ window.SE = window.SE || {};
             if (!events) { survivors.push(p); return; }
             events.forEach(function (ev) {
                 if (ev.type === 'explode') {
-                    resolveExplosion(ev.x, ev.y, p.weapon);
+                    resolveExplosion(ev.x, ev.y, p.weapon, p.shooter);
                 } else if (ev.type === 'split') {
                     SE.audio.playSplit();
                     ev.children.forEach(function (c) { survivors.push(c); });
@@ -763,7 +809,7 @@ window.SE = window.SE || {};
         return skyLuminanceAt((y - 16) / H) < 0.3 ? '#cfd8e4' : '#000000';
     }
 
-    function drawTerrain(hm) {
+    function drawTerrain(hm, scorch) {
         ctx.fillStyle = '#5a3e1e';
         ctx.beginPath();
         ctx.moveTo(0, H);
@@ -776,6 +822,14 @@ window.SE = window.SE || {};
         for (var x2 = 0; x2 < W; x2++) {
             ctx.fillRect(x2, hm[x2], 1, 3);
         }
+        if (!scorch) return;
+        ctx.fillStyle = '#140d08';
+        for (var x3 = 0; x3 < W; x3++) {
+            if (scorch[x3] === 0) continue;
+            ctx.globalAlpha = scorch[x3] * 0.85;
+            ctx.fillRect(x3, hm[x3], 1, 4);
+        }
+        ctx.globalAlpha = 1;
     }
 
     function drawWindsock() {
@@ -824,7 +878,7 @@ window.SE = window.SE || {};
         ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
         drawSky();
         if (state === 'playing' || state === 'roundEnd') {
-            drawTerrain(game.hm);
+            drawTerrain(game.hm, game.scorch);
             var active = currentTank();
             game.tanks.forEach(function (t) {
                 t.draw(ctx, state === 'playing' && t === active &&
@@ -833,6 +887,7 @@ window.SE = window.SE || {};
             });
             if (state === 'playing' && game.move) drawMove();
             game.projectiles.forEach(function (p) { p.draw(ctx); });
+            game.fires.forEach(drawFire);
             game.explosions.forEach(drawExplosion);
             game.floats.forEach(drawFloat);
             updateHud();
@@ -900,6 +955,34 @@ window.SE = window.SE || {};
         }
         if (dmg > 0) notes.push('fall -' + dmg);
         return notes.length ? notes.join(', ') : 'Space to drive';
+    }
+
+    // Tongues of flame every few columns, in three layers from red to pale
+    // yellow. Two beats of a sine each make the flicker.
+    var FLAME_LAYERS = [
+        { color: 'rgba(224, 62, 16, 0.75)', w: 5.5, h: 1 },
+        { color: 'rgba(255, 150, 30, 0.8)', w: 3.8, h: 0.68 },
+        { color: 'rgba(255, 238, 160, 0.9)', w: 2.2, h: 0.38 }
+    ];
+    function drawFire(f) {
+        FLAME_LAYERS.forEach(function (layer) {
+            ctx.fillStyle = layer.color;
+            for (var x = f.lo - f.lo % 4 + 2; x <= f.hi; x += 4) {
+                var fuel = f.fuel[x];
+                if (fuel <= SE.fire.LIT) continue;
+                var flick = 0.72 + 0.18 * Math.sin(f.t * 17 + x * 1.7) + 0.16 * Math.sin(f.t * 29 + x * 3.1);
+                var h = (7 * Math.min(1, fuel / 0.25) + 13 * Math.min(1, fuel / 1.2)) * flick * layer.h;
+                var w = layer.w * Math.min(1, 0.45 + fuel);
+                var base = game.hm[x] - fuel + 1.5;
+                var lean = Math.sin(f.t * 11 + x * 0.9) * 1.6 + game.wind * 0.35;
+                ctx.beginPath();
+                ctx.moveTo(x - w, base);
+                ctx.quadraticCurveTo(x - w, base - h * 0.55, x + lean * layer.h, base - h);
+                ctx.quadraticCurveTo(x + w, base - h * 0.55, x + w, base);
+                ctx.quadraticCurveTo(x, base + 2.5, x - w, base);
+                ctx.fill();
+            }
+        });
     }
 
     function drawExplosion(ex) {

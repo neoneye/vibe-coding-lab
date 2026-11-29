@@ -10,6 +10,7 @@ require('./js/ai.js');
 require('./js/tank.js');
 require('./js/projectile.js');
 require('./js/drive.js');
+require('./js/fire.js');
 require('./js/audio.js'); // must load without an AudioContext
 require('./js/game.js');  // must load without touching the DOM
 
@@ -35,8 +36,8 @@ check('USA flag: 7 alternating stripes + starred canton',
 check('barrel contrast: light steel high up (dark sky), black low down',
     SE.game.barrelColorAt(60) === '#cfd8e4' &&
     SE.game.barrelColorAt(580) === '#000000');
-check('6 weapons, baby missile unlimited',
-    SE.WEAPONS.length === 6 && SE.WEAPONS[0].ammo === Infinity);
+check('7 weapons, baby missile unlimited',
+    SE.WEAPONS.length === 7 && SE.WEAPONS[0].ammo === Infinity);
 
 // --- terrain ---
 const rng = SE.mulberry32(1234);
@@ -139,6 +140,86 @@ for (const [r, out] of [[22, true], [38, true], [75, false]]) {
     check('crater of radius ' + r + (out ? ' can be left' : ' holds the tank'),
         (480 + p.steps.length > 480 + r) === out);
 }
+
+// --- fire ---
+const burn = (x, ground, tanks) => {
+    const f = SE.fire.start(x, ground.length);
+    let t = 0;
+    const seen = new Set();
+    while (!f.done && t < 20) {
+        SE.fire.step(f, 1 / 240, ground, tanks);
+        t += 1 / 240;
+        for (let c = 0; c < f.fuel.length; c++) if (f.fuel[c] > SE.fire.LIT) seen.add(c);
+    }
+    return { t, f, lo: Math.min(...seen), hi: Math.max(...seen) };
+};
+const firePlain = new Float64Array(960).fill(400);
+const onPlain = burn(480, firePlain, []);
+check('fire on flat ground spreads the same both ways',
+    onPlain.hi - 480 > 20 && onPlain.hi - 480 < 70 && Math.abs((onPlain.hi - 480) - (480 - onPlain.lo)) <= 1);
+check('fire burns out by itself', onPlain.f.done && onPlain.t < 8);
+check('fire leaves the ground as it was', firePlain.every(y => y === 400));
+const tilt = Float64Array.from(firePlain, (y, x) => 300 + x * 0.3);
+const onTilt = burn(480, tilt, []);
+check('fire runs downhill', onTilt.hi - 480 > 2 * (480 - onTilt.lo));
+const firePit = Float64Array.from(firePlain);
+SE.terrain.carve(firePit, 480, 400, 38, 600);
+const at = (x, ground) => { const t = mkTank(x, 'F'); t.settle(ground); return t; };
+const flatVictim = at(480, firePlain), pitVictim = at(480, firePit), farVictim = at(700, firePlain);
+burn(480, firePlain, [flatVictim, farVictim]);
+burn(480, firePit, [pitVictim]);
+check('fire burns the tank in it and spares the one far away',
+    flatVictim.hp < 80 && flatVictim.hp > 40 && farVictim.hp === 100);
+check('a tank in a pit burns worse, up to the cap',
+    pitVictim.hp < flatVictim.hp && pitVictim.hp >= 100 - SE.fire.MAX_DAMAGE);
+check('burning keeps hit points whole', Number.isInteger(flatVictim.hp) && Number.isInteger(pitVictim.hp));
+const ledge = Float64Array.from(firePlain, (y, x) => x > 486 ? y - 60 : y);
+const above = at(500, ledge);
+burn(470, ledge, [above]);
+check('fire does not climb a wall', above.hp === 100);
+const weak = at(480, firePlain); weak.hp = 3;
+const f3 = burn(480, firePlain, [weak]).f;
+check('fire kills, and reports what it did',
+    !weak.alive && weak.hp === 0 && f3.burned.get(weak) === 3);
+const fireEdge = burn(3, tilt, []);
+check('fire at the edge of the map runs off it', fireEdge.f.done);
+
+// --- AI weapon choice ---
+const fireBombShot = (ground) => SE.ai.planShot(
+    { x: 100, y: ground[100] - 6, ammo: { missile: 10, fireBomb: 3 } },
+    at(480, ground), 0, ground, 960, 600, 'hard', null, zeroNoise).weaponId;
+check('AI burns a target in a pit', fireBombShot(firePit) === 'fireBomb');
+
+// --- AI moves ---
+const aiTank = (x, ground, opts) => Object.assign(at(x, ground), { movesInRow: 0, threatX: null }, opts);
+const yes = () => 0, no = () => 0.999;
+const moveOf = (me, target, err, ground, rng, level = 'normal') =>
+    SE.ai.planMove(me, target, err, 0, ground, 960, 600, [me, target], level, rng);
+const calm = aiTank(200, firePlain), foe = at(700, firePlain);
+check('AI stays and fires when all is well', moveOf(calm, foe, 2, firePlain, yes) === null);
+const hunted = aiTank(200, firePlain, { threatX: 215 });
+const dodge = moveOf(hunted, foe, 2, firePlain, yes);
+check('AI under fire dodges away from where the shell landed',
+    dodge && dodge.why === 'dodge' && dodge.steps[dodge.steps.length - 1].x < 200);
+check('AI under fire may stand its ground', moveOf(hunted, foe, 2, firePlain, no) === null);
+check('AI does not dodge twice in a row',
+    moveOf(aiTank(200, firePlain, { threatX: 215, movesInRow: 1 }), foe, 2, firePlain, yes) === null);
+foe.hp = 10;
+check('AI finishes off a weak target rather than dodge', moveOf(hunted, foe, 2, firePlain, yes) === null);
+foe.hp = 100;
+// right behind a tower that a shell only clears from further back
+const tower = Float64Array.from(firePlain, (y, x) => x >= 215 && x <= 245 ? 220 : y);
+const boxed = aiTank(200, tower);
+const boxedErr = SE.ai.planShot(boxed, foe, 0, tower, 960, 600, 'hard', null, zeroNoise).predictedErr;
+const unbox = moveOf(boxed, foe, boxedErr, tower, no);
+check('AI with no shot drives to where it has one',
+    boxedErr > 30 && unbox && unbox.why === 'shot' && unbox.steps[unbox.steps.length - 1].x < 200);
+check('AI with no shot gives up moving in the end',
+    moveOf(Object.assign(boxed, { movesInRow: 2 }), foe, boxedErr, tower, no) === null);
+const cliffTop = Float64Array.from(firePlain, (y, x) => x < 180 ? y + 180 : y);
+const onTop = aiTank(200, cliffTop, { threatX: 215, hp: 20 });
+const jump = moveOf(onTop, foe, 2, cliffTop, yes);
+check('AI does not drive off a cliff', jump === null || jump.steps.every(st => st.dmg === 0));
 
 console.log(failures === 0 ? '\nAll checks passed.' : '\n' + failures + ' check(s) FAILED');
 process.exit(failures === 0 ? 0 : 1);

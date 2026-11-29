@@ -34,20 +34,26 @@ The HUD buttons mirror everything for mouse play.
 
 ## Moving
 
-A human can spend the turn on driving sideways instead of firing. A or D (or
+A tank can spend the turn on driving sideways instead of firing. A or D (or
 the MOVE button) shows how far the tank gets both ways; pick a spot with A/D or
 ← / → and drive there with Space. V or CANCEL goes back to aiming, and the turn
 is not spent until the tank drives off.
 
 Each move has the same fuel, and climbing uses more of it. The tank cannot climb
 a steep wall (a nuke crater or a dirt pile holds it), drive through another tank
-or leave the map. Driving off a cliff costs fall damage. The AI does not move.
+or leave the map. Driving off a cliff costs fall damage.
+
+The AI moves under the same rules, for two reasons: no shot from where it stands
+gets near its target, or an enemy shell landed close. How often it dodges depends
+on its difficulty, and it does not dodge two turns in a row.
 
 ## Weapons
 
 Baby Missile (unlimited) · Missile ×10 · Big Nuke ×2 · Dirt Bomb ×3 (piles
 dirt instead of damage) · Roller ×5 (rolls downhill before detonating) ·
-MIRV ×2 (splits into 5 warheads at apex). Ammo replenishes every round.
+MIRV ×2 (splits into 5 warheads at apex) ·
+Fire Bomb ×3 (burning fuel that runs downhill and pools; it digs no crater, but
+a tank in a hollow burns badly). Ammo replenishes every round.
 
 Wind changes each turn and bends every shot. Terrain is fully destructible;
 tanks undermined by a blast fall and take fall damage.

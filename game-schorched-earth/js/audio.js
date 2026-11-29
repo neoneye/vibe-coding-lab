@@ -112,6 +112,12 @@ window.SE = window.SE || {};
         noiseBurst(350, 120, 0.1, 0.12);       // treads
     }
 
+    function playBurn() {
+        if (!ready()) return;
+        noiseBurst(700 + Math.random() * 500, 200, 0.22, 0.14);             // roar
+        if (Math.random() < 0.7) noiseBurst(6500, 2500, 0.03, 0.12);        // crackle
+    }
+
     function playDeath() {
         if (!ready()) return;
         sweep(400, 45, 0.7, 0.5, 'sawtooth'); // falling whine
@@ -125,6 +131,7 @@ window.SE = window.SE || {};
         playExplosion: playExplosion,
         playSplit: playSplit,
         playDrive: playDrive,
+        playBurn: playBurn,
         playDeath: playDeath
     };
 })(window.SE);

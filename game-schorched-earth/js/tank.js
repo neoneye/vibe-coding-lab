@@ -24,6 +24,8 @@ window.SE = window.SE || {};
             this.ammo[SE.WEAPONS[i].id] = SE.WEAPONS[i].ammo;
         }
         this.lastMiss = null; // {targetName, dx} — AI shot correction memory
+        this.movesInRow = 0;  // turns in a row spent on driving
+        this.threatX = null;  // where an enemy shell landed close since the last turn
     }
 
     // Snap the tank onto the terrain surface. Returns how far it fell
