@@ -21,7 +21,7 @@ const SHOES = {
   engineer: { name: 'Black engineer boots with heel chains', kind: 'boot', heel: 3.2, platform: 0.6, sole: 1.25, toe: 1.1, welt: 1.15, heelTop: 3.5, heelTip: 3.4, heelSq: 0.3, ankle: 21, room: 0.75, soleMat: 'rubber', upMat: 'oiled', pipe: 1, lug: 1.9, engineer: true },
   // Pointed ankle boots after the owner's reference photos: chocolate brown leather, a short close shaft with a zip up the inside,
   // a long pointed toe on a thin sole, and a slim tapered heel covered in silver.
-  pointed: { name: 'Brown pointed ankle boots, silver heel', kind: 'boot', heel: 9.5, platform: 0, sole: 0.4, toe: 1.17, toeN: 1.25, welt: 0.1, heelTop: 1.55, heelTip: 0.5, heelSq: 0.8, ankle: 9, room: 0.5, soleMat: 'rubber', heelMat: 'silver', upMat: 'chocolate', zip: 'gore', hideToes: true, smoothVamp: true, zipFoot: true },
+  pointed: { name: 'Brown pointed ankle boots, silver heel', kind: 'boot', heel: 9.5, platform: 0, sole: 0.4, toe: 1.17, toeN: 1.25, welt: 0.1, heelTop: 1.55, heelTip: 0.5, heelSq: 0.8, ankle: 9, room: 0.5, soleMat: 'rubber', heelMat: 'silver', upMat: 'chocolate', zip: 'gore', hideToes: true, smoothVamp: true, zipFoot: true, fillet: 0.9 },
   chunky: { name: 'Chunky boots', kind: 'boot', heel: 3.5, platform: 3.2, sole: 1.3, toe: 1.05, welt: 0.6, heelTop: 3.3, heelTip: 3.2, heelSq: 0.25, shaft: 5, soleMat: 'rubber', upMat: 'leather' },
 };
 if (!SHOES[S.shoe]) S.shoe = 'none';   // a saved or linked shoe that no longer exists
@@ -188,10 +188,10 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
       };
       if (shoe.smoothVamp) { const uT = sgn > 0 ? 0.25 : 0.75, tp = q => { const c = bootFoot(uT, q / sT, true); return bend([c[0], c[1], c[2]]); }, P0 = tp(V0), Pa = tp(V0 - 0.02), P2 = tp(V1);
         /* the curve leaves the top of the ankle inside the shaft, comes out down the front of the shaft and sweeps forward to the tip: hollow, as the front of a boot is */
-        { const xF = A[0] + S.rz + e + 0.42; vamp = [[xF, A[1] - 0.6 * k], [xF + 0.2 * k, A[1] - 5.2 * k], P2]; } }   /* it starts on the front of the shaft, a little above the ankle, and runs straight down it before it turns: so the top of the foot rises into the shaft in a curve, with no corner where they meet */
+        { const xF = A[0] + S.rz + e + 0.42; vamp = [[xF, A[1] + 1.8 * k], [xF + 0.2 * k, A[1] - 5.2 * k], P2]; } }   /* it starts on the front of the shaft, a little above the ankle, and runs straight down it before it turns: so the top of the foot rises into the shaft in a curve, with no corner where they meet */
       /* a point the boot has already placed in the standing foot (see smoothVamp) is not bent again */
       const placeBent = q => { const dx = q[0] - A[0]; return [K[0] + f[0] * dx + l[0] * q[2], q[1] - lift + up, S.cz + f[2] * dx + l[2] * q[2]]; };
-      add(gridGeo(28, shoe.smoothVamp ? 96 : 48, (u, v) => { const Q = bootFoot(u, v); return Q.bent ? placeBent(Q.bent) : place(Q); }, true), shoe.upMat);
+      const bootGeo = gridGeo(28, shoe.smoothVamp ? 96 : 48, (u, v) => { const Q = bootFoot(u, v); return Q.bent ? placeBent(Q.bent) : place(Q); }, true); add(bootGeo, shoe.upMat);
       // lacing over the instep: a dark strip where the two sides of the upper meet, and the laces across it; and a
       // toe cap, shown by its seam across the toe box. All of it lies on the boot foot's own surface, lifted a hair.
       { const uTop = sgn > 0 ? 0.25 : 0.75, onTop = (u, v, lift) => { const Q = bootFoot(u, v); return place([Q[0], Q[1] + lift, Q[2]]); }, v0 = 0.37 / sT, v1 = (shoe.ankle < 0 ? 0.56 : 0.6) / sT;
@@ -211,12 +211,13 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
         const dx = Q[0] - (Q[0] + C[0]) / 2 + 0.5 * k * smooth(vEnd - 0.04, vEnd, vv), dy = Q[1] - (Q[1] + C[1]) / 2, dl = Math.hypot(dx, dy) || 1;
         return place([Q[0] + dx / dl * 0.06, Q[1] + dy / dl * 0.06, Q[2]]); }), 'gore');
       // the shaft: the leg's own surface with room round it, from the ankle to below the knee
-      const yB = hA - 4.6, tuck = Math.min(0.5, 7 / Math.max(1, yS - yB));   // the shaft starts inside the foot of the boot; its lowest 7 cm narrow into it
+      /* with shoe.fillet the foot of the boot is drawn up onto the shaft as a sleeve (below), and the shaft itself starts inside that sleeve */
+      const yB = shoe.fillet ? hA + 1.0 * k : hA - 4.6, tuck = Math.min(0.5, 7 / Math.max(1, yS - yB));   // the shaft starts inside the foot of the boot; its lowest 7 cm narrow into it
       // shoe.pipe: a straight shaft. It does not follow the leg in at the ankle: it keeps the width the leg has at its
       // fullest inside the boot, and from a hand's breadth above the ankle it tapers evenly down into the foot of the boot.
       const rAt = (uu, yy) => { const Pp = b.leg(sgn, uu, yy), S2 = b.legSect(yy), C = b.poseLeg(sgn, [sgn * S2.cx, yy, S2.cz]); return Math.hypot(Pp[0] - C[0], Pp[2] - C[2]); }, rMaxC = new Map();
       const rMax = uu => { const key = Math.round((((uu % 1) + 1) % 1) * 720); if (!rMaxC.has(key)) { let m = 0; for (let i = 0; i <= 5; i++) m = Math.max(m, rAt(key / 720, lerp(Math.min(yS, hA + 6), yS, i / 5))); rMaxC.set(key, m); } return rMaxC.get(key); };
-      const pipeAt = (uu, yy, dl) => shoe.pipe ? Math.max(0, rMax(uu) - dl) * Math.pow(clamp((yy - (hA - 2.5)) / 13, 0, 1), 0.8) : 0;
+      const pipeAt = (uu, yy, dl) => (shoe.fillet ? shoe.fillet * k * Math.pow(smooth(hA + 5, hA - 2.5, yy), 1.7) : 0) + (shoe.pipe ? Math.max(0, rMax(uu) - dl) * Math.pow(clamp((yy - (hA - 2.5)) / 13, 0, 1), 0.8) : 0);   /* shoe.fillet: towards its foot the shaft widens this much, so it runs out into the foot of the boot in a curve, with no edge where they meet */
       if (yS > hA - 1.2) add(gridGeo(28, 44, (u, v) => {
         const yy = lerp(yB, yS, v), Pp = b.leg(sgn, sgn > 0 ? u : 1 - u, yy), S2 = b.legSect(yy), C = b.poseLeg(sgn, [sgn * S2.cx, yy, S2.cz]), dx = Pp[0] - C[0], dz = Pp[2] - C[2], dl = Math.hypot(dx, dz) || 1, off = e + 0.25 + 0.5 * smooth(0.75, 1, v) - 0.75 * (1 - smooth(0, tuck, v)) + pipeAt(sgn > 0 ? u : 1 - u, yy, dl) + (shoe.throat ? shoe.throat * k * Math.pow(Math.max(0, (dx * f[0] + dz * f[2]) / dl), 2) * Math.pow(smooth(hA + 7, hA - 3, yy), 1.6) : 0);   /* shoe.throat: low down, the front of the shaft comes forward this far, so it runs into the top of the foot in a curve, not at a corner */   /* the bottom of the shaft narrows into the foot of the boot, so the two meet in a soft crease, not a rim */
         return [Pp[0] + dx / dl * off, Pp[1], Pp[2] + dz / dl * off];
@@ -224,6 +225,19 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
       // what lies on the shaft: a zip up the inside of the leg, elastic gores at both sides, a pull tab at the back
       const y0 = yB, on = (uu, yy, lift) => { const v = (yy - y0) / (yS - y0), Pp = b.leg(sgn, uu, yy), S2 = b.legSect(yy), C = b.poseLeg(sgn, [sgn * S2.cx, yy, S2.cz]), dx = Pp[0] - C[0], dz = Pp[2] - C[2], dl = Math.hypot(dx, dz) || 1, off = e + 0.25 + 0.5 * smooth(0.75, 1, clamp(v, 0, 1)) - 0.75 * (1 - smooth(0, tuck, clamp(v, 0, 1))) + pipeAt(uu, yy, dl) + lift; return [Pp[0] + dx / dl * off, Pp[1], Pp[2] + dz / dl * off]; };
       const uOf = fn => { let bu = 0, bv = -Infinity; for (let i = 0; i < 72; i++) { const v = fn(b.leg(sgn, i / 72, (hA + yS) / 2)); if (v > bv) { bv = v; bu = i / 72; } } return bu; };
+      // shoe.fillet also closes the foot of the boot onto the shaft. Round the ankle, whatever of it stands outside the
+      // shaft is drawn in onto the shaft's own surface: fully from just above the ankle bone, less and less over the few
+      // centimetres below. So the foot ends on the shaft with no lip, and the hollow between them is a curve, not an edge.
+      if (shoe.fillet && yS > hA + 3) { const P = bootGeo.attributes.position, NS = 48, rows = new Map(), y1 = K[1] + 0.8 * k, y0 = K[1] - 3.6 * k, yCap = y1 + 0.9 * k;
+        const ring = yq => { const yy = Math.min(yq, yCap) - up /* the leg is asked by its height at rest; the foot's points are where the stance has put them */, key = Math.round(yy * 4); if (!rows.has(key)) { const S2 = b.legSect(yy), C = b.poseLeg(sgn, [sgn * S2.cx, yy, S2.cz]), a = []; for (let i = 0; i < NS; i++) { const Q = on(i / NS, yy, 0.13); a.push([Math.atan2(Q[0] - C[0], Q[2] - C[2]), Math.hypot(Q[0] - C[0], Q[2] - C[2])]); } rows.set(key, { C, a }); } return rows.get(key); };
+        for (let i = 0; i < P.count; i++) { const yy = P.getY(i), w = smooth(y0, y1, yy); if (w <= 0) continue;
+          const R = ring(yy), dx = P.getX(i) - R.C[0], dz = P.getZ(i) - R.C[2], dl = Math.hypot(dx, dz), an = Math.atan2(dx, dz); let best = 0, bd = 9; for (let n = 0; n < NS; n++) { let d = Math.abs(R.a[n][0] - an); if (d > PI) d = TAU - d; if (d < bd) { bd = d; best = n; } }
+          /* between the two nearest places round the shaft, so the foot lies evenly on it and not in facets */
+          const nb = [R.a[(best + 1) % NS], R.a[(best + NS - 1) % NS]].map(q => { let d = Math.abs(q[0] - an); if (d > PI) d = TAU - d; return [d, q[1]]; }).sort((p1, p2) => p1[0] - p2[0])[0], rs = (R.a[best][1] * nb[0] + nb[1] * bd) / Math.max(1e-6, nb[0] + bd);
+          /* inside the shaft's line or outside it, the foot is brought to it: so above the ankle it is a sleeve on the shaft, ending level */
+          if (dl > 1e-3) { const f2 = lerp(dl, rs, w) / dl; P.setX(i, R.C[0] + dx * f2); P.setZ(i, R.C[2] + dz * f2); } if (yy > yCap) P.setY(i, yCap); }
+        P.needsUpdate = true; bootGeo.computeVertexNormals();
+        { const n = bootGeo.attributes.normal, W = 29, nv = P.count / W - 1; for (let j = 0; j <= nv; j++) { const a = j * W, c = a + 28, x = n.getX(a) + n.getX(c), yv = n.getY(a) + n.getY(c), z = n.getZ(a) + n.getZ(c), l2 = Math.hypot(x, yv, z) || 1; n.setXYZ(a, x / l2, yv / l2, z / l2); n.setXYZ(c, x / l2, yv / l2, z / l2); } } }
       if (yS > hA + 3 && (shoe.zip || shoe.gore || shoe.tab)) {
         const strip = (u0, du, q0, q1, mat, lift = 0.1, wide = v => 1) => add(gridGeo(6, 26, (uu, v) => on(u0 + (uu - 0.5) * du * wide(v), lerp(q0, q1, v), lift)), mat);
         const uIn = uOf(P => -sgn * P[0]), uOut = uOf(P => sgn * P[0]), uBack = uOf(P => -P[2]);
@@ -235,7 +249,7 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
           const fwd = P => (P[0] - K[0]) * f[0] + (P[2] - S.cz) * f[2], uFront = uOf(P => P[2]), mixU = (a, c, t) => { const d = ((c - a + 1.5) % 1) - 0.5; return (((a + d * t) % 1) + 1) % 1; };
           const d0 = fwd(on(uIn, yS, 0)) + 0.5 * k, lineD = yy => d0 + 0.17 * (yS - yy), hw = 0.2 * k;
           add(gridGeo(2, 30, (uu, t) => { const yy = lerp(yS - 0.15, yB, t), want = lineD(yy) + (uu - 0.5) * 2 * hw; let lo = -0.45, hi = 0.75; for (let n = 0; n < 22; n++) { const m = (lo + hi) / 2; if (fwd(on(mixU(uIn, uFront, m), yy, 0.1)) < want) lo = m; else hi = m; } return on(mixU(uIn, uFront, (lo + hi) / 2), yy, 0.1); }), shoe.zip);
-          const pts = [], secU = t => sgn > 0 ? 0.25 + 0.5 * t : 0.75 - 0.5 * t, at = (sv, t) => { const Q = bootFoot(secU(t), sv / sT); return Q.bent || bend(Q); }, miss = B => (B[0] - A[0]) - lineD(B[1] - lift + up);
+          const pts = [], secU = t => sgn > 0 ? 0.25 + 0.5 * t : 0.75 - 0.5 * t, at = (sv, t) => { const Q = bootFoot(secU(t), sv / sT); return Q.bent || bend(Q); }, miss = B => (B[0] - A[0]) - lineD(B[1] - lift);
           for (let i = 0; i <= 60; i++) { const sv = lerp(0.16, 0.66, i / 60); let lo = 0.04, hi = 0.97; if (!(miss(at(sv, lo)) > 0 && miss(at(sv, hi)) < 0)) continue; for (let n = 0; n < 22; n++) { const m = (lo + hi) / 2; if (miss(at(sv, m)) > 0) lo = m; else hi = m; } pts.push(at(sv, (lo + hi) / 2)); }
           if (pts.length > 1) add(gridGeo(2, pts.length - 1, (uu, t) => { const B = pts[Math.round(t * (pts.length - 1))]; return placeBent([B[0] + (uu - 0.5) * 2 * hw, B[1], B[2] - 0.1]); }), shoe.zip);
         }
