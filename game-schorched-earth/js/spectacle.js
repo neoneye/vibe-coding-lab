@@ -1,0 +1,270 @@
+// WebGL2 overlay for the weapons that bend or cover the scene: the black hole
+// with its lensing and disc, the twister's funnel, the storm cloud, and the
+// shock rings that run out through the picture. Looks only; the rules are in
+// hazards.js. Without WebGL2 SE.spectacle.ok is false and fx.js draws plainer
+// versions.
+window.SE = window.SE || {};
+
+(function (SE) {
+    'use strict';
+
+    var W = 960, H = 600;     // game px
+    var MAX_H = 1200;         // px, tallest the overlay is drawn
+    var HORIZON = 19;         // px, size of a black hole
+    var RINGS = 3;
+
+    var VS = '#version 300 es\n' +
+        'out vec2 vUv;\n' +
+        'void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); vUv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }';
+
+    // Positions are in game px, y down.
+    var FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 o;
+uniform sampler2D uScene;
+uniform float uTime;
+uniform vec4 uHole;       // x, y, horizon radius, strength
+uniform vec4 uRing[${RINGS}]; // x, y, radius, push in px
+uniform vec4 uFunnel;     // x, ground y, height, strength
+uniform vec2 uLean;       // how far the top leans, spin direction
+uniform vec4 uCloud;      // x, y, half width, strength
+uniform vec2 uFlash;      // x, brightness
+const vec2 FRAME = vec2(${W}.0, ${H}.0);
+
+float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float vnoise(vec3 x) {
+  vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash3(i), hash3(i + vec3(1,0,0)), f.x), mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x), mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+float fbm(vec3 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++) { s += a * vnoise(p); p = p * 2.03 + vec3(1.7, 9.2, 3.1); a *= 0.5; } return s / 0.96875; }
+mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
+vec3 scene(vec2 p) { return texture(uScene, vec2(p.x, FRAME.y - p.y) / FRAME).rgb; }
+
+// One wall of the funnel: the noise is wrapped round it and climbs.
+float wall(float ang, float u, float spin) {
+  float a = ang + uTime * spin * 5.0 + u * 7.0;
+  float n = fbm(vec3(cos(a) * 1.5, sin(a) * 1.5, u * 6.0 - uTime * 0.9));
+  float f = vnoise(vec3(cos(a) * 4.0, sin(a) * 4.0, u * 24.0 - uTime * 2.0));
+  return n * 0.8 + f * 0.2;
+}
+
+void main() {
+  vec2 p = vec2(vUv.x, 1.0 - vUv.y) * FRAME;
+  vec2 sp = p;
+  float cover = 0.0;
+
+  // gravity bends the picture, and the spinning hole drags it round
+  vec2 hd = p - uHole.xy;
+  float hr = max(length(hd), 0.5), Rs = uHole.z * uHole.w;
+  bool holed = uHole.w > 0.0 && hr < 270.0;
+  if (holed) {
+    float near = smoothstep(270.0, 70.0, hr);
+    float RE = Rs * 2.9;
+    vec2 q = rot(1.6 * uHole.w * exp(-hr / 50.0)) * hd;
+    q -= q / hr * RE * RE / hr;
+    sp = uHole.xy + mix(hd, q, near);
+    cover = max(cover, smoothstep(0.0, 0.15, near));
+  }
+  for (int i = 0; i < ${RINGS}; i++) {
+    vec4 g = uRing[i];
+    if (g.w == 0.0) continue;
+    vec2 d = p - g.xy;
+    float r = max(length(d), 1.0);
+    float k = (r - g.z) / 16.0;
+    float push = g.w * exp(-k * k);
+    sp -= d / r * push;
+    cover = max(cover, smoothstep(0.3, 2.0, abs(push)));
+  }
+  vec3 col = scene(clamp(sp, vec2(0.5), FRAME - 0.5));
+
+  if (holed) {
+    vec2 e = rot(0.17) * hd;
+    vec2 q = vec2(e.x, e.y / 0.24);          // the disc, seen almost edge on
+    float rd = length(q), a = atan(q.y, q.x);
+    float band = smoothstep(Rs * 2.0, Rs * 2.6, rd) * smoothstep(Rs * 7.2, Rs * 3.0, rd);
+    vec2 sw = rot(-uTime * 5.0) * vec2(cos(a), sin(a));
+    float streak = fbm(vec3(sw * 1.3, rd / Rs * 2.2)) * 0.6 + fbm(vec3(sw * 3.0, rd / Rs * 5.0 + 9.0)) * 0.4;
+    streak = smoothstep(0.25, 0.75, streak);
+    float dop = 1.0 - 0.7 * cos(a);          // the side that comes towards us is brighter
+    vec3 disc = mix(vec3(1.0, 0.30, 0.05), vec3(1.0, 0.86, 0.62), clamp(band * streak * dop, 0.0, 1.0))
+      * band * (0.25 + 1.5 * streak) * dop;
+    float shadow = smoothstep(Rs * 1.42, Rs * 1.62, hr);
+    col *= mix(1.0, shadow, uHole.w) * mix(1.0, 0.55, uHole.w * smoothstep(150.0, 20.0, hr));
+    float front = step(0.0, e.y);
+    col += disc * mix(shadow, 1.0, front) * uHole.w;
+    // the far side of the disc, lensed into a halo round the shadow
+    float halo = exp(-pow((hr - Rs * 2.05) / (Rs * 0.34), 2.0)) * (0.55 + 0.45 * smoothstep(0.2, -0.8, e.y / hr));
+    float photon = exp(-pow((hr - Rs * 1.64) / (Rs * 0.09 + 0.5), 2.0));
+    float hdop = 1.0 - 0.55 * e.x / hr;
+    col += (vec3(1.0, 0.62, 0.28) * halo * (0.5 + 0.7 * streak) + vec3(1.0, 0.9, 0.75) * photon * 0.9) * hdop * uHole.w;
+    col += vec3(1.0, 0.45, 0.15) * 0.16 * uHole.w * exp(-hr / 70.0);
+  }
+
+  // storm cloud
+  if (uCloud.w > 0.0) {
+    vec2 q = (p - uCloud.xy) / vec2(uCloud.z * 1.35, 62.0);
+    float l = length(q * vec2(1.0, q.y > 0.0 ? 1.15 : 0.8));
+    if (l < 2.0) {
+      vec2 d = (p - vec2(uCloud.x, 0.0)) * vec2(0.013, 0.019);
+      float n = fbm(vec3(d, uTime * 0.22));
+      float m = fbm(vec3(d * 2.6 + 4.0, uTime * 0.35));
+      float dens = smoothstep(0.0, 0.42, 1.05 - l + (n - 0.5) * 1.5 + (m - 0.5) * 0.5 - (1.0 - uCloud.w) * 1.3);
+      float lit = clamp(0.5 - q.y * 0.45 + (n - m) * 1.1, 0.0, 1.0);
+      vec3 c = mix(vec3(0.055, 0.06, 0.085), vec3(0.40, 0.41, 0.48), lit * lit);
+      float fl = uFlash.y * exp(-pow((p.x - uFlash.x) / 90.0, 2.0));
+      c += vec3(0.62, 0.68, 1.0) * (fl * (0.35 + 0.9 * m) + uFlash.y * 0.12);
+      col = mix(col, c, dens);
+      cover = max(cover, dens);
+    }
+  }
+
+  // funnel
+  if (uFunnel.w > 0.0) {
+    float u = (uFunnel.y - p.y) / uFunnel.z;
+    if (u > -0.12 && u < 1.2) {
+      float uc = clamp(u, 0.0, 1.0);
+      float cx = uFunnel.x + uLean.x * uc * uc + sin(uc * 5.5 - uTime * 3.1) * 13.0 * uc + sin(uTime * 2.3) * 5.0 * uc;
+      float R = (11.0 + 96.0 * pow(uc, 1.5) + 5.0 * sin(uc * 17.0 + uTime * 4.0) * uc) * (0.35 + 0.65 * uFunnel.w);
+      float nx = (p.x - cx) / R;
+      float dens = 0.0, shade = 0.0;
+      if (abs(nx) < 1.0) {
+        float ang = asin(nx);
+        float f = wall(ang, uc, uLean.y), b = wall(3.14159 - ang, uc, uLean.y);
+        float thick = 0.45 + 0.55 * abs(nx);                 // a hollow tube is denser at its edges
+        float soft = smoothstep(1.0, 0.82, abs(nx));
+        float df = smoothstep(0.16, 0.55, f) * thick, db = smoothstep(0.2, 0.6, b) * thick;
+        df = mix(df, 1.0, 0.25 * (1.0 - uc));
+        dens = (1.0 - (1.0 - df) * (1.0 - db)) * soft;
+        shade = mix(b * 0.5, f, df) * (0.8 - 0.42 * nx) * (0.75 + 0.5 * smoothstep(0.35, 0.65, f));
+      }
+      dens *= smoothstep(1.08, 0.8, u) * smoothstep(-0.02, 0.02, u) * uFunnel.w;
+      vec3 c = mix(vec3(0.16, 0.12, 0.10), vec3(0.74, 0.64, 0.54), clamp(shade * 1.5, 0.0, 1.0));
+      c = mix(c, c * vec3(0.72, 0.76, 0.9), uc);             // dust below, cloud above
+      col = mix(col, c, dens * 0.93);
+      cover = max(cover, dens);
+      // skirt of dust on the ground
+      vec2 sk = vec2((p.x - uFunnel.x) / 88.0, (p.y - uFunnel.y + 12.0) / 32.0);
+      float sl = length(sk);
+      float sn = fbm(vec3(p.x * 0.05 - uTime * uLean.y * 5.0, p.y * 0.07 + uTime, uTime * 1.5));
+      float sd = smoothstep(0.0, 0.5, 1.0 - sl + (sn - 0.5) * 1.2) * 0.75 * uFunnel.w;
+      col = mix(col, mix(vec3(0.30, 0.22, 0.15), vec3(0.66, 0.53, 0.38), sn), sd);
+      cover = max(cover, sd);
+    }
+  }
+
+  o = vec4(clamp(col, 0.0, 1.0) * cover, cover);
+}`;
+
+    var gl = null, overlay = null, prog = null, loc = {}, tex = null, vao = null;
+    var rings = [];
+    var time = 0;
+
+    function compile(type, src) {
+        var s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        return s;
+    }
+
+    // Puts the overlay right above the game canvas. Safe to call again.
+    function init(below) {
+        if (overlay) return;
+        overlay = document.createElement('canvas');
+        overlay.id = 'spectacleCanvas';
+        overlay.style.display = 'none';
+        below.parentNode.insertBefore(overlay, below.nextSibling);
+        overlay.addEventListener('webglcontextlost', function () { api.ok = false; overlay.style.display = 'none'; });
+        try {
+            gl = overlay.getContext('webgl2', { alpha: true, antialias: false, depth: false, premultipliedAlpha: true });
+            if (!gl) return;
+            prog = gl.createProgram();
+            gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+            gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+            gl.linkProgram(prog);
+            if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+            ['uScene', 'uTime', 'uHole', 'uRing', 'uFunnel', 'uLean', 'uCloud', 'uFlash'].forEach(function (n) {
+                loc[n] = gl.getUniformLocation(prog, n);
+            });
+            vao = gl.createVertexArray();
+            tex = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D, tex);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            api.ok = true;
+        } catch (e) {
+            console.warn('effects without WebGL:', e.message);
+        }
+    }
+
+    function reset() {
+        rings = [];
+        if (overlay) overlay.style.display = 'none';
+    }
+
+    // A shock ring that pushes the picture outwards by up to `push` px.
+    function ring(x, y, push, life) {
+        rings.push({ x: x, y: y, push: push, t: 0, life: life || 0.8 });
+        if (rings.length > RINGS) rings.shift();
+    }
+
+    function update(dt) {
+        time += dt;
+        rings = rings.filter(function (r) { r.t += dt; return r.t < r.life; });
+    }
+
+    // scene: the game canvas, already drawn for this frame
+    function render(scene, hazards, wind) {
+        if (!api.ok) return;
+        var shown = hazards.filter(function (h) { return h.kind !== 'quake'; });
+        if (shown.length === 0 && rings.length === 0) {
+            overlay.style.display = 'none';
+            return;
+        }
+        var hole = [0, 0, 0, 0], funnel = [0, 0, 1, 0], lean = [0, 1], cloud = [0, 0, 1, 0], flash = [0, 0];
+        shown.forEach(function (h) {
+            if (h.kind === 'hole') hole = [h.x, h.y, HORIZON, h.strength];
+            if (h.kind === 'twister') {
+                funnel = [h.x, h.y, Math.max(120, Math.min(440, h.y - 24)), h.strength];
+                lean = [wind * 5 + h.dir * 14, h.dir];
+            }
+            if (h.kind === 'storm') {
+                var last = h.bolts[h.bolts.length - 1];
+                cloud = [h.x, SE.hazards.STORM.y, SE.hazards.STORM.half, SE.hazards.stormStrength(h)];
+                flash = [last ? last.paths[0][0][0] : h.x, h.flash];
+            }
+        });
+        var ringData = new Float32Array(RINGS * 4);
+        rings.forEach(function (r, i) {
+            var f = r.t / r.life;
+            ringData.set([r.x, r.y, 12 + r.t * 420, r.push * (1 - f) * (1 - f)], i * 4);
+        });
+
+        var oh = Math.min(MAX_H, scene.height), ow = Math.round(scene.width * oh / scene.height);
+        if (overlay.width !== ow || overlay.height !== oh) { overlay.width = ow; overlay.height = oh; }
+        overlay.style.display = 'block';
+        gl.viewport(0, 0, ow, oh);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, scene);
+        gl.useProgram(prog);
+        gl.uniform1i(loc.uScene, 0);
+        gl.uniform1f(loc.uTime, time);
+        gl.uniform4fv(loc.uHole, hole);
+        gl.uniform4fv(loc.uRing, ringData);
+        gl.uniform4fv(loc.uFunnel, funnel);
+        gl.uniform2fv(loc.uLean, lean);
+        gl.uniform4fv(loc.uCloud, cloud);
+        gl.uniform2fv(loc.uFlash, flash);
+        gl.bindVertexArray(vao);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+
+    var api = { ok: false, HORIZON: HORIZON, init: init, reset: reset, ring: ring, update: update, render: render };
+    SE.spectacle = api;
+})(window.SE);

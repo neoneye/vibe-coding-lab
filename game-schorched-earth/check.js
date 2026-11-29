@@ -13,6 +13,10 @@ require('./js/drive.js');
 require('./js/fire.js');
 require('./js/firegl.js'); // must load without a DOM
 require('./js/audio.js'); // must load without an AudioContext
+require('./js/hazards.js');
+require('./js/spectacle.js'); // must load without a DOM
+require('./js/fx.js');
+require('./js/sim.js');
 require('./js/game.js');  // must load without touching the DOM
 
 const SE = global.window.SE;
@@ -37,8 +41,8 @@ check('USA flag: 7 alternating stripes + starred canton',
 check('barrel contrast: light steel high up (dark sky), black low down',
     SE.game.barrelColorAt(60) === '#cfd8e4' &&
     SE.game.barrelColorAt(580) === '#000000');
-check('7 weapons, baby missile unlimited',
-    SE.WEAPONS.length === 7 && SE.WEAPONS[0].ammo === Infinity);
+check('12 weapons, baby missile unlimited',
+    SE.WEAPONS.length === 12 && SE.WEAPONS[0].ammo === Infinity);
 
 // --- terrain ---
 const rng = SE.mulberry32(1234);
@@ -221,6 +225,145 @@ const cliffTop = Float64Array.from(firePlain, (y, x) => x < 180 ? y + 180 : y);
 const onTop = aiTank(200, cliffTop, { threatX: 215, hp: 20 });
 const jump = moveOf(onTop, foe, 2, cliffTop, yes);
 check('AI does not drive off a cliff', jump === null || jump.steps.every(st => st.dmg === 0));
+
+// --- hazards ---
+const weaponOf = id => SE.WEAPONS.find(w => w.id === id);
+const worldOf = (ground, tanks, wind = 0) =>
+    ({ hm: Float64Array.from(ground), tanks, wind, W: 960, H: 600 });
+const runHazard = (kind, x, w, opts = {}) => {
+    const hz = SE.hazards.start(kind, x, w.hm[x], w.hm, Object.assign({ wind: w.wind, dir: 1, seed: 5 }, opts));
+    const events = [];
+    let t = 0;
+    while (!hz.done && t < 30) { events.push(...SE.hazards.step(hz, 1 / 240, w)); t += 1 / 240; }
+    return { hz, events, t };
+};
+const lost = t => 100 - t.hp;
+
+// storm
+const peaks = Float64Array.from(firePlain, (y, x) => y - 150 * Math.exp(-(((x - 420) / 25) ** 2)));
+const high = at(420, peaks), low = at(540, peaks);
+const stormRun = runHazard('storm', 480, worldOf(peaks, [high, low]));
+check('lightning prefers the tank on the hilltop',
+    lost(high) >= 20 && lost(high) > lost(low) && high.alive);
+check('a storm throws all its bolts and passes',
+    stormRun.events.filter(e => e.type === 'bolt').length === SE.hazards.STORM.strikes && stormRun.t < 8);
+const drifted = runHazard('storm', 300, worldOf(firePlain, [], 8));
+check('the cloud drifts with the wind', drifted.hz.x > 400);
+
+// quake
+const rough = SE.terrain.generate(960, 600, SE.mulberry32(8));
+const qw = worldOf(rough, []);
+runHazard('quake', 480, qw);
+const bumps = (hm, a, b) => { let s = 0; for (let x = a; x < b; x++) s += Math.abs(hm[x + 1] - hm[x]); return s; };
+check('a quake evens out the ground near it', bumps(qw.hm, 380, 580) < 0.6 * bumps(rough, 380, 580));
+check('a quake leaves far ground alone', [20, 60, 100, 860, 900].every(x => qw.hm[x] === rough[x]));
+const sumOf = hm => hm.reduce((a, b) => a + b, 0);
+check('a quake moves earth rather than removing it', Math.abs(sumOf(qw.hm) - sumOf(rough)) / 960 < 4);
+const nearQ = at(500, firePlain), midQ = at(660, firePlain), farQ = at(860, firePlain);
+runHazard('quake', 480, worldOf(firePlain, [nearQ, midQ, farQ]));
+check('a quake hurts less with distance', lost(nearQ) > lost(midQ) && lost(midQ) > 0 && lost(farQ) === 0);
+const topQ = at(420, peaks), plainQ = at(540, peaks);
+runHazard('quake', 480, worldOf(peaks, [topQ, plainQ]));
+check('a quake shakes a hilltop harder', lost(topQ) > lost(plainQ));
+
+// twister
+const tossed = at(400, firePlain), apart = at(800, firePlain);
+const tw = runHazard('twister', 380, worldOf(firePlain, [tossed, apart], 3));
+check('a twister travels with the wind', tw.hz.x > 440);
+check('a twister against the shell direction still follows the wind',
+    runHazard('twister', 480, worldOf(firePlain, [], -5), { dir: 1 }).hz.x < 480);
+check('a twister throws a tank, which lands hurt and on the ground',
+    tw.events.some(e => e.type === 'lift') && tw.events.some(e => e.type === 'land') &&
+    tossed.air === null && tossed.tilt === 0 && lost(tossed) > 25 && tossed.alive &&
+    Math.abs(tossed.x - 400) > 10 && lost(apart) === 0);
+const pairA = at(400, firePlain), pairB = at(470, firePlain);
+runHazard('twister', 380, worldOf(firePlain, [pairA, pairB], 6));
+check('thrown tanks do not land on top of each other', Math.abs(pairA.x - pairB.x) >= SE.drive.TANK_GAP);
+
+// black hole
+const inside = at(500, firePlain), drawn = at(620, firePlain), out = at(860, firePlain);
+const holeWorld = worldOf(firePlain, [inside, drawn, out]);
+const hole = runHazard('hole', 480, holeWorld);
+check('a black hole drags tanks in', drawn.x < 600 && out.x === 860);
+check('a black hole hurts what it reaches', lost(inside) > 40 && lost(inside) > lost(drawn) && lost(out) === 0);
+check('a black hole leaves a pit', holeWorld.hm[480] > 460 && holeWorld.hm[700] === 400);
+check('dragged tanks end on whole columns, apart',
+    [inside, drawn].every(t => Number.isInteger(t.x)) && Math.abs(inside.x - drawn.x) >= SE.drive.TANK_GAP - 1);
+const cliffy = Float64Array.from(firePlain, (y, x) => x >= 540 && x < 560 ? 250 : y);
+const held = at(600, cliffy);
+runHazard('hole', 480, worldOf(cliffy, [held]));
+check('a wall holds a tank against the pull', held.x >= 540);
+
+// mole
+const ridge = Float64Array.from(firePlain, (y, x) => y - 170 * Math.exp(-(((x - 480) / 60) ** 2)));
+const behind = at(640, ridge);
+const flyMole = (x, y, vx, vy, ground, tanks, shooter) => {
+    const p = new SE.Projectile({ x, y, vx, vy, weapon: weaponOf('mole'), shooter });
+    const hm = Float64Array.from(ground);
+    for (let i = 0; i < 240 * 20; i++) {
+        const ev = p.update(1 / 240, 0, hm, 960, 600, tanks);
+        if (ev) return { p, ev: ev[0] };
+    }
+    return { p, ev: null };
+};
+const dug = flyMole(380, 330, 200, 60, ridge, [behind], null);
+check('a mole drills through a ridge to the tank behind it',
+    dug.p.drilling && dug.ev && Math.hypot(dug.ev.x - behind.x, dug.ev.y - behind.y) < 30);
+const gunner = at(200, firePlain);
+const lonely = flyMole(260, 380, -150, 100, firePlain, [gunner], gunner);
+check('a mole does not seek the tank that fired it', lonely.ev && lonely.p.drilling);
+const spent = flyMole(100, 380, 200, 200, new Float64Array(960).fill(300), [], null);
+check('a mole goes off when its range is used up', spent.ev && spent.ev.type === 'explode' && spent.ev.y < 600);
+
+// all of them, on anything
+let sane = true, same = true, longest = 0;
+for (let s = 1; s <= 40; s++) {
+    const g = SE.terrain.generate(960, 600, SE.mulberry32(s));
+    const r = SE.mulberry32(s + 1000);
+    for (const kind of ['storm', 'quake', 'twister', 'hole']) {
+        const make = () => worldOf(g, [120, 340, 560, 800].map(x => at(x, g)), (s % 21) - 10);
+        const x = Math.floor(r() * 960);
+        const a = make(), b = make();
+        const ra = runHazard(kind, x, a);
+        runHazard(kind, x, b);
+        longest = Math.max(longest, ra.t);
+        for (const y of a.hm) if (!(y >= 0 && y <= 600)) sane = false;
+        for (const t of a.tanks) {
+            if (!Number.isInteger(t.hp) || t.hp < 0 || t.alive !== (t.hp > 0)) sane = false;
+            if (t.alive && (t.air || !(t.x >= 20 && t.x <= 939) ||
+                Math.abs(t.y - (a.hm[Math.round(t.x)] - 6)) > 1e-6)) sane = false;
+        }
+        if (a.tanks.some((t, i) => t.hp !== b.tanks[i].hp || t.x !== b.tanks[i].x)) same = false;
+        const told = ra.events.filter(e => e.type === 'hit').reduce((n, e) => n + e.dmg, 0);
+        if (told < a.tanks.reduce((n, t) => n + lost(t), 0)) sane = false;
+    }
+}
+check('hazards leave a sane battlefield on any terrain', sane);
+check('hazards repeat with the same seed', same);
+check('no hazard outstays its welcome', longest < 9);
+
+// --- trials ---
+const trialTanks = [at(150, firePlain), at(700, firePlain)];
+const trialGround = Float64Array.from(firePlain);
+for (const w of SE.WEAPONS) SE.sim.trial(trialTanks, 0, 45, 82, w, 0, trialGround, 960, 600);
+check('a trial changes nothing for real', trialTanks.every(t => t.hp === 100 && t.alive) &&
+    trialGround.every(y => y === 400) && trialTanks[0].angle === undefined);
+check('a trial of every damaging weapon ends and can hurt', SE.WEAPONS.filter(w => w.type !== 'dirt').every(w => {
+    for (let p = 60; p < 100; p += 0.5) {
+        if (SE.sim.trial(trialTanks, 0, 45, p, w, 0, trialGround, 960, 600)[1] > 10) return true;
+    }
+    console.log('     never hurt: ' + w.id);
+    return false;
+}));
+const picks = new Set();
+for (let s = 1; s <= 30; s++) {
+    const g = SE.terrain.generate(960, 600, SE.mulberry32(s));
+    const r = SE.mulberry32(s);
+    const ammo = Object.fromEntries(SE.WEAPONS.map(w => [w.id, w.ammo]));
+    const me = Object.assign(at(120, g), { ammo }), foe2 = at(420 + s * 12, g);
+    picks.add(SE.ai.planShot(me, foe2, (s % 13) - 6, g, 960, 600, 'normal', null, r).weaponId);
+}
+check('AI has a use for many weapons (' + [...picks].join(' ') + ')', picks.size >= 6);
 
 console.log(failures === 0 ? '\nAll checks passed.' : '\n' + failures + ' check(s) FAILED');
 process.exit(failures === 0 ? 0 : 1);

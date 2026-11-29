@@ -8,9 +8,9 @@ window.SE = window.SE || {};
     'use strict';
 
     var DIFFICULTY = {
-        easy:   { angleErr: 12,  powerErr: 10, correction: 0.0, dodge: 0.2 },
-        normal: { angleErr: 5,   powerErr: 5,  correction: 0.5, dodge: 0.35 },
-        hard:   { angleErr: 1.5, powerErr: 2,  correction: 0.9, dodge: 0.5 }
+        easy:   { angleErr: 12,  powerErr: 10, correction: 0.0, dodge: 0.2,  whim: 0.5 },
+        normal: { angleErr: 5,   powerErr: 5,  correction: 0.5, dodge: 0.35, whim: 0.35 },
+        hard:   { angleErr: 1.5, powerErr: 2,  correction: 0.9, dodge: 0.5,  whim: 0.2 }
     };
 
     var NO_SHOT = 30;       // a best shot this far off means something is in the way
@@ -37,8 +37,8 @@ window.SE = window.SE || {};
         return best;
     }
 
-    // me/target: {x, y, hp}. Returns {angle, power, weaponId, predictedErr}.
-    function planShot(me, target, wind, hm, W, H, difficulty, lastMiss, rng) {
+    // me/target: {x, y, hp}, both in tanks if that is given. Returns {angle, power, weaponId, predictedErr}.
+    function planShot(me, target, wind, hm, W, H, difficulty, lastMiss, rng, tanks) {
         rng = rng || Math.random;
         var diff = DIFFICULTY[difficulty] || DIFFICULTY.normal;
 
@@ -64,25 +64,37 @@ window.SE = window.SE || {};
         var angle = Math.min(165, Math.max(15, best.angle + noise(rng, diff.angleErr)));
         var power = Math.min(100, Math.max(15, best.power + noise(rng, diff.powerErr)));
 
-        var weaponId = pickWeapon(me, target, best, hm, rng);
+        var weaponId = pickWeapon(me, target, best, best.power, wind, hm, W, H, diff,
+            tanks || [me, target], rng);
         return { angle: angle, power: power, weaponId: weaponId, predictedErr: best.err };
     }
 
-    // me.ammo is a map weaponId -> remaining count.
-    function pickWeapon(me, target, shot, hm, rng) {
+    // Tries every weapon there is ammo for (me.ammo: weaponId -> count) on
+    // copies of the battlefield, at the planned aim and at aims as far off as
+    // this player may miss, and takes the one that is worth most: hit points
+    // taken from the others, less its own, less what the shot costs.
+    function pickWeapon(me, target, shot, power, wind, hm, W, H, diff, tanks, rng) {
         var ammo = me.ammo || {};
-        var predictedErr = shot.err;
-        if ((ammo.bigNuke || 0) > 0 && predictedErr < 25 && target.hp > 40) return 'bigNuke';
-        if ((ammo.fireBomb || 0) > 0 && predictedErr < 25) {
-            // better than a missile where the fuel stays with the target
-            var blast = SE.WEAPONS.find(function (w) { return w.id === 'missile'; });
-            var asMissile = blast.maxDamage * Math.max(0, 1 - predictedErr / blast.radius);
-            if (SE.fire.estimate(shot.hitX, hm, target) > asMissile &&
-                SE.fire.estimate(shot.hitX, hm, me) < 5) return 'fireBomb';
-        }
-        if ((ammo.mirv || 0) > 0 && rng() < 0.25) return 'mirv';
-        if ((ammo.missile || 0) > 0) return 'missile';
-        return 'babyMissile';
+        var mine = tanks.indexOf(me);
+        var best = null;
+        SE.WEAPONS.forEach(function (weapon) {
+            if (weapon.type === 'dirt') return;
+            if (weapon.id !== 'babyMissile' && !((ammo[weapon.id] || 0) > 0)) return;
+            var worth = 0;
+            [-1, 0, 1].forEach(function (k) {
+                var lost = SE.sim.trial(tanks, mine, shot.angle + k * diff.angleErr * 0.5,
+                    Math.min(100, power + k * diff.powerErr * 0.3), weapon, wind, hm, W, H);
+                lost.forEach(function (dmg, i) {
+                    var hp = tanks[i].hp === undefined ? 100 : tanks[i].hp;
+                    var kill = dmg >= hp ? 30 : 0;
+                    worth += (i === mine ? -1.5 * (dmg + 2 * kill) : dmg + kill) * (k === 0 ? 0.5 : 0.25);
+                });
+            });
+            // a little whim, so that equals take turns
+            worth = worth * (1 + (rng() - 0.5) * 2 * diff.whim) - (weapon.price || 0);
+            if (!best || worth > best.worth) best = { worth: worth, id: weapon.id };
+        });
+        return best.id;
     }
 
     // Places the tank can drive to without getting hurt.

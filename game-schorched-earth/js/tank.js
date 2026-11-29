@@ -25,6 +25,8 @@ window.SE = window.SE || {};
         }
         this.lastMiss = null; // {targetName, dx} — AI shot correction memory
         this.movesInRow = 0;  // turns in a row spent on driving
+        this.air = null;      // while a twister has it, see hazards.js
+        this.tilt = 0;        // rad, only drawn
         this.threatX = null;  // where an enemy shell landed close since the last turn
     }
 
@@ -73,6 +75,12 @@ window.SE = window.SE || {};
         if (!this.alive) return;
         var x = this.x, y = this.y;
 
+        ctx.save();
+        if (this.tilt) {
+            ctx.translate(x, y);
+            ctx.rotate(this.tilt);
+            ctx.translate(-x, -y);
+        }
         // barrel
         var m = this.muzzle();
         ctx.strokeStyle = barrelColor || '#000000';
@@ -125,6 +133,7 @@ window.SE = window.SE || {};
         // treads
         ctx.fillStyle = '#333';
         ctx.fillRect(x - w / 2 - 1, y + h / 2 - 2, w + 2, 4);
+        ctx.restore();
 
         // label: name + hp
         ctx.font = '11px monospace';

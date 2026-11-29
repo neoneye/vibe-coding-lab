@@ -49,11 +49,24 @@ on its difficulty, and it does not dodge two turns in a row.
 
 ## Weapons
 
-Baby Missile (unlimited) · Missile ×10 · Big Nuke ×2 · Dirt Bomb ×3 (piles
-dirt instead of damage) · Roller ×5 (rolls downhill before detonating) ·
-MIRV ×2 (splits into 5 warheads at apex) ·
-Fire Bomb ×3 (throws burning fuel over a wide stretch of ground, which runs
-downhill and pools; it digs no crater, but a tank in a hollow rarely survives). Ammo replenishes every round.
+| Weapon | Ammo | What it does |
+|---|---|---|
+| Baby Missile | unlimited | small blast |
+| Missile | 10 | blast |
+| Big Nuke | 2 | big blast |
+| Dirt Bomb | 3 | piles up dirt instead of damage |
+| Roller | 5 | rolls downhill before it goes off |
+| MIRV | 2 | splits into 5 warheads at its highest point |
+| Fire Bomb | 3 | throws burning fuel over a wide stretch of ground, which runs downhill and pools; no crater, but a tank in a hollow rarely survives |
+| Mole | 3 | drills through the ground and bends towards the nearest tank it feels; reaches behind hills |
+| Storm | 2 | a cloud gathers, drifts with the wind and strikes the highest points below it; a tank counts as higher than it is |
+| Quake | 2 | a wave runs out through the ground, levels peaks and hurts every tank within reach, hilltops most |
+| Twister | 2 | travels with the wind, picks tanks up and drops them somewhere else |
+| Black Hole | 1 | drags tanks and ground in, then collapses |
+
+Ammo replenishes every round. Storm, Quake, Twister and Black Hole do not spare
+the tank that fired them. The AI tries every weapon it has on a copy of the
+battlefield and takes the one that is worth most.
 
 Wind changes each turn and bends every shot. Terrain is fully destructible;
 tanks undermined by a blast fall and take fall damage.
@@ -64,7 +77,11 @@ The fire is drawn by `js/firegl.js`, a port of the GPU combustion simulation in
 [t2-fire](../t2-fire/) with the terrain solid to the gas. Without WebGL2 the game
 falls back to plain flames. What the fire hurts is decided in `js/fire.js`.
 
-Core math (terrain, ballistics, AI, fire) is pure functions — sanity-check with:
+The rules of the longer-lasting weapons are in `js/hazards.js` (pure, seeded, so
+the AI can try them); `js/spectacle.js` (WebGL2) and `js/fx.js` (canvas) draw
+them.
+
+Core math (terrain, ballistics, AI, fire, hazards) is pure functions — sanity-check with:
 
 ```bash
 node check.js

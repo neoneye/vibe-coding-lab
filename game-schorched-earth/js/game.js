@@ -214,6 +214,8 @@ window.SE = window.SE || {};
             phase: 'idle',
             projectiles: [],
             fires: [],                       // see SE.fire
+            hazards: [],                     // see SE.hazards
+            hazardAcc: 0,                    // s not yet stepped
             scorch: new Float32Array(W),     // 0..1, how burnt each column looks
             explosions: [],
             floats: [],
@@ -225,11 +227,18 @@ window.SE = window.SE || {};
             drive: null  // while a tank drives, see startDrive
         };
         SE.fireGl.init(canvas);
-        SE.fireGl.reset();
+        SE.spectacle.init(canvas); // below the fire
+        resetEffects();
         state = 'playing';
         showHud();
         banner('Round ' + match.round + ' of ' + match.totalRounds, 1600);
         beginTurn();
+    }
+
+    function resetEffects() {
+        SE.fireGl.reset();
+        SE.spectacle.reset();
+        SE.fx.reset();
     }
 
     function livingTanks() {
@@ -274,9 +283,7 @@ window.SE = window.SE || {};
         var lastMiss = (me.lastMiss && me.lastMiss.targetName === target.name)
             ? me.lastMiss : null;
         var plan = SE.ai.planShot(
-            { x: me.x, y: me.y, ammo: me.ammo },
-            { x: target.x, y: target.y, hp: target.hp },
-            game.wind, game.hm, W, H, me.difficulty, lastMiss, Math.random);
+            me, target, game.wind, game.hm, W, H, me.difficulty, lastMiss, Math.random, livingTanks());
         var move = SE.ai.planMove(me, target, plan.predictedErr, game.wind, game.hm, W, H,
             game.tanks, me.difficulty, Math.random);
         me.threatX = null;
@@ -310,7 +317,8 @@ window.SE = window.SE || {};
         game.phase = 'fire';
     }
 
-    function resolveExplosion(x, y, weapon, shooter) {
+    function resolveExplosion(x, y, weapon, shell) {
+        var shooter = shell.shooter;
         // a fire bomb brings its own fireball
         if (weapon.type !== 'fire' || !SE.fireGl.ok) {
             game.explosions.push({
@@ -320,29 +328,86 @@ window.SE = window.SE || {};
                 dirt: weapon.type === 'dirt'
             });
         }
-        SE.audio.playExplosion(weapon.type === 'fire' ? 75 : weapon.radius, weapon.type === 'dirt');
+        if (weapon.type === 'hazard') SE.audio.playExplosion(22, true);
+        else SE.audio.playExplosion(weapon.type === 'fire' ? 75 : weapon.radius, weapon.type === 'dirt');
         game.shotExplosions.push(x);
-        if (weapon.type === 'fire') {
-            game.fires.push(SE.fire.start(x, game.hm));
-            SE.fireGl.ignite(x, y, W, H);
-        } else {
-            // fresh ground, or fresh dirt on top
-            for (var c = Math.max(0, Math.ceil(x - weapon.radius));
-                c <= Math.min(W - 1, x + weapon.radius); c++) game.scorch[c] = 0;
-        }
+        var lasting = weapon.type === 'fire' || weapon.type === 'hazard';
         game.tanks.forEach(function (t) {
-            var near = weapon.type === 'fire' ? 140 : weapon.radius + 30;
+            var near = lasting ? 140 : weapon.radius + 30;
             if (t !== shooter && Math.abs(t.x - x) < near) t.threatX = x;
         });
-        var hits = SE.applyExplosion(x, y, weapon, game.hm, game.tanks, H);
-        hits.forEach(function (h) {
-            game.floats.push({
-                x: h.tank.x, y: h.tank.y - 30,
-                text: '-' + h.dmg + (h.fall ? ' (fall)' : ''),
-                t: 0
-            });
-        });
+        var out = SE.sim.impact(x, y, weapon, shell, world(), Math.floor(Math.random() * 4294967296));
+        if (out.fire) {
+            game.fires.push(out.fire);
+            SE.fireGl.ignite(x, y, W, H);
+        }
+        if (out.hazard) {
+            game.hazards.push(out.hazard);
+            SE.audio.playHazard(out.hazard.kind);
+        }
+        if (!lasting) freshGround(x, weapon.radius);
+        out.hits.forEach(function (h) { addFloat(h.tank, h.dmg, h.fall ? 'fall' : ''); });
         announceDeaths();
+    }
+
+    // Craters and dirt piles are not scorched.
+    function freshGround(x, radius) {
+        for (var c = Math.max(0, Math.ceil(x - radius)); c <= Math.min(W - 1, x + radius); c++) game.scorch[c] = 0;
+    }
+
+    function world() {
+        return { hm: game.hm, tanks: game.tanks, wind: game.wind, W: W, H: H };
+    }
+
+    // A number above a tank, higher up if another one is still there.
+    function addFloat(tank, dmg, why) {
+        var y = tank.y - 30;
+        game.floats.forEach(function (f) {
+            if (f.t < 0.7 && Math.abs(f.x - tank.x) < 70 && Math.abs(f.y - y) < 14) y = f.y - 15;
+        });
+        game.floats.push({ x: tank.x, y: y, text: '-' + dmg + (why ? ' (' + why + ')' : ''), t: 0 });
+    }
+
+    var HAZARD_DT = 1 / 120;
+
+    function updateHazards(dt) {
+        var w = world();
+        game.hazardAcc += dt;
+        while (game.hazardAcc >= HAZARD_DT) {
+            game.hazardAcc -= HAZARD_DT;
+            game.hazards.forEach(function (hz) { SE.hazards.step(hz, HAZARD_DT, w).forEach(hazardEvent); });
+        }
+        game.hazards.forEach(function (hz) { SE.audio.playHazardOn(hz, dt); });
+        game.hazards = game.hazards.filter(function (hz) { return !hz.done; });
+        announceDeaths();
+    }
+
+    function hazardEvent(ev) {
+        if (ev.type === 'hit') {
+            addFloat(ev.tank, ev.dmg, ev.why);
+        } else if (ev.type === 'bolt') {
+            SE.audio.playThunder();
+            SE.fx.sparks(ev.x, ev.y, 22, 260);
+            SE.fx.rubble(ev.x, ev.y, ev.tank ? 3 : 10, 170);
+            SE.fx.shake(4);
+            SE.spectacle.ring(ev.x, ev.y, 5, 0.4);
+            for (var c = Math.max(0, Math.round(ev.x) - 12); c <= Math.min(W - 1, ev.x + 12); c++) {
+                game.scorch[c] = Math.max(game.scorch[c], 1 - Math.abs(c - ev.x) / 13);
+            }
+        } else if (ev.type === 'blast') {
+            game.explosions.push({ x: ev.x, y: ev.y, maxR: ev.radius, t: 0, dur: 0.5, dirt: false });
+            SE.audio.playExplosion(ev.radius, false);
+            SE.fx.rubble(ev.x, ev.y, 60, 330);
+            SE.fx.dust(ev.x, ev.y, 24, 150);
+            SE.fx.shake(9);
+            SE.spectacle.ring(ev.x, ev.y, 26, 1.1);
+            freshGround(ev.x, ev.radius);
+        } else if (ev.type === 'land') {
+            SE.audio.playExplosion(22, true);
+            SE.fx.dust(ev.tank.x, ev.tank.y + 6, 12, 60);
+            SE.fx.rubble(ev.tank.x, ev.tank.y + 6, 10, 130);
+            SE.fx.shake(3);
+        }
     }
 
     function announceDeaths() {
@@ -417,7 +482,7 @@ window.SE = window.SE || {};
             d.fromY = s.y - SE.Tank.BODY_H / 2;
             if (s.dmg > 0) {
                 tank.hp = Math.max(0, tank.hp - s.dmg);
-                game.floats.push({ x: s.x, y: d.fromY - 30, text: '-' + s.dmg + ' (fall)', t: 0 });
+                addFloat({ x: s.x, y: d.fromY }, s.dmg, 'fall');
                 SE.audio.playExplosion(22, true); // the thud of landing
                 if (tank.hp === 0) { tank.alive = false; d.i = d.steps.length; }
             }
@@ -517,7 +582,7 @@ window.SE = window.SE || {};
 
     function showMatchEnd() {
         state = 'matchEnd';
-        SE.fireGl.reset(); // the battlefield is not drawn any more
+        resetEffects(); // the battlefield is not drawn any more
         var best = Math.max.apply(null, match.scores);
         var winners = match.slots.filter(function (s, i) {
             return match.scores[i] === best;
@@ -537,7 +602,7 @@ window.SE = window.SE || {};
     function quitToTitle() {
         if (autoAdvanceTimer) { clearTimeout(autoAdvanceTimer); autoAdvanceTimer = null; }
         state = 'title';
-        SE.fireGl.reset();
+        resetEffects();
         game = null;
         match = null;
         showScreen('title');
@@ -706,7 +771,11 @@ window.SE = window.SE || {};
 
     function update(dt) {
         // also behind the score table, so a last fire burns out
-        if (game) SE.fireGl.update(dt, game.hm, game.fires, game.wind, H);
+        if (game) {
+            SE.fireGl.update(dt, game.hm, game.fires, game.wind, H);
+            SE.spectacle.update(dt);
+            SE.fx.update(dt, game);
+        }
         if (state !== 'playing' || !game) return;
         processAimKeys(dt);
 
@@ -723,9 +792,14 @@ window.SE = window.SE || {};
             for (var s = 0; s < steps && game.projectiles.length; s++) {
                 stepProjectiles(SIM_DT);
             }
+            if (game.projectiles.some(function (p) { return p.drilling; })) {
+                game.drillSoundT = (game.drillSoundT || 0) - dt;
+                if (game.drillSoundT <= 0) { SE.audio.playDrill(); game.drillSoundT = 0.07; }
+            }
             // the fire itself burns in real time
             if (game.fires.length) updateFires(Math.max(1, Math.round(dt / SIM_DT)), dt);
-            if (game.projectiles.length === 0 && game.fires.length === 0) endOfShot();
+            if (game.hazards.length) updateHazards(dt);
+            if (!game.projectiles.length && !game.fires.length && !game.hazards.length) endOfShot();
         } else if (game.phase === 'drive') {
             updateDrive(dt);
         } else if (game.phase === 'post') {
@@ -756,7 +830,7 @@ window.SE = window.SE || {};
             f.burned.forEach(function (dmg, tank) {
                 if (!f.done && tank.alive) return; // one number, when it is final
                 f.burned.delete(tank);
-                game.floats.push({ x: tank.x, y: tank.y - 30, text: '-' + dmg + ' (fire)', t: 0 });
+                addFloat(tank, dmg, 'fire');
             });
         });
         announceDeaths();
@@ -770,7 +844,7 @@ window.SE = window.SE || {};
             if (!events) { survivors.push(p); return; }
             events.forEach(function (ev) {
                 if (ev.type === 'explode') {
-                    resolveExplosion(ev.x, ev.y, p.weapon, p.shooter);
+                    resolveExplosion(ev.x, ev.y, p.weapon, p);
                 } else if (ev.type === 'split') {
                     SE.audio.playSplit();
                     ev.children.forEach(function (c) { survivors.push(c); });
@@ -824,9 +898,12 @@ window.SE = window.SE || {};
     function drawTerrain(hm, scorch) {
         ctx.fillStyle = '#5a3e1e';
         ctx.beginPath();
-        ctx.moveTo(0, H);
+        // a little over the sides and the bottom, for when the picture shakes
+        ctx.moveTo(-12, H + 12);
+        ctx.lineTo(-12, hm[0]);
         for (var x = 0; x < W; x++) ctx.lineTo(x, hm[x]);
-        ctx.lineTo(W, H);
+        ctx.lineTo(W + 12, hm[W - 1]);
+        ctx.lineTo(W + 12, H + 12);
         ctx.closePath();
         ctx.fill();
         // sunlit crust
@@ -890,7 +967,10 @@ window.SE = window.SE || {};
         ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
         drawSky();
         if (state === 'playing' || state === 'roundEnd') {
+            var shake = SE.fx.shakeOffset();
+            ctx.translate(shake.x, shake.y);
             drawTerrain(game.hm, game.scorch);
+            SE.fx.drawBack(ctx, game);
             var active = currentTank();
             game.tanks.forEach(function (t) {
                 t.draw(ctx, state === 'playing' && t === active &&
@@ -899,10 +979,12 @@ window.SE = window.SE || {};
             });
             if (state === 'playing' && game.move) drawMove();
             game.projectiles.forEach(function (p) { p.draw(ctx); });
+            SE.fx.drawFront(ctx, game);
             if (!SE.fireGl.ok) game.fires.forEach(drawFire);
             game.explosions.forEach(drawExplosion);
             game.floats.forEach(drawFloat);
             updateHud();
+            SE.spectacle.render(canvas, game.hazards, game.wind);
             SE.fireGl.render(canvas);
         } else if (menuTerrain) {
             drawTerrain(menuTerrain);

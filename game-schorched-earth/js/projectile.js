@@ -7,6 +7,10 @@ window.SE = window.SE || {};
     var DIRECT_HIT_DIST = 14;
     var ROLL_SPEED = 90;       // px/s along the surface
     var ROLL_MAX_TIME = 4;     // s before a roller gives up and explodes
+    var MOLE_SPEED = 170;      // px/s underground
+    var MOLE_RANGE = 460;      // px it drills before it goes off
+    var MOLE_SENSE = 320;      // px from which it feels a tank
+    var MOLE_TURN = 3.6;       // rad/s
     var SHOOTER_GRACE = 0.25;  // s during which the shooter can't be direct-hit
 
     function Projectile(opts) {
@@ -22,6 +26,10 @@ window.SE = window.SE || {};
         this.rollDir = 0;
         this.rollT = 0;
         this.trail = [];
+        this.drilling = false;
+        this.drilled = 0;   // px
+        this.heading = 0;   // rad, while drilling
+        this.closest = Infinity;
     }
 
     // Advance by dt. Returns null while flying, or a list of events:
@@ -31,6 +39,9 @@ window.SE = window.SE || {};
     Projectile.prototype.update = function (dt, wind, hm, W, H, tanks) {
         this.t += dt;
 
+        if (this.drilling) {
+            return this.updateDrilling(dt, hm, W, H, tanks);
+        }
         if (this.rolling) {
             return this.updateRolling(dt, hm, W);
         }
@@ -82,8 +93,54 @@ window.SE = window.SE || {};
                 this.rollDir = slopeDown !== 0 ? slopeDown : (this.vx >= 0 ? 1 : -1);
                 return null;
             }
+            if (this.weapon.type === 'mole') {
+                this.drilling = true;
+                this.heading = Math.atan2(this.vy, this.vx);
+                return null;
+            }
             return [{ type: 'explode', x: this.x, y: Math.min(this.y, hm[xi]) }];
         }
+        return null;
+    };
+
+    // Through the ground, bending towards the nearest tank it can feel (not the
+    // one that fired it). Goes off at a tank, on breaking out into the open, or
+    // when its range is used up.
+    Projectile.prototype.updateDrilling = function (dt, hm, W, H, tanks) {
+        var target = null, best = MOLE_SENSE;
+        for (var i = 0; i < tanks.length; i++) {
+            var t = tanks[i];
+            if (!t.alive) continue;
+            var d = Math.hypot(t.x - this.x, t.y - this.y);
+            if (d < DIRECT_HIT_DIST + 2 && (t !== this.shooter || this.drilled > 60)) {
+                return [{ type: 'explode', x: this.x, y: this.y }];
+            }
+            if (t !== this.shooter && d < best) { best = d; target = t; }
+        }
+        // closest it will get
+        if (target && best < 34 && best > this.closest) return [{ type: 'explode', x: this.x, y: this.y }];
+        this.closest = best;
+        // no tank to go for: level out; and stay off the bottom of the map
+        var want = target ? Math.atan2(target.y + 4 - this.y, target.x - this.x)
+            : (Math.cos(this.heading) >= 0 ? 0 : Math.PI);
+        // stay under the surface until the target is close
+        var dir = Math.cos(this.heading) >= 0 ? 1 : -1;
+        var ahead = hm[Math.max(0, Math.min(hm.length - 1, Math.round(this.x + dir * 30)))];
+        if (best > 70 && this.y + Math.tan(want) * dir * 30 < ahead + 14) {
+            want = Math.atan2(ahead + 26 - this.y, dir * 30);
+        }
+        if (this.y > H - 14) want = Math.cos(this.heading) >= 0 ? -0.5 : Math.PI + 0.5;
+        var turn = Math.atan2(Math.sin(want - this.heading), Math.cos(want - this.heading));
+        this.heading += Math.max(-MOLE_TURN * dt, Math.min(MOLE_TURN * dt, turn));
+        this.x += Math.cos(this.heading) * MOLE_SPEED * dt;
+        this.y = Math.min(H - 6, this.y + Math.sin(this.heading) * MOLE_SPEED * dt);
+        this.drilled += MOLE_SPEED * dt;
+        if (this.trail.length === 0 || this.t - this.trail[this.trail.length - 1].t > 0.03) {
+            this.trail.push({ x: this.x, y: this.y, t: this.t, under: true });
+        }
+        if (this.x < 2 || this.x > W - 3) return [{ type: 'explode', x: this.x, y: this.y }];
+        var out = this.y < hm[Math.round(this.x)] - 2 && this.drilled > 20;
+        if (out || this.drilled > MOLE_RANGE) return [{ type: 'explode', x: this.x, y: this.y }];
         return null;
     };
 
@@ -114,6 +171,10 @@ window.SE = window.SE || {};
     };
 
     Projectile.prototype.draw = function (ctx) {
+        if (this.drilling) {
+            this.drawDrill(ctx);
+            return;
+        }
         ctx.fillStyle = '#ffffffaa';
         for (var i = Math.max(0, this.trail.length - 40); i < this.trail.length; i++) {
             ctx.fillRect(this.trail[i].x - 1, this.trail[i].y - 1, 2, 2);
@@ -123,6 +184,41 @@ window.SE = window.SE || {};
         ctx.beginPath();
         ctx.arc(this.x, this.y, this.weapon.type === 'roller' && this.rolling ? 5 : 3.5, 0, Math.PI * 2);
         ctx.fill();
+    };
+
+    // The tunnel behind it, and a bit with a turning thread.
+    Projectile.prototype.drawDrill = function (ctx) {
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(28, 17, 8, 0.75)';
+        ctx.lineWidth = 9;
+        ctx.beginPath();
+        var down = this.trail.filter(function (p) { return p.under; });
+        down.concat([this]).forEach(function (p, i) { if (i) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y); });
+        ctx.stroke();
+        ctx.lineCap = 'butt';
+        ctx.save();
+        ctx.translate(this.x, this.y);
+        ctx.rotate(this.heading);
+        ctx.fillStyle = '#c9ced6';
+        ctx.beginPath();
+        ctx.moveTo(13, 0);
+        ctx.lineTo(-5, -6.5);
+        ctx.lineTo(-5, 6.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#8c2f1d';
+        ctx.fillRect(-12, -5, 7, 10);
+        ctx.strokeStyle = '#5c636e';
+        ctx.lineWidth = 1.6;
+        for (var k = 0; k < 3; k++) {
+            var s = ((this.t * 5 + k / 3) % 1) * 18 - 5, r = (13 - s) / 18 * 6.5;
+            ctx.beginPath();
+            ctx.moveTo(s, -r);
+            ctx.lineTo(s + 2.5, r);
+            ctx.stroke();
+        }
+        ctx.restore();
     };
 
     // Resolve an explosion: deform terrain, damage tanks by proximity, then
@@ -150,7 +246,7 @@ window.SE = window.SE || {};
         }
         for (var j = 0; j < tanks.length; j++) {
             var t2 = tanks[j];
-            if (!t2.alive) continue;
+            if (!t2.alive || t2.air) continue;
             var fall = t2.settle(hm);
             var fdmg = t2.fallDamage(fall);
             if (fdmg > 0) {

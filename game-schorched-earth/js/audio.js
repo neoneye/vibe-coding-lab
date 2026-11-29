@@ -119,6 +119,41 @@ window.SE = window.SE || {};
         if (Math.random() < 0.7) noiseBurst(6500, 2500, 0.03, 0.14);        // crackle
     }
 
+    // how a hazard begins
+    function playHazard(kind) {
+        if (!ready()) return;
+        if (kind === 'storm') noiseBurst(300, 60, 1.2, 0.5);
+        if (kind === 'quake') { sweep(60, 24, 1.8, 0.9); noiseBurst(220, 40, 1.6, 0.8); }
+        if (kind === 'twister') noiseBurst(900, 250, 0.9, 0.3);
+        if (kind === 'hole') { sweep(30, 170, 0.6, 0.5); sweep(900, 60, 0.7, 0.15); }
+    }
+
+    // and how it goes on: a sound every so often, overlapping
+    var EVERY = { storm: 0.16, quake: 0.13, twister: 0.12, hole: 0.14 };
+    function playHazardOn(hz, dt) {
+        hz.soundT = (hz.soundT || 0) - dt;
+        if (hz.soundT > 0 || !ready()) return;
+        hz.soundT = EVERY[hz.kind];
+        var s = hz.kind === 'twister' || hz.kind === 'hole' ? hz.strength : 1;
+        if (hz.kind === 'storm') noiseBurst(5200, 3600, 0.3, 0.035); // rain
+        if (hz.kind === 'quake') { noiseBurst(160 + Math.random() * 120, 40, 0.35, 0.5); sweep(48, 26, 0.3, 0.35); }
+        if (hz.kind === 'twister') noiseBurst(500 + 500 * Math.abs(Math.sin(hz.t * 2.3)), 350, 0.34, 0.2 * s + 0.01);
+        if (hz.kind === 'hole') { sweep(44 + Math.random() * 6, 36, 0.4, 0.4 * s + 0.01); noiseBurst(260, 90, 0.3, 0.12 * s + 0.01); }
+    }
+
+    function playThunder() {
+        if (!ready()) return;
+        noiseBurst(9000, 1200, 0.12, 0.8);  // crack
+        noiseBurst(900, 45, 1.5, 0.8);      // roll
+        sweep(90, 28, 1.1, 0.5);
+    }
+
+    function playDrill() {
+        if (!ready()) return;
+        sweep(95 + Math.random() * 20, 70, 0.1, 0.14, 'sawtooth');
+        noiseBurst(600, 180, 0.1, 0.14);
+    }
+
     function playDeath() {
         if (!ready()) return;
         sweep(400, 45, 0.7, 0.5, 'sawtooth'); // falling whine
@@ -133,6 +168,10 @@ window.SE = window.SE || {};
         playSplit: playSplit,
         playDrive: playDrive,
         playBurn: playBurn,
+        playHazard: playHazard,
+        playHazardOn: playHazardOn,
+        playThunder: playThunder,
+        playDrill: playDrill,
         playDeath: playDeath
     };
 })(window.SE);
