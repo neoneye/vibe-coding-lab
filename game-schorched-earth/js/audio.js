@@ -1,4 +1,6 @@
-// Procedural sound effects via Web Audio — no audio assets.
+// Procedural sound effects via Web Audio, and the soundtrack, music.mp3. The
+// music plays through a plain audio element: routed into Web Audio it would be
+// silent when the page is opened as a file.
 // Browsers block audio until a user gesture, so unlock() is called from the
 // first click/keydown (wired up in game.js).
 window.SE = window.SE || {};
@@ -9,6 +11,8 @@ window.SE = window.SE || {};
     var ctx = null;
     var master = null;
     var muted = false;
+    var MUSIC_VOL = 0.4;   // under the explosions
+    var music = null;
 
     function ensureCtx() {
         if (ctx) return true;
@@ -22,7 +26,29 @@ window.SE = window.SE || {};
         return true;
     }
 
+    // Called on every click and key press; starts the music if it should play
+    // and does not yet.
+    function playMusic() {
+        if (muted || typeof window.Audio === 'undefined') return;
+        if (document.hidden) return;
+        if (!music) {
+            music = new window.Audio('music.mp3');
+            music.loop = true;
+            music.volume = MUSIC_VOL;
+            // the game stands still in a hidden tab, so the music waits too
+            document.addEventListener('visibilitychange', function () {
+                if (document.hidden) music.pause();
+                else playMusic();
+            });
+        }
+        if (music.paused && !music.error) {
+            var started = music.play();
+            if (started) started.catch(function () { /* not allowed yet, or no file */ });
+        }
+    }
+
     function unlock() {
+        playMusic();
         if (!ensureCtx()) return;
         if (ctx.state === 'suspended') ctx.resume();
     }
@@ -30,6 +56,8 @@ window.SE = window.SE || {};
     function toggleMute() {
         muted = !muted;
         if (master) master.gain.value = muted ? 0 : 0.35;
+        if (muted && music) music.pause();
+        else playMusic();
         return muted;
     }
 
@@ -219,6 +247,7 @@ window.SE = window.SE || {};
     SE.audio = {
         unlock: unlock,
         toggleMute: toggleMute,
+        music: function () { return music; },
         playFire: playFire,
         playExplosion: playExplosion,
         playSplit: playSplit,

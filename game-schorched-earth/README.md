@@ -1,7 +1,8 @@
 # Scorched Earth
 
 A standalone turn-based artillery game in the spirit of the 1991 classic.
-Pure HTML + JS + CSS — no backend, no build step, no dependencies, no assets.
+Pure HTML + JS + CSS — no backend, no build step, no dependencies; the only
+asset is the soundtrack.
 
 ## Run
 
@@ -27,7 +28,7 @@ Open `index.html` in any modern browser. That's it.
 | Space | Fire |
 | A / D | Move instead of firing: pick a spot to the left / right |
 | V | Start or cancel a move |
-| M | Toggle sound |
+| M | Toggle sound and music |
 | F | Fullscreen |
 | Esc | Leave fullscreen, else quit to menu |
 
@@ -90,6 +91,12 @@ of the battlefield and takes the one that is worth most.
 
 Wind changes each turn and bends every shot. Terrain is fully destructible;
 tanks undermined by a blast fall and take fall damage.
+
+## Music
+
+The soundtrack, `music.mp3`, is the owner's own song. It starts with the first click
+or key press (browsers don't allow sound before then) and loops. To change it, replace the file; without it the game runs without
+music. The sound effects are synthesised.
 
 ## Development
 
