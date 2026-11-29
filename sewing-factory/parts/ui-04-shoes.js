@@ -229,17 +229,19 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
       // shoe.fillet also closes the foot of the boot onto the shaft. Round the ankle, whatever of it stands outside the
       // shaft is drawn in onto the shaft's own surface: fully from just above the ankle bone, less and less over the few
       // centimetres below. So the foot ends on the shaft with no lip, and the hollow between them is a curve, not an edge.
+      let sleeveAt = null;   /* where a point lying on the boot's foot has gone, once the foot is drawn onto the shaft */
       if (shoe.fillet && yS > hA + 3) { const P = bootGeo.attributes.position, NS = 48, rows = new Map(), y1 = K[1] + 0.8 * k, y0 = K[1] - 3.6 * k, yCap = y1 + 0.9 * k;
         const ring = yq => { const yy = Math.min(yq, yCap) - up /* the leg is asked by its height at rest; the foot's points are where the stance has put them */, key = Math.round(yy * 4); if (!rows.has(key)) { const S2 = b.legSect(yy), C = b.poseLeg(sgn, [sgn * S2.cx, yy, S2.cz]), a = []; for (let i = 0; i < NS; i++) { const Q = on(i / NS, yy, 0.14); a.push([Math.atan2(Q[0] - C[0], Q[2] - C[2]), Math.hypot(Q[0] - C[0], Q[2] - C[2])]); } rows.set(key, { C, a }); } return rows.get(key); };
-        const rad = new Map();
-        for (let i = 0; i < P.count; i++) { const yy = P.getY(i), w = smooth(y0, y1, yy); if (w <= 0) continue;
-          const R = ring(yy), dx = P.getX(i) - R.C[0], dz = P.getZ(i) - R.C[2], dl = Math.hypot(dx, dz), an = Math.atan2(dx, dz); let best = 0, bd = 9; for (let n = 0; n < NS; n++) { let d = Math.abs(R.a[n][0] - an); if (d > PI) d = TAU - d; if (d < bd) { bd = d; best = n; } }
+        // one point of the boot's foot, brought onto the shaft; `top`: the strip along the very top of the foot, where it passes
+        // under the leg, which is kept a little inside the sleeve so the two layers do not lie in each other; `extra`: this far off the sleeve
+        const pull = (x, yy, z, top, extra) => { const w = smooth(y0, y1, yy); if (w <= 0) return null;
+          const R = ring(yy), dx = x - R.C[0], dz = z - R.C[2], dl = Math.hypot(dx, dz), an = Math.atan2(dx, dz); if (dl < 1e-3) return null; let best = 0, bd = 9; for (let n = 0; n < NS; n++) { let d = Math.abs(R.a[n][0] - an); if (d > PI) d = TAU - d; if (d < bd) { bd = d; best = n; } }
           /* between the two nearest places round the shaft, so the foot lies evenly on it and not in facets */
-          const nb = [R.a[(best + 1) % NS], R.a[(best + NS - 1) % NS]].map(q => { let d = Math.abs(q[0] - an); if (d > PI) d = TAU - d; return [d, q[1]]; }).sort((p1, p2) => p1[0] - p2[0])[0], rs = (R.a[best][1] * nb[0] + nb[1] * bd) / Math.max(1e-6, nb[0] + bd);
-          /* inside the shaft's line or outside it, the foot is brought to it: so above the ankle it is a sleeve on the shaft, ending level */
-          /* the top of the foot, under the leg, is kept a little inside the sleeve, so the two layers do not lie in each other */
-          const col = i % 29, top = Math.abs(col - (sgn > 0 ? 7 : 21)) <= 2 && dl < rs;   /* the strip along the very top of the foot, where it passes under the leg */
-          if (dl > 1e-3) { const f2 = lerp(dl, top ? Math.max(dl, rs - 0.45) : rs, w) / dl; P.setX(i, R.C[0] + dx * f2); P.setZ(i, R.C[2] + dz * f2); rad.set(i, [dx / dl, dz / dl, w]); } if (yy > yCap) P.setY(i, yCap); }
+          const nb = [R.a[(best + 1) % NS], R.a[(best + NS - 1) % NS]].map(q => { let d = Math.abs(q[0] - an); if (d > PI) d = TAU - d; return [d, q[1]]; }).sort((p1, p2) => p1[0] - p2[0])[0], rs = (R.a[best][1] * nb[0] + nb[1] * bd) / Math.max(1e-6, nb[0] + bd) + extra;
+          const f2 = lerp(dl, top && dl < rs ? Math.max(dl, rs - 0.45) : rs, w) / dl; return [R.C[0] + dx * f2, Math.min(yy, yCap), R.C[2] + dz * f2, dx / dl, dz / dl, w]; };
+        sleeveAt = (Q, extra) => { const r = pull(Q[0], Q[1], Q[2], false, extra); return r ? [r[0], r[1], r[2]] : Q; };
+        const rad = new Map();
+        for (let i = 0; i < P.count; i++) { const col = i % 29, r = pull(P.getX(i), P.getY(i), P.getZ(i), Math.abs(col - (sgn > 0 ? 7 : 21)) <= 2, 0); if (!r) continue; P.setXYZ(i, r[0], r[1], r[2]); rad.set(i, [r[3], r[4], r[5]]); }
         P.needsUpdate = true; bootGeo.computeVertexNormals();
         /* where the foot lies on the shaft it is lit as the shaft is, straight out from the leg, so no line shows where the sleeve ends */
         { const n = bootGeo.attributes.normal; for (const [i, [nx, nz, w]] of rad) { const t = w * w, x = lerp(n.getX(i), nx, t), yv = lerp(n.getY(i), 0, t), z = lerp(n.getZ(i), nz, t), l2 = Math.hypot(x, yv, z) || 1; n.setXYZ(i, x / l2, yv / l2, z / l2); } }
@@ -257,7 +259,7 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
           add(gridGeo(2, 30, (uu, t) => { const yy = lerp(yS - 0.15, yB, t), want = lineD(yy) + (uu - 0.5) * 2 * hw; let lo = -0.45, hi = 0.75; for (let n = 0; n < 22; n++) { const m = (lo + hi) / 2; if (fwd(on(mixU(uIn, uFront, m), yy, 0.1)) < want) lo = m; else hi = m; } return on(mixU(uIn, uFront, (lo + hi) / 2), yy, 0.1); }), shoe.zip);
           const pts = [], secU = t => sgn > 0 ? 0.25 + 0.5 * t : 0.75 - 0.5 * t, at = (sv, t) => { const Q = bootFoot(secU(t), sv / sT); return Q.bent || bend(Q); }, miss = B => (B[0] - A[0]) - lineD(B[1] - lift);
           for (let i = 0; i <= 60; i++) { const sv = lerp(0.16, 0.66, i / 60); let lo = 0.04, hi = 0.97; if (!(miss(at(sv, lo)) > 0 && miss(at(sv, hi)) < 0)) continue; for (let n = 0; n < 22; n++) { const m = (lo + hi) / 2; if (miss(at(sv, m)) > 0) lo = m; else hi = m; } pts.push(at(sv, (lo + hi) / 2)); }
-          if (pts.length > 1) add(gridGeo(2, pts.length - 1, (uu, t) => { const B = pts[Math.round(t * (pts.length - 1))]; return placeBent([B[0] + (uu - 0.5) * 2 * hw, B[1], B[2] - 0.1]); }), shoe.zip);
+          if (pts.length > 1) add(gridGeo(2, pts.length - 1, (uu, t) => { const B = pts[Math.round(t * (pts.length - 1))]; const Z = placeBent([B[0] + (uu - 0.5) * 2 * hw, B[1], B[2] - 0.1]); return sleeveAt ? sleeveAt(Z, 0.1) : Z; }), shoe.zip);
         }
         if (shoe.gore) for (const u0 of [uIn, uOut]) strip(u0, 0.17, hA + 2.2, yS - 0.5, shoe.gore, 0.08, v => Math.sqrt(Math.min(1, v / 0.3)) * (0.8 + 0.2 * v));   // rounded at the bottom, a little wider at the top
         if (shoe.tab) strip(uBack, 0.035, yS - 1.6, yS + 2.8, shoe.tab, 0.22);
