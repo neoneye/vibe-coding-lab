@@ -54,6 +54,7 @@ const SEAM_CHECK = { superimposed: 'The two ends meet exactly, the seam lies fla
   edge: 'The edge is wrapped all the way along and has not been stretched wavy.', topstitch: 'The stitching is an even distance from the edge and the corners are square.', zip: 'The zip runs freely and the two sides are level at the top.', bartack: 'A firm pull on the strap does not move it.',
   buttonhole: 'The button passes through with a little resistance.', button: 'The buttons line up with the buttonholes and the edges lie level when closed.' };
 // What does the factory machine's job at home, how much thread it uses for each metre sewn, and how fast it is worked (cm a minute).
+const LEATHER_LOCK = 'Straight stitch on any home sewing machine, with a leather needle and a stitch length of 3 to 3.5 mm: holes closer together than that perforate the skin.';
 const MACH_HOME = { lock: ['Straight stitch on any home sewing machine, stitch length 2.5 mm.', 2.8, 90], zigzag: ['Zigzag on a home machine, width 3 mm, length 2 mm.', 5.5, 60], bartack: ['A short dense zigzag on a home machine.', 0, 0], buttonhole: ['The buttonhole stitch of a home machine.', 0, 0], buttonsew: ['By hand with doubled thread, or a zigzag with the feed dogs dropped.', 0, 0],
   felled: ['A flat-felled seam sewn in two passes with a straight stitch.', 9, 45], overlock3: ['A home overlocker (serger) with one needle; or a narrow zigzag over the edge.', 14, 100], overlock4: ['A home overlocker with two needles; or a narrow zigzag seam with a second zigzag over the edge.', 17, 100],
   safety5: ['An overlocker for the edge with a straight stitch beside it.', 20, 80], cover: ['A coverstitch machine; or a stretch twin needle on a home machine.', 18, 70] };
@@ -118,5 +119,5 @@ function howFor(seam, mid, t) {
   if (seam === 'button' && t.btns) return [`There are ${t.btns} button${t.btns > 1 ? 's' : ''} to sew. Close the garment and push a pin through each buttonhole to mark where its button goes on the layer beneath.`, ...SEAM_HOW.button.slice(1)];
   if (seam === 'bartack' && t.tacks) return [`There are ${t.tacks} bar tacks in this step: one at each end of every strap, tie or loop it attaches.`, ...SEAM_HOW.bartack];
   if (!t.joins.length && t.trimHow.length) return t.trimHow;
-  return [...bandLine, ...(SEAM_HOW[seam === 'superimposed' && !t.joins.length ? 'topstitch' : seam] || [])];
+  return [...bandLine, ...(SEAM_HOW[seam === 'superimposed' && !t.joins.length ? 'topstitch' : seam] || [])].filter(l => !(t.slick && /fray stopper/.test(l)));   /* leather and coated cloth do not fray */
 }

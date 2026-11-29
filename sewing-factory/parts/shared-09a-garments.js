@@ -374,6 +374,7 @@
     crocjacket: { name: 'Red-brown crocodile leather jacket', cloth: 'croc', print: 'solid', colour: '#a82f43', thread: '#9c3346', stretch: [1, 1], usual: ['croc', 'snakeskin', 'leather'],
       fit: [{ key: 'length', label: 'Length below the waist', min: 6, max: 30, def: 17, step: 1, unit: 'cm' }, { key: 'sleeve', label: 'Sleeve length', min: 16, max: 60, def: 29, step: 1, unit: 'cm' }, { key: 'ease', label: 'Ease', min: 0.6, max: 3, def: 1.1, step: 0.1, unit: 'cm' }],
       build: (b, f) => { const g = qipao(b, f, { uni: { front: 'buttons', vneck: 22, vw: 0.4, vk: [4.6], seamLean: 0.2, seamAt: 24.1, seamSh: 0.6, flare: 0.05, princess: true, backSeams: true, backSlit: { q: [b.y.neck - 27, b.y.neck - 7.5], gap: 0.7 }, cuffs: 5.5, collarH: 6.5, buttons: { n: 3, cols: 1, qs: [lerp(b.y.neck - 18.2, b.y.bust - 6, 0.32), b.y.bust - 6, b.y.waist - 2], r: 0.95, style: 'red' } } });   /* the top button sits a little below the point of the V */
+        g.ops = g.ops.filter(q => q.seam !== 'edge');   /* leather is not overlocked: there is no step for neatening raw edges */
         const cl = g.pieces.find(q => q.id === 'collar'); if (cl) cl.name = 'Stand collar';
         const op = g.ops.find(q => /collar/i.test(q.name)); if (op) { op.caught = [...(op.caught || []), 'collar.l', 'collar.r']; op.note = (op.note || '') + ' The collar stands round the back and sides of the neck; at the front its two ends run down into the edges of the V, where the front facings shut them in.'; }
         return g; } },
@@ -381,6 +382,7 @@
       fit: [{ key: 'length', label: 'Leg length', min: 70, max: 104, def: 101, step: 1, unit: '%' }, { key: 'flare', label: 'Flare at the hem', min: 0, max: 10, def: 3.5, step: 0.5, unit: 'cm' }, { key: 'rise', label: 'Rise', min: -3, max: 8, def: 2, step: 0.5, unit: 'cm' }, { key: 'ease', label: 'Ease', min: 0.6, max: 3, def: 1, step: 0.1, unit: 'cm' }],
       build: (b, f) => { const g = trousers(b, f, { low: true, close: true, long: true, bell: true }); g.trims = (g.trims || []).map(t => t.type === 'button' ? { ...t, style: 'dark' } : t);
         /* leather is not overlocked: it does not fray, and an overlocked seam cannot be opened flat. Every seam is a plain lockstitch, opened and held down. */
+        g.ops = g.ops.filter(q => q.seam !== 'edge');   /* and there is no step for neatening raw edges */
         for (const q of g.ops) if (/^(overlock[34]|safety5)$/.test(q.machine || '') && q.seam === 'superimposed') { q.machine = 'lock'; q.note = 'A plain lockstitched seam with a longer stitch (3 to 3.5 mm): every needle hole in leather is permanent, and holes too close together tear like a perforation. The seam is opened flat and its allowances are glued or topstitched down; leather does not fray, so nothing is overlocked.'; }
         return g; } },
     // The jacket and the trousers worn together. Each is built by its own entry above; the trousers keep their smooth
@@ -645,7 +647,11 @@
       const zip = o.used.map(id => garment.byId[id]).find(p => p && p.spec.kind === 'zip');
       if (zip || o.seam === 'zip') { const zl = zip ? Math.max(zip.w, zip.h) : 0; let run = 0;
         for (const ln of o.lines || []) { const p = garment.byId[ln.piece]; if (!p || p.spec.kind === 'zip') continue; try { const pts = ln.uv.map(c => p.flatAt(c[0], c[1])); for (let i = 1; i < pts.length; i++) run += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); } catch (e) { /* not laid flat */ } }
-        const open = run / 2;
+        // A fly is different: one J-shaped row on one front, running down beside the zip and round below its end. Its opening
+        // is how far that row reaches down the piece, less the turn below the zip; half its length means nothing.
+        const zl2 = (o.lines || []).filter(ln => garment.byId[ln.piece] && garment.byId[ln.piece].spec.kind !== 'zip'), onePiece = zl2.length > 0 && new Set(zl2.map(ln => ln.piece)).size === 1 && /fly/i.test(o.name);
+        let open = run / 2;
+        if (onePiece) { try { const P = zl2.flatMap(ln => ln.uv.map(c => garment.byId[ln.piece].flatAt(c[0], c[1]))), ex = [0, 1].map(k => Math.max(...P.map(q => q[k])) - Math.min(...P.map(q => q[k]))); open = Math.max(ex[0], ex[1]) - 2.5; } catch (e) { /* not laid flat */ } }
         checks.push(!zl || open < 3 ? { kind: 'zip', step: o.n, name: o.name, verdict: 'unverified', ids: zip ? [zip.id] : [], zip: zl } : { kind: 'zip', step: o.n, name: o.name, verdict: Math.abs(zl - open) > Math.max(2.5, open * 0.08) ? 'unverified' : 'pass', ids: [zip.id], zip: zl, open }); }
       if (o.seam === 'superimposed' && !o.lay && checks.length === n0) checks.push({ kind: 'attach', step: o.n, name: o.name, verdict: 'unverified', ids: o.used.filter(id => garment.byId[id]) });
     }
