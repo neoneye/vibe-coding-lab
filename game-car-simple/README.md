@@ -5,13 +5,18 @@ sliders, press Start, and watch it drive itself. Reach 10 to clear the track. Th
 2016 concept deck: *it's addictive to tweak sliders over and over and see how the new vehicle behaves
 and if it passes the track.*
 
-- **Garage:** 11 sliders. Wheel sizes front and rear, wheel type (smooth, hex, gear, horse carriage), motor speed and torque, leg length,
+- **Garage:** 11 sliders. Wheel sizes front and rear, wheel type (smooth, hex, gear, horse carriage, airless tire), motor speed and torque, leg length,
   chassis width and height, suspension, cargo, booster fuel.
 - **Run:** Enter or click Start/Stop. Hold Space for the booster and use ← → to tilt.
   M mutes sound and music (the help line shows "sound on" or "muted"), R restarts a run (also during the brief game-over
   pause), 1–5 picks an unlocked level. Stop and R keep the best score reached so far. Sound is suspended
   while the tab is hidden. The win flash is fast, like the 2016 prototype's; with the system setting
   "reduce motion" it is three slow flashes (200 ms each) instead.
+- **Airless tire:** a hub, a tread and nothing but springy spokes between, as on a non-pneumatic tire. The tread
+  flattens on the ground and folds round the bumps; the lower spokes buckle (they turn red) while the upper ones
+  pull straight and hang the hub up (they turn cyan). The spokes are far softer than a real tire's, so that the
+  squeeze is easy to see: a resting car sinks by about a third of the wheel radius. They are made to suit the
+  weight of the car, so every car squeezes them about alike.
 - **Levels:** Bumps, Steep places, Pitfalls, Rope bridge, Friction varies. Every level can be cleared
   with sliders alone; `test.mjs` checks one solution per level headless.
 
