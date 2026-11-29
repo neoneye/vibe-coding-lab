@@ -71,19 +71,21 @@
 </div>
 <button id="go" type="button">Start</button>
 <button id="music" type="button" role="switch" aria-checked="true" aria-label="Music" title="Music on/off"><span>Music</span><i></i></button>
-<div id="help">Space start/booster · Enter stop · ← → tilt · R restart · 1–5 level · M mute</div>
+<div id="help">Space start/booster · Enter stop · ← → tilt · R restart · 1–6 level · M mute</div>
 <div id="stats"></div>
 <script id="shared-code">
 // ---- Simple Car shared code: pure logic, no DOM, no three.js. planck is injected where needed. ----
 const RUNUP = 8;     // flat metres before score 0
 const RUNOUT = 10;   // flat metres after score 10, then a wall
 const WALL_H = 8;
+const SEESAW_DENSITY = 4;
 const BAND = 0.6;    // drawn thickness of the yellow track band
 const FRICTION = { normal: 0.9, ice: 0.05, grip: 1.6 };
 
 // Each level is the 2016 prototype's `slopes` format: segment angles in degrees, each segment segLen
 // metres wide. Objects add features: {a, f} friction kind, {gap: w} a pit, {bridge: w, sag} a rope bridge
-// (sag = depth of its middle as a fraction of the span, default 0.06).
+// (sag = depth of its middle as a fraction of the span, default 0.06), {seesaw: w, at, h} a board w metres long
+// that tips on a post h metres high, `at` of its length from the near end.
 const LEVELS = [
   { name: "Bumps", segLen: 3,
     slopes: [0, 5, -5, 0, 8, 4, -6, -8, 0, 6, 10, 0, -10, -4, 0, 5, 8, -3, -8, 0, 6, -6, 0, 10, 0, -8, 0, 4, 0, 0] },
@@ -97,6 +99,10 @@ const LEVELS = [
     slopes: [0, 0, { a: 10, f: "ice" }, { a: 15, f: "ice" }, 0, { a: 20, f: "grip" }, { a: 30, f: "grip" }, 0, -10,
       { a: -20, f: "ice" }, 0, { a: 15, f: "ice" }, 25, 0, { a: 30, f: "grip" }, { a: 35, f: "grip" }, 0,
       { a: -15, f: "ice" }, { a: 20, f: "ice" }, 0, 0] },
+  { name: "Seesaws", segLen: 3,
+    slopes: [0, { seesaw: 8, at: 0.5, h: 0.8 }, 0, 5, 0, { seesaw: 9, at: 0.35, h: 1.1 }, 0, -5, 0, { seesaw: 8, at: 0.65, h: 1.0 }, 0, 0,
+      { seesaw: 6, at: 0.5, h: 1 }, 0, { seesaw: 6, at: 0.5, h: 1 }, 0, 8, 0, { seesaw: 12, at: 0.4, h: 2 }, 0, -8, 0,
+      { seesaw: 9, at: 0.6, h: 1.8 }, 0, 0, { seesaw: 9, at: 0.35, h: 1.7 }, 0, 0] },
 ];
 
 const Tracks = {
@@ -105,7 +111,7 @@ const Tracks = {
 
   build(i) {
     const L = LEVELS[i];
-    const segments = [], runs = [], gaps = [], bridges = [];
+    const segments = [], runs = [], gaps = [], bridges = [], seesaws = [];
     let cur = null, x = 0, y = 0;
     const addSeg = (x0, y0, x1, y1, kind) => {
       segments.push({ x0, y0, x1, y1, kind });
@@ -122,6 +128,12 @@ const Tracks = {
         x += w; y -= drop; cur = null;
         continue;
       }
+      if (typeof e === "object" && e.seesaw) {  // stands on flat ground
+        seesaws.push(Tracks.seesaw(x, y, e.seesaw, e.at, e.h));
+        addSeg(x, y, x + e.seesaw, y, "normal");
+        x += e.seesaw;
+        continue;
+      }
       const a = typeof e === "number" ? e : e.a;
       const kind = (typeof e === "object" && e.f) || "normal";
       const dy = Math.tan(a * Math.PI / 180) * L.segLen;
@@ -135,8 +147,23 @@ const Tracks = {
       { x0: x + RUNOUT, y0: y, x1: x + RUNOUT, y1: y + WALL_H },
     ];
     const minY = Math.min(...segments.map(s => Math.min(s.y0, s.y1)));
-    return { name: L.name, segments, runs, gaps, bridges, walls,
+    return { name: L.name, segments, runs, gaps, bridges, seesaws, walls,
       spawnX: -RUNUP / 2, scoreStartX: 0, scoreEndX, endX: x + RUNOUT, minY };
+  },
+
+  // A seesaw with its near end at x. `shape` is the board around its pivot, its ends sharpened on top so that a
+  // wheel gets onto them. It leans between `up` (near end on the ground) and `down` (far end on the ground, a
+  // negative angle). A counterweight on the shorter side leaves it only a little heavier at the near end: it waits
+  // with that end down, and goes back gently instead of kicking the car from behind.
+  seesaw(x, y, w, at, h) {
+    const a = w * at, b = w - a, t = 0.1, taper = 0.6;  // near side, far side, half thickness
+    const lean = side => Math.asin(h / Math.hypot(side, t)) - Math.atan2(t, side);
+    const shape = [{ x: -a, y: -t }, { x: b, y: -t }, { x: b - taper, y: t }, { x: -a + taper, y: t }];
+    const mass = SEESAW_DENSITY * 2 * t * w;
+    const torque = mass * (b - a) / 2 + mass * w * 0.05;  // needed on the near side; negative: on the far side
+    const arm = torque > 0 ? -0.45 * a : 0.45 * b, weight = -torque / arm;
+    return { x: x + a, y: y + h, base: y, a, b, t, h, shape, up: lean(a), down: -lean(b),
+      counter: { x: arm, mass: weight, size: Math.sqrt(weight / 50) } };
   },
 
   // Plank joint points along a sagging parabola (sag b.sag of span, default 6%), ~0.5 m planks of equal chord length.
@@ -270,7 +297,7 @@ const VehicleConfig = {
 const Save = {
   KEY: "lithium.v1",
   fresh() {
-    return { values: VehicleConfig.defaults(), unlocked: 1, best: [0, 0, 0, 0, 0], level: 0, muted: false, music: true };
+    return { values: VehicleConfig.defaults(), unlocked: 1, best: LEVELS.map(() => 0), level: 0, muted: false, music: true };
   },
   sanitize(raw) {
     const s = Save.fresh();
@@ -279,6 +306,7 @@ const Save = {
     const int = (x, lo, hi, d) => { const n = Math.round(Number(x)); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
     s.unlocked = int(raw.unlocked, 1, Tracks.count, 1);
     if (Array.isArray(raw.best)) s.best = s.best.map((_, i) => int(raw.best[i], 0, 10, 0));
+    while (s.unlocked < Tracks.count && s.best[s.unlocked - 1] === 10) s.unlocked++;  // a level added after it was all done
     s.level = int(raw.level, 0, s.unlocked - 1, 0);
     s.muted = !!raw.muted;
     s.music = raw.music !== false;  // saves from before the switch have music on
@@ -419,6 +447,18 @@ function createSim(pl, levelIndex, values, opts = {}) {
     world.createJoint(new pl.RevoluteJoint({}, prev, ground, pl.Vec2(b.x1, b.y1)));
   }
 
+  const seesaws = geom.seesaws.map(q => {
+    const body = world.createDynamicBody({ position: pl.Vec2(q.x, q.y), angle: q.up, angularDamping: 0.3 });
+    body.createFixture(new pl.Polygon(q.shape.map(p => pl.Vec2(p.x, p.y))), { density: SEESAW_DENSITY, friction: 0.9 });
+    const c = q.counter, half = c.size / 2;
+    body.createFixture(new pl.Box(half, half, pl.Vec2(c.x, -q.t - half), 0), { density: c.mass / c.size ** 2, filterMaskBits: 0 });
+    body.setUserData({ kind: "plank" });
+    // Hinged to the ground, so the two do not collide: the limits are where an end meets it.
+    world.createJoint(new pl.RevoluteJoint({ enableLimit: true, lowerAngle: q.down, upperAngle: q.up,
+      localAnchorA: pl.Vec2(q.x, q.y), localAnchorB: pl.Vec2(0, 0), referenceAngle: 0 }, ground, body));
+    return { body, q, was: q.up };
+  });
+
   // The car. The run-up is flat at y = 0; lift the chassis so the lower wheel just clears it.
   const x0 = geom.spawnX;
   const lift = Math.max(...spec.wheels.map(w => w.r - w.y)) + 0.05;
@@ -492,7 +532,7 @@ function createSim(pl, levelIndex, values, opts = {}) {
   const TILT_ACC = 3;    // rad/s² of tilt (torque = TILT_ACC × car inertia): about a quarter turn in 1 s in the air
   const TILT_MAX_W = 2;  // rad/s: no more tilt torque once the chassis spins this fast in the tilt direction
   const sim = {
-    geom, spec, world, chassis, wheels, tires, cargo, planks, mass, t: 0,
+    geom, spec, world, chassis, wheels, tires, cargo, planks, seesaws, mass, t: 0,
     get fuel() { return fuel; },
     get running() { return running; },
     start() {
@@ -521,6 +561,11 @@ function createSim(pl, levelIndex, values, opts = {}) {
         }
         for (const t of tires) t.pushPull();
         world.step(1 / 60 / n, 10, 8);
+      }
+      // The end of a seesaw striking the ground is a thump too.
+      for (const s of seesaws) {
+        const was = s.was, now = s.was = s.body.getAngle(), end = now >= s.q.up - 0.01 ? s.q.a : now <= s.q.down + 0.01 ? s.q.b : 0;
+        if (end) impact = Math.max(impact, Math.abs(now - was) * 60 * end);
       }
       sim.t += 1 / 60;
       return { boosting, impact };
@@ -561,6 +606,7 @@ const SOLUTIONS = [
   { note: "big wheels at high speed jump the pits", values: { ...VehicleConfig.defaults(), rearRadius: 10, frontRadius: 10, motorSpeed: 12 } },
   { note: "a long chassis rides over the sagging planks", values: { ...VehicleConfig.defaults(), chassisWidth: 6 } },
   { note: "gear wheels and more torque on the ice", values: { ...VehicleConfig.defaults(), wheelType: 2, motorTorque: 6 } },
+  { note: "more torque climbs the steep last board", values: { ...VehicleConfig.defaults(), motorTorque: 8 } },
 ];
 
 const LithiumTests = {
@@ -572,8 +618,8 @@ const LithiumTests = {
     const ok = (c, msg) => { if (!c) throw new Error(msg || "assertion failed"); };
     const near = (a, b, eps, msg) => ok(Math.abs(a - b) <= eps, (msg || "") + ` expected ${b} got ${a}`);
 
-    test("five levels build", () => {
-      ok(Tracks.count === 5, "count " + Tracks.count);
+    test("six levels build", () => {
+      ok(Tracks.count === 6, "count " + Tracks.count);
       for (let i = 0; i < Tracks.count; i++) {
         const g = Tracks.build(i);
         ok(typeof Tracks.name(i) === "string" && Tracks.name(i).length > 0, "name");
@@ -611,6 +657,22 @@ const LithiumTests = {
       ok(kinds.has("ice") && kinds.has("grip"), "friction kinds");
       const steep = Math.max(...Tracks.build(1).segments.map(s => Math.abs(Math.atan2(s.y1 - s.y0, s.x1 - s.x0))));
       near(steep * 180 / Math.PI, 35, 0.01, "steepest slope");
+    });
+    test("seesaws: pivots near the middle, the ends reach the ground, the near end is a little heavier", () => {
+      const g = Tracks.build(5);
+      ok(g.seesaws.length >= 6, "seesaws");
+      for (const q of g.seesaws) {
+        const at = q.a / (q.a + q.b);
+        ok(at >= 0.3 && at <= 0.7, "pivot at " + at);
+        for (const [ang, x] of [[q.up, -q.a], [q.down, q.b]]) near(x * Math.sin(ang) - q.t * Math.cos(ang), -q.h, 1e-9, "end on the ground");
+        const mass = SEESAW_DENSITY * 2 * q.t * (q.a + q.b), torque = mass * (q.b - q.a) / 2 + q.counter.mass * q.counter.x;
+        ok(torque < 0 && torque > -0.1 * mass * (q.a + q.b), "balance " + torque);
+        const c = q.counter;  // the counterweight never reaches the ground
+        for (const ang of [q.up, q.down]) for (const dx of [-1, 1]) {
+          const y = (c.x + dx * c.size / 2) * Math.sin(ang) - (q.t + c.size) * Math.cos(ang);
+          ok(y > -q.h, "counterweight clears the ground");
+        }
+      }
     });
     test("bridge planks span the gap with a sag", () => {
       const b = { x0: 10, x1: 18, y0: 2, y1: 2 };
@@ -718,15 +780,17 @@ const LithiumTests = {
     });
     test("save sanitize survives junk", () => {
       const f = Save.fresh();
-      ok(f.unlocked === 1 && f.level === 0 && f.best.length === 5 && f.muted === false && f.music === true, "fresh");
+      ok(f.unlocked === 1 && f.level === 0 && f.best.length === 6 && f.muted === false && f.music === true, "fresh");
       ok(Save.sanitize({}).music === true && Save.sanitize({ music: false }).music === false, "music");
       const s = Save.sanitize({ values: { cargo: 99 }, unlocked: 42, best: [3, "x", 99], level: 7, muted: 1 });
-      ok(s.values.cargo === 6 && s.unlocked === 5, "values/unlocked");
-      ok(JSON.stringify(s.best) === "[3,0,10,0,0]", "best " + JSON.stringify(s.best));
-      ok(s.level === 4 && s.muted === true, "level/muted");
+      ok(s.values.cargo === 6 && s.unlocked === 6, "values/unlocked");
+      ok(JSON.stringify(s.best) === "[3,0,10,0,0,0]", "best " + JSON.stringify(s.best));
+      ok(s.level === 5 && s.muted === true, "level/muted");
+      const done = Save.sanitize({ unlocked: 5, best: [10, 10, 10, 10, 10] });  // finished before level 6 existed
+      ok(done.unlocked === 6 && done.best.length === 6, "a finished game opens the new level");
       for (const junk of [null, 5, "x", [], { unlocked: -3, level: -1 }]) {
         const j = Save.sanitize(junk);
-        ok(j.unlocked === 1 && j.level === 0 && j.best.length === 5, "junk " + JSON.stringify(junk));
+        ok(j.unlocked === 1 && j.level === 0 && j.best.length === 6, "junk " + JSON.stringify(junk));
       }
     });
 
@@ -750,6 +814,22 @@ const LithiumTests = {
       for (let k = 0; k < 120; k++) sim.step();
       const lowest = Math.min(...sim.planks.map(b => b.getPosition().y));
       ok(lowest > sim.geom.minY - 3, "planks fell: " + lowest);
+    });
+    test("seesaws wait with the near end down, tip under the car, and come back", () => {
+      const sim = createSim(pl, 5, { ...VehicleConfig.defaults(), motorTorque: 8 });
+      for (let k = 0; k < 60; k++) sim.step();
+      ok(sim.seesaws.every(s => Math.abs(s.body.getAngle() - s.q.up) < 0.03), "near end down");
+      sim.start();
+      const tipped = sim.seesaws.map(() => null), first = sim.seesaws[0];
+      for (let k = 0; k < 60 * 90; k++) {
+        sim.step();
+        const x = sim.state().x;
+        sim.seesaws.forEach((s, i) => { if (tipped[i] === null && s.body.getAngle() < s.q.down + 0.03) tipped[i] = x - s.q.x; });
+        if (x > sim.geom.scoreEndX) break;
+      }
+      // Not before the car's middle has passed the post, and fully over while its rear wheel is still on the board.
+      ok(tipped.every((d, i) => d !== null && d > 0 && d < sim.seesaws[i].q.b + 1.2), "tip past the post: " + tipped.map(d => d && d.toFixed(1)));
+      ok(first.body.getAngle() > first.q.up - 0.03, "back again");
     });
     test("zero motor speed ends stuck", () => {
       const r = Sim.runHeadless(pl, 0, VehicleConfig.defaults(), { maxT: 10, opts: { motorSpeed: 0 } });
@@ -1073,6 +1153,16 @@ function buildWorld() {
     const len = b.getUserData().len;
     world.dynamic.push({ body: b, obj: polyMesh(rectPts(0, -0.1, len / 2 - 0.02, 0.1), C.track, 0.2) });
   }
+  for (const { body, q } of sim.seesaws) {
+    const post = polyMesh([{ x: q.x - 0.45, y: q.base }, { x: q.x + 0.45, y: q.base }, { x: q.x, y: q.y + 0.05 }], C.black, 0.15);
+    world.static.push(post);
+    scene.add(post);
+    const board = new THREE.Group();
+    board.add(polyMesh(q.shape, C.track, 0.2));
+    board.add(polyMesh(rectPts(q.counter.x, -q.t - q.counter.size / 2, q.counter.size / 2, q.counter.size / 2), C.tyre, 0.18));
+    board.add(circleMesh(0.07, C.black, 0.25));
+    world.dynamic.push({ body, obj: board });
+  }
   for (const d of world.dynamic) scene.add(d.obj);
   syncBodies();
 }
@@ -1291,7 +1381,7 @@ addEventListener("keydown", e => {
   if (e.code === "Space" && e.target && e.target.tagName === "BUTTON") e.preventDefault();
   if (e.code === "KeyM") { if (!e.repeat) { sound.toggleMute(); saveSound(); } return; }
   if (e.code === "KeyR" && (mode === "run" || mode === "over")) { if (!e.repeat) playerRestart(); return; }
-  if (mode === "garage" && /^Digit[1-5]$/.test(e.code)) { setLevel(Number(e.code.slice(5)) - 1); return; }
+  if (mode === "garage" && /^Digit[1-6]$/.test(e.code)) { setLevel(Number(e.code.slice(5)) - 1); return; }
   if (mode === "run" && ["Space", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.code)) {
     e.preventDefault();
     keys.add(e.code);
