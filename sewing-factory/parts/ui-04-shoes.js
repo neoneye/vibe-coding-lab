@@ -21,7 +21,7 @@ const SHOES = {
   engineer: { name: 'Black engineer boots with heel chains', kind: 'boot', heel: 3.2, platform: 0.6, sole: 1.25, toe: 1.1, welt: 1.15, heelTop: 3.5, heelTip: 3.4, heelSq: 0.3, ankle: 21, room: 0.75, soleMat: 'rubber', upMat: 'oiled', pipe: 1, lug: 1.9, engineer: true },
   // Pointed ankle boots after the owner's reference photos: chocolate brown leather, a short close shaft with a zip up the inside,
   // a long pointed toe on a thin sole, and a slim tapered heel covered in silver.
-  pointed: { name: 'Brown pointed ankle boots, silver heel', kind: 'boot', heel: 9.5, platform: 0, sole: 0.4, toe: 1.17, toeN: 1.25, welt: 0.1, heelTop: 1.55, heelTip: 0.5, heelSq: 0.8, ankle: 9, room: 0.5, soleMat: 'rubber', heelMat: 'silver', upMat: 'chocolate', zip: 'gore', hideToes: true, smoothVamp: true, zipFoot: true, fillet: 0.9 },
+  pointed: { name: 'Brown pointed ankle boots, silver heel', kind: 'boot', heel: 9.5, platform: 0, sole: 0.4, toe: 1.17, toeN: 1.25, welt: 0.1, heelTop: 1.55, heelTip: 0.5, heelSq: 0.8, ankle: 9, room: 0.5, soleMat: 'rubber', heelMat: 'silver', upMat: 'chocolate', zip: 'gore', hideToes: true, smoothVamp: true, zipFoot: true, fillet: 0.9, heelIn: 0.45 },
   chunky: { name: 'Chunky boots', kind: 'boot', heel: 3.5, platform: 3.2, sole: 1.3, toe: 1.05, welt: 0.6, heelTop: 3.3, heelTip: 3.2, heelSq: 0.25, shaft: 5, soleMat: 'rubber', upMat: 'leather' },
 };
 if (!SHOES[S.shoe]) S.shoe = 'none';   // a saved or linked shoe that no longer exists
@@ -110,11 +110,13 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
     const Wd = shoe.smoothVamp ? (s => s < 0.7 ? half(s) : point(s)) : (s => s < 0.8 ? half(s) : half(0.8) * shut(s));   // the foot's outline, closed round the toes
     const shutAt = shoe.smoothVamp ? (s => s < 0.7 ? 1 : point(s) / wB) : (s => s < 0.8 ? 1 : shut(s));   // how far the room and the welt round it have closed
     const sq = (v, e) => Math.sign(v) * Math.pow(Math.abs(v), e);
+    /* shoe.heelIn: the part of the shoe behind the ankle is shortened to this share of its length, so the back of the shoe drops nearly straight from the back of the leg and the heel stands further forward, under it */
+    const hc = x => { if (!shoe.heelIn || x >= xa) return x; const d = xa - x, c = shoe.heelIn, w = 1.2; return xa - (c * d + (1 - c) * w * (1 - Math.exp(-d / w))); };
     // sole: a slab under the whole foot, thicker under the forefoot by the platform
     add(gridGeo(24, shoe.lug ? 176 : 44, (u, v) => {
       const s = v * sT, ph = (sgn > 0 ? u : 1 - u) * TAU, w = (Wd(s) + shoe.welt * shutAt(s)) * (s < 0.05 ? Math.sqrt(s / 0.05) : 1), z = mid(Math.min(s, 0.84)) + w * sq(Math.cos(ph), 0.4);   // closed to a point at both ends
       /* shoe.lug: a lug sole, with grooves this far apart cut across the tread of the forefoot */
-      const x = sl(s, z), groove = shoe.lug && s > 0.36 && s < sT - 0.03 && Math.sin(ph) < -0.02 && Math.sin(TAU * s * L / shoe.lug) > 0.1 ? 0.5 * th : 0, bot = -(th + P * smooth(xb - 0.3 * L, xb - 0.08 * L, x)) + groove;
+      const x = hc(sl(s, z)), groove = shoe.lug && s > 0.36 && s < sT - 0.03 && Math.sin(ph) < -0.02 && Math.sin(TAU * s * L / shoe.lug) > 0.1 ? 0.5 * th : 0, bot = -(th + P * smooth(xb - 0.3 * L, xb - 0.08 * L, x)) + groove;
       const back = shoe.split ? 1.0 * k * Math.exp(-Math.pow((z - (mid(0.84) - 2.05 * k)) / (0.36 * k), 2)) * smooth(0.94, 1, s / sT) : 0;   // the sole is notched at the tip with the toe box
       return place([x - back, lerp(bot, -0.04, (1 + sq(Math.sin(ph), 0.4)) / 2), z]);
     }, true), shoe.soleMat);
@@ -125,7 +127,7 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
         return place([x + (under ? 0 : 0.06), under ? botAt(x) - 0.05 : lerp(botAt(x) - 0.05, -0.04, (t - 0.85) / 0.15), zc + (uu - 0.5) * 2 * w]); }), 'gore'); }
     // heel: a post from under the heel bone straight down to the floor
     const hx = Math.max(0.09 * L, Math.max(shoe.heelTop || 0, shoe.heelTip || 0) * k + 0.35);   // far enough forward that the whole post is under the heel, whatever its width
-    const G = place([xb + 0.05 * L, -(th + P), 0])[1], Ht = place([hx, -th * 0.6, mid(hx / L)]);
+    const G = place([xb + 0.05 * L, -(th + P), 0])[1], Ht = place([hc(hx) + (shoe.heelIn ? 1.3 * k : 0), -th * 0.6, mid(hx / L)]);
     if (shoe.heelTop && Ht[1] - G > 0.6) add(gridGeo(20, 12, (u, w) => {   // the last rows close the post underneath: the tread of the heel, not a hollow tube
       const v = Math.min(1, w / 0.84), shut = w > 0.84 ? Math.max(0, 1 - (w - 0.84) / 0.16) : 1;
       const ph = (sgn > 0 ? u : 1 - u) * TAU, r = lerp(shoe.heelTop, shoe.heelTip, Math.pow(v, 0.55)) * k * shut, a = r * sq(Math.cos(ph), shoe.heelSq), c = r * sq(Math.sin(ph), shoe.heelSq), fw = 0.6 * k * v;
@@ -178,12 +180,12 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
             /* over the first stretch the section turns from the lean the bent foot gives it to the one the curve asks for */
             const wv = smooth(V0, V0 + 0.09, s), yc0 = Math.max(0.3, c[1]);
             vampC.set(key, [lerp(yc0 * Math.sin(al), clamp(X, vamp[0][0], vamp[2][0]) - so[0], wv), lerp(yc0 * Math.cos(al), (1 - ta) * (1 - ta) * vamp[0][1] + 2 * ta * (1 - ta) * vamp[1][1] + ta * ta * vamp[2][1] - so[1], wv), yc0]); }
-          const [Dx, Dy, yc] = vampC.get(key), x0 = sl(s, z) - back, S0 = bend([x0, 0, z]), r = clamp((yy - 0.05) / yc, 0, 1);
+          const [Dx, Dy, yc] = vampC.get(key), x0 = hc(sl(s, z) - back), S0 = bend([x0, 0, z]), r = clamp((yy - 0.05) / yc, 0, 1);
           // Up by the ankle the foot of the boot closes in round the shaft: nothing stands further forward there than the
           // shaft's own front at that place across the foot, so the top of the foot lies on the shaft and does not stand off it as a flap.
           const bx = S0[0] + r * Dx, by = S0[1] + r * Dy;
           const Q = [x0, yy - 0.05, z, sn]; Q.bent = [bx, by, z]; return Q; }
-        return [sl(s, z) - back, yy - 0.05, z, sn];
+        return [hc(sl(s, z) - back), yy - 0.05, z, sn];
       };
       if (shoe.smoothVamp) { const uT = sgn > 0 ? 0.25 : 0.75, tp = q => { const c = bootFoot(uT, q / sT, true); return bend([c[0], c[1], c[2]]); }, P0 = tp(V0), Pa = tp(V0 - 0.02), P2 = tp(V1);
         /* the curve leaves the top of the ankle inside the shaft, comes out down the front of the shaft and sweeps forward to the tip: hollow, as the front of a boot is */
