@@ -21,7 +21,7 @@ const SHOES = {
   engineer: { name: 'Black engineer boots with heel chains', kind: 'boot', heel: 3.2, platform: 0.6, sole: 1.25, toe: 1.1, welt: 1.15, heelTop: 3.5, heelTip: 3.4, heelSq: 0.3, ankle: 21, room: 0.75, soleMat: 'rubber', upMat: 'oiled', pipe: 1, lug: 1.9, engineer: true },
   // Pointed ankle boots after the owner's reference photos: chocolate brown leather, a short close shaft with a zip up the inside,
   // a long pointed toe on a thin sole, and a slim tapered heel covered in silver.
-  pointed: { name: 'Brown pointed ankle boots, silver heel', kind: 'boot', heel: 9.5, platform: 0, sole: 0.3, toe: 1.17, toeN: 1.25, welt: -0.3, heelTop: 1.55, heelTip: 0.5, heelSq: 0.8, ankle: 9, room: 0.5, soleMat: 'rubber', heelMat: 'silver', upMat: 'chocolate', zip: 'gore', hideToes: true, smoothVamp: true, zipFoot: true, fillet: 0.9, heelIn: 0.45, frontSeam: true, straightTop: true, heelCap: 0.1 },
+  pointed: { name: 'Brown pointed ankle boots, silver heel', kind: 'boot', heel: 9.5, platform: 0, sole: 0.3, toe: 1.17, toeN: 1.25, welt: -0.04, wallDown: true, heelTop: 1.55, heelTip: 0.5, heelSq: 0.8, ankle: 9, room: 0.5, soleMat: 'rubber', heelMat: 'silver', upMat: 'chocolate', zip: 'gore', hideToes: true, smoothVamp: true, zipFoot: true, fillet: 0.9, heelIn: 0.45, frontSeam: true, straightTop: true, heelCap: 0.1 },
   chunky: { name: 'Chunky boots', kind: 'boot', heel: 3.5, platform: 3.2, sole: 1.3, toe: 1.05, welt: 0.6, heelTop: 3.3, heelTip: 3.2, heelSq: 0.25, shaft: 5, soleMat: 'rubber', upMat: 'leather' },
 };
 if (!SHOES[S.shoe]) S.shoe = 'none';   // a saved or linked shoe that no longer exists
@@ -167,7 +167,8 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
       let vamp = null; const V0 = 0.2 /* from the front of the ankle: further forward, the part of the boot round the ankle leaned out of the shaft in a fold */, V1 = sT * 0.995, vampC = new Map(), zCleft = mid(0.84) - 2.05 * k, bootFoot = (u, v, plain) => {   // in the foot's own frame
         const s = v * sT, ph = (sgn > 0 ? u : 1 - u) * TAU, c = Math.cos(ph), sn = Math.sin(ph), a = Wd(s) + e * shutAt(s), sm = Math.min(s, 0.84), g = s < 0.05 ? Math.sqrt(s / 0.05) : 1;
         const t = (s < 0.84 ? top(s) : lerp(top(0.84) + 0.5 * k, 2.4 * k, (s - 0.84) / (sT - 0.84)) * Math.pow(Math.max(0.02, 1 - Math.pow((s - 0.84) / (sT - 0.84 + 0.01), 2)), 0.45)) + e;
-        const upw = (1 + sn) / 2, z = a * sq(c, 0.8) * lerp(1, lerp(Math.min(1.05, (ankleW + e) / a) * smooth(0.02, 0.14, s) + 0.7 * (1 - smooth(0.02, 0.14, s)), 0.92, smooth(0.3, 0.6, s)), upw) + mid(sm);
+        /* shoe.wallDown: below its widest line the upper drops straight to the sole, so it meets the sole's edge all round; the usual upper rounds in underneath like the foot, which leaves a wedge of air above a thin flat sole */
+        const upw = (1 + sn) / 2, z = a * sq(c, shoe.wallDown && sn < 0 ? 0.1 : 0.8) * lerp(1, lerp(Math.min(1.05, (ankleW + e) / a) * smooth(0.02, 0.14, s) + 0.7 * (1 - smooth(0.02, 0.14, s)), 0.92, smooth(0.3, 0.6, s)), upw) + mid(sm);
         let yy = t * (sn > 0 ? 0.5 + 0.5 * sn : 0.5 - 0.5 * Math.pow(-sn, 0.35)); yy = 2.2 * k + (yy - 2.2 * k) * g;
         if (shoe.ankle < 0) { const cap = hA + shoe.ankle; if (yy > cap) yy = cap + 0.25 * (1 - Math.exp(-(yy - cap) / 0.8)); }   // a low shoe: its top line lies level below the ankle bone, a little rounded
         // a split toe: the tip of the toe box is notched between the big toe and the rest. (The toes fill the box, so the
