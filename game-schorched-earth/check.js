@@ -9,6 +9,7 @@ require('./js/physics.js');
 require('./js/ai.js');
 require('./js/tank.js');
 require('./js/projectile.js');
+require('./js/drive.js');
 require('./js/audio.js'); // must load without an AudioContext
 require('./js/game.js');  // must load without touching the DOM
 
@@ -90,6 +91,54 @@ const hits = SE.applyExplosion(505, flatCopy[505], nuke, flatCopy, tanks, 600);
 check('near tank damaged, far tank spared',
     tanks[0].hp < 100 && hits.some(h => h.tank === tanks[0]));
 check('blast craters terrain', flatCopy[505] > 560);
+
+// --- driving ---
+const mkTank = (x, name) => Object.assign(Object.create(SE.Tank.prototype),
+    { x, y: 0, hp: 100, alive: true, name });
+const driver = mkTank(480, 'D');
+const plain = new Float64Array(960).fill(400);
+const reach = SE.drive.plan(driver, 1, plain, [driver]);
+check('flat ground: a full tank of fuel is the reach, both ways',
+    reach.steps.length === SE.drive.FUEL && reach.stop === 'fuel' &&
+    SE.drive.plan(driver, -1, plain, [driver]).steps[SE.drive.FUEL - 1].x === 480 - SE.drive.FUEL);
+check('planning does not move the tank', driver.x === 480);
+const hill = Float64Array.from(plain, (y, x) => x > 480 ? y - (x - 480) : y);
+check('climbing uses more fuel than flat ground',
+    SE.drive.plan(driver, 1, hill, [driver]).steps.length < SE.drive.FUEL * 0.8);
+const wall = Float64Array.from(plain, (y, x) => x >= 520 ? y - 60 : y);
+const atWall = SE.drive.plan(driver, 1, wall, [driver]);
+check('a wall stops the tank', atWall.stop === 'steep' &&
+    atWall.steps[atWall.steps.length - 1].x < 520);
+const blocker = mkTank(560, 'B');
+const atTank = SE.drive.plan(driver, 1, plain, [driver, blocker]);
+check('another tank is in the way', atTank.stop === 'tank' && atTank.other === blocker &&
+    480 + atTank.steps.length === 560 - SE.drive.TANK_GAP);
+blocker.alive = false;
+check('a wreck is not in the way',
+    SE.drive.plan(driver, 1, plain, [driver, blocker]).stop === 'fuel');
+blocker.alive = true; blocker.x = 490;
+check('tanks that stand too close can still part',
+    SE.drive.plan(driver, 1, plain, [driver, blocker]).steps.length === 0 &&
+    SE.drive.plan(driver, -1, plain, [driver, blocker]).steps.length === SE.drive.FUEL);
+const atEdge = SE.drive.plan(mkTank(40, 'E'), -1, plain, []);
+check('the tank stays on the map', atEdge.stop === 'edge' &&
+    atEdge.steps[atEdge.steps.length - 1].x === SE.drive.EDGE);
+const cliff = Float64Array.from(plain, (y, x) => x >= 500 ? y + 100 : y);
+const over = SE.drive.plan(driver, 1, cliff, [driver]);
+check('driving off a cliff is fall damage, once, at the landing',
+    SE.drive.take(over, 60).reduce((n, st) => n + st.dmg, 0) === driver.fallDamage(100) &&
+    SE.drive.take(over, 19).every(st => st.dmg === 0) &&
+    SE.drive.take(over, 20)[19].dmg === driver.fallDamage(100));
+const slope = Float64Array.from(plain, (y, x) => x > 480 ? y + 2 * (x - 480) : y);
+check('rolling down a long slope is not a fall',
+    SE.drive.take(SE.drive.plan(driver, 1, slope, [driver]), 50).every(st => st.dmg === 0));
+for (const [r, out] of [[22, true], [38, true], [75, false]]) {
+    const pit = Float64Array.from(plain);
+    SE.terrain.carve(pit, 480, 400, r, 600);
+    const p = SE.drive.plan(driver, 1, pit, [driver]);
+    check('crater of radius ' + r + (out ? ' can be left' : ' holds the tank'),
+        (480 + p.steps.length > 480 + r) === out);
+}
 
 console.log(failures === 0 ? '\nAll checks passed.' : '\n' + failures + ' check(s) FAILED');
 process.exit(failures === 0 ? 0 : 1);

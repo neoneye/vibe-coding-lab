@@ -106,6 +106,12 @@ window.SE = window.SE || {};
         sweep(900, 1600, 0.12, 0.25, 'square'); // MIRV separation blip
     }
 
+    function playDrive() {
+        if (!ready()) return;
+        sweep(62, 48, 0.14, 0.16, 'sawtooth'); // one chug of the engine
+        noiseBurst(350, 120, 0.1, 0.12);       // treads
+    }
+
     function playDeath() {
         if (!ready()) return;
         sweep(400, 45, 0.7, 0.5, 'sawtooth'); // falling whine
@@ -118,6 +124,7 @@ window.SE = window.SE || {};
         playFire: playFire,
         playExplosion: playExplosion,
         playSplit: playSplit,
+        playDrive: playDrive,
         playDeath: playDeath
     };
 })(window.SE);

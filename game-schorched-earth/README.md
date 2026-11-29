@@ -24,11 +24,24 @@ Open `index.html` in any modern browser. That's it.
 | ↑ / ↓ | Power up / down |
 | Tab / Shift+Tab | Cycle weapon |
 | Space | Fire |
+| A / D | Move instead of firing: pick a spot to the left / right |
+| V | Start or cancel a move |
 | M | Toggle sound |
 | F | Fullscreen |
 | Esc | Leave fullscreen, else quit to menu |
 
 The HUD buttons mirror everything for mouse play.
+
+## Moving
+
+A human can spend the turn on driving sideways instead of firing. A or D (or
+the MOVE button) shows how far the tank gets both ways; pick a spot with A/D or
+← / → and drive there with Space. V or CANCEL goes back to aiming, and the turn
+is not spent until the tank drives off.
+
+Each move has the same fuel, and climbing uses more of it. The tank cannot climb
+a steep wall (a nuke crater or a dirt pile holds it), drive through another tank
+or leave the map. Driving off a cliff costs fall damage. The AI does not move.
 
 ## Weapons
 

@@ -6,6 +6,7 @@ window.SE = window.SE || {};
 
     var W = 960, H = 600;
     var SIM_DT = 1 / 240;
+    var DRIVE_SPEED = 60; // px/s along the ground
 
     var canvas, ctx;
     var state = 'title'; // title | setup | playing | roundEnd | matchEnd
@@ -217,7 +218,9 @@ window.SE = window.SE || {};
             aiTimer: 0,
             postTimer: 0,
             shotExplosions: [],
-            currentTarget: null
+            currentTarget: null,
+            move: null,  // while a human picks where to drive, see enterMove
+            drive: null  // while a tank drives, see startDrive
         };
         state = 'playing';
         showHud();
@@ -243,6 +246,7 @@ window.SE = window.SE || {};
             game.wind + (Math.random() * 2 - 1) * 3));
         game.shotExplosions = [];
         game.currentTarget = null;
+        game.move = null;
         var tank = currentTank();
         // if the selected weapon ran dry, hop to one with ammo
         if (tank.ammo[tank.weapon().id] <= 0) tank.cycleWeapon(1);
@@ -310,6 +314,10 @@ window.SE = window.SE || {};
                 t: 0
             });
         });
+        announceDeaths();
+    }
+
+    function announceDeaths() {
         game.tanks.forEach(function (t) {
             if (!t.alive && !t.deathAnnounced) {
                 t.deathAnnounced = true;
@@ -318,6 +326,91 @@ window.SE = window.SE || {};
                 banner(t.name + ' destroyed!', 1500);
             }
         });
+    }
+
+    // ---- moving: spends the turn, instead of firing
+
+    function enterMove() {
+        var tank = currentTank();
+        game.move = {
+            left: SE.drive.plan(tank, -1, game.hm, game.tanks),
+            right: SE.drive.plan(tank, 1, game.hm, game.tanks),
+            offset: 0 // px from the tank, fractional while a key is held
+        };
+    }
+
+    function leaveMove() {
+        game.move = null;
+    }
+
+    function shiftMove(px) {
+        var mv = game.move;
+        mv.offset = Math.max(-mv.left.steps.length,
+            Math.min(mv.right.steps.length, mv.offset + px));
+    }
+
+    // The part of the plan that leads to the chosen spot.
+    function moveSteps() {
+        var off = Math.round(game.move.offset);
+        return SE.drive.take(off < 0 ? game.move.left : game.move.right, Math.abs(off));
+    }
+
+    function startDrive() {
+        var steps = moveSteps();
+        if (steps.length === 0) {
+            banner('Pick a spot with ◀ ▶ first', 1200);
+            return;
+        }
+        var tank = currentTank();
+        game.move = null;
+        game.drive = { steps: steps, i: 0, part: 0, fromX: tank.x, fromY: tank.y, soundT: 0 };
+        game.phase = 'drive';
+        // what the AI learned about hitting this tank no longer holds
+        game.tanks.forEach(function (t) {
+            if (t.lastMiss && t.lastMiss.targetName === tank.name) t.lastMiss = null;
+        });
+    }
+
+    function updateDrive(dt) {
+        var d = game.drive, tank = currentTank();
+        d.soundT -= dt;
+        if (d.soundT <= 0) { SE.audio.playDrive(); d.soundT = 0.11; }
+        d.part += DRIVE_SPEED * dt;
+        while (d.i < d.steps.length && d.part >= d.steps[d.i].cost) {
+            var s = d.steps[d.i++];
+            d.part -= s.cost;
+            d.fromX = s.x;
+            d.fromY = s.y - SE.Tank.BODY_H / 2;
+            if (s.dmg > 0) {
+                tank.hp = Math.max(0, tank.hp - s.dmg);
+                game.floats.push({ x: s.x, y: d.fromY - 30, text: '-' + s.dmg + ' (fall)', t: 0 });
+                SE.audio.playExplosion(22, true); // the thud of landing
+                if (tank.hp === 0) { tank.alive = false; d.i = d.steps.length; }
+            }
+        }
+        tank.x = d.fromX;
+        tank.y = d.fromY;
+        if (d.i < d.steps.length) {
+            var next = d.steps[d.i], f = d.part / next.cost;
+            tank.x += (next.x - d.fromX) * f;
+            tank.y += (next.y - SE.Tank.BODY_H / 2 - d.fromY) * f;
+            return;
+        }
+        game.drive = null;
+        announceDeaths();
+        game.phase = 'post';
+        game.postTimer = 0.6;
+    }
+
+    // Space / the red button: drive when a spot is being picked, else fire.
+    function commitTurn() {
+        if (game.move) startDrive();
+        else fire();
+    }
+
+    function toggleMove() {
+        if (game.move) leaveMove();
+        else enterMove();
     }
 
     function endOfShot() {
@@ -433,12 +526,23 @@ window.SE = window.SE || {};
             e.preventDefault();
         }
         if (!isHumanAiming()) return;
-        keys[e.key] = true;
+        if (e.ctrlKey || e.metaKey || e.altKey) return; // browser shortcuts
+        var key = keyName(e);
+        keys[key] = true;
         var tank = currentTank();
-        if (e.key === 'Tab') {
+        if (key === ' ') {
+            commitTurn();
+        } else if (key === 'v') {
+            if (!e.repeat) toggleMove();
+        } else if (key === 'a' || key === 'd') {
+            if (e.repeat) return;
+            if (!game.move) enterMove();
+            shiftMove(key === 'a' ? -1 : 1);
+        } else if (game.move) {
+            if (!e.repeat && key === 'ArrowLeft') shiftMove(-1);
+            if (!e.repeat && key === 'ArrowRight') shiftMove(1);
+        } else if (key === 'Tab') {
             tank.cycleWeapon(e.shiftKey ? -1 : 1);
-        } else if (e.key === ' ') {
-            fire();
         } else if (!e.repeat) {
             // immediate nudge so a quick tap registers even though held keys
             // are processed per-frame
@@ -451,7 +555,12 @@ window.SE = window.SE || {};
     }
 
     function onKeyUp(e) {
-        keys[e.key] = false;
+        keys[keyName(e)] = false;
+    }
+
+    // Letters without their Shift state, so a key cannot stick down.
+    function keyName(e) {
+        return e.key.length === 1 ? e.key.toLowerCase() : e.key;
     }
 
     // held-key aiming, called each frame
@@ -459,6 +568,12 @@ window.SE = window.SE || {};
         if (!isHumanAiming()) return;
         var tank = currentTank();
         var fine = keys.Shift ? 0.22 : 1;
+        if (game.move) {
+            var moveRate = 70 * fine;
+            if (keys.ArrowLeft || keys.a) shiftMove(-moveRate * dt);
+            if (keys.ArrowRight || keys.d) shiftMove(moveRate * dt);
+            return;
+        }
         var angleRate = 42 * fine, powerRate = 34 * fine;
         if (keys.ArrowLeft) tank.angle = Math.min(180, tank.angle + angleRate * dt);
         if (keys.ArrowRight) tank.angle = Math.max(0, tank.angle - angleRate * dt);
@@ -502,9 +617,11 @@ window.SE = window.SE || {};
             });
         };
         holdRepeat('btnAngleUp', function () {
+            if (game.move) { shiftMove(4); return; }
             currentTank().angle = Math.min(180, currentTank().angle - 1);
         });
         holdRepeat('btnAngleDown', function () {
+            if (game.move) { shiftMove(-4); return; }
             currentTank().angle = Math.max(0, currentTank().angle + 1);
         });
         holdRepeat('btnPowerUp', function () {
@@ -520,7 +637,11 @@ window.SE = window.SE || {};
             if (isHumanAiming()) currentTank().cycleWeapon(1);
         });
         document.getElementById('btnFire').addEventListener('click', function () {
-            if (isHumanAiming()) fire();
+            if (isHumanAiming()) commitTurn();
+        });
+        document.getElementById('btnMove').addEventListener('click', function () {
+            this.blur(); // Space must reach the game, not press this again
+            if (isHumanAiming()) toggleMove();
         });
 
         window.addEventListener('keydown', onKeyDown);
@@ -565,6 +686,8 @@ window.SE = window.SE || {};
                 stepProjectiles(SIM_DT);
             }
             if (game.projectiles.length === 0) endOfShot();
+        } else if (game.phase === 'drive') {
+            updateDrive(dt);
         } else if (game.phase === 'post') {
             game.postTimer -= dt;
             if (game.postTimer <= 0) {
@@ -671,7 +794,12 @@ window.SE = window.SE || {};
             tank.name + (tank.control === 'human' ? '' : ' (AI)');
         paintFlagChip(document.getElementById('hudFlag'), tank.country);
         document.getElementById('hudHp').textContent = 'HP ' + Math.max(0, tank.hp);
-        document.getElementById('hudAngle').textContent = Math.round(tank.angle);
+        var moving = !!game.move;
+        var aiming = isHumanAiming();
+        document.getElementById('hudAngleLabel').textContent = moving ? 'Drive' : 'Angle';
+        document.getElementById('hudAngleUnit').textContent = moving ? '' : '°';
+        document.getElementById('hudAngle').textContent = moving
+            ? Math.abs(Math.round(game.move.offset)) : Math.round(tank.angle);
         document.getElementById('hudPower').textContent = Math.round(tank.power);
         var weapon = tank.weapon();
         var ammo = tank.ammo[weapon.id];
@@ -679,7 +807,14 @@ window.SE = window.SE || {};
             weapon.name + (ammo === Infinity ? '' : ' ×' + ammo);
         document.getElementById('hudRound').textContent =
             'Round ' + match.round + '/' + match.totalRounds;
-        document.getElementById('btnFire').disabled = !isHumanAiming();
+        ['btnPowerDown', 'btnPowerUp', 'btnWeaponPrev', 'btnWeaponNext'].forEach(function (id) {
+            document.getElementById(id).disabled = moving;
+        });
+        document.getElementById('btnFire').textContent = moving ? 'DRIVE' : 'FIRE';
+        document.getElementById('btnFire').disabled =
+            !aiming || (moving && Math.round(game.move.offset) === 0);
+        document.getElementById('btnMove').textContent = moving ? 'CANCEL' : 'MOVE';
+        document.getElementById('btnMove').disabled = !aiming;
         drawWindsock();
     }
 
@@ -696,6 +831,7 @@ window.SE = window.SE || {};
                     (game.phase === 'aim' || game.phase === 'aiThink'),
                     barrelColorAt(t.y));
             });
+            if (state === 'playing' && game.move) drawMove();
             game.projectiles.forEach(function (p) { p.draw(ctx); });
             game.explosions.forEach(drawExplosion);
             game.floats.forEach(drawFloat);
@@ -703,6 +839,67 @@ window.SE = window.SE || {};
         } else if (menuTerrain) {
             drawTerrain(menuTerrain);
         }
+    }
+
+    // How far the tank can go both ways, and a ghost of it at the chosen spot.
+    function drawMove() {
+        var mv = game.move, tank = currentTank();
+        var off = Math.round(mv.offset);
+        ctx.fillStyle = '#ffee66';
+        [mv.left, mv.right].forEach(function (p) {
+            for (var i = 3; i < p.steps.length; i += 6) {
+                ctx.fillRect(p.steps[i].x - 1, p.steps[i].y - 3, 2, 2);
+            }
+            var end = p.steps[p.steps.length - 1];
+            if (end) ctx.fillRect(end.x - 1, end.y - 12, 2, 12);
+        });
+        var steps = moveSteps();
+        var x = tank.x, dmg = 0;
+        steps.forEach(function (s) { dmg += s.dmg; });
+        if (steps.length) {
+            x = steps[steps.length - 1].x;
+            var y = steps[steps.length - 1].y - SE.Tank.BODY_H / 2;
+            ctx.globalAlpha = 0.5;
+            ctx.fillStyle = '#ffee66';
+            ctx.fillRect(x - SE.Tank.BODY_W / 2, y - SE.Tank.BODY_H / 2,
+                SE.Tank.BODY_W, SE.Tank.BODY_H);
+            ctx.globalAlpha = 1;
+            ctx.strokeStyle = '#ffee66';
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(x - SE.Tank.BODY_W / 2, y - SE.Tank.BODY_H / 2,
+                SE.Tank.BODY_W, SE.Tank.BODY_H);
+        }
+        var text = moveNote(off, dmg);
+        // underground along its whole width, clear of every tank and its label
+        ctx.font = 'bold 13px monospace';
+        ctx.textAlign = 'center';
+        var half = ctx.measureText(text).width / 2 + 8;
+        var tx = Math.max(half, Math.min(W - half, x));
+        var low = 0, high = H;
+        for (var c = Math.max(0, Math.round(tx - half)); c < Math.min(W, tx + half); c++) {
+            low = Math.max(low, game.hm[c]);
+            high = Math.min(high, game.hm[c]);
+        }
+        var ty = low + 24 < H - 8 ? low + 24 : high - 62;
+        ctx.lineWidth = 4;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = '#1a1208';
+        ctx.strokeText(text, tx, ty);
+        ctx.fillStyle = dmg > 0 ? '#ff8080' : '#ffee66';
+        ctx.fillText(text, tx, ty);
+    }
+
+    var STOP_NOTES = { fuel: 'out of fuel', edge: 'edge of the map', steep: 'too steep' };
+
+    function moveNote(off, dmg) {
+        if (off === 0) return '◀ drive ▶';
+        var p = off < 0 ? game.move.left : game.move.right;
+        var notes = [];
+        if (Math.abs(off) === p.steps.length) {
+            notes.push(p.stop === 'tank' ? p.other.name + ' in the way' : STOP_NOTES[p.stop]);
+        }
+        if (dmg > 0) notes.push('fall -' + dmg);
+        return notes.length ? notes.join(', ') : 'Space to drive';
     }
 
     function drawExplosion(ex) {
