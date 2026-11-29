@@ -251,7 +251,7 @@ function handGroup(joints, wristR) {
   if (!HAND_PALM) HAND_PALM = gridGeo(28, 26, (u, v) => {   // the palm: flat, wider at the knuckles than at the wrist, thicker at the heel of the thumb
     /* counted round this way, the palm's faces look outwards; the other way they looked in, and from the back of the hand one saw into it */
     const ph = -TAU * u, c = Math.cos(ph), sn = Math.sin(ph), e = Math.sqrt(Math.max(0, 1 - Math.pow(2 * v - 1, 6))), sq = (t, q) => Math.sign(t) * Math.pow(Math.abs(t), q);
-    const yy = lerp(0.2, 9.9, v), w = lerp(2.9, 4.25, smooth(0, 0.75, v)), th = lerp(1.55, 1.25, v) + 0.45 * Math.exp(-Math.pow((v - 0.3) / 0.25, 2)) * Math.max(0, c) * Math.max(0, sn);
+    const yy = lerp(0.2, 9.9, v), w = lerp(2.9, sn < 0 ? 3.65 : 4.1, smooth(0, 0.75, v)) /* the edge of the hand below the little finger is in line with that finger; a palm as wide there as on the index side stood out past it */, th = lerp(1.55, 1.25, v) + 0.45 * Math.exp(-Math.pow((v - 0.3) / 0.25, 2)) * Math.max(0, c) * Math.max(0, sn);
     return [sq(c, 0.75) * th * e, yy - 0.5 * Math.pow(Math.abs(sn), 3) * (sn < 0 ? 1 : 0.2) * smooth(0.8, 1, v), sq(sn, 0.6) * w * e];
   }, true);
   if (!HAND_SEG) HAND_SEG = new THREE.CylinderGeometry(0.9, 1, 1, 16, 1).translate(0, 0.5, 0);   // one bone: unit long from its base, a little narrower at the far end
