@@ -1,0 +1,294 @@
+  // -------- zebra, after zebra-pattern/: a stripe carrier multiplied by complex noise; the zeros of the product are forks
+  const zN = waves(11, 1.5, 4.5, 9), zB = waves(23, 1, 2.2, 5);
+  function zebraAt(x, y) {
+    const n = 7, b = zB(x, y), ph = TAU * (n * y + x) + 1.5 * b[0] + 0.8 * Math.sin(TAU * x + 2 * b[1]);
+    const N = zN(x, y), fr = 1 + 0.62 * N[0], fi = 0.62 * N[1], c = Math.cos(ph), s = Math.sin(ph);
+    const re = c * fr - s * fi, im = s * fr + c * fi, m = Math.hypot(re, im) || 1e-6, fm = Math.hypot(fr, fi);
+    const taper = Math.pow(Math.max(0, 1 - Math.min(1, fm)), 2);
+    return smooth(-0.08, 0.08, re / m - 0.1 - 1.1 * taper);
+  }
+  // -------- leopard, the procedural rosettes of leopard-pattern/
+  const LP = { cells: 6, breakup: 0.45, thickness: 0.3, flecks: 0.45, irregular: 0.6, seed: 7 };
+  function cellFeature(cx, cy, o) {
+    const m = o.cells, wx = ((cx % m) + m) % m, wy = ((cy % m) + m) % m, j = 0.35 * o.irregular, h = k => hash2(wx, wy, o.seed, k);
+    return { x: cx + 0.5 + (h(1) - 0.5) * 2 * j, y: cy + 0.5 + (h(2) - 0.5) * 2 * j, r: 0.34 * (1 + (h(3) - 0.5) * 0.6 * (0.3 + o.irregular)), arcs: 3 + Math.floor(h(4) * 3), phase: h(5) * TAU, wob: h(6) * TAU, thick: h(10) * TAU, fleck: h(7), fx: h(8), fy: h(9) };
+  }
+  function leopardAt(x, y) {
+    const o = LP, m = o.cells, a = 0.016 * o.irregular, s = o.seed * 0.618;
+    const wx = x + a * (Math.sin(TAU * (3 * y + 2 * x) + s) + 0.5 * Math.sin(TAU * (5 * y - x) + 2 * s)), wy = y + a * (Math.sin(TAU * (3 * x - 2 * y) + 3 * s) + 0.5 * Math.sin(TAU * (4 * x + 3 * y) + s));
+    const px = wx * m, py = wy * m, cx = Math.floor(px), cy = Math.floor(py);
+    let pigment = 0, inner = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const f = cellFeature(cx + dx, cy + dy, o), ex = px - f.x, ey = py - f.y, ang = Math.atan2(ey, ex), d = Math.hypot(ex, ey);
+      const rr = f.r * (1 + 0.16 * o.irregular * Math.sin(3 * ang + f.wob) + 0.08 * o.irregular * Math.sin(5 * ang - f.wob));
+      const th = o.thickness * f.r * (0.75 + 0.45 * Math.sin(2 * ang + f.thick));
+      const arc = 0.5 + 0.5 * Math.cos(f.arcs * ang + f.phase), taper = smooth(o.breakup - 0.06, o.breakup + 0.16, arc);
+      if (taper > 0.02) pigment = Math.max(pigment, smooth(1, 0.72, Math.abs(d - rr) / (th * Math.sqrt(taper))));
+      inner = Math.max(inner, smooth(rr, rr * 0.55, d));
+      if (f.fleck < o.flecks) {
+        const fx = cx + dx + f.fx, fy = cy + dy + f.fy;
+        if (Math.hypot(fx - f.x, fy - f.y) > f.r + 0.12) { const fr = 0.045 + 0.05 * f.fleck; pigment = Math.max(pigment, smooth(fr, fr * 0.55, Math.hypot(px - fx, py - fy))); }
+      }
+    }
+    return [pigment, inner];
+  }
+  // -------- drawn prints
+  const wrapD = d => { d -= Math.round(d); return d; };
+  function dotsAt(x, y) {   // half-drop repeat, 6 × 6 per tile
+    const n = 6, u = x * n, v = y * n; let best = 1;
+    for (const [ox, oy] of [[0.25, 0.25], [0.75, 0.75]]) best = Math.min(best, Math.hypot(wrapD(u - ox), wrapD(v - oy)));
+    return smooth(0.2, 0.17, best);
+  }
+  const FL = [];
+  for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) FL.push({ x: (i + 0.2 + 0.6 * hash2(i, j, 5, 1)) / 4, y: (j + 0.2 + 0.6 * hash2(i, j, 5, 2)) / 4, r: 0.045 + 0.035 * hash2(i, j, 5, 3), rot: hash2(i, j, 5, 4) * TAU, c: Math.floor(hash2(i, j, 5, 5) * 3), leaf: hash2(i, j, 5, 6) * TAU });
+  const FCOL = [[226, 93, 122], [244, 190, 80], [236, 232, 220]];
+  function floralAt(x, y, ground) {
+    let col = ground;
+    for (const f of FL) {
+      const dx = wrapD(x - f.x), dy = wrapD(y - f.y), d = Math.hypot(dx, dy); if (d > 0.17) continue;
+      const a = Math.atan2(dy, dx);
+      // two leaves
+      for (const s of [0, 2.4]) { const la = f.leaf + s, lx = dx - Math.cos(la) * f.r * 1.5, ly = dy - Math.sin(la) * f.r * 1.5, u = lx * Math.cos(la) + ly * Math.sin(la), v = -lx * Math.sin(la) + ly * Math.cos(la), k = smooth(1, 0.8, Math.hypot(u / (f.r * 0.9), v / (f.r * 0.38))); if (k > 0) col = mix(col, [70, 122, 84], k); }
+      const pr = f.r * (0.62 + 0.38 * Math.abs(Math.cos(2.5 * (a - f.rot)))), k = smooth(pr, pr * 0.86, d);
+      if (k > 0) col = mix(col, mix(FCOL[f.c], [255, 255, 255], 0.25 * smooth(f.r, 0, d)), k);
+      const c = smooth(f.r * 0.26, f.r * 0.2, d); if (c > 0) col = mix(col, [120, 70, 30], c);
+    }
+    return col;
+  }
+  const cN1 = waves(31, 1, 3, 7), cN2 = waves(47, 1.5, 4, 7), cN3 = waves(59, 2, 5, 7);
+  function camoAt(x, y, ground) {
+    let col = ground;
+    if (cN1(x, y)[0] > 0.25) col = [58, 66, 42];
+    if (cN2(x, y)[0] > 0.55) col = [128, 112, 78];
+    if (cN3(x, y)[1] > 0.75) col = [28, 30, 24];
+    return col;
+  }
+  // Rainbow tie-dye: soft bands of colour running mostly along the grain, bent and smeared by noise, over a pink ground.
+  const rN = waves(71, 1, 3, 6), rM = waves(83, 1, 2.4, 5);
+  const RAINBOW = [[255, 84, 152], [255, 128, 96], [255, 226, 124], [150, 236, 172], [140, 176, 255], [206, 134, 236], [255, 84, 152]];
+  function rainbowAt(x, y, g) {
+    const n = rN(x, y), m = rM(x, y);
+    let t = 2 * x + 0.34 * n[0] + 0.2 * m[1] + 0.1 * Math.sin(TAU * (y + 0.25 * n[1])); t = (t - Math.floor(t)) * (RAINBOW.length - 1);
+    const i = Math.min(RAINBOW.length - 2, Math.floor(t)), c = mix(RAINBOW[i], RAINBOW[i + 1], smooth(0, 1, t - i));
+    return mix(mix(c, g, 0.3 + 0.25 * smooth(-0.6, 0.8, m[0])), [255, 244, 248], 0.22 * smooth(0.1, 1, n[1]));
+  }
+  // Paisley stripes: lengthwise bands in turn teal (the ground colour), terracotta and charcoal, each carrying a
+  // column of teardrop motifs, with dotted borders between the bands.
+  const BOHO = [null, [214, 122, 72], [52, 56, 66], null, [52, 56, 66], [214, 122, 72]];
+  function bohoAt(x, y, g) {
+    const u = x * 6 + 0.5, k = Math.floor(u) % 6, fx = u - Math.floor(u) - 0.5, base = BOHO[k] || g, ink = BOHO[k] ? (k % 3 === 1 ? [240, 232, 214] : [80, 196, 188]) : [214, 122, 72];
+    const v = y * (k % 2 ? 6 : 4) + k * 0.37, fy = v - Math.floor(v) - 0.5, flip = Math.floor(v) & 1 ? -1 : 1;
+    // teardrop: an egg whose tip curls to one side
+    const px = fx * flip + 0.1 * Math.sin(fy * 3.1), d = Math.hypot(px * 2.7, fy * 1.9 + 0.22 * px * px * 14) , ring = smooth(0.06, 0, Math.abs(d - 0.62)) + smooth(0.05, 0, Math.abs(d - 0.34)) + smooth(0.14, 0.1, d);
+    let c = mix(base, ink, clamp(ring, 0, 1) * 0.9);
+    const edge = 0.5 - Math.abs(fx), dot = (Math.floor(y * 48) & 1) ? 1 : 0;
+    if (edge < 0.075) c = mix(c, edge < 0.03 ? [36, 38, 46] : [240, 236, 224], edge < 0.03 ? 1 : dot * 0.9);
+    return c;
+  }
+  // Red dragon brocade: sinuous scaled bodies winding across the cloth, with cloud curls between them.
+  const dN = waves(97, 1, 2.2, 5), dM = waves(113, 2, 4, 6);
+  function dragonAt(x, y, g) {
+    const n = dN(x, y), m = dM(x, y), red = [200, 44, 36];
+    const body = smooth(0.2, 0.09, Math.abs(n[0])) * smooth(-0.9, -0.2, n[1]);                 // a band following a wandering contour: the dragon's body
+    const sc = 0.5 + 0.5 * Math.sin(TAU * (26 * x + 3 * n[1])) * Math.sin(TAU * (26 * y + 3 * n[0]));   // scales along it
+    const curl = smooth(0.1, 0.03, Math.abs(Math.hypot(m[0], m[1]) - 0.75)) * smooth(0.25, 0.5, Math.abs(n[0]));   // cloud rings in the gaps
+    return mix(mix(g, red, body * (0.55 + 0.45 * sc)), red, 0.85 * curl);
+  }
+  // an open net of diamonds, N across a tile and a little taller than wide; what shows in the holes is the skin
+  function netAt(x, y, g, N) {
+    const u = x * N, v = y * N * 0.75, a = u + v - Math.floor(u + v), b = u - v - Math.floor(u - v), w = 0.05 + 0.003 * N;
+    return mix(SKIN, g, Math.max(smooth(w, w * 0.5, Math.min(a, 1 - a)), smooth(w, w * 0.5, Math.min(b, 1 - b))));
+  }
+  function printAt(print, x, y, g) {
+    switch (print) {
+      case 'dragon': return dragonAt(x, y, g);
+      case 'boho': return bohoAt(x, y, g);
+      case 'zebragrey': return mix(g, [26, 26, 30], zebraAt(x, y));
+      case 'rainbow': return rainbowAt(x, y, g);
+      // heather yarn: fibres of two shades spun together, which shows as short flecks along the courses
+      case 'melange': { const i = Math.floor(x * 512), j = Math.floor(y * 512), a = hash2(i >> 2, j, 5), b = hash2(i >> 3, j >> 1, 6); return mix(mix(g, [235, 238, 245], 0.34 * a * a), [20, 22, 30], 0.22 * b * b); }
+      // open mesh: a lattice of diamond holes; what shows through them is the skin
+      case 'mesh': { const N = 20, u = x * N, v = y * 16, r = Math.floor(v), fx = Math.abs((((u + (r & 1) * 0.5) % 1) + 1) % 1 - 0.5), fy = Math.abs(v - r - 0.5); return mix(g, SKIN, smooth(0.5, 0.36, fx * 1.25 + fy)); }
+      case 'zebra': return mix(g, [22, 20, 20], zebraAt(x, y));
+      case 'leopard': { const [p, inn] = leopardAt(x, y); return mix(mix(g, [150, 92, 40], inn * 0.85), [34, 22, 16], p); }
+      case 'pinkleopard': { const [p, inn] = leopardAt(x, y); return mix(mix(g, [240, 84, 104], inn * 0.9), [26, 16, 20], p); }
+      case 'dots': return mix(g, lum(g) > 0.6 ? [30, 34, 60] : [248, 246, 240], dotsAt(x, y));
+      case 'harlequin': { const u = x * 3, v = y * 2, d = Math.abs(u - Math.floor(u) - 0.5) + Math.abs(v - Math.floor(v) - 0.5); return d < 0.5 ? g : [34, 30, 28]; }   // diamonds of the ground colour on black
+      case 'pastel': { const C = [[246, 170, 190], [250, 200, 160], [250, 236, 160], [200, 232, 170], [170, 226, 200], [166, 204, 240], [190, 184, 238], [226, 180, 226]], t = x * 16, f = t - Math.floor(t), i = ((Math.floor(t) % 8) + 8) % 8; return mix(C[i], [252, 250, 246], smooth(0.36, 0.5, Math.abs(f - 0.5))); }   // eight pastel stripes with a fine white line between; 16 per tile, so the tile wraps
+      case 'fishnet1': case 'fishnet2': case 'fishnet3': case 'fishnet4': { return netAt(x, y, g, [8, 16, 32, 64][+print.slice(-1) - 1]); }
+      case 'floralnet': {   // a fine net carrying flowers and leaves knitted solid, in offset rows
+        const u = x * 6, v = y * 6, r = Math.floor(v), uu = u + (r & 1) * 0.5, fx = uu - Math.floor(uu) - 0.5, fy = v - r - 0.5, d = Math.hypot(fx, fy), a = Math.atan2(fy, fx) + r * 0.7;
+        const petal = smooth(0.025, -0.025, d - 0.34 * (0.5 + 0.5 * Math.pow(Math.abs(Math.cos(2.5 * a)), 0.7))), vein = smooth(0.02, 0.05, Math.abs(Math.sin(2.5 * a)) * d) * 0.25 + 0.75;
+        const leaf = smooth(0.035, 0, Math.abs(Math.abs(fx) - 0.5 + 0.13 * Math.cos(fy * TAU)) - 0.04) * smooth(0.1, 0.2, Math.abs(fy));
+        return mix(netAt(x, y, g, 32), g, Math.min(1, petal * vein + 0.9 * leaf)); }
+      case 'bandstripe': { const v = y * 6 + 0.5, f = v - Math.floor(v); return (Math.floor(v) & 1) ? mix([232, 228, 216], [0, 0, 0], 0.05 * smooth(0.9, 1, f)) : g; }   // woven bands as wide as a hand, the cloth's colour and unbleached white turn about
+      case 'tickstripe': { const u = x * 12 + 0.5, k = Math.floor(u) % 3, f = u - Math.floor(u); return k === 0 ? g : k === 1 ? [226, 224, 214] : (f < 0.3 ? g : [226, 224, 214]); }   // a broad stripe, a white one, then a narrow stripe: mattress ticking
+      case 'shimmersnake': {   // thousands of tiny foil dots in gold, cream, brown and red on a dark ground; which colours turn up where follows a large, soft snake marking
+        const N = 84, v = y * N, j = Math.floor(v), u = x * N + (j & 1 ? 0.5 : 0), i = Math.floor(u), dx = u - i - 0.5, dy = v - j - 0.5;
+        if (dx * dx + dy * dy > 0.15) return [58, 34, 24];
+        const h = Math.abs(Math.sin(((i % N) + N) % N * 127.1 + j * 311.7) * 43758.5453) % 1, T = Math.PI * 2;
+        const P = 0.6 * (0.5 + 0.5 * Math.cos(T * (3 * y + 0.22 * Math.sin(T * 2 * x)))) + 0.4 * (0.5 + 0.5 * Math.cos(T * (4 * x + 0.3 * Math.sin(T * 3 * y))));
+        const c = P > 0.44 ? (h < 0.5 ? [240, 228, 196] : h < 0.84 ? [222, 178, 88] : [236, 204, 84]) : (h < 0.5 ? [142, 88, 46] : h < 0.68 ? [176, 60, 44] : h < 0.9 ? [214, 168, 80] : [236, 222, 188]);
+        return mix(c, g, 0.12);
+      }
+      case 'pinksnake': {   // Python skin, printed the way the cloth is: every scale is one flat colour. A large dark pattern of
+        // saddles and blotches, the same on both sides of a centre line, is decided scale by scale, so its edges are
+        // stepped along the scales; along those edges some scales are dark and some light, which grades the tone.
+        const dk = mix(g, [104, 16, 40], 0.92), sa = x * 40 + y * 48, sb = x * 40 - y * 48, ia = Math.floor(sa), ib = Math.floor(sb), fa = sa - ia, fb = sb - ib;
+        const cx = (ia + ib + 1) / 80, cy = (ia - ib) / 96, X = Math.abs(cx - Math.floor(cx) - 0.5), hs = Math.sin(ia * 127.1 + ib * 311.7) * 43758.5453, rnd = hs - Math.floor(hs);
+        const v = 0.62 * Math.sin(TAU * (cy * 3 + 0.9 * Math.cos(TAU * X * 2))) + 0.6 * Math.cos(TAU * (X * 3 + 0.19 * Math.sin(TAU * cy * 2))) + 0.34 * Math.sin(TAU * (cy * 5 + X * 4));
+        const dark = v > 0.16 + 0.34 * (rnd - 0.5) * smooth(0.3, 0, Math.abs(v - 0.16)) * 2, edge = Math.min(fa, 1 - fa, fb, 1 - fb), rim = smooth(0.13, 0.05, edge), mid = smooth(0.2, 0.5, edge);
+        return dark ? mix(mix(dk, g, 0.1 * mid), [60, 8, 22], 0.5 * rim) : mix(mix(g, [255, 240, 244], 0.22 * mid), dk, (v > -0.2 ? 0.5 : 0.26) * rim); }
+      case 'lasercut': {   // pairs of leaf-shaped holes along the lines of a diamond lattice; the skin shows through them
+        const a = (x + y) * 2, b = (x - y) * 2; let hole = 0;
+        for (const [p, t] of [[a, b], [b, a]]) { const dl = Math.abs(p - Math.round(p)), near = Math.abs(t - Math.round(t)); if (near < 0.13 || near > 0.46) continue; const tt = t * 6, s = tt - Math.floor(tt) - 0.5; hole = Math.max(hole, smooth(1, 0.75, Math.pow(s / 0.38, 2) + Math.pow((dl - 0.075 - 0.05 * s) / 0.045, 2))); }
+        return mix(g, SKIN, hole); }
+      case 'yincats': {   // One picture for the whole front, built like a yin-yang: the left half dark, the right half white, and
+        // each half swelling into a round head on the other's side. Turned half round about its middle the picture is the
+        // same with the two colours exchanged, exactly: the white cat is the dark cat's shape evaluated at the opposite point.
+        const W = [250, 250, 248], X = x - 0.5, Y = (y - 0.5) * 1.55, c = 0.19, ca = Math.cos(0.7), sa = Math.sin(0.7);
+        const cat = (px, py) => {   // the dark cat, whose head is the upper bulb: 1 = head or ear, 2 = a line of the face
+          const dx = px, dy = py + c, lx = dx * ca + dy * sa, ly = dx * sa - dy * ca;   // the head's own axes, tilted so both ears stand out against the white
+          let inside = Math.hypot(dx, dy) < c;
+          for (const sx of [-1, 1]) { const t = (ly - 0.6 * c) / (0.75 * c); if (t > 0 && t < 1 && Math.abs(lx - sx * 0.52 * c) < 0.36 * c * (1 - t)) inside = true; }
+          if (!inside) return 0;
+          let line = Math.hypot(lx, ly + 0.2 * c) < 0.07 * c;   // nose
+          for (const sx of [-1, 1]) {
+            if (Math.abs(Math.hypot(lx - sx * 0.38 * c, ly - 0.2 * c) - 0.19 * c) < 0.04 * c && ly < 0.2 * c) line = true;   // a closed eye
+            const t = sx * lx - 0.3 * c; if (t > 0 && t < 0.55 * c) for (const k of [-0.3, 0, 0.3]) if (Math.abs(ly + 0.28 * c - k * t) < 0.028 * c) line = true;   // whiskers
+          }
+          return line ? 2 : 1;
+        };
+        const d = cat(X, Y); if (d) return d === 2 ? W : g;
+        const l = cat(-X, -Y); if (l) return l === 2 ? g : W;
+        return X < 0 ? g : W; }
+      case 'yincats2': {   // The back's picture: two cats curled head to tail in a disc. Inside the disc the lower half is dark
+        // and the upper white, each swelling into a round head beside the other's; outside it the colours are the other
+        // way up, which is what makes the disc show. Turned half round it is again the same picture with the colours exchanged.
+        const W = [250, 250, 248], X = x - 0.5, Y = (y - 0.5) * 1.55, R = 0.31, c = R / 2;
+        const cat = (px, py) => {   // the dark cat, whose head is the bulb on the right, ears up: 1 = head or ear, 2 = a line of the face
+          const lx = px - c, ly = -py; let inside = Math.hypot(lx, ly) < c;
+          for (const sx of [-1, 1]) { const t = (ly - 0.62 * c) / (0.62 * c); if (t > 0 && t < 1 && Math.abs(lx - sx * 0.5 * c) < 0.34 * c * (1 - t)) inside = true; }
+          if (!inside) return 0;
+          let line = Math.hypot(lx, ly + 0.22 * c) < 0.07 * c;   // nose
+          for (const sx of [-1, 1]) {
+            if (Math.abs(Math.hypot(lx - sx * 0.38 * c, ly - 0.16 * c) - 0.19 * c) < 0.04 * c && ly < 0.16 * c) line = true;   // a closed eye
+            const t = sx * lx - 0.3 * c; if (t > 0 && t < 0.5 * c) for (const k of [-0.3, 0, 0.3]) if (Math.abs(ly + 0.3 * c - k * t) < 0.028 * c) line = true;   // whiskers
+          }
+          return line ? 2 : 1;
+        };
+        const d = cat(X, Y); if (d) return d === 2 ? W : g;
+        const l = cat(-X, -Y); if (l) return l === 2 ? g : W;
+        return (Math.hypot(X, Y) < R) === (Y > 0) ? g : W; }
+      case 'cherries': {   // pairs of cherries on a forked stalk with a leaf, in offset rows
+        const u = x * 4, v = y * 4, r = Math.floor(v), uu = u + (r & 1) * 0.5, ci = Math.floor(uu), fl = ((ci * 7 + r * 3) & 1) ? -1 : 1, fx = (uu - ci - 0.5) * fl, fy = v - r - 0.5;
+        const seg = (ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, t = clamp(((fx - ax) * dx + (fy - ay) * dy) / (dx * dx + dy * dy), 0, 1); return Math.hypot(fx - ax - dx * t, fy - ay - dy * t); };
+        let c = g; const stem = Math.min(seg(-0.15, 0.1, 0.04, -0.26), seg(0.13, 0.16, 0.04, -0.26)); c = mix(c, [70, 120, 60], smooth(0.022, 0.01, stem));
+        c = mix(c, [86, 170, 84], smooth(1, 0.8, Math.pow((fx - 0.16) / 0.12, 2) + Math.pow((fy + 0.27) / 0.055, 2)));
+        for (const [cx, cy] of [[-0.15, 0.14], [0.13, 0.2]]) { const d = Math.hypot(fx - cx, fy - cy); c = mix(c, [214, 28, 44], smooth(0.135, 0.12, d)); c = mix(c, [255, 190, 196], 0.8 * smooth(0.04, 0.02, Math.hypot(fx - cx + 0.045, fy - cy + 0.045))); }
+        return c; }
+      case 'windowplaid': { const bar = t => { t = t * 4 - Math.floor(t * 4); return (t > 0.08 && t < 0.15) || (t > 0.24 && t < 0.44) || (t > 0.53 && t < 0.6); }; return bar(x) !== bar(y) ? [30, 32, 48] : g; }   // bars thin, thick, thin both ways; where two bars cross the ground shows again
+      case 'slantbands': { const X = x - 0.5, P = [255, 31, 138], G = [96, 226, 30], K = [22, 23, 30]; return y < 0.3 - 0.3 * X ? P : y < 0.46 - 0.02 * X ? G : y < 0.55 ? K : y < 0.635 + 0.04 * X ? P : y < 0.75 + 0.3 * X ? G : K; }   // one picture for a whole piece: pink, green and black bands, two of them on a slant
+      case 'hourglass': { const X = x - 0.5, w = 0.085 + 2.4 * Math.pow(y - 0.47, 2), u = X / w, k = Math.sign(u) * Math.pow(Math.abs(u), 0.8) * 3.6; return (Math.floor(k + 0.5) & 1) ? [18, 18, 20] : g; }   // one picture for a whole piece: stripes drawn in at the waist and fanning out above and below
+      case 'heartlace': {   // a fine net with rows of embroidered hearts in red and a scalloped line between the rows
+        const R = [206, 26, 44], u = x * 6, v = y * 6, r = Math.floor(v), uu = u + (r & 1) * 0.5, hx = (uu - Math.floor(uu) - 0.5) * 3.1, hy = -(v - r - 0.5) * 3.1 + 0.25, hf = Math.pow(hx * hx + hy * hy - 1, 3) - hx * hx * hy * hy * hy;
+        const heart = smooth(0.05, -0.05, hf) * (0.45 + 0.55 * smooth(-0.25, -0.02, hf)), sc = Math.abs((v - r) - 0.06 - 0.07 * Math.abs(Math.sin(Math.PI * uu * 3)));
+        return mix(mix(mix(netAt(x, y, g, 64), g, 0.35), R, heart), R, smooth(0.03, 0.012, sc)); }
+      case 'diamondnet': {   // a net knitted in columns of diamonds: solid lines along a coarse lattice, open net inside each diamond
+        const a = (x + y * 0.75) * 6, b = (x - y * 0.75) * 6, big = Math.min(Math.abs(a - Math.round(a)), Math.abs(b - Math.round(b))), col = Math.abs(x * 6 - Math.round(x * 6));
+        return mix(netAt(x, y, g, 36), g, Math.max(smooth(0.11, 0.06, big), smooth(0.06, 0.03, col))); }
+      case 'meshswirl': {   // one picture for a whole front: the solid cloth, with curved bands of sheer mesh sweeping down each side
+        const X = Math.abs(x - 0.5), sw = X * 3.4 + (y - 0.42) * 2.1 + 0.25 * Math.sin(y * 7), f = sw - Math.floor(sw), band = y > 0.34 && y < 0.93 && X > 0.07 ? smooth(0.42, 0.5, f) * smooth(0.88, 0.8, f) : 0;
+        const dot = ((Math.floor(x * 90) + Math.floor(y * 130)) & 1) ? 0.5 : 0.3; return mix(g, mix(SKIN, g, dot), band); }
+      case 'ladder': { const u = x * 4, fx = Math.abs(u - Math.floor(u) - 0.5), v = y * 26, fy = v - Math.floor(v); return fx < 0.035 && fy < 0.62 ? SKIN : fx < 0.06 ? mix(g, [0, 0, 0], 0.12) : g; }   // lines of small slots, like the rungs of a ladder; the skin shows through
+      case 'sheerv': { const X = Math.abs(x - 0.5), w = 0.012 + 0.125 * Math.max(0, 1 - y * 1.04); if (X > w) return g; const dot = ((Math.floor(x * 110) + Math.floor(y * 150)) & 1) ? 0.42 : 0.2; return mix(SKIN, g, dot); }   // one picture for a whole front: a V of sheer mesh from the neck to a point at the crotch
+      case 'vestsuit': {   // one picture for a whole front: a waistcoat with buttons, open at the top over a white shirt and a dark tie
+        const X = x - 0.5, AX = Math.abs(X), open = y < 0.34 && AX < 0.17 * (1 - y / 0.34) + 0.004;
+        if (open) return AX < 0.022 + 0.012 * Math.sin(y * 9) ? [26, 26, 32] : [247, 247, 245];
+        if (y < 0.36 && AX < 0.17 * (1 - y / 0.36) + 0.03) return mix(g, [0, 0, 0], 0.3);   // the lapel edge
+        for (const by of [0.42, 0.52, 0.62]) if (Math.hypot(X, (y - by) * 1.5) < 0.016) return [247, 247, 245];
+        if (y > 0.36 && AX < 0.004) return mix(g, [0, 0, 0], 0.3);
+        return g; }
+      case 'yokeblock': { const AX = Math.abs(x - 0.5); return y < 0.4 - 0.1 * Math.cos(AX * 6.2) ? [226, 190, 52] : AX > 0.4 ? [245, 245, 242] : g; }   // one picture for a whole bodice piece: a yellow yoke across the top and a white stripe down each side
+      case 'tiers': { const v = y * 16, f = v - Math.floor(v); return mix(mix(g, [0, 0, 0], 0.34 * smooth(0.16, 0, f)), [255, 255, 255], 0.1 * smooth(0.5, 1, f)); }   // overlapping strips: a shadow under each fold, a little light on its edge; 16 per tile, so the tile wraps
+      case 'lace': { const u = x * 12, v = y * 12, r = Math.floor(v), fx = u + (r & 1) * 0.5 - Math.floor(u + (r & 1) * 0.5) - 0.5, fy = v - r - 0.5, d = Math.hypot(fx, fy), pet = Math.abs(Math.cos(3 * Math.atan2(fy, fx))); return mix(g, [255, 255, 255], 0.2 * smooth(0.2, 0.08, Math.abs(d - 0.3 - 0.1 * pet)) + 0.1 * smooth(0.1, 0.02, d)); }   // a net of scalloped rings with a dot in each, a little lighter than the ground
+      case 'eyelet': { const u = x * 16, v = y * 16, r = Math.floor(v), fx = u + (r & 1) * 0.5, d = Math.hypot(fx - Math.floor(fx) - 0.5, v - r - 0.5); return d < 0.3 ? SKIN : mix(g, [255, 255, 255], 0.5 * smooth(0.44, 0.31, d)); }   // punched holes (the skin shows through), each ringed with stitching
+      case 'stripes': { const k = smooth(0.04, 0.07, Math.abs(wrapD(x * 16)) ); return mix(lum(g) > 0.6 ? [70, 100, 160] : [240, 238, 230], g, k); }
+      case 'gingham': { const a = (x * 12 + 0.25) % 1 < 0.5 ? 1 : 0, b = (y * 12 + 0.25) % 1 < 0.5 ? 1 : 0; return mix([250, 250, 246], g, (a + b) / 2 * 0.92 + 0.04); }
+      case 'floral': return floralAt(x, y, g);
+      case 'camo': return camoAt(x, y, g);
+    }
+    return g;
+  }
+  // Embossed scales: an offset lattice of rounded tiles. Returns 0 at a scale's centre rising to 1 in the grooves
+  // between scales. The 3D view builds its relief from the same function, so shading and colour line up.
+  // Crocodile skin, as leather is embossed with it: rows of tiles that are large and nearly square along the belly and
+  // shrink to small rounded scales towards the flanks, no two rows alike. The tile repeats in both directions. Returns
+  // [d, k, big]: d runs from 0 at the middle of a scale to 1 in the groove round it, k is that scale's own random
+  // number, big says how far it is a belly tile (1) or a flank scale (0).
+  let CROC = null;
+  SF.crocAt = (x, y) => {
+    if (!CROC) {
+      const R = 38, size = k => 1.05 + 0.42 * Math.cos(TAU * (k + 0.5) / R) + 0.14 * Math.cos(TAU * 2 * (k + 3.5) / R) + 0.16 * (hash2(k, 3, 71) - 0.5), tot = Array.from({ length: R }, (_, k) => size(k)).reduce((a, b) => a + b, 0), rows = []; let y0 = 0;
+      for (let k = 0; k < R; k++) {
+        const h = size(k) / tot, n = Math.max(6, Math.round(1 / (h * (1.15 + 0.5 * hash2(k, 5, 72))))), w = Array.from({ length: n }, (_, i) => 0.7 + 0.6 * hash2(k, i, 73)), sw = w.reduce((a, b) => a + b, 0), b = [0]; for (let i = 0; i < n; i++) b.push(b[i] + w[i] / sw);
+        const look = new Uint8Array(512); for (let q = 0, i = 0; q < 512; q++) { const xx = (q + 0.5) / 512; while (b[i + 1] < xx) i++; look[q] = i; }
+        rows.push({ y0, h, n, b, look, off: hash2(k, 9, 74), big: clamp((size(k) - 0.65) / 0.8, 0, 1) }); y0 += h;
+      }
+      const ylook = new Uint8Array(1024); for (let q = 0, k = 0; q < 1024; q++) { const yy = (q + 0.5) / 1024; while (k < R - 1 && rows[k].y0 + rows[k].h < yy) k++; ylook[q] = k; }
+      CROC = { rows, ylook };
+    }
+    // the lines of a hide are never ruled: both directions wander a little
+    let yy = y + 0.006 * Math.sin(TAU * (3 * x + 0.2)) + 0.004 * Math.sin(TAU * (7 * x + 0.7)); yy -= Math.floor(yy);
+    let k = CROC.ylook[Math.min(1023, Math.floor(yy * 1024))]; let r = CROC.rows[k]; if (yy < r.y0 && k > 0) r = CROC.rows[--k]; else if (yy >= r.y0 + r.h && k < CROC.rows.length - 1) r = CROC.rows[++k];
+    let xx = x + r.off + 0.005 * Math.sin(TAU * (4 * y + r.off)); xx -= Math.floor(xx);
+    let i = r.look[Math.min(511, Math.floor(xx * 512))]; if (xx < r.b[i] && i > 0) i--; else if (xx >= r.b[i + 1] && i < r.n - 1) i++;
+    const fx = Math.abs((xx - r.b[i]) / (r.b[i + 1] - r.b[i]) - 0.5) * 2, fy = Math.abs((yy - r.y0) / r.h - 0.5) * 2, pw = lerp(2.6, 7, r.big);
+    return [Math.pow(Math.pow(fx, pw) + Math.pow(fy, pw), 1 / pw), hash2(k, i, 75), r.big];
+  };
+  SF.scaleAt = (x, y) => { const v = y * 16, r = Math.floor(v), u = x * 12 + (r & 1) * 0.5, fx = Math.abs(u - Math.floor(u) - 0.5) * 2, fy = Math.abs(v - r - 0.5) * 2; return Math.pow(Math.pow(fx, 3) + Math.pow(fy, 3), 1 / 3); };
+  // Weave or knit structure as a brightness factor at pixel (i, j) of an S × S tile; all periods divide S.
+  function weaveAt(weave, i, j, S) {
+    const h = (a, b, k = 0) => hash2(a, b, 3, k);
+    switch (weave) {
+      case 'twill': { const d = (i + j) & 7, t = (i - j) & 7; return (d < 2 ? 1.45 : d < 4 ? 0.98 : 0.86) * (0.95 + 0.1 * h(i >> 1, j >> 5)) * (t === 0 ? 0.95 : 1); }
+      case 'finetwill': { const d = (2 * i + j) & 3; return d < 1 ? 1.1 : d < 2 ? 1 : 0.93; }
+      case 'plain': return ((i ^ j) & 1 ? 1.035 : 0.965) * ((j & 3) === 0 ? 0.97 : 1);
+      case 'basket': return (((i >> 1) ^ (j >> 1)) & 1) ? 1.22 : 0.9;
+      case 'slub': return ((i ^ j) & 1 ? 1.05 : 0.95) * (0.93 + 0.12 * h(i >> 6, j, 1)) * (0.95 + 0.1 * h(i, j >> 6, 2));
+      case 'brushed': return 0.94 + 0.12 * h(i, j) * (0.6 + 0.4 * h(i >> 2, j >> 2, 1));
+      case 'satin': return 0.97 + 0.06 * h(i >> 4, j, 1) + (((i * 3 + j) % 8) === 0 ? -0.04 : 0);
+      case 'crepe': return 0.93 + 0.14 * h(i, j) * h(i >> 1, j >> 1, 2);
+      case 'jersey': { const u = i & 7, v = j & 7, a = Math.abs(u - 3.5) / 3.5; return 0.9 + 0.2 * Math.abs(((v / 8 + a * 0.5) % 1) - 0.5); }
+      case 'sequin': { const N = 40, r = j * N / S, row = Math.floor(r), c = i * N / S + (row & 1) * 0.5, cx = Math.floor(c), d = Math.hypot(c - cx - 0.5, r - row - 0.5) * 2; return d < 0.94 ? 0.7 + 0.75 * h(cx % N, row, 9) : 0.42; }
+      case 'crinkle': return 0.97 + 0.07 * Math.sin(TAU * 32 * i / S) * Math.sin(TAU * 32 * j / S);
+      case 'chain': { const fx = Math.abs((i * 48 / S) % 1 - 0.5) * 2, fy = Math.abs((j * 48 / S) % 1 - 0.5) * 2; return 1.12 - 0.5 * smooth(0.6, 1, Math.max(fx, fy)); }
+      case 'quilt': { const v = j / S * 5, d = Math.abs(v - Math.floor(v) - 0.5) * 2; return 1.06 - 0.3 * smooth(0.88, 1, d) - 0.06 * d; }
+      case 'leather': return 0.93 + 0.14 * h(i >> 1, j >> 1, 7) * h(i >> 3, j >> 2, 8);
+      /* nappa: almost even, with only a faint cloudiness where the dye took differently */
+      case 'nappa': { const x = i / S, y = j / S; return 0.96 + 0.035 * Math.sin(TAU * (x + 2 * y) + 2 * Math.sin(TAU * (2 * x - y))) + 0.025 * Math.sin(TAU * (3 * x + y) + 1.3) + 0.02 * (h(i >> 1, j >> 1, 7) - 0.5); }
+      case 'scales': { const d = SF.scaleAt(i / S, j / S); return 1.25 - 0.75 * smooth(0.72, 1, d) + 0.1 * (1 - d); }
+      // crocodile: dark grooves round every scale; the tops are rubbed paler where the glaze has worn, each scale differently
+      case 'croc': { const x = i / S, y = j / S, [d, k] = SF.crocAt(x, y), worn = smooth(0.25, 0.75, 0.5 + 0.28 * Math.sin(TAU * (5 * x + 2 * y) + 6 * k) + 0.22 * Math.sin(TAU * (3 * y - 4 * x) + 4 * k)) * (1 - smooth(0.55, 0.92, d)); const blotch = 0.5 + 0.3 * Math.sin(TAU * (x + 2 * y) + 2 * Math.sin(TAU * (2 * x - y))) + 0.2 * Math.sin(TAU * (3 * x + y) + 1.3); return (0.94 + 0.14 * (k - 0.5) + 0.3 * worn * (0.55 + 0.6 * blotch) + 0.1 * (blotch - 0.5) + 0.05 * (h(i, j, 33) - 0.5)) * (1 - 0.36 * smooth(0.86, 1, d)); }   /* the emboss is shallow: the scales read mostly by colour, dark in the grooves and rubbed pale in patches on the tops */
+      case 'foil': return 0.985 + 0.03 * h(i >> 3, j >> 1, 5);
+      case 'tricot': return 0.97 + 0.05 * ((i & 3) === 0 ? -1 : 0.3) + 0.02 * ((j & 1) ? 1 : -1);
+    }
+    return 1;
+  }
+  // RGBA tile, row 0 at the top. Grain (warp) runs along y.
+  SF.fabricTile = function (clothId, printId, colour, S = 512) {
+    const cloth = SF.CLOTHS[clothId] || SF.CLOTHS.poplin, g = SF.hexRgb(colour), out = new Uint8ClampedArray(S * S * 4);
+    const ox = clothId === 'oxford';
+    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+      let c = printId === 'solid' ? g : printAt(printId, i / S, j / S, g);
+      let w = weaveAt(cloth.weave, i, j, S);
+      if (ox && w > 1) c = mix(c, [250, 250, 250], 0.45);
+      const k = 4 * (j * S + i);
+      const a = c.length > 3 ? clamp(c[3], 0, 1) : 1;
+      if (a < 1) c = a > 0.02 ? [(c[0] - (1 - a) * SKIN[0]) / a, (c[1] - (1 - a) * SKIN[1]) / a, (c[2] - (1 - a) * SKIN[2]) / a] : g;   // the cloth's own colour at a hole's edge, with the stand-in for skin taken out again
+      out[k] = c[0] * w; out[k + 1] = c[1] * w; out[k + 2] = c[2] * w; out[k + 3] = Math.round(255 * a);
+    }
+    return out;
+  };
+  SF.printGround = (printId, colour) => SF.PRINTS[printId].ground || colour;
+})();

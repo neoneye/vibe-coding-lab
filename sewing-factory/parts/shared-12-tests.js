@@ -1,0 +1,187 @@
+// ============================================================ tests
+(() => {
+  const forms = () => Object.entries(SF.FORMS).map(([k, f]) => [k, f]);
+  const extremes = () => {
+    const out = [];
+    for (const [k, f] of forms()) {
+      out.push([k + ' default', f]);
+      const lo = { ...f }, hi = { ...f };
+      for (const m of [...SF.MEASURES, ...SF.BUST, ...SF.LEGS]) { lo[m.key] = m.min; hi[m.key] = m.max; }
+      out.push([k + ' smallest', lo], [k + ' largest', hi]);
+    }
+    return out;
+  };
+  SewTests.add('body: tape girths equal the measurements', () => {
+    for (const [label, M] of extremes()) {
+      const b = SF.makeBody(M);
+      assertNear(b.girth(b.y.bust), M.chest, 0.5, label + ' chest');
+      assertNear(b.girth(b.y.waist), M.waist, 0.5, label + ' waist');
+      assertNear(b.girth(b.y.hip), M.hip, 0.5, label + ' hip');
+      assert(b.y.crotch < b.y.hip && b.y.hip < b.y.waist && b.y.waist < b.y.bust && b.y.bust < b.y.armpit && b.y.armpit < b.y.shoulder && b.y.shoulder < b.y.neck, label + ' level order');
+    }
+  });
+  SewTests.add('body: bust parameters move the bust without changing the bust girth', () => {
+    const F = SF.FORMS.w, a = SF.makeBody(F), b = SF.makeBody({ ...F, bust: 7, bustDist: 22, bustHeight: 3, bustSpread: 130, bustLow: 8 });
+    assertNear(b.girth(b.y.bust), F.chest, 0.5, 'girth kept'); assertNear(b.y.bust - a.y.bust, 3, 1e-9, 'height');
+    assert(b.bustTh > a.bustTh, 'wider apart'); assertNear(b.bump(b.bustTh, b.y.bust), 7, 1e-9, 'projection at the bust point'); assert(b.bump(b.bustTh, b.y.bust - 6) > a.bump(a.bustTh, a.y.bust - 6) * 2, 'fuller below');
+    assertNear(a.girth(a.y.under), F.chest * F.underRatio / 100, 0.5, 'under-bust girth');
+  });
+  SewTests.add('body: the bust is the same whichever way the angle is counted', () => {
+    const b = SF.makeBody(SF.FORMS.w), p = b.torso(-b.bustTh, b.y.bust), q = b.torso(2 * Math.PI - b.bustTh, b.y.bust);
+    assertNear(p[0], q[0], 1e-9); assertNear(p[2], q[2], 1e-9); assert(b.bump(2 * Math.PI - b.bustTh, b.y.bust) > 3, 'right breast at 2π − θ');
+  });
+  SewTests.add('pose: moving the arms and feet never changes a cut piece', () => {
+    const F = SF.FORMS.w, a = SF.makeBody(F), b = SF.makeBody({ ...F, armOut: 86, armFwd: 40, elbow: 90, stance: 100 });
+    for (const id of Object.keys(SF.GARMENTS)) {
+      const ga = SF.buildGarment(id, a, {}), gb = SF.buildGarment(id, b, {});
+      for (const p of ga.pieces) { const q = gb.byId[p.id]; assertNear(q.w, p.w, 0.05, `${id} ${p.id} width`); assertNear(q.h, p.h, 0.05, `${id} ${p.id} height`); assertNear(q.area, p.area, 0.5 + p.area * 0.002, `${id} ${p.id} area`); }
+    }
+    const h0 = a.armPoint(1, 0, F.arm), h1 = b.armPoint(1, 0, F.arm);
+    assert(h1[1] > h0[1] + 20 && h1[2] > h0[2] + 10, 'the hand goes up and forwards'); const S0 = a.legSect(a.y.ankle), k0 = [S0.cx, a.y.ankle, S0.cz], k1 = b.poseLeg(1, k0), piv = [a.pivX, a.y.crotch + 8];
+    assertNear(2 * (k1[0] - k0[0]), F.inseam, 0.5, 'feet one inside-leg length further apart at 100 %');
+    assertNear(Math.hypot(k1[0] - piv[0], k1[1] - piv[1]), Math.hypot(k0[0] - piv[0], k0[1] - piv[1]), 1e-6, 'the leg keeps its length');
+    assert(b.hipDrop > 5 && a.hipDrop === 0, 'the hips come down');
+  });
+  SewTests.add('body: buttocks and leg girths follow their parameters, and the hip girth is kept', () => {
+    const F = SF.FORMS.w, a = SF.makeBody(F), b = SF.makeBody({ ...F, seat: 6, thigh: 130, calf: 80 });
+    assertNear(b.girth(b.y.hip), F.hip, 0.5, 'hip girth kept'); assertNear(b.seat(Math.PI - 0.46, b.seatY), 6, 1e-9, 'cheek projection');
+    assert(b.seat(Math.PI, b.seatY) < 2, 'a cleft between the cheeks'); assertNear(b.seat(-(Math.PI - 0.46), b.seatY), 6, 1e-9, 'both cheeks'); assert(b.legBack(0.75, b.y.crotch - 2) > 2 && b.legBack(0.25, b.y.crotch - 2) === 0, 'the cheek runs on to the back of the thigh only');
+    assertNear(b.legGirth(b.yMidThigh) / a.legGirth(a.yMidThigh), 1.3, 0.01, 'thigh'); assertNear(b.legGirth(b.y.calf) / a.legGirth(a.y.calf), 0.8, 0.01, 'calf');
+    const ja = SF.buildGarment('jeans', a, {}), jb = SF.buildGarment('jeans', b, {});
+    assert(jb.byId.frontL.w > ja.byId.frontL.w + 2, 'wider thighs make a wider trouser leg');
+  });
+  SewTests.add('swimwear: front and back meet under the crotch, with no gap', () => {
+    const figs = Object.values(SF.FORMS).concat(Object.values(SF.EXTREMES), [{ ...SF.FORMS.w, inseam: 96 }, { ...SF.FORMS.m, height: 171, inseam: 77.3 }]);   // the last two put the crotch line off the half-centimetre grid
+    for (const [f, M] of figs.entries()) for (const [id, fr, bk] of [['swimsuit', 'front', 'back'], ['bikini', 'botF', 'botB']]) {
+      const g = SF.buildGarment(id, SF.makeBody(M), {}), a = g.byId[fr], b = g.byId[bk];
+      for (const u of [0, 0.25, 0.5, 0.75, 1]) { const p = a.at(u, 0), q = b.at(1 - u, 0); assert(Math.abs(p[2] - q[2]) < 0.15 && Math.abs(p[0] - q[0]) < 0.15 && Math.abs(p[1] - q[1]) < 0.15, `${id} on ${f}: crotch edges ${(p[2] - q[2]).toFixed(1)} cm apart at u=${u}`); }
+    }
+  });
+  SewTests.add('body: the thighs leave the asked gap and never run into each other; shoulders are as wide as asked', () => {
+    const b = SF.makeBody(SF.FORMS.w), S = b.legSect(b.y.crotch);
+    assertNear(2 * (S.cx - S.rx), 0.08 * 2 * b.sect(b.y.crotch, true).a, 1e-6, 'gap at the top of the thighs');
+    for (const M of [{ ...SF.FORMS.w, gap: 0, thigh: 150, knee: 150, calf: 150 }, { ...SF.FORMS.wl, gap: 0 }, SF.EXTREMES.ag, SF.FORMS.ml]) {
+      const c = SF.makeBody(M);
+      for (let yy = 0; yy <= c.y.crotch; yy += 1) { const T = c.legSect(yy); assert(T.cx - T.rx >= -1e-9, `legs overlap at ${yy}`); }
+    }
+    assertNear(b.torso(Math.PI / 2, b.y.shoulder)[0], SF.FORMS.w.shoulder / 2 - 1, 1e-6, 'shoulder point');
+  });
+  SewTests.add('pchip: passes through keys without overshoot', () => {
+    const f = SF.pchip([0, 1, 2, 3], [0, 1, 1, 5]);
+    assertNear(f(1), 1, 1e-9); assertNear(f(2), 1, 1e-9);
+    for (let x = 1; x <= 2; x += 0.1) assertNear(f(x), 1, 1e-9, 'flat between equal keys');
+  });
+  // Every garment on every default and extreme figure. Built once and shared by the tests that walk them all:
+  // with sixty-odd garments, rebuilding the set for each test took most of the suite's time.
+  let _all = null;
+  const each = fn => {
+    if (!_all) { _all = []; for (const [label, M] of extremes()) { const b = SF.makeBody(M); for (const id of Object.keys(SF.GARMENTS)) { let g = null, err = null; try { g = SF.buildGarment(id, b, {}); } catch (e) { err = e; } _all.push([g, `${id} on ${label}`, err]); } } }
+    for (const [g, label, err] of _all) { if (err) throw new Error(`${label}: ${err.message}`); fn(g, label); }
+  };
+  SewTests.add('garments: pieces are finite with positive area, at default and extreme sizes', () => each((g, label) => {
+    assert(g.pieces.length >= 3, label + ' piece count');
+    for (const p of g.pieces) {
+      for (const v of p.pos) assert(Number.isFinite(v), `${label} ${p.id} worn position`);
+      for (const v of p.flat) assert(Number.isFinite(v), `${label} ${p.id} flat position`);
+      for (const v of p.nor) assert(Number.isFinite(v), `${label} ${p.id} normal`);
+      assert(p.area > 1, `${label} ${p.id} area ${p.area}`);
+      assert(p.w < 260 && p.h < 260, `${label} ${p.id} size ${p.w}×${p.h}`);
+    }
+  }));
+  SewTests.add('garments: every piece and trim is used by an operation; every operation has a known machine', () => each((g, label) => {
+    const used = new Set(g.ops.flatMap(o => o.used));
+    for (const p of g.pieces) assert(used.has(p.id), `${label}: piece ${p.id} is never sewn`);
+    for (const t of g.trims) assert(used.has(t.id), `${label}: trim ${t.id} is never attached`);
+    for (const o of g.ops) { assert(o.machine === null || SF.MACHINES[o.machine], `${label}: ${o.name}`); assert(o.note && o.name, label + ' text'); assert(SF.SEAMS[o.seam], `${label}: seam ${o.seam}`); }
+  }));
+  SewTests.add('garments: seam walk — joined edges have matching flat lengths', () => each((g, label) => {
+    for (const o of g.ops) for (const j of o.joins || []) {
+      const [a, b] = SF.seamWalk(g, j), tol = j.tol ?? 0.07;
+      assert(Math.abs(a - b) <= tol * Math.max(a, b) + 0.6, `${label}: ${o.name}: ${a.toFixed(1)} vs ${b.toFixed(1)} cm`);
+    }
+  }));
+  SewTests.add('garments: widths follow the body (jeans waistband ≈ low-waist girth, swimsuit is cut smaller than the body)', () => {
+    const b = SF.makeBody(SF.FORMS.w), j = SF.buildGarment('jeans', b, {}), s = SF.buildGarment('swimsuit', b, {});
+    const band = j.byId.band, g = b.girth(b.y.waist - 3);
+    assert(band.h > g && band.h < g + 22 && band.w < 6, `band ${band.h} for girth ${g}`);
+    const hipW = 2 * s.byId.front.w;   // front is about half the hip girth at its widest
+    assert(hipW < SF.FORMS.w.hip, `swimsuit front ${s.byId.front.w} should be under half the hip`);
+  });
+  SewTests.add('garments: bigger hips make a wider trouser leg piece', () => {
+    const a = SF.buildGarment('jeans', SF.makeBody(SF.FORMS.w), {}), b = SF.buildGarment('jeans', SF.makeBody({ ...SF.FORMS.w, hip: 115 }), {});
+    assert(b.byId.backL.w > a.byId.backL.w + 2, `${a.byId.backL.w} → ${b.byId.backL.w}`);
+  });
+  SewTests.add('marker: pieces fit the cloth width and efficiency is plausible', () => each((g, label) => {
+    const m = SF.makeMarker(g.pieces);
+    assert(m.efficiency > 0.04 && m.efficiency < 1, `${label} efficiency ${m.efficiency}`);
+    for (const p of g.pieces) if (m.place[p.id]) assert(m.place[p.id].across + p.w / 2 <= m.width + 1e-6, `${label} ${p.id} off the cloth`);
+  }));
+  SewTests.add('fabric: every print tile wraps left-right and top-bottom', () => {
+    const S = 128;
+    for (const pr of Object.keys(SF.PRINTS)) {
+      if (SF.PRINTS[pr].place) continue;   // a placement print is one picture for a whole piece and is never repeated
+      const t = SF.fabricTile('satin', pr, '#c04060', S); let edge = 0, mid = 0;
+      for (let k = 0; k < S; k++) for (let c = 0; c < 3; c++) {
+        edge += Math.abs(t[4 * (k * S) + c] - t[4 * (k * S + S - 1) + c]) + Math.abs(t[4 * k + c] - t[4 * ((S - 1) * S + k) + c]);
+        mid += Math.abs(t[4 * (k * S + 40) + c] - t[4 * (k * S + 41) + c]) + Math.abs(t[4 * (40 * S + k) + c] - t[4 * (41 * S + k) + c]);
+      }
+      assert(edge <= 2.5 * mid + 14 * S * 3, `${pr}: edge ${edge} vs interior ${mid}`);
+    }
+  });
+  SewTests.add('fabric: every cloth has a weave, and swim tricot is the stretchy one', () => {
+    for (const [id, c] of Object.entries(SF.CLOTHS)) { const t = SF.fabricTile(id, 'solid', '#808080', 32); assert(t.length === 32 * 32 * 4 && t[3] === 255, id); assert(c.name && c.note && c.thread, id); }
+    assert(SF.CLOTHS.tricot.stretch > 40 && SF.CLOTHS.denim.stretch === 0);
+    for (const g of Object.values(SF.GARMENTS)) { assert(SF.CLOTHS[g.cloth] && SF.PRINTS[g.print], g.name); for (const u of g.usual) assert(SF.CLOTHS[u], g.name + ' ' + u); }
+  });
+  SewTests.add('stitches: every machine forms a continuous repeat with the right number of threads', () => {
+    const want = { lock: 2, zigzag: 2, bartack: 2, buttonhole: 2, buttonsew: 1, felled: 4, overlock3: 3, overlock4: 4, safety5: 5, cover: 3 };
+    for (const [id, n] of Object.entries(want)) {
+      const M = SF.MACHINES[id]; assert(M && M.name && M.stitch && M.blurb && M.phases.length >= 3, id + ' description');
+      for (let i = 1; i < M.phases.length; i++) assert(M.phases[i].at > M.phases[i - 1].at, id + ' phases ascend');
+      const L = 2.5, th = SF.stitchThreads(id, { stitchLen: L });
+      assert(th.length === n, `${id}: ${th.length} threads, expected ${n}`);
+      for (const t of th) {
+        assert(/^#[0-9a-f]{6}$/i.test(t.teach), id + ' teach colour');
+        for (const p of t.points) for (const v of p) assert(Number.isFinite(v), id + ' finite');
+        const a = t.points[0], b = t.points[t.points.length - 1];
+        assertNear(a[0], 0, 1e-6, `${id} ${t.role} starts at x = 0`); assertNear(b[0], L, 1e-6, `${id} ${t.role} ends at x = L`);
+        assertNear(a[1], b[1], 1e-6, `${id} ${t.role} y continuous`); assertNear(a[2], b[2], 1e-6, `${id} ${t.role} z continuous`);
+      }
+    }
+  });
+  SewTests.add('audit: every check has a verdict, a collar is drafted to its neckline, seams are trued, and no garment is held', () => {
+    const r = SF.auditSweep();
+    if (r.broken.length) throw new Error(r.broken.slice(0, 3).join('; '));
+    if (r.builds !== Object.keys(SF.GARMENTS).length * Object.keys(SF.FORMS).length) throw new Error('not every garment was audited');
+    // 30 of 488 were held when the sweep was first run (2026-11-28); truing the seams brought it to none.
+    if (r.held.length) throw new Error(`${r.held.length} garments are on hold: ${r.held.join(', ')}`);
+    if (r.counts.fault) throw new Error(`${r.counts.fault} faults`);
+    if (r.open.length) throw new Error(`${r.open.length} edges have no construction: ${r.open.slice(0, 6).join(', ')}`);
+    const g = SF.buildGarment('uniformbelt', SF.makeBody({ ...SF.FORMS.w }), {}), neck = SF.audit(g, () => SF.CLOTHS.poplin || {}).checks.find(c => c.kind === 'neck');
+    if (!neck || neck.fit !== 'pass') throw new Error('the collar does not match the neckline it is sewn to');
+    // an unverified check is never a pass: a garment with one cannot be ready
+    const j = SF.buildGarment('crossdress', SF.makeBody({ ...SF.FORMS.w }), {}), A = SF.audit(j, () => ({}));
+    if (A.counts.unverified && A.status === 'ready') throw new Error('an unverified check was counted as a pass');
+  });
+  SewTests.add('audit: garments broken on purpose are caught (a seam that does not match, a collar too long, a hem nobody sews)', () => {
+    const body = SF.makeBody({ ...SF.FORMS.w }), cloth = () => SF.CLOTHS.poplin || {}, fresh = id => SF.buildGarment(id, body, {});
+    const ok = SF.audit(fresh('zebraleggings'), cloth); if (ok.status !== 'ready' || ok.coverage.open.length) throw new Error(`the leggings should be ready as drafted, not ${ok.status}`);
+    if (!ok.checks.some(c => c.kind === 'waist' && c.a)) throw new Error('the waistband is not checked against the waist it is sewn to');
+    // a side seam made a tenth longer on one piece only
+    const a = fresh('uniformbelt'); SF.warpEdge(a.byId.back, 'sideL', a.byId.back.edgeLen('sideL') * 1.1); const A = SF.audit(a, cloth);
+    if (A.status !== 'hold' || !A.checks.some(c => c.fit === 'fault' && c.a.items.concat(c.b.items).some(x => x.id === 'back' && x.seg === 'sideL'))) throw new Error('a side seam 10 % too long was not reported as a fault');
+    // a collar a third longer than its neckline
+    const b = fresh('uniformbelt'); SF.warpEdge(b.byId.collar, 'b', b.byId.collar.edgeLen('b') * 1.3); const B = SF.audit(b, cloth);
+    if (B.status !== 'hold' || !B.checks.some(c => c.kind === 'neck' && c.fit === 'fault')) throw new Error('a collar 30 % too long was not reported as a fault');
+    // the hem step left out: every seam still passes, but the hems are edges nobody sews
+    const c = fresh('zebraleggings'); c.ops = c.ops.filter(o => o.seam !== 'hem'); const C = SF.audit(c, cloth);
+    if (C.counts.fault || C.status === 'ready' || !C.coverage.open.length) throw new Error('a garment with its hem step removed still came out ready');
+    // the waistband step left out: the band and the waist it goes on are both left over
+    const d = fresh('zebraleggings'); d.ops = d.ops.filter(o => !/waistband/i.test(o.name)); const D = SF.audit(d, cloth);
+    if (D.status === 'ready' || !D.coverage.open.some(e => e.id === 'band')) throw new Error('a garment with its waistband step removed still came out ready');
+  });
+  SewTests.add('offsetOutline: a square grows by the allowance', () => {
+    const o = SF.offsetOutline([[0, 0], [10, 0], [10, 10], [0, 10]], 1);
+    assertNear(o[0][0], -Math.SQRT1_2, 1e-6); assertNear(o[2][1], 10 + Math.SQRT1_2, 1e-6);
+  });
+})();

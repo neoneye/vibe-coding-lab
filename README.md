@@ -1,6 +1,6 @@
 # Vibe Coding Lab
 
-A collection of browser-based experiments. Unfinished, undocumented, weird stuff. Each experiment is a self-contained HTML file -- just open it in a browser, no build step needed.
+A collection of browser-based experiments. Unfinished, undocumented, weird stuff. Each experiment is a self-contained HTML file -- just open it in a browser, no build step needed. The one exception is [sewing-factory](sewing-factory/), whose page is kept as several part files and joined by Jekyll; see [Running the site locally](#running-the-site-locally).
 
 Browse the gallery at [index.html](index.html), or jump straight to the highlights below. The [full list](#all-experiments) is further down.
 
@@ -250,6 +250,44 @@ Dirac's belt trick: a 360 degree turn leaves a twist, 720 degrees undoes it. A s
 - [wifi](wifi/) -- how Wi-Fi shares one radio channel, slowed down a thousand times or more. A 24 m × 14 m floor plan with a router and devices you can drag: signal strength from distance and walls (drywall, brick, concrete) on 2.4 or 5 GHz, signal-to-noise picking the modulation from BPSK to 1024-QAM with a live constellation, and the real channel-access rules running microsecond by microsecond: listen before talk, DIFS, random backoff in 9 µs slots, ACKs, retries with a doubling contention window, NAV and optional RTS/CTS. Devices join through probe, authentication, association and the four-message key handshake. A scrolling timeline shows who talks, who holds and who collides; four rooms include a hidden-device pair and one far printer that eats everyone's airtime. A panel lists what is simplified.
 - [zilog-z80a](zilog-z80a/) -- the Z80A as the Amstrad CPC used it: all five opcode tables, the gate array's three screen modes and 300 Hz interrupt, and CRTC hardware scrolling. No Amstrad ROMs.
 - [zebra-pattern](zebra-pattern/) -- zebra stripes with a slider for everything. A procedural mode draws a wave of stripes and uses complex noise to put phase dislocations in it, which are a zebra's forks and stripe ends; 49 parameters cover spacing, direction, bends, forks, taper, breaks, flow over the body, shadow stripes, hair-roughened edges and coat colour. A Turing mode grows the stripes with the leopard page's reaction–diffusion model, its quadratic term off and the activator diffusing faster along one direction. Presets for plains, Grévy's and mountain zebra, a quagga fade and a fabric print; every tile wraps and exports as a PNG up to 4096 px.
+
+## Running the site locally
+
+The public site is built by GitHub Pages with Jekyll, from the `main` branch. Almost every file is copied as it is. Only a page that starts with front matter (a first line of `---`) is run through Jekyll's Liquid templates; `sewing-factory/index.html` is the only one, and uses it to pull in the files under `sewing-factory/parts/`. Markdown files are left out of the site (see `_config.yml` for why).
+
+For most experiments you need none of this: open the experiment's `index.html` in a browser. To see the site as GitHub Pages serves it, or to work on sewing-factory, run Jekyll:
+
+1. Install Ruby 3.3. The `github-pages` gem does not install on Ruby 4. With Homebrew: `brew install ruby@3.3`, then put it first on your `PATH`:
+
+   ```bash
+   export PATH="/opt/homebrew/opt/ruby@3.3/bin:$PATH"
+   ```
+
+2. Install the gems named in the `Gemfile` (once):
+
+   ```bash
+   bundle install
+   ```
+
+3. Serve the site and open http://localhost:4000/ :
+
+   ```bash
+   bundle exec jekyll serve
+   ```
+
+   Jekyll rebuilds when a file changes. To build once into `_site/` without serving:
+
+   ```bash
+   bundle exec jekyll build
+   ```
+
+If the build stops with `Invalid US-ASCII character`, your shell has no UTF-8 locale; run `export LC_ALL=en_US.UTF-8` first.
+
+Things to know when adding files:
+
+- A file or folder whose name starts with `_` or `.` is not published unless it is listed under `include:` in `_config.yml`.
+- A page with front matter must not contain `{{` or `{%` except as Liquid. The same goes for any file it includes.
+- `_site/`, `Gemfile.lock` and Jekyll's caches are ignored by git.
 
 ## License
 

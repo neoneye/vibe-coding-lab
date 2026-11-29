@@ -1,0 +1,106 @@
+  // weight in g/m²; stretch in % across the cloth
+  SF.CLOTHS = {
+    denim: { name: 'Denim', kind: 'woven', weave: 'twill', weight: 400, stretch: 0, rough: 0.95, thread: '#c98a2b', note: '3/1 twill: indigo warp over white weft, which is why the inside is pale.' },
+    stretchdenim: { name: 'Stretch denim', kind: 'woven', weave: 'twill', weight: 340, stretch: 15, rough: 0.92, thread: '#c98a2b', note: 'Denim with 1–2 % elastane in the weft.' },
+    chino: { name: 'Chino twill', kind: 'woven', weave: 'finetwill', weight: 260, stretch: 0, rough: 0.9, thread: '#a08c60', note: 'A fine, steep cotton twill, dyed after weaving.' },
+    poplin: { name: 'Cotton poplin', kind: 'woven', weave: 'plain', weight: 115, stretch: 0, rough: 0.85, thread: '#f2f2f2', note: 'Tight plain weave with a fine crosswise rib: the classic shirting.' },
+    oxford: { name: 'Oxford', kind: 'woven', weave: 'basket', weight: 150, stretch: 0, rough: 0.9, thread: '#f2f2f2', note: 'Basket weave, coloured warp and white weft give its speckled look.' },
+    linen: { name: 'Linen', kind: 'woven', weave: 'slub', weight: 180, stretch: 0, rough: 0.97, thread: '#d8cfbd', note: 'Plain weave of flax; the uneven yarn shows as slubs.' },
+    flannel: { name: 'Flannel', kind: 'woven', weave: 'brushed', weight: 170, stretch: 0, rough: 1, thread: '#55473c', note: 'A soft twill brushed until the weave almost disappears.' },
+    satin: { name: 'Satin', kind: 'woven', weave: 'satin', weight: 110, stretch: 0, rough: 0.32, thread: '#888888', note: 'Long floating warp threads make the smooth, shiny face.' },
+    crepe: { name: 'Viscose crepe', kind: 'woven', weave: 'crepe', weight: 130, stretch: 0, rough: 0.8, thread: '#555555', note: 'High-twist yarns give a matt, pebbly, drapey cloth.' },
+    jersey: { name: 'Cotton jersey', kind: 'knit', weave: 'jersey', weight: 160, stretch: 35, rough: 0.9, thread: '#777777', note: 'Single knit, the T-shirt fabric: columns of little V-shaped loops.' },
+    foil: { name: 'Foil-coated stretch', kind: 'knit', weave: 'foil', weight: 210, stretch: 45, rough: 0.2, metal: 0.9, thread: '#b4b8bf', note: 'A stretch knit with a thin metallic film bonded to its face (the "wet look"). Needle holes do not close again, so it cannot be unpicked or pinned.' },
+    quilt: { name: 'Quilted nylon', kind: 'woven', weave: 'quilt', weight: 190, stretch: 0, rough: 0.5, relief: 'quilt', thread: '#85878e', note: 'Two layers of fine nylon taffeta with polyester wadding or down between them, stitched through in channels about 5 cm apart.' },
+    leather: { name: 'Leather', kind: 'leather', weave: 'leather', weight: 650, stretch: 0, rough: 0.42, gloss: 1, relief: 'grain', thread: '#2a2a2e', note: 'Tanned hide, about 1 mm thick, cut one layer at a time round the flaws in each skin. It does not fray, cannot be pinned, and every needle hole is permanent.' },
+    croc: { name: 'Crocodile-embossed leather', kind: 'leather', weave: 'croc', weight: 720, stretch: 0, rough: 0.44, gloss: 1, relief: 'croc', thread: '#7a2a26', note: 'Cowhide pressed between heated plates that carry a crocodile skin: rows of large, nearly square tiles from the belly, shrinking to small rounded scales towards the flanks. The plate is taken from a real hide, so no two rows are alike. The tops of the scales take a glaze and rub paler with wear; the grooves stay dark.' },
+    snakeskin: { name: 'Scale-embossed leather', kind: 'leather', weave: 'scales', weight: 700, stretch: 0, rough: 0.2, gloss: 1, relief: 'scales', thread: '#26262a', note: 'Real snake and crocodile skins are small and costly, so most "exotic" jackets are cowhide pressed between heated plates that emboss the scales, then glazed.' },
+    nappa: { name: 'Smooth nappa leather', kind: 'leather', weave: 'nappa', weight: 520, stretch: 0, rough: 0.43, gloss: 1, relief: 'nappa', thread: '#5a1522', note: 'A soft, full-grain lambskin or calfskin with the grain left almost flat and a light glaze on top, so it shows a broad sheen and soft folds, not a pebbled surface. It is thinner than jacket leather and is the usual leather for close trousers and gloves.' },
+    pu: { name: 'Faux leather', kind: 'knit', weave: 'leather', weight: 320, stretch: 25, rough: 0.3, gloss: 1, thread: '#6d3a21', note: 'A stretch knit coated with polyurethane and embossed with a leather grain. Like the foil cloth, every needle hole stays, so it is clipped, not pinned, and sewn with a longer stitch.' },
+    sequin: { name: 'Sequin mesh', kind: 'knit', weave: 'sequin', weight: 300, stretch: 20, rough: 0.24, metal: 0.85, relief: 'sequin', thread: '#444444', note: 'A stretch mesh with small flat discs sewn on in overlapping rows. Each disc lies at its own slight angle, so they catch the light one at a time. Sequins in the seam allowance are removed before sewing.' },
+    chainmail: { name: 'Metal mesh', kind: 'woven', weave: 'chain', weight: 900, stretch: 0, rough: 0.28, metal: 0.9, relief: 'chain', thread: '#aeb2b9', note: 'Thousands of small metal plates, each held to its neighbours by four rings. It drapes like heavy cloth but is not sewn through: panels are joined by opening rings with pliers, and cut with snips. The machine steps shown here are where a cloth lining and the straps are sewn.' },
+    coated: { name: 'Coated barrier cloth', kind: 'woven', weave: 'plain', weight: 240, stretch: 0, rough: 0.5, gloss: 1, thread: '#d4aa12', note: 'A woven or spun-bonded base laminated with a chemical-resistant film (PVC, or polyethylene on lighter suits). It does not breathe at all, which is why such suits are worn for minutes, not hours.' },
+    vinyl: { name: 'Wet-look vinyl', kind: 'knit', weave: 'foil', weight: 260, stretch: 40, rough: 0.09, gloss: 1, thread: '#888888', note: 'A stretch knit with a thick, mirror-smooth polyurethane or PVC coating, made to look like latex. Real latex garments are not sewn at all: the sheet is cut and the seams are glued.' },
+    holo: { name: 'Holographic vinyl', kind: 'knit', weave: 'foil', weight: 270, stretch: 40, rough: 0.1, gloss: 1, irid: 1, thread: '#555555', note: 'Wet-look vinyl with a clear top film a few hundred nanometres thick. Light reflected from the top and the bottom of that film interferes, so highlights split into rainbow colours that shift as the cloth moves. It is sewn like any coated stretch cloth.' },
+    holofoil: { name: 'Iridescent foil', kind: 'knit', weave: 'foil', weight: 220, stretch: 45, rough: 0.2, metal: 0.85, irid: 1, thread: '#b4b8bf', note: 'Foil-coated stretch cloth with an interference film over the metal layer, so the colour shifts between pink, violet and gold with the angle of the light.' },
+    pearl: { name: 'Pearl-finish tricot', kind: 'knit', weave: 'tricot', weight: 210, stretch: 70, rough: 0.16, gloss: 1, irid: 1, thread: '#d9dde6', note: 'Glossy swim tricot printed with a pearlescent coating: mica flakes coated in a thin oxide film, the same pigment as in car paint. The film makes the highlights shift between pale pink, green and blue.' },
+    thedress: { name: 'Jersey, as the 2015 photo showed it', kind: 'knit', weave: 'jersey', weight: 220, stretch: 40, rough: 0.82, thread: '#16171c', photo: true, note: 'Not a real fibre, a demonstration. The dress in the 2015 photo is royal blue with black lace. The photo was overexposed in warm light, which left the blue as a pale blue-white and the black as a golden brown, and people then disagreed about which light to discount. Here the side the lamp falls on shows those photographed colours and the shaded side the true ones. Pick cotton jersey to see the dress as it was made.' },
+    crinkle: { name: 'Crinkle swim cloth', kind: 'knit', weave: 'crinkle', weight: 230, stretch: 90, rough: 0.85, relief: 'crinkle', thread: '#eeeeee', note: 'A knit with elastic yarns laid in at intervals. When it relaxes they pull the cloth up into small puckers, like seersucker. It stretches so far that one size fits a wide range of bodies.' },
+    holosnake: { name: 'Iridescent snake-embossed lycra', kind: 'knit', weave: 'scales', weight: 230, stretch: 60, rough: 0.22, metal: 0.6, irid: 1, relief: 'scales', thread: '#161a2c', note: 'A dark stretch cloth with a foil film pressed into a pattern of scales. The film is thin enough to interfere with light, so the scales flash blue and violet as the cloth moves.' },
+    hololycra: { name: 'Holographic lycra', kind: 'knit', weave: 'tricot', weight: 200, stretch: 75, rough: 0.2, metal: 0.75, irid: 1, flat: true, thread: '#c9a6c9', note: 'Swim tricot with a holographic foil print: a metallic layer embossed with a microscopic grating that splits reflected light into colours. Unlike plain foil cloth it stretches fully, so it lies smooth on the body and the colours run in broad bands.' },
+    gloss: { name: 'Glossy tricot', kind: 'knit', weave: 'tricot', weight: 200, stretch: 75, rough: 0.2, gloss: 1, thread: '#f7f1e8', note: 'Warp-knitted nylon and elastane with a calendered (hot-rolled) face that gives it a wet shine. Sewn exactly like swim tricot.' },
+    net: { name: 'Hosiery net', kind: 'knit', weave: 'tricot', weight: 60, stretch: 120, rough: 0.7, thread: '#141416', note: 'A warp-knitted net of nylon and elastane: thin yarns looped into an open grid of diamonds. It is mostly holes, so what you see through it is the skin (here the mannequin).' },
+    holopvc: { name: 'Holographic clear film', kind: 'woven', weave: 'foil', weight: 210, stretch: 0, rough: 0.16, metal: 0.45, flat: true, irid: 1, sheer: 0.62, thread: '#c9c4d6', note: 'A transparent plastic film with a holographic coating: it is see-through, and it throws back bands of pink, green and blue as it moves. It is not woven, does not fray, and keeps every needle hole.' },
+    clearpvc: { name: 'Clear PVC film', kind: 'woven', weave: 'foil', weight: 230, stretch: 0, rough: 0.06, gloss: 1, sheer: 0.3, thread: '#17171a', note: 'A transparent plastic film, not a woven cloth at all. It does not fray and cannot be pinned or unpicked: every needle hole stays. Rainwear in it is often welded and its edges bound in a dark tape.' },
+    lame: { name: 'Metallic satin (lamé)', kind: 'woven', weave: 'satin', weight: 120, stretch: 0, rough: 0.24, metal: 0.55, thread: '#8a6420', note: 'Satin with a metallised thread in the weft, so its face shines like foil. It frays badly, creases sharply and shows every needle mark.' },
+    holomesh: { name: 'Iridescent mesh (sheer)', kind: 'knit', weave: 'tricot', weight: 70, stretch: 60, rough: 0.35, irid: 1, sheer: 0.42, thread: '#3a2a66', note: 'A fine net knitted from a flat iridescent yarn. It is half see-through, and the colour slides from violet to blue as the cloth moves.' },
+    tulle: { name: 'Stretch mesh (sheer)', kind: 'knit', weave: 'tricot', weight: 80, stretch: 100, rough: 0.8, sheer: 0.5, thread: '#888888', note: 'A fine warp-knitted net of nylon and elastane, so thin that it is half see-through: the skin and whatever is worn under it show.' },
+    tricot: { name: 'Swim tricot', kind: 'knit', weave: 'tricot', weight: 190, stretch: 80, rough: 0.45, thread: '#888888', note: 'Warp-knitted nylon with about 20 % elastane (spandex, Lycra): stretches both ways and snaps back.' },
+  };
+  SF.PRINTS = {
+    solid: { name: 'Solid colour' },
+    zebra: { name: 'Zebra', ground: '#f3efe6' },
+    leopard: { name: 'Leopard', ground: '#c9974f' },
+    pinkleopard: { name: 'Leopard, pink', ground: '#ff86b4' },
+    rainbow: { name: 'Rainbow tie-dye', ground: '#ff7fb6' },
+    zebragrey: { name: 'Zebra, grey', ground: '#b4b7be' },
+    boho: { name: 'Paisley stripes' },
+    dragon: { name: 'Red dragon brocade' },
+    melange: { name: 'Mélange (heather)' },
+    mesh: { name: 'Open mesh' },
+    dots: { name: 'Polka dots' },
+    harlequin: { name: 'Harlequin diamonds' },
+    stripes: { name: 'Stripes' },
+    eyelet: { name: 'Eyelet (broderie anglaise)' },
+    tiers: { name: 'Narrow tiers' },
+    ladder: { name: 'Ladder stitch lines' },
+    sheerv: { name: 'Sheer V panel (placement print)', place: true },
+    vestsuit: { name: 'Waistcoat, shirt and tie (placement print)', place: true },
+    yokeblock: { name: 'Yoke and side stripes (placement print)', place: true },
+    heartlace: { name: 'Heart lace' },
+    diamondnet: { name: 'Diamond net' },
+    meshswirl: { name: 'Mesh insets (placement print)', place: true },
+    cherries: { name: 'Cherries' },
+    windowplaid: { name: 'Window plaid' },
+    slantbands: { name: 'Slanting colour bands (placement print)', place: true },
+    hourglass: { name: 'Hourglass stripes (placement print)', place: true },
+    pinksnake: { name: 'Snake skin' },
+    shimmersnake: { name: 'Shimmer dots, snake' },
+    bandstripe: { name: 'Broad bands, across' },
+    tickstripe: { name: 'Ticking stripes, lengthwise' },
+    lasercut: { name: 'Laser-cut leaves' },
+    yincats: { name: 'Two cats (placement print)', place: true },
+    yincats2: { name: 'Two curled cats (placement print)', place: true },
+    fishnet1: { name: 'Fishnet, large' },
+    fishnet2: { name: 'Fishnet, medium' },
+    fishnet3: { name: 'Fishnet, small' },
+    fishnet4: { name: 'Fishnet, micro' },
+    floralnet: { name: 'Floral lace net' },
+    lace: { name: 'Lace' },
+    pastel: { name: 'Pastel rainbow stripes' },
+    gingham: { name: 'Gingham' },
+    floral: { name: 'Floral' },
+    camo: { name: 'Camouflage', ground: '#6b7046' },
+  };
+  SF.hexRgb = h => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+  // A colour may carry a fourth value, how much cloth is there (1 unless given): mixing with SKIN, which has none,
+  // leaves a hole. The tile then has see-through pixels, and whatever the figure's skin is shows in them.
+  const mix = (a, b, t) => { const c = [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]; if (a.length > 3 || b.length > 3) c.push(lerp(a[3] ?? 1, b[3] ?? 1, t)); return c; };
+  const SKIN = [216, 208, 195, 0];
+  const lum = c => (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255;
+  function hash2(ix, iy, seed, k = 0) {
+    let h = Math.imul(ix, 374761393) ^ Math.imul(iy, 668265263) ^ Math.imul(seed + k * 1013, 2246822519);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
+  // Periodic complex noise: a sum of plane waves with whole-number wave vectors, so every field wraps.
+  function waves(seed, kmin, kmax, n) {
+    const W = [];
+    for (let i = 0; i < n; i++) {
+      const a = hash2(i, 1, seed) * TAU, r = lerp(kmin, kmax, hash2(i, 2, seed));
+      W.push([Math.round(r * Math.cos(a)), Math.round(r * Math.sin(a)), hash2(i, 3, seed) * TAU, 0.6 + 0.8 * hash2(i, 4, seed)]);
+    }
+    const s = 1 / Math.sqrt(n);
+    return (x, y) => { let re = 0, im = 0; for (const w of W) { const p = TAU * (w[0] * x + w[1] * y) + w[2]; re += w[3] * Math.cos(p); im += w[3] * Math.sin(p); } return [re * s, im * s]; };
+  }
+

@@ -1,8 +1,10 @@
 # Sewing Factory
 
 How flat pieces of cloth become a garment, and what each industrial sewing
-machine on the line actually does with its threads. Open `index.html` in a
-browser (three.js is loaded from a CDN).
+machine on the line actually does with its threads. three.js is loaded from a CDN.
+
+The page is too large to keep in one file, so `index.html` is a short Jekyll template that pulls in the files under
+`parts/`. It cannot be opened straight from disk; see [Working on the page](#working-on-the-page).
 
 
 ## Figures after people's measurements
@@ -957,9 +959,56 @@ Finished page):
 - The weave of each cloth is drawn enlarged. Zebra and leopard prints come from the zebra-pattern and leopard-pattern pages of this lab.
 - A real marker nests many garments and sizes to reach 80–90 % cloth use; this one lays out a single garment.
 
+## Working on the page
+
+`index.html` starts with Jekyll front matter and consists of `{% include_relative parts/… -%}` lines. GitHub Pages joins
+them into one self-contained page when it builds the site. The parts, in the order they are joined:
+
+| File | What is in it |
+|---|---|
+| `parts/style.css` | the page's styles |
+| `parts/body.html` | the page's markup: header, side panels, canvas |
+| `parts/shared-01-body.js` | test harness, small helpers, measurements, figures and the body model |
+| `parts/shared-02-shell-pieces.js` | the garment shell, charts, and how one pattern piece is built and unrolled |
+| `parts/shared-03-drafting-trousers.js` | shared drafting blocks; trousers, jeans, shorts |
+| `parts/shared-04-shirt-dress.js` | hosiery, shirt, dress, slip dress, skirt, tops, halter dress |
+| `parts/shared-05-swim.js` | swimwear: monokini, panel suit, wrap, swimsuit, rash suit, cut-out suit |
+| `parts/shared-06-suits.js` | catsuit, hazmat suit, plunge dress, halter top |
+| `parts/shared-07-qipao-uniforms.js` | the qipao block that jackets, coats and uniforms are cut from; crew suit, striped suit, patrol uniform, long dress |
+| `parts/shared-08-more-suits.js` | halter bodysuit, sequin and tailored jumpsuits, racer suit, bikini |
+| `parts/shared-09a-garments.js` | the garment catalogue: every entry of the Type list, with its fit sliders |
+| `parts/shared-09b-cloths.js` | cloths and the list of prints |
+| `parts/shared-10-prints-cloth.js` | how prints, weaves and embossed leathers are drawn |
+| `parts/shared-11-machines.js` | sewing machines, stitch geometry, seam types |
+| `parts/shared-12-tests.js` | the tests `node test.mjs` runs |
+| `parts/ui-01-machine.js` | the 3D close-up of a sewing machine |
+| `parts/ui-02-scene.js` | page state, renderer, scene, studio backdrop |
+| `parts/ui-03-figure.js` | mesh helpers, mannequin finishes, head, hair, hands |
+| `parts/ui-04-shoes.js` | shoes and feet |
+| `parts/ui-05-materials-skeleton.js` | reflections and relief maps, the dress-form stand, the figure, the x-ray skeleton |
+| `parts/ui-06-pieces.js` | cloth textures, pieces as meshes, stitching, cutting table, cameras, labels |
+| `parts/ui-07-controls.js` | every panel and control |
+| `parts/ui-08-loop.js` | resizing, pose animation, the frame loop |
+| `parts/ui-09a-export-image.js` | picture export |
+| `parts/ui-09b-document.js` | the making-up document (HTML, Markdown, JSON) |
+| `parts/ui-10-start.js` | start-up and URL parameters |
+
+The `shared-*` files together are one `<script>`, and the `ui-*` files together are one `<script type="module">`. A part
+is a slice of that script, not a module of its own: it cannot be loaded or syntax-checked alone, and the order matters.
+
+To see the page:
+
+- **With Jekyll**, as GitHub Pages builds it: follow "Running the site locally" in the [repository README](../README.md), then open
+  http://localhost:4000/sewing-factory/ .
+- **Without Jekyll**: `node assemble.mjs out.html` writes the finished page to `out.html`, which opens straight from disk.
+  Write it somewhere outside the repository, or delete it afterwards.
+
+No part may contain `{{` or `{%`: Jekyll reads them as Liquid and the site stops building. `assemble.mjs` and the tests
+refuse such a part.
+
 ## Tests and review hooks
 
-`node test.mjs` runs the checks embedded in the page: tape girths against the
+`node test.mjs` joins the parts and runs the checks embedded in the page: tape girths against the
 sliders, every garment at default and extreme sizes, the seam walk (joined edges
 must match in flat length), the marker, stitch thread paths and tile wrap.
 

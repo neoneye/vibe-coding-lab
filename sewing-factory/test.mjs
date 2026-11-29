@@ -1,10 +1,8 @@
-// Runs the SewTests embedded in index.html's shared-code script block.
+// Runs the SewTests embedded in the page's shared-code script block (parts/shared-*.js).
 // Usage: node test.mjs
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
+import { assemble } from "./assemble.mjs";
 
-const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "index.html"), "utf8");
+const html = assemble();
 const m = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/);
 if (!m) {
   console.error("shared-code block not found");
