@@ -5,7 +5,7 @@ sliders, press Start, and watch it drive itself. Reach 10 to clear the track. Th
 2016 concept deck: *it's addictive to tweak sliders over and over and see how the new vehicle behaves
 and if it passes the track.*
 
-- **Garage:** 11 sliders. Wheel sizes front and rear, wheel type, motor speed and torque, leg length,
+- **Garage:** 11 sliders. Wheel sizes front and rear, wheel type (smooth, hex, gear, horse carriage), motor speed and torque, leg length,
   chassis width and height, suspension, cargo, booster fuel.
 - **Run:** Enter or click Start/Stop. Hold Space for the booster and use ← → to tilt.
   M mutes sound and music (the help line shows "sound on" or "muted"), R restarts a run (also during the brief game-over

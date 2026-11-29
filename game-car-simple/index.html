@@ -183,15 +183,18 @@ class RunMonitor {
   }
 }
 
+// New types go last: the index is what a save keeps. All weigh the same per area: the joint's spring
+// strength follows the wheel's mass, so a light wheel would let its leg sink.
 const WHEEL_TYPES = [
   { name: "smooth", friction: 0.6 },
   { name: "hex", friction: 0.9 },
   { name: "gear", friction: 1.4 },
+  { name: "horse carriage", friction: 0.75 },  // an iron tyre on wood
 ];
 const SLIDERS = [
   { key: "rearRadius", label: "Rear wheel", min: 3, max: 12, def: 5, show: v => (v / 10).toFixed(1) + " m" },
   { key: "frontRadius", label: "Front wheel", min: 3, max: 12, def: 5, show: v => (v / 10).toFixed(1) + " m" },
-  { key: "wheelType", label: "Wheel type", min: 0, max: 2, def: 1, show: v => WHEEL_TYPES[v].name },
+  { key: "wheelType", label: "Wheel type", min: 0, max: WHEEL_TYPES.length - 1, def: 1, show: v => WHEEL_TYPES[v].name },
   { key: "motorSpeed", label: "Motor speed", min: 2, max: 14, def: 6, show: v => v + " rad/s" },
   { key: "motorTorque", label: "Motor torque", min: 1, max: 10, def: 4, show: v => v * 20 + " N·m" },
   { key: "legLength", label: "Leg length", min: 1, max: 8, def: 4, show: v => (v * 0.2).toFixed(1) + " m" },
@@ -555,6 +558,12 @@ const LithiumTests = {
       ok(s.wheels[0].type === "hex" && s.cargo.length === 4, "hex wheels, 4 cargo");
       near(s.motor.torque, 80, 1e-9);
     });
+    test("wheel types: the slider reaches all, the first three keep their place", () => {
+      ok(WHEEL_TYPES.slice(0, 3).map(t => t.name).join() === "smooth,hex,gear", "order");
+      ok(VehicleConfig.clamp({ wheelType: 99 }).wheelType === WHEEL_TYPES.length - 1, "last one");
+      const s = VehicleConfig.toPhysicsSpec({ ...VehicleConfig.defaults(), wheelType: 3 });
+      ok(s.wheels.every(w => w.type === "horse carriage" && w.friction > 0.6 && w.friction < 0.9), "grips between smooth and hex");
+    });
     test("cargo never overlaps and stays between the posts", () => {
       for (let w = 2; w <= 6; w++) for (let n = 0; n <= 6; n++) {
         const s = VehicleConfig.toPhysicsSpec({ ...VehicleConfig.defaults(), chassisWidth: w, cargo: n });
@@ -606,6 +615,10 @@ const LithiumTests = {
       const r = Sim.runHeadless(pl, 0, VehicleConfig.defaults(), { maxT: 10, opts: { motorSpeed: 0 } });
       ok(r.result === "stuck", JSON.stringify(r));
     });
+    test("carriage wheels drive: they clear level 1", () => {
+      const r = Sim.runHeadless(pl, 0, { ...VehicleConfig.defaults(), wheelType: 3 }, { maxT: 120 });
+      ok(r.result === "win", JSON.stringify(r));
+    });
     test("every level has a known slider solution", () => {
       ok(SOLUTIONS.length === Tracks.count, "one per level");
       ok(JSON.stringify(VehicleConfig.clamp(SOLUTIONS[0].values)) === JSON.stringify(VehicleConfig.defaults()), "level 1 = defaults");
@@ -644,6 +657,7 @@ import * as planck from "https://cdn.jsdelivr.net/npm/planck@1.5.1/dist/planck.m
 const C = {
   sky: 0x0000ff, track: 0xffff00, ice: 0xffff99, grip: 0xffcc00, black: 0x000000,
   tyre: 0x5a5a5a, hub: 0xe0e0e0, gearRing: 0x6e6e6e, gearDisc: 0x9a9a9a, cargo: 0x00ff00,
+  wood: 0xa8652a, woodDark: 0x5e3411, iron: 0x3a3a3a, brass: 0xe0b040,
   red: 0xff0000, green: 0x00ff00, spark: 0xffff00,
 };
 const KIND_COLOR = { normal: C.track, ice: C.ice, grip: C.grip };
@@ -705,12 +719,37 @@ function gearPts(rOut, rIn, teeth) {
 }
 function spoke(r, z) { return polyMesh([{ x: 0, y: -0.03 }, { x: r, y: -0.03 }, { x: r, y: 0.03 }, { x: 0, y: 0.03 }], C.black, z); }
 
+function ringMesh(r0, r1, color, z) {
+  const m = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 64), M(color));
+  m.position.z = z;
+  return m;
+}
+// Wooden wheel: an iron tyre round a rim of joined pieces, tapered spokes, a turned hub with a brass cap.
+// Open between the spokes.
+function carriageWheel(g, r) {
+  const pieces = Math.max(5, Math.round(4 + r * 4)), spokes = pieces * 2;  // two spokes to a piece of the rim
+  const turned = (pts, a, color, z) => { const m = polyMesh(pts, color, z); m.rotation.z = a; g.add(m); };
+  for (let i = 0; i < spokes; i++) {
+    const w0 = 0.055 * r, w1 = 0.035 * r;
+    turned([{ x: 0.15 * r, y: -w0 }, { x: 0.82 * r, y: -w1 }, { x: 0.82 * r, y: w1 }, { x: 0.15 * r, y: w0 }],
+      (i + 0.5) * 2 * Math.PI / spokes, C.wood, 2);
+  }
+  g.add(ringMesh(r * 0.79, r * 0.95, C.wood, 2.1));
+  for (let i = 0; i < pieces; i++) turned(rectPts(0.87 * r, 0, 0.08 * r, 0.014 * r), i * 2 * Math.PI / pieces, C.woodDark, 2.15);
+  g.add(ringMesh(r * 0.93, r, C.iron, 2.2));
+  g.add(circleMesh(r * 0.24, C.woodDark, 2.25));
+  g.add(circleMesh(r * 0.18, C.wood, 2.3));
+  g.add(circleMesh(r * 0.09, C.brass, 2.35));
+}
+
 function wheelObject(w) {
   const g = new THREE.Group();
   if (w.type === "gear") {
     g.add(polyMesh(gearPts(w.r, w.r * 0.86, Math.max(8, Math.round(w.r * 20))), C.gearRing, 2));
     g.add(circleMesh(w.r * 0.78, C.gearDisc, 2.1));
     g.add(spoke(w.r * 0.75, 2.2));
+  } else if (w.type === "horse carriage") {
+    carriageWheel(g, w.r);
   } else if (w.type === "hex") {
     g.add(circleMesh(w.r, C.tyre, 2));
     g.add(polyMesh(ngonPts(w.r * 0.42, 6, 0.3), C.hub, 2.1));
