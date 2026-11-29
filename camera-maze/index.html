@@ -1,0 +1,1130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera Maze</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0d0f0c; --panel: #14170f; --line: #2c3124; --text: #eceee4; --dim: #9aa08c;
+  --accent: #d8e86a; --turn: #f0a35e; --walk: #7fd6c2; --btn: #20251a; --btn-hover: #2c3324; --err: #ff9a86;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+#app { display: flex; height: 100%; }
+#stage { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; touch-action: none; cursor: grab; }
+#stage.drag { cursor: grabbing; }
+#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#comfort { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, transparent 34%, rgba(0,0,0,.92) 72%); }
+aside { width: 290px; flex: none; overflow: auto; padding: 14px 16px 20px; background: var(--panel); border-left: 1px solid var(--line); }
+aside.off { display: none; }
+h1 { font-size: 17px; margin: 0 0 10px; font-weight: 700; letter-spacing: .2px; }
+h2 { font-size: 13px; color: var(--dim); margin: 18px 0 8px; font-weight: 600; }
+button, select, input[type=number] { font: inherit; color: var(--text); background: var(--btn); border: 1px solid var(--line); border-radius: 7px; padding: 6px 11px; }
+button, select { cursor: pointer; }
+button:hover, select:hover { background: var(--btn-hover); }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button.active { border-color: var(--accent); color: var(--accent); }
+#modes button { flex: 1 1 auto; padding: 6px 7px; }
+.btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.row { display: grid; grid-template-columns: 92px minmax(0, 1fr) 46px; align-items: center; gap: 8px; margin-bottom: 6px; }
+.row > span { color: var(--dim); }
+.row.wide { grid-template-columns: 92px minmax(0, 1fr); }
+.row select, .row input { width: 100%; min-width: 0; }
+.row select, .row input[type=number] { padding: 4px 7px; }
+.row output { text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); font-size: 12px; white-space: nowrap; }
+input[type=range], input[type=checkbox] { accent-color: var(--accent); }
+label.tog { display: flex; gap: 7px; align-items: flex-start; color: var(--text); margin-bottom: 6px; cursor: pointer; line-height: 1.3; }
+label.tog input { margin: 2px 0 0; flex: none; }
+p.note { font-size: 12.5px; color: var(--dim); margin: 8px 0; }
+kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; white-space: nowrap; }
+.keys { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: 12.5px; color: var(--dim); align-items: baseline; }
+.chip { position: absolute; background: rgba(10, 12, 8, .68); border-radius: 9px; }
+#status { left: 14px; top: 14px; max-width: calc(100% - 110px); padding: 7px 12px; color: var(--text); pointer-events: none; }
+#status:empty { display: none; }
+#status.err { color: var(--err); }
+#btnPanel { position: absolute; right: 14px; top: 14px; background: rgba(10, 12, 8, .68); border-color: transparent; }
+#hud { left: 14px; bottom: 14px; padding: 8px; pointer-events: none; }
+#hudCanvas { display: block; width: 232px; height: 184px; }
+#map { right: 14px; bottom: 14px; padding: 8px; pointer-events: none; }
+#mapCanvas { display: block; width: 168px; height: 168px; }
+#banner { position: absolute; left: 50%; top: 22%; transform: translate(-50%, -50%); padding: 12px 26px; border-radius: 14px; background: rgba(10, 12, 8, .72); font-size: clamp(19px, 2.8vw, 32px); font-weight: 700; text-align: center; pointer-events: none; max-width: calc(100% - 40px); }
+#banner small { display: block; font-size: .52em; font-weight: 500; color: var(--dim); margin-top: 2px; }
+#banner:empty { display: none; }
+#btnWalk { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); padding: 14px 26px; border-radius: 999px; background: rgba(10, 12, 8, .7); display: none; touch-action: none; user-select: none; -webkit-user-select: none; }
+@media (pointer: coarse) { #btnWalk.show { display: block; } }
+#intro { position: absolute; inset: 0; display: grid; place-items: center; padding: 18px; overflow: auto; background: rgba(8, 10, 6, .38); cursor: default; }
+#card { width: min(520px, 100%); background: var(--panel); border-radius: 16px; padding: 24px 28px 22px; }
+#card h1 { font-size: 26px; margin-bottom: 4px; }
+#card > p { margin: 0 0 14px; color: var(--dim); }
+#card dl { display: grid; grid-template-columns: auto 1fr; gap: 7px 16px; margin: 0 0 18px; }
+#card dt { font-weight: 650; color: var(--accent); }
+#card dd { margin: 0; }
+#btnCamera { background: var(--accent); color: #17190c; border-color: var(--accent); font-weight: 650; }
+#btnCamera:hover { background: #e6f48a; }
+@media (max-width: 760px) {
+  #app { flex-direction: column; }
+  aside { width: auto; max-height: 42vh; border-left: 0; border-top: 1px solid var(--line); }
+  #hudCanvas { width: 162px; height: 128px; }
+  #mapCanvas { width: 108px; height: 108px; }
+  #btnWalk { bottom: 180px; }
+  #card { padding: 18px 18px 16px; }
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="gl"></canvas>
+    <div id="comfort"></div>
+    <div id="status" class="chip"></div>
+    <div id="hud" class="chip"><canvas id="hudCanvas"></canvas></div>
+    <div id="map" class="chip"><canvas id="mapCanvas"></canvas></div>
+    <div id="banner"></div>
+    <button id="btnWalk">Hold to walk</button>
+    <button id="btnPanel" title="Show or hide the panel (H)">Panel</button>
+    <div id="intro">
+      <div id="card">
+        <h1>Camera Maze</h1>
+        <p>Walk through a maze with your head. Sit in front of the camera as you normally do.</p>
+        <dl>
+          <dt>Look</dt><dd>Turn or nod your head a little. The view moves about twice as far.</dd>
+          <dt>Turn</dt><dd>Turn further and hold: you keep turning. The view stays where it is when your head comes back.</dd>
+          <dt>Walk</dt><dd>Lean toward the screen. You walk where you look. Lean back to step back.</dd>
+          <dt>Peek</dt><dd>Move your head sideways to look around a corner.</dd>
+        </dl>
+        <div class="btns">
+          <button id="btnCamera">Use the camera</button>
+          <button id="btnKeys">Mouse and keyboard</button>
+          <button id="btnDemo">Watch a demo</button>
+        </div>
+        <p class="note" style="margin:12px 0 0">The video is analysed in this browser and is not sent anywhere.</p>
+      </div>
+    </div>
+  </div>
+  <aside id="panel" class="off">
+    <h1>Camera Maze</h1>
+    <div class="btns" id="modes">
+      <button data-mode="camera">Camera</button><button data-mode="keys">Mouse and keys</button><button data-mode="demo">Demo</button>
+    </div>
+    <div class="btns" style="margin-top:6px">
+      <button id="btnCentre" title="The pose you are in now becomes the neutral one (C)">Centre</button>
+      <button id="btnPause" title="Head control off and on (P)">Pause</button>
+      <button id="btnFull" title="Full screen (F)">Full screen</button>
+    </div>
+    <h2>Maze</h2>
+    <div class="row wide"><span>Place</span><select id="optTheme"><option value="hedge">Hedge garden</option><option value="stone">Stone cellar</option><option value="grid">Wireframe</option></select></div>
+    <div class="row wide"><span>Size</span><select id="optSize"><option value="5">5 × 5</option><option value="8">8 × 8</option><option value="12">12 × 12</option><option value="18">18 × 18</option></select></div>
+    <div class="row wide"><span>Number</span><input id="optSeed" type="number" min="1" max="999999" step="1"></div>
+    <div class="btns"><button id="btnNew">New maze</button><button id="btnRestart">Back to start</button></div>
+    <h2>Look</h2>
+    <div id="lookRows"></div>
+    <label class="tog"><input type="checkbox" data-opt="hold"><span>Hold the view after a turn, while the head comes back</span></label>
+    <h2>Walk</h2>
+    <label class="tog"><input type="checkbox" data-opt="leanWalk"><span>Lean toward the screen to walk</span></label>
+    <div id="walkRows"></div>
+    <h2>Show</h2>
+    <label class="tog"><input type="checkbox" data-opt="hud"><span>Head and controls</span></label>
+    <label class="tog"><input type="checkbox" data-opt="video"><span>Camera picture</span></label>
+    <label class="tog"><input type="checkbox" data-opt="map"><span>Map of where you have been</span></label>
+    <label class="tog"><input type="checkbox" data-opt="comfort"><span>Darken the edges while turning, against motion sickness</span></label>
+    <label class="tog"><input type="checkbox" data-opt="sound"><span>Footsteps</span></label>
+    <div class="btns"><button id="btnDefaults">Reset the settings</button></div>
+    <h2>Keys</h2>
+    <div class="keys">
+      <kbd>W A S D</kbd><span>walk and sidestep</span>
+      <kbd>← →</kbd><span>turn (<kbd>↑ ↓</kbd> walk too)</span>
+      <span>drag</span><span>look around</span>
+      <kbd>C</kbd><span>centre: this pose is neutral</span>
+      <kbd>P</kbd><span>pause the head control</span>
+      <kbd>N</kbd><span>new maze</span>
+      <kbd>M</kbd><span>map</span>
+      <kbd>H</kbd><span>hide this panel</span>
+      <kbd>F</kbd><span>full screen</span>
+    </div>
+    <p class="note">A screen does not turn with your head as a headset does, so small head movements are amplified and a held turn goes on turning. Head rotation and distance come from MediaPipe's face landmarker, smoothed with a One Euro filter.</p>
+  </aside>
+</div>
+<video id="video" playsinline muted hidden></video>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+</script>
+<script id="shared-code">
+// Maze, head control, walking and collisions. Pure functions, also run by test.mjs in Node.
+// World: x right, z toward the viewer at yaw 0, metres. A yaw of 0 looks along -z; positive yaw turns left.
+const MazeCore = (() => {
+  const DEG = Math.PI / 180;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const wrapPi = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+  const PITCH = 2.4, THICK = 0.4;   // cell pitch and wall thickness
+
+  function rng(seed) {   // mulberry32
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6D2B79F5) >>> 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // ---- Maze ----
+  // open[i] is a bit mask of open sides: 1 = north (-z), 2 = east (+x), 4 = south (+z), 8 = west (-x).
+  const DIRS = [{ b: 1, o: 4, dx: 0, dz: -1 }, { b: 2, o: 8, dx: 1, dz: 0 }, { b: 4, o: 1, dx: 0, dz: 1 }, { b: 8, o: 2, dx: -1, dz: 0 }];
+  function makeMaze(w, h, seed, loops = 0.06) {
+    const R = rng(seed), open = new Uint8Array(w * h), seen = new Uint8Array(w * h);
+    const id = (x, z) => z * w + x, inside = (x, z) => x >= 0 && z >= 0 && x < w && z < h;
+    const stack = [[Math.floor(R() * w), Math.floor(R() * h)]];
+    seen[id(...stack[0])] = 1;
+    while (stack.length) {   // depth-first carving
+      const [x, z] = stack[stack.length - 1];
+      const opts = DIRS.filter((d) => inside(x + d.dx, z + d.dz) && !seen[id(x + d.dx, z + d.dz)]);
+      if (!opts.length) { stack.pop(); continue; }
+      const d = opts[Math.floor(R() * opts.length)], nx = x + d.dx, nz = z + d.dz;
+      open[id(x, z)] |= d.b; open[id(nx, nz)] |= d.o; seen[id(nx, nz)] = 1;
+      stack.push([nx, nz]);
+    }
+    // A few extra openings, so that there is more than one way round.
+    for (let k = Math.round(w * h * loops), tries = 0; k > 0 && tries < 1000; tries++) {
+      const x = Math.floor(R() * w), z = Math.floor(R() * h), d = DIRS[1 + Math.floor(R() * 2)];
+      if (!inside(x + d.dx, z + d.dz) || open[id(x, z)] & d.b) continue;
+      open[id(x, z)] |= d.b; open[id(x + d.dx, z + d.dz)] |= d.o; k--;
+    }
+    const m = { w, h, seed, open, P: PITCH, T: THICK, start: id(0, h - 1) };
+    const dist = distances(m, m.start);
+    const deadEnd = (i) => (open[i] & (open[i] - 1)) === 0;
+    m.exit = m.start;
+    for (let i = 0; i < w * h; i++) if (deadEnd(i) && (dist[i] > dist[m.exit] || m.exit === m.start)) m.exit = i;
+    if (m.exit === m.start) m.exit = dist.indexOf(Math.max(...dist));
+    m.deadEnds = [];
+    for (let i = 0; i < w * h; i++) if (deadEnd(i) && i !== m.start && i !== m.exit) m.deadEnds.push(i);
+    m.walls = wallBoxes(m);
+    m.boxes = m.walls.map((b) => ({ ...b }));   // what you bump into; the page adds the landmarks
+    index(m);
+    return m;
+  }
+  const centre = (m, i) => ({ x: (i % m.w + 0.5) * m.P, z: (Math.floor(i / m.w) + 0.5) * m.P });
+  const cellAt = (m, x, z) => clamp(Math.floor(z / m.P), 0, m.h - 1) * m.w + clamp(Math.floor(x / m.P), 0, m.w - 1);
+  function distances(m, from, parent) {
+    const d = new Array(m.w * m.h).fill(-1); d[from] = 0;
+    for (let q = [from], k = 0; k < q.length; k++) for (const s of DIRS) if (m.open[q[k]] & s.b) {
+      const n = q[k] + s.dz * m.w + s.dx;
+      if (d[n] < 0) { d[n] = d[q[k]] + 1; if (parent) parent[n] = q[k]; q.push(n); }
+    }
+    return d;
+  }
+  function path(m, from, to) {
+    const parent = new Array(m.w * m.h).fill(-1); distances(m, to, parent);
+    const out = [from]; while (out[out.length - 1] !== to) out.push(parent[out[out.length - 1]]);
+    return out;
+  }
+  // Straight runs of wall merged into boxes {x0, x1, z0, z1}. Every run reaches half a thickness past its ends.
+  function wallBoxes(m) {
+    const out = [], { w, h, open, P, T } = m, t = T / 2;
+    const runs = (n, has, make) => { for (let a = 0, s = -1; a <= n; a++) { const on = a < n && has(a); if (on && s < 0) s = a; if (!on && s >= 0) { make(s, a); s = -1; } } };
+    for (let z = 0; z <= h; z++) runs(w, (x) => z === 0 || z === h || !(open[z * w + x] & 1),
+      (a, b) => out.push({ x0: a * P - t, x1: b * P + t, z0: z * P - t, z1: z * P + t }));
+    for (let x = 0; x <= w; x++) runs(h, (z) => x === 0 || x === w || !(open[z * w + x] & 8),
+      (a, b) => out.push({ x0: x * P - t, x1: x * P + t, z0: a * P - t, z1: b * P + t }));
+    return out;
+  }
+  function index(m) {   // boxes near each cell
+    m.near = Array.from({ length: m.w * m.h }, () => []);
+    for (const b of m.boxes) {
+      const x0 = clamp(Math.floor((b.x0 - 0.7) / m.P), 0, m.w - 1), x1 = clamp(Math.floor((b.x1 + 0.7) / m.P), 0, m.w - 1);
+      const z0 = clamp(Math.floor((b.z0 - 0.7) / m.P), 0, m.h - 1), z1 = clamp(Math.floor((b.z1 + 0.7) / m.P), 0, m.h - 1);
+      for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) m.near[z * m.w + x].push(b);
+    }
+  }
+  // Moves a circle by (dx, dz) in short steps and pushes it out of the boxes, so it slides along walls.
+  function moveCircle(m, p, dx, dz, r) {
+    const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.08));
+    let x = p.x, z = p.z;
+    for (let k = 0; k < n; k++) {
+      x += dx / n; z += dz / n;
+      for (let it = 0; it < 3; it++) for (const b of m.near[cellAt(m, x, z)]) {
+        const cx = clamp(x, b.x0, b.x1), cz = clamp(z, b.z0, b.z1), ex = x - cx, ez = z - cz, d2 = ex * ex + ez * ez;
+        if (d2 >= r * r) continue;
+        if (d2 > 1e-12) { const d = Math.sqrt(d2), s = (r - d) / d; x += ex * s; z += ez * s; }
+        else {   // centre inside the box: leave by the nearest face
+          const l = x - b.x0, q = b.x1 - x, f = z - b.z0, g = b.z1 - z, s = Math.min(l, q, f, g);
+          if (s === l) x = b.x0 - r; else if (s === q) x = b.x1 + r; else if (s === f) z = b.z0 - r; else z = b.z1 + r;
+        }
+      }
+    }
+    return { x, z };
+  }
+  const clearance = (m, x, z) => Math.min(9, ...m.near[cellAt(m, x, z)].map((b) => Math.hypot(x - clamp(x, b.x0, b.x1), z - clamp(z, b.z0, b.z1))));
+
+  // ---- Head pose ----
+  // MediaPipe's facial transformation matrix (16 numbers, column-major) takes the canonical face to camera space:
+  // x to the right of the unmirrored image, y up, z toward the camera, centimetres, camera at the origin.
+  // Result in degrees and cm from the person's own point of view: yaw + = turned left, pitch + = up,
+  // roll + = tilted to the left shoulder, x + = moved right, y + = up. Yaw is measured against the line from the
+  // head to the camera, so that moving sideways while looking at the screen does not count as turning.
+  function headFromMatrix(d) {
+    if (!d || d.length < 16) return null;
+    const col = (k) => { const v = [d[k], d[k + 1], d[k + 2]], l = Math.hypot(...v) || 1; return v.map((c) => c / l); };
+    const up = col(4), f = col(8), tx = d[12], ty = d[13], dist = -d[14];
+    if (!(dist > 5) || !Number.isFinite(tx + ty + f[0] + up[0])) return null;
+    return {
+      yaw: (Math.atan2(f[0], f[2]) - Math.atan2(-tx, dist)) / DEG,
+      pitch: Math.asin(clamp(f[1], -1, 1)) / DEG,
+      roll: Math.atan2(up[0], up[1]) / DEG,
+      x: -tx, y: ty, dist,
+    };
+  }
+  const CHANNELS = ['yaw', 'pitch', 'roll', 'x', 'y', 'dist'];
+  const meanHead = (list) => Object.fromEntries(CHANNELS.map((k) => [k, list.reduce((s, q) => s + q[k], 0) / list.length]));
+  // Head relative to the neutral pose. lean is in percent of the neutral distance: + = closer to the screen.
+  const relative = (h, n) => ({ yaw: h.yaw - n.yaw, pitch: h.pitch - n.pitch, roll: h.roll - n.roll, x: h.x - n.x, y: h.y - n.y, lean: 100 * (1 - h.dist / n.dist) });
+  const REST = { yaw: 0, pitch: 0, roll: 0, x: 0, y: 0, lean: 0 };
+
+  // One Euro filter (Casiez et al. 2012): smooths jitter when still, follows quickly when moving.
+  class OneEuro {
+    constructor(minCutoff = 1.4, beta = 0.06) { this.minCutoff = minCutoff; this.beta = beta; this.x = null; this.dx = 0; this.t = null; }
+    static alpha(cutoff, dt) { const r = 2 * Math.PI * cutoff * dt; return r / (r + 1); }
+    filter(x, t) {
+      if (this.x === null || t <= this.t || t - this.t > 0.5) { this.x = x; this.dx = 0; this.t = t; return x; }
+      const dt = t - this.t; this.t = t;
+      this.dx += OneEuro.alpha(1, dt) * ((x - this.x) / dt - this.dx);
+      this.x += OneEuro.alpha(this.minCutoff + this.beta * Math.abs(this.dx), dt) * (x - this.x);
+      return this.x;
+    }
+  }
+  class HeadFilter {
+    constructor() { this.f = Object.fromEntries(Object.keys(REST).map((k) => [k, new OneEuro()])); }
+    filter(rel, t) { return Object.fromEntries(Object.keys(REST).map((k) => [k, this.f[k].filter(rel[k], t)])); }
+  }
+
+  // ---- From head pose to walking and looking ----
+  const DEFAULTS = {
+    lookGain: 2, pitchGain: 1.6, rollGain: 0.5, peekGain: 3,
+    turnAt: 14, turnRate: 100, hold: true,
+    leanWalk: true, leanStart: 5, leanFull: 20, speed: 1.8,
+  };
+  const TURN_SPAN = 14, BACK_START = 9, BODY_R = 0.32, HEAD_R = 0.2, EYE = 1.62;
+  // Lean (percent) to walk, -0.6..1. The dead zone widens when the head is turned, where distance is less certain.
+  function walkFromLean(lean, yaw, s) {
+    const extra = 0.1 * Math.max(0, Math.abs(yaw) - 10), a = s.leanStart + extra, b = BACK_START + extra;
+    if (lean > a) return Math.pow(clamp((lean - a) / Math.max(1, s.leanFull - s.leanStart), 0, 1), 1.2);
+    if (lean < -b) return -0.6 * clamp((-lean - b) / Math.max(1, s.leanFull - s.leanStart), 0, 1);
+    return 0;
+  }
+  const lookOffset = (yaw, s) => DEG * s.lookGain * clamp(yaw, -s.turnAt - TURN_SPAN, s.turnAt + TURN_SPAN);
+  function turnFromYaw(yaw, s) {   // rad/s
+    const a = Math.abs(yaw) - s.turnAt;
+    return a <= 0 ? 0 : Math.sign(yaw) * DEG * s.turnRate * Math.pow(clamp(a / TURN_SPAN, 0, 1), 1.2);
+  }
+
+  class Rig {
+    constructor() { this.place(0, 0, 0); }
+    place(x, z, yaw) { Object.assign(this, { x, z, bodyYaw: yaw, off: 0, latch: 0, latchT: 0, vel: 0, strafe: 0, pitch: 0, mousePitch: 0, roll: 0, turn: 0, walked: 0 }); this.head = { x, z, y: EYE }; }
+    get yaw() { return this.bodyYaw + this.off; }
+    // head: relative head pose, or null while there is none (the view then stays where it is).
+    // keys: { walk, strafe, turn } each -1..1.
+    step(m, head, keys, s, dt) {
+      let walk = keys.walk || 0;
+      this.turn = DEG * 95 * (keys.turn || 0);
+      if (head) {
+        const off = lookOffset(head.yaw, s), a = Math.abs(head.yaw);
+        // Holding the view: once the head has gone past the turning angle, the way back to the middle does not swing
+        // the view back. The body turns the other way by the same amount until the head is home.
+        if (a > s.turnAt + 1) { this.latch = Math.sign(head.yaw); this.latchT = 0; }
+        if (this.latch) {
+          if (a < s.turnAt) this.latchT += dt;
+          if (!s.hold || Math.sign(head.yaw) !== this.latch || a < 1.5 || this.latchT > 1.2) this.latch = 0;
+          else if (a < s.turnAt || Math.abs(off) < Math.abs(this.off)) this.bodyYaw += this.off - off;
+        }
+        this.off = off;
+        this.turn += turnFromYaw(head.yaw, s);
+        if (s.leanWalk) walk += walkFromLean(head.lean, head.yaw, s);
+        this.pitch = DEG * s.pitchGain * head.pitch;
+        this.roll = DEG * s.rollGain * head.roll;
+      }
+      this.bodyYaw = wrapPi(this.bodyYaw + this.turn * dt);
+      const k = 1 - Math.exp(-dt / 0.13);
+      this.vel += (clamp(walk, -0.7, 1) * s.speed - this.vel) * k;
+      this.strafe += ((keys.strafe || 0) * 0.7 * s.speed - this.strafe) * k;
+      const c = Math.cos(this.yaw), sn = Math.sin(this.yaw);   // forward (-sn, -c), right (c, -sn)
+      const p = moveCircle(m, this, (-sn * this.vel + c * this.strafe) * dt, (-c * this.vel - sn * this.strafe) * dt, BODY_R);
+      this.walked += Math.hypot(p.x - this.x, p.z - this.z);
+      this.x = p.x; this.z = p.z;
+      // The viewpoint follows the head sideways and up or down, but not into a wall.
+      const side = head ? clamp(head.x * 0.01 * s.peekGain, -0.7, 0.7) : this.side || 0;
+      this.side = side;
+      const h = moveCircle(m, this, c * side, -sn * side, HEAD_R);
+      if (head) this.head.y = EYE + clamp(head.y * 0.005 * s.peekGain, -0.45, 0.35);
+      this.head.x = h.x; this.head.z = h.z;
+    }
+    get viewPitch() { return clamp(this.pitch + this.mousePitch, -1.35, 1.35); }
+  }
+
+  // ---- Demo: a synthetic head that finds the way out through the same controls ----
+  class DemoHead {
+    constructor(seed = 1) { this.R = rng(seed); this.h = { ...REST }; this.holdDir = 0; this.t = 0; }
+    step(m, rig, s, dt) {
+      this.t += dt;
+      const here = cellAt(m, rig.x, rig.z), route = path(m, here, m.exit);
+      let aim = centre(m, route[Math.min(1, route.length - 1)]);
+      // Close to the corner: look at the cell after it already.
+      if (route.length > 2 && Math.hypot(aim.x - rig.x, aim.z - rig.z) < 0.55) aim = centre(m, route[2]);
+      const c = centre(m, here);
+      // Coming out of the wrong part of a cell, go through its middle first.
+      const want = Math.atan2(-(aim.x - rig.x), -(aim.z - rig.z));
+      const err = wrapPi(want - rig.yaw) / DEG;
+      if (this.holdDir && (Math.sign(err) !== this.holdDir || Math.abs(err) < 7)) this.holdDir = 0;
+      if (!this.holdDir && !rig.latch && Math.abs(err) > 16) this.holdDir = Math.sign(err);
+      const glance = clamp(wrapPi(want - rig.bodyYaw) / DEG / s.lookGain, -s.turnAt + 2, s.turnAt - 2);
+      const yaw = this.holdDir ? this.holdDir * (s.turnAt + 4 + Math.min(8, Math.abs(err) / 8)) : rig.latch ? 0 : glance;
+      const lean = Math.abs(err) < 26 ? s.leanFull * 0.9 : Math.abs(err) < 60 ? s.leanStart * 1.6 : 0;
+      const to = (k, v, rate) => { this.h[k] += clamp(v - this.h[k], -rate * dt, rate * dt); };
+      to('yaw', yaw, 75); to('lean', lean, 45);
+      to('pitch', 3 * Math.sin(this.t * 0.7) - 2, 20);
+      to('roll', clamp(this.h.yaw * 0.3, -6, 6), 25);
+      to('x', clamp(-this.h.yaw * 0.12, -3, 3) + Math.sin(this.t * 0.5), 12);
+      to('y', Math.sin(this.t * 0.9) - this.h.lean * 0.1, 12);
+      return { ...this.h };
+    }
+  }
+
+  return { DEG, PITCH, THICK, DIRS, DEFAULTS, REST, CHANNELS, TURN_SPAN, BACK_START, BODY_R, HEAD_R, EYE, clamp, wrapPi, rng, makeMaze, centre, cellAt, distances, path, index, moveCircle, clearance, headFromMatrix, meanHead, relative, OneEuro, HeadFilter, walkFromLean, lookOffset, turnFromYaw, Rig, DemoHead };
+})();
+
+const CMTests = {
+  run() {
+    const C = MazeCore, { DEG } = C;
+    let ok = true, n = 0;
+    const check = (name, cond, info = '') => { n++; if (!cond) { ok = false; console.error('FAIL', name, info); } };
+    const near = (a, b, e = 1e-6) => Math.abs(a - b) <= e;
+    const S = { ...C.DEFAULTS };
+
+    // Mazes: connected, symmetric openings, same seed same maze.
+    for (let seed = 1; seed <= 30; seed++) {
+      const w = 4 + seed % 9, h = 4 + (seed * 5) % 7, m = C.makeMaze(w, h, seed);
+      check('connected', C.distances(m, m.start).every((d) => d >= 0), seed);
+      for (let i = 0; i < w * h; i++) for (const d of C.DIRS) if (m.open[i] & d.b) check('symmetric', m.open[i + d.dz * w + d.dx] & d.o);
+      check('exit away from start', m.exit !== m.start);
+      check('repeatable', C.makeMaze(w, h, seed).open.join() === m.open.join());
+      const p = C.path(m, m.start, m.exit);
+      check('path', p[0] === m.start && p[p.length - 1] === m.exit);
+      for (let i = 0; i < w * h; i++) { const c = C.centre(m, i); check('cell centres are free', C.clearance(m, c.x, c.z) > 0.99, [seed, i]); }
+    }
+
+    // Head pose from the matrix. Columns are the face's axes in camera space, unmirrored image.
+    const matrix = (yaw, pitch, roll, tx, ty, tz) => {
+      const [a, b, c] = [yaw * DEG, -pitch * DEG, -roll * DEG];   // Ry(a) Rx(b) Rz(c)
+      const mul = (A, B) => A.map((r) => [0, 1, 2].map((j) => r[0] * B[0][j] + r[1] * B[1][j] + r[2] * B[2][j]));
+      const Ry = [[Math.cos(a), 0, Math.sin(a)], [0, 1, 0], [-Math.sin(a), 0, Math.cos(a)]];
+      const Rx = [[1, 0, 0], [0, Math.cos(b), -Math.sin(b)], [0, Math.sin(b), Math.cos(b)]];
+      const Rz = [[Math.cos(c), -Math.sin(c), 0], [Math.sin(c), Math.cos(c), 0], [0, 0, 1]];
+      const M = mul(mul(Ry, Rx), Rz);
+      return [M[0][0], M[1][0], M[2][0], 0, M[0][1], M[1][1], M[2][1], 0, M[0][2], M[1][2], M[2][2], 0, tx, ty, tz, 1];
+    };
+    // The person's left is the right of the unmirrored image (+x), so a nose pointing to +x is a turn to the left.
+    let q = C.headFromMatrix(matrix(20, 0, 0, 0, 0, -60));
+    check('turn left is positive yaw', near(q.yaw, 20) && near(q.pitch, 0) && near(q.roll, 0), JSON.stringify(q));
+    q = C.headFromMatrix(matrix(0, 15, 0, 0, 0, -60)); check('look up is positive pitch', near(q.pitch, 15));
+    q = C.headFromMatrix(matrix(0, 0, 12, 0, 0, -60)); check('left shoulder is positive roll', near(q.roll, 12), q.roll);
+    q = C.headFromMatrix(matrix(0, 0, 0, -10, 3, -60)); check('moving right', q.x === 10 && q.y === 3 && q.dist === 60);
+    const toCam = Math.atan2(10, 60) / DEG;
+    check('moving right while looking at the camera is not a turn', near(C.headFromMatrix(matrix(toCam, 0, 0, -10, 0, -60)).yaw, 0));
+    check('behind the camera is rejected', C.headFromMatrix(matrix(0, 0, 0, 0, 0, 20)) === null && C.headFromMatrix(null) === null);
+    const nt = C.headFromMatrix(matrix(5, -8, 2, 4, 1, -50));
+    check('neutral is zero', Object.values(C.relative(nt, nt)).every((v) => v === 0));
+    check('closer is positive lean', near(C.relative({ ...nt, dist: 40 }, nt).lean, 20));
+
+    // Lean to walk.
+    check('dead zone', C.walkFromLean(4, 0, S) === 0 && C.walkFromLean(-8, 0, S) === 0);
+    check('full speed', C.walkFromLean(25, 0, S) === 1 && C.walkFromLean(-60, 0, S) === -0.6);
+    check('dead zone widens when turned', C.walkFromLean(6, 25, S) === 0 && C.walkFromLean(6, 0, S) > 0);
+
+    // Looking and turning in an open room.
+    const room = C.makeMaze(4, 4, 3); room.boxes = []; C.index(room);
+    const rig = new C.Rig(), H = (o) => ({ ...C.REST, ...o }), dt = 1 / 60;
+    const sweep = (from, to, sec) => { for (let t = 0; t <= sec; t += dt) rig.step(room, H({ yaw: from + (to - from) * Math.min(1, t / sec) }), {}, S, dt); };
+    rig.place(4, 4, 0);
+    sweep(0, 10, 0.3); check('glance is amplified', near(rig.yaw, 20 * DEG, 0.02), rig.yaw / DEG);
+    sweep(10, 0, 0.3); check('glance comes back', near(rig.yaw, 0, 0.01), rig.yaw / DEG);
+    sweep(0, 24, 0.3); sweep(24, 24, 1);
+    const held = rig.yaw; check('past the turning angle the body turns', held > 70 * DEG, held / DEG);
+    sweep(24, 0, 0.3); check('view is held on the way back', Math.abs(C.wrapPi(rig.yaw - held)) < 12 * DEG, (rig.yaw - held) / DEG);
+    const after = rig.yaw; sweep(0, 0, 1); check('no turning at rest', near(rig.yaw, after, 0.06));
+    rig.place(4, 4, 0); sweep(0, -24, 0.3); check('turning right', rig.yaw < 0);
+    rig.place(4, 4, 0); rig.step(room, null, {}, S, dt); check('no head, no movement', rig.x === 4 && rig.z === 4 && rig.yaw === 0);
+    rig.place(4, 4, 0); for (let i = 0; i < 60; i++) rig.step(room, H({ lean: 20 }), {}, S, dt);
+    check('lean walks toward -z at yaw 0', rig.z < 2.6 && near(rig.x, 4), [rig.x, rig.z]);
+    rig.place(4, 4, 90 * DEG); for (let i = 0; i < 60; i++) rig.step(room, H({ lean: 20 }), {}, S, dt);
+    check('yaw 90 is toward -x', rig.x < 2.6 && near(rig.z, 4));
+    rig.place(4, 4, 0); rig.step(room, H({ x: 10 }), {}, S, dt); check('peek right moves the eye right', near(rig.head.x, 4.3) && rig.x === 4);
+    // Jitter around a held turn never moves the view while resting below the turning angle.
+    rig.place(4, 4, 0); sweep(0, 20, 0.2); sweep(20, 8, 0.2);
+    const v0 = rig.yaw; for (let i = 0; i < 40; i++) rig.step(room, H({ yaw: 8 + (i % 2) }), {}, S, dt);
+    check('held view ignores jitter', Math.abs(C.wrapPi(rig.yaw - v0)) < 1e-6);
+
+    // Nothing ever gets into a wall.
+    for (let seed = 1; seed <= 8; seed++) {
+      const m = C.makeMaze(7, 7, seed), R = C.rng(seed * 77), g = new C.Rig(), c = C.centre(m, m.start);
+      g.place(c.x, c.z, R() * 6);
+      let head = H({}), worst = 9, worstHead = 9;
+      for (let i = 0; i < 4000; i++) {
+        if (i % 40 === 0) head = H({ yaw: R() * 60 - 30, lean: R() * 50 - 15, x: R() * 60 - 30, y: R() * 20 - 10 });
+        g.step(m, head, { strafe: R() < 0.3 ? 1 : 0 }, { ...S, speed: 4 }, 0.03);
+        worst = Math.min(worst, C.clearance(m, g.x, g.z)); worstHead = Math.min(worstHead, C.clearance(m, g.head.x, g.head.z));
+      }
+      check('body stays out of walls', worst > C.BODY_R - 0.02, worst);
+      check('eye stays out of walls', worstHead > C.HEAD_R - 0.02, worstHead);
+    }
+
+    // The controls are enough to get out: a synthetic head, through the filter, solves mazes.
+    for (let seed = 1; seed <= 25; seed++) {
+      const m = C.makeMaze(8, 8, seed), g = new C.Rig(), d = new C.DemoHead(seed), f = new C.HeadFilter(), c = C.centre(m, m.start), e = C.centre(m, m.exit);
+      const R = C.rng(seed); g.place(c.x, c.z, 0);
+      let t = 0; const st = { ...S, hold: seed % 5 !== 0 };
+      let rel = C.REST, next = 0;
+      while (t < 400 && Math.hypot(g.x - e.x, g.z - e.z) > 0.6) {
+        const raw = d.step(m, g, st, dt);
+        if (t >= next) { next += 1 / 30; rel = f.filter({ ...raw, yaw: raw.yaw + (R() - 0.5), lean: raw.lean + (R() - 0.5) * 2 }, t); }   // 30 fps camera with noise
+        g.step(m, rel, {}, st, dt); t += dt;
+      }
+      check('demo head finds the exit', t < 400, `seed ${seed}`);
+    }
+    console.log(ok ? `all ${n} checks passed` : 'FAILED');
+    return ok;
+  },
+};
+</script>
+<script type="module">
+import * as THREE from 'three';
+const { DEG, clamp, wrapPi, rng, makeMaze, centre, cellAt, index, headFromMatrix, meanHead, relative, HeadFilter, walkFromLean, turnFromYaw, Rig, DemoHead, DEFAULTS, REST, TURN_SPAN, BACK_START } = MazeCore;
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const stage = $('stage'), video = $('video');
+
+// ---- Settings ----
+const KEY = 'camera-maze.v1';
+const BASE = { ...DEFAULTS, fov: 75, smooth: 45, hud: true, video: true, map: true, comfort: true, sound: true, theme: 'hedge', size: 8 };
+const opt = { ...BASE };
+try {
+  const o = JSON.parse(localStorage.getItem(KEY) || '{}');
+  for (const k in BASE) if (typeof o[k] === typeof BASE[k]) opt[k] = o[k];
+} catch {}
+if (['hedge', 'stone', 'grid'].includes(params.get('theme'))) opt.theme = params.get('theme');
+if (['5', '8', '12', '18'].includes(params.get('size'))) opt.size = +params.get('size');
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(opt)); } catch {} };
+const SLIDERS = {
+  lookRows: [
+    ['lookGain', 'Look', 1, 4, 0.1, (v) => v.toFixed(1) + '×', 'How far the view turns for a head turn'],
+    ['pitchGain', 'Up and down', 0.5, 4, 0.1, (v) => v.toFixed(1) + '×', 'How far the view tips for a nod'],
+    ['rollGain', 'Tilt', 0, 1, 0.05, (v) => v.toFixed(2) + '×', 'How far the view rolls when the head tilts to a shoulder'],
+    ['peekGain', 'Peek', 0, 6, 0.5, (v) => v.toFixed(1) + '×', 'How far the viewpoint moves with the head'],
+    ['turnAt', 'Turn from', 6, 25, 1, (v) => v + '°', 'Beyond this head angle you keep turning'],
+    ['turnRate', 'Turn speed', 30, 200, 5, (v) => v + '°/s', 'Fastest turn'],
+    ['smooth', 'Smoothing', 0, 150, 5, (v) => v + ' ms', 'More is calmer, less is quicker'],
+    ['fov', 'View angle', 55, 100, 1, (v) => v + '°', 'Vertical field of view'],
+  ],
+  walkRows: [
+    ['speed', 'Speed', 0.8, 3.5, 0.1, (v) => v.toFixed(1) + ' m/s', 'Fastest walk'],
+    ['leanStart', 'Starts at', 2, 12, 0.5, (v) => v + ' %', 'How much closer before you start walking'],
+    ['leanFull', 'Fastest at', 10, 40, 1, (v) => v + ' %', 'How much closer for the fastest walk'],
+  ],
+};
+const refreshers = [];
+for (const [box, rows] of Object.entries(SLIDERS)) for (const [k, label, min, max, step, fmt, title] of rows) {
+  const row = document.createElement('label'); row.className = 'row'; row.title = title;
+  row.innerHTML = `<span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}"><output></output>`;
+  const inp = row.querySelector('input'), out = row.querySelector('output');
+  const show = () => { inp.value = opt[k]; out.textContent = fmt(opt[k]); };
+  inp.oninput = () => { opt[k] = +inp.value; out.textContent = fmt(opt[k]); save(); apply(); };
+  refreshers.push(show); $(box).append(row);
+}
+for (const el of document.querySelectorAll('[data-opt]')) {
+  const k = el.dataset.opt;
+  refreshers.push(() => { el.checked = opt[k]; });
+  el.onchange = () => { opt[k] = el.checked; save(); apply(); };
+}
+refreshers.push(() => { $('optTheme').value = opt.theme; $('optSize').value = String(opt.size); });
+
+// ---- Renderer ----
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: true, powerPreference: 'high-performance' }); }
+catch (e) { setStatus('This page needs WebGL: ' + (e.message || e), 'err'); throw e; }
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;
+const camera = new THREE.PerspectiveCamera(opt.fov, 1, 0.05, 220);
+camera.rotation.order = 'YXZ';
+const ANISO = renderer.capabilities.getMaxAnisotropy();
+
+// ---- Procedural textures ----
+// Tileable value noise on a p x p lattice.
+function noise2(seed, p) {
+  const R = rng(seed), g = Float32Array.from({ length: p * p }, R);
+  return (u, v) => {
+    const x = u * p, y = v * p, xi = Math.floor(x), yi = Math.floor(y);
+    let fx = x - xi, fy = y - yi; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    const at = (a, b) => g[(((b % p) + p) % p) * p + (((a % p) + p) % p)];
+    return (at(xi, yi) * (1 - fx) + at(xi + 1, yi) * fx) * (1 - fy) + (at(xi, yi + 1) * (1 - fx) + at(xi + 1, yi + 1) * fx) * fy;
+  };
+}
+const fbm = (seed, p, oct = 4) => {
+  const ns = Array.from({ length: oct }, (_, i) => noise2(seed + i * 17, p << i));
+  return (u, v) => { let s = 0, a = 0.5, w = 0; for (const n of ns) { s += a * n(u, v); w += a; a *= 0.55; } return s / w; };
+};
+function texture(canvas, srgb = true) {
+  const t = new THREE.CanvasTexture(canvas);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = ANISO;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+// fn(u, v) returns [r, g, b, height]; the result is a colour map and a normal map.
+function surface(n, depth, fn) {
+  const a = document.createElement('canvas'), b = document.createElement('canvas');
+  a.width = a.height = b.width = b.height = n;
+  const ca = a.getContext('2d'), cb = b.getContext('2d'), ia = ca.createImageData(n, n), ib = cb.createImageData(n, n), H = new Float32Array(n * n);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const c = fn(x / n, y / n), k = (y * n + x) * 4;
+    ia.data[k] = c[0]; ia.data[k + 1] = c[1]; ia.data[k + 2] = c[2]; ia.data[k + 3] = 255; H[y * n + x] = c[3];
+  }
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const dx = (H[y * n + (x + 1) % n] - H[y * n + (x + n - 1) % n]) * depth, dy = (H[((y + 1) % n) * n + x] - H[((y + n - 1) % n) * n + x]) * depth;
+    const l = Math.hypot(dx, dy, 1), k = (y * n + x) * 4;
+    ib.data[k] = 127.5 - 127.5 * dx / l; ib.data[k + 1] = 127.5 + 127.5 * dy / l; ib.data[k + 2] = 127.5 + 127.5 / l; ib.data[k + 3] = 255;
+  }
+  ca.putImageData(ia, 0, 0); cb.putImageData(ib, 0, 0);
+  return { map: texture(a), normalMap: texture(b, false) };
+}
+function leaf(c, x, y, r, ang, fill, vein) {
+  c.save(); c.translate(x, y); c.rotate(ang);
+  c.fillStyle = fill; c.beginPath(); c.moveTo(-r, 0); c.quadraticCurveTo(0, -r * 0.75, r, 0); c.quadraticCurveTo(0, r * 0.75, -r, 0); c.fill();
+  c.strokeStyle = vein; c.lineWidth = Math.max(0.6, r * 0.07); c.beginPath(); c.moveTo(-r * 0.8, 0); c.lineTo(r * 0.8, 0); c.stroke();
+  c.restore();
+}
+const leafColour = (R, k) => `hsl(${84 + R() * 30}, ${38 + R() * 20}%, ${(11 + R() * 24) * k}%)`;
+function hedgeWall() {
+  const n = 1024, c = document.createElement('canvas'); c.width = c.height = n;
+  const x = c.getContext('2d'), R = rng(5);
+  x.fillStyle = '#070d05'; x.fillRect(0, 0, n, n);
+  for (let i = 0; i < 5200; i++) {
+    const depth = i / 5200, px = R() * n, py = R() * n, r = 11 + R() * 11, a = R() * 6.28, f = leafColour(R, 0.5 + depth * 0.75), v = 'rgba(200,220,120,.18)';
+    for (const ox of [0, -n, n]) for (const oy of [0, -n, n]) if (px + ox > -30 && px + ox < n + 30 && py + oy > -30 && py + oy < n + 30) leaf(x, px + ox, py + oy, r, a, f, v);
+  }
+  return texture(c);
+}
+function leafCard() {
+  const n = 256, c = document.createElement('canvas'); c.width = c.height = n;
+  const x = c.getContext('2d'), R = rng(9);
+  x.strokeStyle = '#3a3a1c'; x.lineWidth = 3;
+  for (let i = 0; i < 5; i++) { x.beginPath(); x.moveTo(n / 2, n / 2); x.lineTo(n / 2 + (R() - 0.5) * 150, n / 2 + (R() - 0.5) * 150); x.stroke(); }
+  for (let i = 0; i < 46; i++) { const a = R() * 6.28, d = Math.sqrt(R()) * 92; leaf(x, n / 2 + Math.cos(a) * d, n / 2 + Math.sin(a) * d, 15 + R() * 13, a + (R() - 0.5) * 1.6, `hsl(${88 + R() * 26}, ${40 + R() * 18}%, ${24 + R() * 22}%)`, 'rgba(230,240,160,.3)'); }
+  return texture(c);
+}
+function gravel() {
+  const n1 = fbm(21, 6), R = rng(3), N = 26;   // Voronoi pebbles on a jittered grid
+  const px = [], py = [], shade = []; for (let i = 0; i < N * N; i++) { px.push(R()); py.push(R()); shade.push(R()); }
+  return surface(512, 3.2, (u, v) => {
+    const gx = u * N, gy = v * N, ix = Math.floor(gx), iy = Math.floor(gy); let d1 = 9, d2 = 9, id = 0;
+    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+      const k = ((iy + b + N) % N) * N + ((ix + a + N) % N), dx = ix + a + px[k] - gx, dy = iy + b + py[k] - gy, d = Math.hypot(dx, dy);
+      if (d < d1) { d2 = d1; d1 = d; id = k; } else if (d < d2) d2 = d;
+    }
+    const e = clamp((d2 - d1) * 2.6, 0, 1), k = 0.52 + 0.3 * shade[id] + 0.25 * (n1(u, v) - 0.5), w = k * (0.45 + 0.55 * e);
+    return [205 * w, 186 * w, 150 * w, e * (0.6 + 0.4 * shade[id])];
+  });
+}
+// Blocks: rows per tile, columns per row; returns distance to the joint and an id per block.
+function blocks(u, v, rows, cols) {
+  const r = Math.floor(v * rows), shift = (r % 2) * 0.5 + ((r * 7) % 3) * 0.09, x = u * cols + shift, c = Math.floor(x), fx = x - c, fy = v * rows - r;
+  const aspect = rows / cols;   // joint width the same both ways
+  return { e: Math.min(fx * aspect, (1 - fx) * aspect, fy, 1 - fy), id: r * 31 + ((c % cols) + cols) % cols };
+}
+function stoneWall() {
+  const n1 = fbm(31, 5, 5), n2 = fbm(77, 24, 3), R = rng(8), tone = Array.from({ length: 400 }, R);
+  return surface(1024, 5, (u, v) => {
+    const w = 0.012 * (n1(v, u) - 0.5), b = blocks(u + w, (v + w + 1) % 1, 8, 4), j = clamp((b.e - 0.035) / 0.07, 0, 1), s = j * j * (3 - 2 * j);
+    const t = 0.62 + 0.3 * tone[b.id] + 0.5 * (n1(u, v) - 0.5) + 0.3 * (n2(u, v) - 0.5), k = t * (0.4 + 0.6 * s), moss = clamp((n1(u + 0.37, v) - 0.55) * 4, 0, 1) * (1 - s * 0.5);
+    return [(158 - 40 * moss) * k, (149 - 8 * moss) * k, (134 - 52 * moss) * k, s * (0.75 + 0.25 * tone[b.id]) + 0.35 * n1(u, v) + 0.18 * n2(u, v)];
+  });
+}
+function flagstones() {
+  const n1 = fbm(51, 6, 5), n2 = fbm(91, 30, 2), R = rng(12), tone = Array.from({ length: 400 }, R);
+  return surface(512, 4, (u, v) => {
+    const b = blocks(u, v, 3, 2), j = clamp((b.e - 0.015) / 0.04, 0, 1), k = (0.45 + 0.25 * tone[b.id] + 0.5 * (n1(u, v) - 0.4)) * (0.35 + 0.65 * j);
+    return [150 * k, 142 * k, 130 * k, j * 0.7 + 0.5 * n1(u, v) + 0.12 * n2(u, v)];
+  });
+}
+function gridTexture(line, back, cells) {
+  const n = 512, c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d');
+  x.fillStyle = back; x.fillRect(0, 0, n, n); x.strokeStyle = line;
+  for (const [w, a] of [[16, 0.1], [9, 0.22], [3.2, 1]]) {
+    x.lineWidth = w; x.globalAlpha = a; x.beginPath();
+    for (let i = 0; i <= cells; i++) { const p = i * n / cells; x.moveTo(p, 0); x.lineTo(p, n); x.moveTo(0, p); x.lineTo(n, p); }
+    x.stroke();
+  }
+  return texture(c);
+}
+const cache = {};
+const once = (k, fn) => cache[k] || (cache[k] = fn());
+
+// ---- Building the maze ----
+const THEMES = {
+  hedge: { height: 2.15, tile: 1.6, exposure: 1.0 },
+  stone: { height: 2.5, tile: 2.4, exposure: 1.15 },
+  grid: { height: 2.2, tile: 2.2, exposure: 1.0 },
+};
+let scene = null, maze = null, theme = null, lamp = null, lampTarget = null, exitPos = null;
+const landmarks = [];   // [{ cell, colour }]
+
+class Quads {   // merged quads with UVs in metres and a darker foot
+  constructor() { this.p = []; this.n = []; this.u = []; this.c = []; this.i = []; }
+  // a, b, c, d counter-clockwise seen from outside
+  add(pts, nrm, uvs, cols) {
+    const k = this.p.length / 3;
+    for (let j = 0; j < 4; j++) { this.p.push(...pts[j]); this.n.push(...nrm); this.u.push(...uvs[j]); this.c.push(cols[j], cols[j], cols[j]); }
+    this.i.push(k, k + 1, k + 2, k, k + 2, k + 3);
+  }
+  geometry() {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
+    g.setIndex(this.i); return g;
+  }
+}
+function sides(b) {   // the four vertical faces of a box: [x0, z0, x1, z1, nx, nz], left to right seen from outside
+  return [[b.x0, b.z1, b.x1, b.z1, 0, 1], [b.x1, b.z0, b.x0, b.z0, 0, -1], [b.x1, b.z1, b.x1, b.z0, 1, 0], [b.x0, b.z0, b.x0, b.z1, -1, 0]];
+}
+function wallGeometry(m, height, tile, foot) {
+  const q = new Quads();
+  for (const b of m.walls) {
+    for (const [ax, az, bx, bz, nx, nz] of sides(b)) {
+      const s0 = nx ? -az * nx : ax * nz, len = Math.abs(bx - ax) + Math.abs(bz - az), band = 0.5;
+      for (const [y0, y1, c0, c1] of [[0, band, foot, 1], [band, height, 1, 1]])
+        q.add([[ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az]], [nx, 0, nz],
+          [[s0 / tile, y0 / tile], [(s0 + len) / tile, y0 / tile], [(s0 + len) / tile, y1 / tile], [s0 / tile, y1 / tile]], [c0, c0, c1, c1]);
+    }
+    q.add([[b.x0, height, b.z1], [b.x1, height, b.z1], [b.x1, height, b.z0], [b.x0, height, b.z0]], [0, 1, 0],
+      [[b.x0 / tile, -b.z1 / tile], [b.x1 / tile, -b.z1 / tile], [b.x1 / tile, -b.z0 / tile], [b.x0 / tile, -b.z0 / tile]], [1, 1, 1, 1]);
+  }
+  return q.geometry();
+}
+function plane(m, y, tile, mat, down = false) {   // floor or ceiling, a little larger than the maze
+  const pad = 2, W = m.w * m.P + pad * 2, D = m.h * m.P + pad * 2, g = new THREE.PlaneGeometry(W, D), uv = g.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * W / tile, uv.getY(i) * D / tile);
+  g.rotateX(down ? Math.PI / 2 : -Math.PI / 2);
+  const o = new THREE.Mesh(g, mat); o.position.set(m.w * m.P / 2, y, m.h * m.P / 2); return o;
+}
+function contactShadow(m, y, strength) {   // darker floor (or ceiling) along the walls
+  const n = 1024, c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d');
+  const sx = n / (m.w * m.P), sz = n / (m.h * m.P);
+  x.filter = `blur(${Math.max(2, 0.14 * sx)}px)`; x.fillStyle = '#000';
+  for (const b of m.walls) x.fillRect((b.x0 - 0.04) * sx, (b.z0 - 0.04) * sz, (b.x1 - b.x0 + 0.08) * sx, (b.z1 - b.z0 + 0.08) * sz);
+  const t = texture(c); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  const g = new THREE.PlaneGeometry(m.w * m.P, m.h * m.P); g.rotateX(-Math.PI / 2);
+  const o = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: strength, depthWrite: false, fog: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+  o.position.set(m.w * m.P / 2, y, m.h * m.P / 2); return o;
+}
+function leafCards(m, height) {
+  const R = rng(m.seed + 4), faces = [];
+  let area = 0;
+  for (const b of m.walls) {
+    for (const f of sides(b)) {
+      const out = f[4] ? f[0] : f[1];   // nothing on the outside of the hedge
+      if (out < -0.1 || out > (f[4] ? m.w : m.h) * m.P + 0.1) continue;
+      const len = Math.abs(f[2] - f[0]) + Math.abs(f[3] - f[1]); faces.push({ f, len }); area += len * height;
+    }
+    faces.push({ top: b, len: Math.max(b.x1 - b.x0, b.z1 - b.z0) });
+  }
+  const density = Math.min(30, 80000 / area), list = [];
+  for (const { f, top, len } of faces) {
+    const n = Math.round(len * (top ? 0.6 : height) * density * (top ? 2.6 : 1));
+    for (let i = 0; i < n; i++) {
+      if (top) list.push({ x: top.x0 + R() * (top.x1 - top.x0), y: height - 0.03 + R() * 0.09, z: top.z0 + R() * (top.z1 - top.z0), n: [0, 1, 0] });
+      else { const t = R(), o = 0.005 + R() * 0.05; list.push({ x: f[0] + (f[2] - f[0]) * t + f[4] * o, y: 0.06 + R() * (height - 0.04), z: f[1] + (f[3] - f[1]) * t + f[5] * o, n: [f[4], 0, f[5]] }); }
+    }
+  }
+  const mat = new THREE.MeshStandardMaterial({ map: once('card', leafCard), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.75, metalness: 0 });
+  const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), mat, list.length);
+  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S = new THREE.Vector3(), Z = new THREE.Vector3(0, 0, 1), P = new THREE.Vector3(), T = new THREE.Quaternion(), col = new THREE.Color();
+  list.forEach((l, i) => {
+    V.set(l.n[0] + (R() - 0.5) * (l.n[1] ? 2.6 : 0.9), l.n[1] + (R() - 0.35) * 0.9, l.n[2] + (R() - 0.5) * (l.n[1] ? 2.6 : 0.9)).normalize();
+    Q.setFromUnitVectors(Z, V); T.setFromAxisAngle(Z, R() * 6.28); Q.multiply(T);
+    const s = 0.15 + R() * 0.17; M.compose(P.set(l.x, l.y, l.z), Q, S.set(s, s, s)); mesh.setMatrixAt(i, M);
+    const k = (0.45 + 0.55 * clamp(l.y / height, 0, 1)) * (0.6 + R() * 0.5); mesh.setColorAt(i, col.setRGB(k, k, k * 0.9));
+  });
+  mesh.receiveShadow = true; mesh.frustumCulled = false;
+  return mesh;
+}
+function skyDome() {
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 512;
+  const x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 0, 512);
+  g.addColorStop(0, '#2f6fb8'); g.addColorStop(0.35, '#74a9dc'); g.addColorStop(0.5, '#d3e3ec'); g.addColorStop(1, '#d3e3ec');
+  x.fillStyle = g; x.fillRect(0, 0, 1024, 512);
+  const n = fbm(101, 5, 6), img = x.getImageData(0, 0, 1024, 250);
+  for (let y = 0; y < 250; y++) for (let i = 0; i < 1024; i++) {
+    const el = (1 - y / 256), v = y / 256, a = clamp((n(i / 1024, v * 1.4 / (0.35 + el)) - 0.52) * 5.5, 0, 1) * clamp(v * 3, 0, 1) * 0.85, k = (y * 1024 + i) * 4;
+    for (let j = 0; j < 3; j++) img.data[k + j] += (250 - img.data[k + j]) * a;
+  }
+  x.putImageData(img, 0, 0);
+  const t = texture(c); t.wrapT = THREE.ClampToEdgeWrapping; t.minFilter = THREE.LinearFilter; t.generateMipmaps = false;
+  const o = new THREE.Mesh(new THREE.SphereGeometry(180, 48, 24), new THREE.MeshBasicMaterial({ map: t, side: THREE.BackSide, fog: false, depthWrite: false }));
+  o.renderOrder = -1; return o;
+}
+const SHAPES = [
+  () => new THREE.SphereGeometry(0.24, 32, 20), () => new THREE.ConeGeometry(0.24, 0.5, 32), () => new THREE.BoxGeometry(0.36, 0.36, 0.36),
+  () => new THREE.TorusGeometry(0.19, 0.075, 18, 40), () => new THREE.IcosahedronGeometry(0.27), () => new THREE.CylinderGeometry(0.17, 0.17, 0.46, 32),
+  () => new THREE.TorusKnotGeometry(0.16, 0.055, 90, 12), () => new THREE.OctahedronGeometry(0.28), () => new THREE.CylinderGeometry(0.24, 0.24, 0.42, 3),
+];
+const COLOURS = [0xd84a3a, 0xe9b22f, 0x3d7fd6, 0xe77fb0, 0xf2efe4, 0x8d5bd0, 0x2fb3a4, 0xe5772b];
+// A dead end's opening: the side it is entered from.
+const openDir = (m, i) => MazeCore.DIRS.find((d) => m.open[i] & d.b);
+function build() {
+  if (scene) scene.traverse((o) => { o.geometry?.dispose(); if (o.material && !Object.values(cache).includes(o.material)) { if (o.material.map && !Object.values(cache).some((c) => c === o.material.map || c.map === o.material.map)) o.material.map.dispose(); o.material.dispose(); } o.shadow?.map?.dispose(); if (o.isInstancedMesh) o.dispose(); });
+  const name = opt.theme, T = THEMES[name], m = maze;
+  theme = name; scene = new THREE.Scene(); renderer.toneMappingExposure = T.exposure; lamp = null;
+  const W = m.w * m.P, D = m.h * m.P;
+  let wallMat, stand;
+  if (name === 'hedge') {
+    scene.background = new THREE.Color(0xd3e3ec); scene.fog = new THREE.Fog(0xc9dbe0, 14, 75);
+    scene.add(skyDome());
+    scene.add(new THREE.HemisphereLight(0xd6e6ff, 0x8a8a58, 2.3));
+    const sun = new THREE.DirectionalLight(0xfff0d0, 2.7), r = Math.hypot(W, D) / 2 + 1;
+    sun.position.set(W / 2 + r * 0.55, r * 1.35, D / 2 + r * 0.75); sun.target.position.set(W / 2, 0, D / 2);
+    Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 0.5, far: r * 4 });
+    sun.shadow.mapSize.set(4096, 4096); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03; sun.castShadow = true;
+    scene.add(sun, sun.target);
+    wallMat = new THREE.MeshStandardMaterial({ map: once('hedge', hedgeWall), vertexColors: true, roughness: 0.9 });
+    const gr = once('gravel', gravel);
+    const floor = plane(m, 0, 1.5, new THREE.MeshStandardMaterial({ ...gr, roughness: 1 })); floor.receiveShadow = true; scene.add(floor);
+    const lawn = new THREE.Mesh(new THREE.CircleGeometry(170, 48).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x5d7a3a })); lawn.position.set(W / 2, -0.03, D / 2); scene.add(lawn);
+    scene.add(contactShadow(m, 0.006, 0.55), leafCards(m, T.height));
+    stand = new THREE.MeshStandardMaterial({ color: 0xb9b2a2, roughness: 0.9 });
+  } else if (name === 'stone') {
+    scene.background = new THREE.Color(0x030302); scene.fog = new THREE.FogExp2(0x030302, 0.09);
+    scene.add(new THREE.HemisphereLight(0x8d9cb0, 0x3a3025, 0.4));
+    lamp = new THREE.SpotLight(0xffe9c4, 24, 18, 0.85, 1, 1.25); lampTarget = lamp.target; scene.add(lamp, lampTarget);
+    wallMat = new THREE.MeshStandardMaterial({ ...once('stone', stoneWall), vertexColors: true, roughness: 0.92 });
+    const fl = once('flag', flagstones);
+    scene.add(plane(m, 0, 2.4, new THREE.MeshStandardMaterial({ ...fl, roughness: 0.85 })), plane(m, T.height, 2.4, new THREE.MeshStandardMaterial({ ...once('stone', stoneWall), color: 0xa09a90, roughness: 1 }), true));
+    scene.add(contactShadow(m, 0.006, 0.8));
+    stand = new THREE.MeshStandardMaterial({ color: 0x8d8678, roughness: 0.9 });
+  } else {
+    scene.background = new THREE.Color(0x05030f); scene.fog = new THREE.FogExp2(0x05030f, 0.075);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x8080ff, 1.2));
+    wallMat = new THREE.MeshBasicMaterial({ map: once('gridWall', () => gridTexture('#4df3ff', '#07122a', 4)), vertexColors: true });
+    scene.add(plane(m, 0, 2.4, new THREE.MeshBasicMaterial({ map: once('gridFloor', () => gridTexture('#ff5fd2', '#12061f', 2)) })));
+    stand = new THREE.MeshStandardMaterial({ color: 0x4a3f9a, roughness: 0.6, emissive: 0x1d1650 });
+  }
+  const walls = new THREE.Mesh(wallGeometry(m, T.height, T.tile, name === 'grid' ? 1 : 0.45), wallMat);
+  walls.castShadow = walls.receiveShadow = true; scene.add(walls);
+
+  // Something different in every dead end, to find your way by.
+  m.boxes = m.walls.map((b) => ({ ...b })); landmarks.length = 0;
+  const R = rng(m.seed * 13 + 1);
+  const ends = m.deadEnds.slice(0, 60);
+  ends.forEach((cell, i) => {
+    const c = centre(m, cell), d = openDir(m, cell), x = c.x - d.dx * 0.5, z = c.z - d.dz * 0.5, colour = COLOURS[(i * 3 + m.seed) % COLOURS.length];
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.27, 0.85, 8), stand); ped.position.set(x, 0.425, z);
+    const obj = new THREE.Mesh(SHAPES[(i * 2 + Math.floor(R() * 2)) % SHAPES.length](), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.35, emissive: colour, emissiveIntensity: name === 'hedge' ? 0.06 : 0.3 }));
+    obj.position.set(x, 1.15, z); obj.rotation.y = R() * 6.28;
+    for (const o of [ped, obj]) { o.castShadow = o.receiveShadow = true; scene.add(o); }
+    m.boxes.push({ x0: x - 0.2, x1: x + 0.2, z0: z - 0.2, z1: z + 0.2 });
+    landmarks.push({ cell, colour });
+  });
+
+  // The exit: an arch with a column of light.
+  exitPos = centre(m, m.exit);
+  const d = openDir(m, m.exit);
+  for (const s of [-0.72, 0.72]) { const x = exitPos.x + (d.dx ? 0 : s), z = exitPos.z + (d.dx ? s : 0); m.boxes.push({ x0: x - 0.09, x1: x + 0.09, z0: z - 0.09, z1: z + 0.09 }); }
+  index(m);
+  const arch = new THREE.Group(); arch.position.set(exitPos.x, 0, exitPos.z); arch.rotation.y = d.dx ? Math.PI / 2 : 0;
+  const am = name === 'grid' ? new THREE.MeshBasicMaterial({ color: 0xf6ff8a }) : new THREE.MeshStandardMaterial({ color: name === 'hedge' ? 0xe9e2d0 : 0xb0a488, roughness: 0.8 });
+  for (const s of [-1, 1]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 1.75, 20), am); p.position.set(s * 0.72, 0.875, 0); arch.add(p); }
+  const bow = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.09, 14, 40, Math.PI), am); bow.position.y = 1.72; bow.scale.y = name === 'hedge' ? 1 : 0.8; arch.add(bow);
+  arch.traverse((o) => { o.castShadow = true; }); scene.add(arch);
+  // Soft column: brightest where the surface faces you, fading out at the rim and toward the top.
+  const tall = name === 'stone' ? T.height : 7, beam = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, tall, 48, 1, true), new THREE.ShaderMaterial({
+    uniforms: { k: { value: name === 'hedge' ? 0.5 : 0.42 } }, transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: 'varying vec2 v; varying vec3 n, p; void main() { v = uv; n = normalMatrix * normal; vec4 q = modelViewMatrix * vec4(position, 1.0); p = q.xyz; gl_Position = projectionMatrix * q; }',
+    fragmentShader: 'uniform float k; varying vec2 v; varying vec3 n, p; void main() { float f = pow(abs(dot(normalize(n.xz), normalize(p.xz))), 2.5); float e = pow(1.0 - v.y, 0.7) * smoothstep(0.0, 0.03, v.y); gl_FragColor = vec4(vec3(1.0, 0.86, 0.45) * f * e * k, 1.0); }',
+  }));
+  beam.position.set(exitPos.x, tall / 2, exitPos.z); scene.add(beam);
+  if (name !== 'hedge') { const l = new THREE.PointLight(0xffe6a0, 5, 3.2, 1.6); l.position.set(exitPos.x, 1.4, exitPos.z); scene.add(l); }
+  renderer.shadowMap.enabled = name === 'hedge'; renderer.shadowMap.needsUpdate = true;
+}
+
+// ---- Game state ----
+const rig = new Rig();
+let seed = clamp(Math.round(+params.get('seed')) || 1 + Math.floor(Math.random() * 999999), 1, 999999), visited = new Set(), won = 0, demo = null;
+function newMaze(s) {
+  seed = s; $('optSeed').value = s; maze = makeMaze(opt.size, opt.size, seed); build(); restart();
+}
+function restart() {
+  const c = centre(maze, maze.start), d = openDir(maze, maze.start);
+  rig.place(c.x, c.z, Math.atan2(-d.dx, -d.dz)); visited = new Set([maze.start]); won = 0; demo = new DemoHead(seed); setBanner();
+}
+const nextSeed = () => 1 + Math.floor(Math.random() * 999999);
+function setStatus(msg, cls = '') { const el = $('status'); if (el.textContent !== msg) el.textContent = msg; el.className = 'chip ' + cls; }
+let bannerText = null;
+function setBanner(big = '', small = '') {
+  const k = big + '|' + small; if (k === bannerText) return; bannerText = k;
+  const el = $('banner'); el.textContent = big;
+  if (small) { const s = document.createElement('small'); s.textContent = small; el.append(s); }
+}
+
+// ---- Head tracking ----
+const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+let mode = 'none', stream = null, landmarker = null, loading = null, camToken = 0;
+let raw = null, rawT = -9, neutral = null, gather = null, filter = new HeadFilter(), target = null, face = null;
+const head = { ...REST };
+let headOn = false, paused = false;
+function loadModel() {
+  if (landmarker) return Promise.resolve();
+  return loading || (loading = (async () => {
+    try {
+      const mod = await import(`${MP}/vision_bundle.mjs`), files = await mod.FilesetResolver.forVisionTasks(`${MP}/wasm`);
+      const make = (delegate) => mod.FaceLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: 'VIDEO', numFaces: 1, outputFacialTransformationMatrixes: true });
+      try { landmarker = await make('GPU'); } catch { landmarker = await make('CPU'); }
+    } finally { loading = null; }
+  })());
+}
+function stopCamera() { camToken++; if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; video.pause(); video.srcObject = null; }
+function resetHead() { raw = null; rawT = -9; neutral = null; gather = null; target = null; face = null; headOn = false; filter = new HeadFilter(); Object.assign(head, REST); rig.side = 0; rig.pitch = rig.roll = 0; rig.bodyYaw = rig.yaw; rig.off = 0; rig.latch = 0; rig.head.y = MazeCore.EYE; }
+async function setMode(next) {
+  $('intro').hidden = true; $('panel').classList.remove('off');
+  if (innerWidth < 900) $('panel').classList.add('off');
+  stopCamera(); resetHead(); mode = next; paused = false; rig.mousePitch = 0; setStatus('');
+  if (next === 'demo') restart();
+  apply();
+  if (next !== 'camera') return;
+  const token = camToken;
+  setStatus('Asking for the camera…');
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('no camera access in this browser');
+    const s = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 }, facingMode: 'user' }, audio: false });
+    if (token !== camToken) { s.getTracks().forEach((t) => t.stop()); return; }
+    stream = s; video.srcObject = s; await video.play().catch(() => {});
+    if (token === camToken && !landmarker) setStatus('Loading the face model…');
+    await loadModel();
+    if (token === camToken) { setStatus(''); startCentre(); }
+  } catch (e) {
+    if (token !== camToken) return;
+    console.error(e); stopCamera(); mode = 'keys'; apply();
+    const why = e.name === 'NotAllowedError' ? 'The camera was not allowed.' : e.name === 'NotFoundError' ? 'No camera was found.' : `The camera or face model did not start (${e.message || e}).`;
+    setStatus(why + ' Mouse and keyboard work.', 'err');
+  }
+}
+// Centre: average the pose over a second with a face in view, after a moment to settle.
+function startCentre() { if (mode === 'camera' && landmarker) { gather = { t0: null, list: [] }; target = null; headOn = false; rig.mousePitch = 0; } else rig.mousePitch = 0; }
+let lastVideoTime = -1, lastTs = 0, detectMs = 0;
+function detect(now) {
+  if (!landmarker || video.readyState < 2 || video.currentTime === lastVideoTime) return;
+  lastVideoTime = video.currentTime; lastTs = Math.max(lastTs + 1, Math.round(now));
+  const t0 = performance.now(); let res = null;
+  try { res = landmarker.detectForVideo(video, lastTs); } catch (e) { console.error(e); }
+  detectMs += (performance.now() - t0 - detectMs) * 0.1;
+  const h = headFromMatrix(res?.facialTransformationMatrixes?.[0]?.data);
+  if (!h) { face = null; return; }
+  face = res.faceLandmarks[0]; raw = h;
+  if (now / 1000 - rawT > 0.5) filter = new HeadFilter();
+  rawT = now / 1000;
+  if (gather) {
+    if (gather.t0 === null) gather.t0 = rawT;
+    if (rawT - gather.t0 > 1) gather.list.push(h);
+    if (rawT - gather.t0 > 2 && gather.list.length >= 5) { neutral = meanHead(gather.list); gather = null; filter = new HeadFilter(); target = null; flash('Lean toward the screen to walk', 'Press C to centre again'); }
+  }
+  if (neutral && !gather) target = filter.filter(relative(h, neutral), rawT);
+}
+let flashUntil = 0, flashMsg = null;
+function flash(a, b) { flashMsg = [a, b]; flashUntil = performance.now() + 2600; }
+
+// ---- Keyboard, mouse, touch ----
+const down = new Set(), keyMap = { w: 'f', arrowup: 'f', s: 'b', arrowdown: 'b', a: 'l', d: 'r', arrowleft: 'tl', arrowright: 'tr' };
+addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'checkbox') return;
+  const k = e.key.toLowerCase();
+  if (keyMap[k]) { down.add(keyMap[k]); e.preventDefault(); return; }
+  if (e.repeat || mode === 'none') return;
+  if (k === 'c') startCentre();
+  else if (k === 'p') togglePause();
+  else if (k === 'n') newMaze(nextSeed());
+  else if (k === 'm') { opt.map = !opt.map; save(); refresh(); apply(); }
+  else if (k === 'h') togglePanel();
+  else if (k === 'f') fullScreen();
+});
+addEventListener('keyup', (e) => { const k = keyMap[e.key.toLowerCase()]; if (k) down.delete(k); });
+addEventListener('blur', () => down.clear());
+let drag = null;
+stage.addEventListener('pointerdown', (e) => { if (e.target.closest('button, #intro')) return; drag = { id: e.pointerId, x: e.clientX, y: e.clientY }; stage.setPointerCapture(e.pointerId); stage.classList.add('drag'); });
+stage.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  rig.bodyYaw = wrapPi(rig.bodyYaw + (e.clientX - drag.x) * 0.0042); rig.mousePitch = clamp(rig.mousePitch + (e.clientY - drag.y) * 0.0035, -1.2, 1.2);
+  drag.x = e.clientX; drag.y = e.clientY;
+});
+for (const ev of ['pointerup', 'pointercancel']) stage.addEventListener(ev, (e) => { if (drag && e.pointerId === drag.id) { drag = null; stage.classList.remove('drag'); } });
+$('btnWalk').addEventListener('pointerdown', (e) => { down.add('f'); $('btnWalk').setPointerCapture(e.pointerId); e.preventDefault(); });
+for (const ev of ['pointerup', 'pointercancel']) $('btnWalk').addEventListener(ev, () => down.delete('f'));
+$('btnWalk').addEventListener('contextmenu', (e) => e.preventDefault());
+
+function togglePause() { paused = !paused; apply(); }
+function togglePanel() { $('panel').classList.toggle('off'); }
+function fullScreen() { if (document.fullscreenElement) document.exitFullscreen(); else $('app').requestFullscreen?.().catch(() => {}); }
+function refresh() { refreshers.forEach((f) => f()); }
+function apply() {
+  for (const b of document.querySelectorAll('[data-mode]')) b.classList.toggle('active', b.dataset.mode === mode);
+  $('btnPause').classList.toggle('active', paused); $('btnPause').textContent = paused ? 'Resume' : 'Pause';
+  $('btnPause').disabled = mode === 'keys'; $('btnCentre').disabled = mode === 'demo';
+  $('hud').hidden = !opt.hud || mode === 'keys' || mode === 'none'; $('map').hidden = !opt.map || mode === 'none';
+  $('btnWalk').classList.toggle('show', mode === 'keys' || (mode === 'camera' && !opt.leanWalk));
+  camera.fov = opt.fov; camera.updateProjectionMatrix();
+}
+$('btnCamera').onclick = () => setMode('camera'); $('btnKeys').onclick = () => setMode('keys'); $('btnDemo').onclick = () => setMode('demo');
+for (const b of document.querySelectorAll('[data-mode]')) b.onclick = () => { setMode(b.dataset.mode); $('panel').classList.remove('off'); };
+$('btnCentre').onclick = startCentre; $('btnPause').onclick = togglePause; $('btnFull').onclick = fullScreen; $('btnPanel').onclick = togglePanel;
+$('btnNew').onclick = () => newMaze(nextSeed()); $('btnRestart').onclick = () => { resetHead(); restart(); startCentre(); };
+$('optSeed').onchange = () => newMaze(clamp(Math.round(+$('optSeed').value) || 1, 1, 999999));
+$('optTheme').onchange = () => { opt.theme = $('optTheme').value; save(); build(); };
+$('optSize').onchange = () => { opt.size = +$('optSize').value; save(); newMaze(seed); };
+$('btnDefaults').onclick = () => { const { theme, size } = opt; Object.assign(opt, BASE, { theme, size }); save(); refresh(); apply(); };
+// Keep the arrow keys for walking after a button or checkbox was clicked.
+$('panel').addEventListener('click', (e) => { if (e.target.closest('button, input[type=checkbox]')) document.activeElement?.blur(); });
+
+// ---- Footsteps ----
+let audio = null, stepAt = 0;
+addEventListener('pointerdown', () => { if (!audio && (window.AudioContext || window.webkitAudioContext)) { audio = new (window.AudioContext || window.webkitAudioContext)(); const b = audio.createBuffer(1, audio.sampleRate * 0.4, audio.sampleRate), d = b.getChannelData(0), R = rng(2); for (let i = 0; i < d.length; i++) d[i] = R() * 2 - 1; audio.noise = b; } audio?.resume(); });
+function footstep(strength) {
+  if (!audio || audio.state !== 'running' || !opt.sound) return;
+  const t = audio.currentTime, kind = { hedge: [1900, 0.9, 0.11, 0.16], stone: [520, 1.6, 0.07, 0.4], grid: [900, 6, 0.05, 0.4] }[theme];
+  for (const [delay, k] of theme === 'hedge' ? [[0, 1], [0.05, 0.5]] : [[0, 1]]) {
+    const s = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
+    s.buffer = audio.noise; f.type = 'bandpass'; f.frequency.value = kind[0] * (0.85 + Math.random() * 0.3); f.Q.value = kind[1];
+    g.gain.setValueAtTime(0, t + delay); g.gain.linearRampToValueAtTime(kind[3] * strength * k, t + delay + 0.006); g.gain.exponentialRampToValueAtTime(0.0005, t + delay + kind[2] * 1.6);
+    s.connect(f).connect(g).connect(audio.destination); s.start(t + delay, Math.random() * 0.1, 0.3);
+  }
+}
+
+// ---- Overlays ----
+function fit(canvas) {
+  const r = canvas.getBoundingClientRect(), d = Math.min(3, devicePixelRatio || 1), w = Math.round(r.width * d), h = Math.round(r.height * d);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  return canvas.getContext('2d');
+}
+const OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
+const css = getComputedStyle(document.documentElement), C = Object.fromEntries(['text', 'dim', 'accent', 'turn', 'walk', 'line', 'err'].map((k) => [k, css.getPropertyValue('--' + k).trim()]));
+function drawHud() {
+  const x = fit($('hudCanvas')), W = 232, H = 184; x.setTransform($('hudCanvas').width / W, 0, 0, $('hudCanvas').height / H, 0, 0);
+  x.clearRect(0, 0, W, H); x.font = '11px system-ui, sans-serif'; x.textBaseline = 'middle';
+  // Picture, or a drawn head.
+  const vw = 180, vh = 135, live = mode === 'camera' && video.videoWidth > 0;
+  x.save(); x.beginPath(); x.roundRect(0, 0, vw, vh, 6); x.clip(); x.fillStyle = '#1b2016'; x.fillRect(0, 0, vw, vh);
+  if (live) {
+    const s = Math.max(vw / video.videoWidth, vh / video.videoHeight), iw = video.videoWidth * s, ih = video.videoHeight * s, ox = (vw - iw) / 2, oy = (vh - ih) / 2;
+    x.translate(vw, 0); x.scale(-1, 1);
+    if (opt.video) x.drawImage(video, ox, oy, iw, ih);
+    if (face) {
+      const P = (i) => [ox + face[i].x * iw, oy + face[i].y * ih];
+      x.strokeStyle = C.accent; x.lineWidth = 1.6; x.beginPath(); OVAL.forEach((i, k) => x[k ? 'lineTo' : 'moveTo'](...P(i))); x.closePath(); x.stroke();
+      if (!opt.video) for (const ring of [[33, 160, 158, 133, 153, 144], [263, 387, 385, 362, 380, 373], [61, 37, 267, 291, 314, 84]]) { x.beginPath(); ring.forEach((i, k) => x[k ? 'lineTo' : 'moveTo'](...P(i))); x.closePath(); x.stroke(); }
+      const n = P(1), L = 34; x.lineWidth = 3; x.beginPath(); x.moveTo(...n); x.lineTo(n[0] + L * Math.sin(raw.yaw * DEG) * 1.6, n[1] - L * Math.sin(raw.pitch * DEG) * 1.6); x.stroke();
+    }
+  } else if (headOn) {
+    const r = 34 * (1 + head.lean * 0.012), cx = vw / 2 + head.x * 2, cy = vh / 2 - head.y * 2;
+    x.translate(cx, cy); x.rotate(-head.roll * DEG); x.fillStyle = '#4a5238'; x.beginPath(); x.ellipse(0, 0, r * 0.78, r, 0, 0, 7); x.fill();
+    const nx = -Math.sin(head.yaw * DEG) * r, ny = -Math.sin(head.pitch * DEG) * r;
+    x.fillStyle = C.accent;
+    for (const s of [-1, 1]) { x.beginPath(); x.ellipse(nx * 0.9 + s * r * 0.28, ny - r * 0.16, r * 0.08, r * 0.1, 0, 0, 7); x.fill(); }
+    x.strokeStyle = C.accent; x.lineWidth = 2; x.beginPath(); x.moveTo(nx * 0.6, ny * 0.6); x.lineTo(nx * 1.25, ny * 1.25 + r * 0.1); x.moveTo(nx * 0.85 - r * 0.2, ny + r * 0.46); x.lineTo(nx * 0.85 + r * 0.2, ny + r * 0.46); x.stroke();
+  }
+  x.restore();
+  const on = headOn && !paused, span = opt.turnAt + TURN_SPAN;
+  // Head turn: the middle is a glance, the outer parts keep turning.
+  const by = 150, bh = 12, X = (deg) => vw / 2 - clamp(deg / span, -1, 1) * (vw / 2 - 4);
+  x.fillStyle = '#2a3022'; x.beginPath(); x.roundRect(0, by, vw, bh, 4); x.fill();
+  x.fillStyle = C.turn; x.globalAlpha = 0.4; x.fillRect(4, by, X(opt.turnAt) - 4, bh); x.fillRect(X(-opt.turnAt), by, vw - 4 - X(-opt.turnAt), bh); x.globalAlpha = 1;
+  x.fillStyle = on ? (Math.abs(head.yaw) > opt.turnAt ? C.turn : C.accent) : C.dim; x.beginPath(); x.roundRect(X(on ? head.yaw : 0) - 2.5, by - 3, 5, bh + 6, 2); x.fill();
+  x.fillStyle = C.dim; x.textAlign = 'left'; x.fillText('turn', 2, by + 26); x.textAlign = 'center'; x.fillText('look', vw / 2, by + 26); x.textAlign = 'right'; x.fillText('turn', vw - 2, by + 26);
+  // Lean: forward is up.
+  const lx = 194, lw = 12, full = opt.leanFull, Y = (p) => vh / 2 - clamp(p / full, -1, 1) * (vh / 2 - 4);
+  x.fillStyle = '#2a3022'; x.beginPath(); x.roundRect(lx, 0, lw, vh, 4); x.fill();
+  if (opt.leanWalk) {
+    x.fillStyle = C.walk; x.globalAlpha = 0.4; x.fillRect(lx, 4, lw, Y(opt.leanStart) - 4); if (BACK_START < full) x.fillRect(lx, Y(-BACK_START), lw, vh - 4 - Y(-BACK_START)); x.globalAlpha = 1;
+    x.fillStyle = on ? (walkFromLean(head.lean, head.yaw, opt) ? C.walk : C.accent) : C.dim; x.beginPath(); x.roundRect(lx - 3, Y(on ? head.lean : 0) - 2.5, lw + 6, 5, 2); x.fill();
+  }
+  x.fillStyle = C.dim; for (const [word, y] of [['walk', vh * 0.22], ['back', vh * 0.86]]) { x.save(); x.translate(221, y); x.rotate(Math.PI / 2); x.textAlign = 'center'; x.fillText(word, 0, 0); x.restore(); }
+}
+function drawMap() {
+  const cv = $('mapCanvas'), x = fit(cv), m = maze, n = cv.width, s = n / (Math.max(m.w, m.h) * m.P + 0.5), o = 0.25 * s;
+  x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, n, n); x.save(); x.translate(o, o); x.scale(s, s);
+  x.strokeStyle = 'rgba(236,238,228,.22)'; x.lineWidth = 1.2 / s; x.strokeRect(0, 0, m.w * m.P, m.h * m.P);
+  x.fillStyle = 'rgba(236,238,228,.13)'; for (const i of visited) { const c = centre(m, i); x.fillRect(c.x - m.P / 2, c.z - m.P / 2, m.P, m.P); }
+  x.strokeStyle = C.text; x.lineWidth = Math.max(0.22, 1.5 / s); x.lineCap = 'round'; x.beginPath();
+  for (const i of visited) { const c = centre(m, i), h = m.P / 2; for (const d of MazeCore.DIRS) if (!(m.open[i] & d.b)) { x.moveTo(c.x + d.dx * h - d.dz * h, c.z + d.dz * h - d.dx * h); x.lineTo(c.x + d.dx * h + d.dz * h, c.z + d.dz * h + d.dx * h); } }
+  x.stroke();
+  for (const l of landmarks) if (visited.has(l.cell)) { const c = centre(m, l.cell); x.fillStyle = '#' + l.colour.toString(16).padStart(6, '0'); x.beginPath(); x.arc(c.x, c.z, 0.5, 0, 7); x.fill(); }
+  x.translate(rig.x, rig.z); x.rotate(-rig.yaw); x.fillStyle = C.accent; const k = Math.max(0.8, 7 / s * (devicePixelRatio || 1) * 0.8);
+  x.beginPath(); x.moveTo(0, -k * 1.1); x.lineTo(k * 0.75, k * 0.8); x.lineTo(0, k * 0.4); x.lineTo(-k * 0.75, k * 0.8); x.closePath(); x.fill(); x.restore();
+}
+
+// ---- Frame ----
+let W = 0, H = 0, last = performance.now(), comfort = 0;
+function resize() {
+  const r = stage.getBoundingClientRect(), w = Math.max(1, Math.round(r.width)), h = Math.max(1, Math.round(r.height));
+  if (w === W && h === H) return; W = w; H = h;
+  renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1)); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+function step(dt, now) {
+  if (mode === 'camera') detect(now);
+  let ctrl = null;
+  if (mode === 'demo' && !won) { if (!paused) { Object.assign(head, demo.step(maze, rig, opt, dt)); headOn = true; ctrl = head; } }
+  else if (mode === 'camera') {
+    const fresh = now / 1000 - rawT < 0.45;
+    headOn = !!target && fresh;
+    if (headOn) { const k = opt.smooth > 0 ? 1 - Math.exp(-dt * 1000 / opt.smooth) : 1; for (const q in REST) head[q] += (target[q] - head[q]) * k; }
+    if (headOn && !paused) ctrl = head;
+  }
+  const b = (k) => (down.has(k) ? 1 : 0), keys = { walk: b('f') - b('b'), strafe: b('r') - b('l'), turn: b('tl') - b('tr') };
+  if (won) { keys.walk = keys.strafe = 0; if (ctrl) ctrl = { ...ctrl, lean: 0 }; }
+  if (mode === 'none') return;
+  rig.step(maze, ctrl, keys, opt, dt);
+  visited.add(cellAt(maze, rig.x, rig.z));
+  if (rig.walked - stepAt > 0.68) { stepAt = rig.walked; footstep(0.6 + Math.random() * 0.4); } else if (rig.walked < stepAt) stepAt = rig.walked;
+  if (!won && Math.hypot(rig.x - exitPos.x, rig.z - exitPos.z) < 0.6) won = now;
+  if (won && now - won > 5000) newMaze(nextSeed());
+}
+function messages(now) {
+  if (won) return setBanner('You found the way out', `A new maze in ${Math.max(1, Math.ceil((5000 - now + won) / 1000))}`);
+  if (paused && mode !== 'keys') return setBanner('Paused', 'Press P to go on');
+  if (mode === 'camera' && landmarker && stream) {
+    if (gather) { if (gather.t0 === null || now / 1000 - rawT > 0.6) { gather.t0 = null; gather.list.length = 0; return setBanner('Looking for your face', 'Sit in front of the camera, with light on your face'); } return setBanner('Look at the middle of the screen', 'Sit comfortably and keep still'); }
+    if (neutral && now / 1000 - rawT > 0.6) return setBanner('I cannot see your face', 'You stand still until it is back');
+  }
+  if (flashMsg && now < flashUntil) return setBanner(...flashMsg);
+  setBanner();
+}
+function draw(dt) {
+  resize();
+  camera.position.set(rig.head.x, rig.head.y, rig.head.z); camera.rotation.set(rig.viewPitch, rig.yaw, rig.roll);
+  if (lamp) {
+    lamp.position.set(rig.head.x, rig.head.y + 0.12, rig.head.z);
+    const c = Math.cos(rig.viewPitch); lampTarget.position.set(rig.head.x - Math.sin(rig.yaw) * c * 4, rig.head.y + Math.sin(rig.viewPitch) * 4, rig.head.z - Math.cos(rig.yaw) * c * 4);
+  }
+  renderer.render(scene, camera);
+  const want = opt.comfort && mode !== 'none' ? clamp((Math.abs(rig.turn) / DEG - 12) / 70, 0, 1) * 0.75 : 0;
+  comfort += (want - comfort) * (1 - Math.exp(-dt / 0.2)); $('comfort').style.opacity = comfort.toFixed(3);
+  if (!$('hud').hidden) drawHud();
+  if (!$('map').hidden) drawMap();
+}
+function frame(now) {
+  const dt = clamp((now - last) / 1000, 0, 0.1); last = now;
+  step(dt, now); messages(now); draw(dt);
+}
+refresh(); apply(); newMaze(seed);
+window.__maze = { MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+if (params.has('demo')) setMode('demo'); else if (params.has('keys')) setMode('keys');
+for (let i = 0; i < (+params.get('pump') || 0) * 60; i++) step(1 / 60, performance.now());
+renderer.setAnimationLoop(frame);
+</script>
+</body>
+</html>
