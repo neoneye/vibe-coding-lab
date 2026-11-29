@@ -155,7 +155,7 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
       // (Drawn full length it poked through the cloth, which lies close to the skin on the inside of the leg.)
       const e = shoe.room || 0.5, yS = Math.min(shoe.ankle != null ? hA + shoe.ankle : b.y.knee - shoe.shaft, b.y.crotch - 9, cover);   /* ankle: an ankle boot, this far above the ankle bone */   // a negative shaft value reaches above the knee
       // the foot of the boot: the foot's own shape with room round it, carried on over the toes to a closed toe box
-      let vamp = null; const V0 = 0.25 /* from the front of the ankle: further forward, the part of the boot round the ankle leaned out of the shaft in a fold */, V1 = sT * 0.995, vampC = new Map(), zCleft = mid(0.84) - 2.05 * k, bootFoot = (u, v, plain) => {   // in the foot's own frame
+      let vamp = null; const V0 = 0.2 /* from the front of the ankle: further forward, the part of the boot round the ankle leaned out of the shaft in a fold */, V1 = sT * 0.995, vampC = new Map(), zCleft = mid(0.84) - 2.05 * k, bootFoot = (u, v, plain) => {   // in the foot's own frame
         const s = v * sT, ph = (sgn > 0 ? u : 1 - u) * TAU, c = Math.cos(ph), sn = Math.sin(ph), a = Wd(s) + e * shutAt(s), sm = Math.min(s, 0.84), g = s < 0.05 ? Math.sqrt(s / 0.05) : 1;
         const t = (s < 0.84 ? top(s) : lerp(top(0.84) + 0.5 * k, 2.4 * k, (s - 0.84) / (sT - 0.84)) * Math.pow(Math.max(0.02, 1 - Math.pow((s - 0.84) / (sT - 0.84 + 0.01), 2)), 0.45)) + e;
         const upw = (1 + sn) / 2, z = a * sq(c, 0.8) * lerp(1, lerp(Math.min(1.05, (ankleW + e) / a) * smooth(0.02, 0.14, s) + 0.7 * (1 - smooth(0.02, 0.14, s)), 0.92, smooth(0.3, 0.6, s)), upw) + mid(sm);
@@ -175,14 +175,20 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
             // (so no section can lean over the next); how high: on the curve, at that place
             const aw = al * (1 - smooth(V0 * L, sT * L, c[0])), X = xb + (c[0] - xb) * Math.cos(aw) + c[1] * Math.sin(aw), bx = t => (1 - t) * (1 - t) * vamp[0][0] + 2 * t * (1 - t) * vamp[1][0] + t * t * vamp[2][0];
             let lo = 0, hi = 1; for (let n = 0; n < 30; n++) { const m = (lo + hi) / 2; if (bx(m) < X) lo = m; else hi = m; } const ta = (lo + hi) / 2;
-            vampC.set(key, [clamp(X, vamp[0][0], vamp[2][0]) - so[0], (1 - ta) * (1 - ta) * vamp[0][1] + 2 * ta * (1 - ta) * vamp[1][1] + ta * ta * vamp[2][1] - so[1], Math.max(0.3, c[1])]); }
+            /* over the first stretch the section turns from the lean the bent foot gives it to the one the curve asks for */
+            const wv = smooth(V0, V0 + 0.09, s), yc0 = Math.max(0.3, c[1]);
+            vampC.set(key, [lerp(yc0 * Math.sin(al), clamp(X, vamp[0][0], vamp[2][0]) - so[0], wv), lerp(yc0 * Math.cos(al), (1 - ta) * (1 - ta) * vamp[0][1] + 2 * ta * (1 - ta) * vamp[1][1] + ta * ta * vamp[2][1] - so[1], wv), yc0]); }
           const [Dx, Dy, yc] = vampC.get(key), x0 = sl(s, z) - back, S0 = bend([x0, 0, z]), r = clamp((yy - 0.05) / yc, 0, 1);
-          const Q = [x0, yy - 0.05, z, sn]; Q.bent = [S0[0] + r * Dx, S0[1] + r * Dy, z]; return Q; }
+          // Up by the ankle the foot of the boot closes in round the shaft: nothing stands further forward there than the
+          // shaft's own front at that place across the foot, so the top of the foot lies on the shaft and does not stand off it as a flap.
+          let bx = S0[0] + r * Dx; const by = S0[1] + r * Dy, wy = smooth(A[1] - 4.5 * k, A[1] - 1 * k, by);
+          if (wy > 0) { const xs = A[0] + (S.rz + e + 0.42) * Math.sqrt(Math.max(0, 1 - Math.pow(z / (S.rx + e + 0.42), 2))); if (bx > xs) bx = lerp(bx, xs, wy); }
+          const Q = [x0, yy - 0.05, z, sn]; Q.bent = [bx, by, z]; return Q; }
         return [sl(s, z) - back, yy - 0.05, z, sn];
       };
       if (shoe.smoothVamp) { const uT = sgn > 0 ? 0.25 : 0.75, tp = q => { const c = bootFoot(uT, q / sT, true); return bend([c[0], c[1], c[2]]); }, P0 = tp(V0), Pa = tp(V0 - 0.02), P2 = tp(V1);
         /* the curve leaves the top of the ankle inside the shaft, comes out down the front of the shaft and sweeps forward to the tip: hollow, as the front of a boot is */
-        vamp = [P0, [A[0] + S.rz + e + 0.5 * k, A[1] - 6.2 * k], P2]; }
+        { const xF = A[0] + S.rz + e + 0.42; vamp = [[xF, A[1] - 0.6 * k], [xF + 0.2 * k, A[1] - 5.2 * k], P2]; } }   /* it starts on the front of the shaft, a little above the ankle, and runs straight down it before it turns: so the top of the foot rises into the shaft in a curve, with no corner where they meet */
       /* a point the boot has already placed in the standing foot (see smoothVamp) is not bent again */
       const placeBent = q => { const dx = q[0] - A[0]; return [K[0] + f[0] * dx + l[0] * q[2], q[1] - lift + up, S.cz + f[2] * dx + l[2] * q[2]]; };
       add(gridGeo(28, shoe.smoothVamp ? 96 : 48, (u, v) => { const Q = bootFoot(u, v); return Q.bent ? placeBent(Q.bent) : place(Q); }, true), shoe.upMat);
