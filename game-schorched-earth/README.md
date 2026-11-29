@@ -22,6 +22,7 @@ Open `index.html` in any modern browser. That's it.
 |---|---|
 | ← / → | Aim left / right (hold to sweep, Shift for fine) |
 | ↑ / ↓ | Power up / down |
+| W | List of weapons (or click the weapon's name) |
 | Tab / Shift+Tab | Cycle weapon |
 | Space | Fire |
 | A / D | Move instead of firing: pick a spot to the left / right |
@@ -69,8 +70,22 @@ on its difficulty, and it does not dodge two turns in a row.
 | Swarm | 2 | drones that fly over obstacles and dive on the tanks in reach |
 | Sunbeam | 2 | a beam from the sky sweeps past the mark and cuts a trench; hills are no cover |
 
-Ammo replenishes every round. The weapons from the Storm down, except the Swarm,
-do not spare the tank that fired them. The AI tries every weapon it has on a copy
+The old weapons turn the tank into their machine while one is chosen: a cannon on
+its carriage, a catapult, a trebuchet, a ballista or a rack of bows.
+
+| Old weapon | Ammo | What it does |
+|---|---|---|
+| Cannonball | 8 | solid shot that skips along the ground and through tanks |
+| Grapeshot | 4 | 16 small balls; worst close up |
+| Catapult | 5 | a boulder that rolls on and crushes what it meets |
+| Trebuchet | 2 | a huge stone that the wind hardly moves |
+| Ballista | 5 | a fast, flat bolt that goes through tanks and thin ground |
+| Arrows | 4 | a volley of 24 that comes down over an area |
+| Greek Fire | 3 | a clay pot of burning fuel, smaller than the Fire Bomb |
+| Powder Keg | 3 | bounces and rolls until its fuse is done |
+
+Ammo replenishes every round. Storm, Quake, Twister, Black Hole, Frost, Flood,
+Volcano, Sunbeam, fire and the Powder Keg do not spare the tank that fired them. The AI tries every weapon it has on a copy
 of the battlefield and takes the one that is worth most.
 
 Wind changes each turn and bends every shot. Terrain is fully destructible;
@@ -81,6 +96,8 @@ tanks undermined by a blast fall and take fall damage.
 The fire is drawn by `js/firegl.js`, a port of the GPU combustion simulation in
 [t2-fire](../t2-fire/) with the terrain solid to the gas. Without WebGL2 the game
 falls back to plain flames. What the fire hurts is decided in `js/fire.js`.
+
+The old shots are in `js/arsenal.js`, their machines in `js/machines.js`.
 
 The rules of the longer-lasting weapons are in `js/hazards.js` and
 `js/elements.js` (pure, seeded, so the AI can try them); `js/spectacle.js`

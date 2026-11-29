@@ -50,6 +50,22 @@ window.SE = window.SE || {};
         }
     }
 
+    // Black powder: a tongue of fire and a lot of smoke.
+    function gunsmoke(m, angle) {
+        var a = angle * Math.PI / 180, cx = Math.cos(a), cy = -Math.sin(a);
+        for (var i = 0; i < 26; i++) {
+            var v = rand(20, 190);
+            add({ kind: 'puff', x: m.x + cx * 6, y: m.y + cy * 6, vx: cx * v + rand(-26, 26), vy: cy * v + rand(-26, 16),
+                  size: rand(4, 10), life: rand(0.7, 1.8), color: pick(['225,222,214', '190,188,182', '160,158,152']) });
+        }
+        for (i = 0; i < 24; i++) {
+            var f = rand(120, 420);
+            add({ kind: 'ember', x: m.x + cx * 5, y: m.y + cy * 5, vx: cx * f + rand(-50, 50), vy: cy * f + rand(-50, 50),
+                  size: rand(1.2, 3), life: rand(0.08, 0.35), color: pick(['255,220,130', '255,160,60']), light: true });
+        }
+        shake(3);
+    }
+
     function shake(px) { shakeAmp = Math.max(shakeAmp, px); }
 
     function shakeOffset() {
@@ -66,6 +82,13 @@ window.SE = window.SE || {};
         shakeAmp *= Math.exp(-dt * 5);
         game.hazards.forEach(function (h) { emit(h, dt, game); });
         game.projectiles.forEach(function (p) {
+            if (p.fuse !== undefined || (p.weapon.type === 'keg' && Math.random() < dt * 20)) {
+                if (Math.random() < dt * 70) {
+                    add({ kind: 'ember', x: p.x, y: p.y - 6, vx: rand(-60, 60), vy: rand(-110, -20), size: rand(1, 2), life: rand(0.15, 0.4),
+                          color: pick(['255,230,150', '255,180,70']), light: true });
+                }
+            }
+            if (Math.abs(p.roll || 0) > 35 && Math.random() < dt * 34) dust(p.x, ground(game, p.x), 1, 26);
             if (!p.drilling) return;
             var gy = ground(game, p.x);
             if (Math.random() < dt * 40) rubble(p.x, gy, 1, 110);
@@ -352,6 +375,6 @@ window.SE = window.SE || {};
     SE.fx = {
         reset: reset, update: update, drawBack: drawBack, drawFront: drawFront,
         kinds: kinds, add: add, rand: rand, ground: ground,
-        shake: shake, shakeOffset: shakeOffset, dust: dust, rubble: rubble, sparks: sparks
+        gunsmoke: gunsmoke, shake: shake, shakeOffset: shakeOffset, dust: dust, rubble: rubble, sparks: sparks
     };
 })(window.SE);

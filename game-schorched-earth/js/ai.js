@@ -22,11 +22,11 @@ window.SE = window.SE || {};
         return (rng() + rng() - 1) * scale;
     }
 
-    function searchBest(x0, y0, aimX, wind, hm, W, H, aMin, aMax, aStep, pMin, pMax, pStep) {
+    function searchBest(x0, y0, aimX, wind, hm, W, H, aMin, aMax, aStep, pMin, pMax, pStep, flight) {
         var best = null;
         for (var a = aMin; a <= aMax; a += aStep) {
             for (var p = pMin; p <= pMax; p += pStep) {
-                var hit = SE.physics.simulateShot(x0, y0, a, p, wind, hm, W, H);
+                var hit = SE.physics.simulateShot(x0, y0, a, p, wind, hm, W, H, flight);
                 if (!hit) continue;
                 var err = Math.abs(hit.hitX - aimX);
                 if (!best || err < best.err) {
@@ -49,41 +49,45 @@ window.SE = window.SE || {};
 
         var x0 = me.x;
         var y0 = me.y - 10; // roughly the muzzle height
-        var best = searchBest(x0, y0, aimX, wind, hm, W, H, 15, 165, 5, 20, 100, 8);
-        if (best) {
-            var refined = searchBest(x0, y0, aimX, wind, hm, W, H,
-                Math.max(15, best.angle - 4), Math.min(165, best.angle + 4), 1,
-                Math.max(20, best.power - 6), Math.min(100, best.power + 6), 2);
-            if (refined && refined.err < best.err) best = refined;
-        }
-        if (!best) {
+        // the aim depends on how a shot flies
+        function aim(flight) {
+            // the old weapons are many: a coarser first look at each
+            var best = searchBest(x0, y0, aimX, wind, hm, W, H, 15, 165, flight ? 6 : 5, 20, 100, flight ? 12 : 8, flight);
+            if (best) {
+                var refined = searchBest(x0, y0, aimX, wind, hm, W, H,
+                    Math.max(15, best.angle - 4), Math.min(165, best.angle + 4), 1,
+                    Math.max(20, best.power - (flight ? 8 : 6)), Math.min(100, best.power + (flight ? 8 : 6)), 2, flight);
+                if (refined && refined.err < best.err) best = refined;
+            }
             // Nothing lands (e.g. absurd wind) — lob toward the target and hope.
-            best = { angle: target.x > me.x ? 60 : 120, power: 70, err: 9999 };
+            return best || { angle: target.x > me.x ? 60 : 120, power: 70, err: 9999 };
         }
 
-        var angle = Math.min(165, Math.max(15, best.angle + noise(rng, diff.angleErr)));
-        var power = Math.min(100, Math.max(15, best.power + noise(rng, diff.powerErr)));
-
-        var weaponId = pickWeapon(me, target, best, best.power, wind, hm, W, H, diff,
-            tanks || [me, target], rng);
-        return { angle: angle, power: power, weaponId: weaponId, predictedErr: best.err };
+        var plain = aim();
+        var pick = pickWeapon(me, target, plain, aim, wind, hm, W, H, diff, tanks || [me, target], rng);
+        var angle = Math.min(165, Math.max(15, pick.shot.angle + noise(rng, diff.angleErr)));
+        var power = Math.min(100, Math.max(15, pick.shot.power + noise(rng, diff.powerErr)));
+        return { angle: angle, power: power, weaponId: pick.id, predictedErr: plain.err };
     }
 
     // Tries every weapon there is ammo for (me.ammo: weaponId -> count) on
     // copies of the battlefield, at the planned aim and at aims as far off as
     // this player may miss, and takes the one that is worth most: hit points
     // taken from the others, less its own, less what the shot costs.
-    function pickWeapon(me, target, shot, power, wind, hm, W, H, diff, tanks, rng) {
+    function pickWeapon(me, target, plain, aim, wind, hm, W, H, diff, tanks, rng) {
         var ammo = me.ammo || {};
         var mine = tanks.indexOf(me);
         var best = null;
         SE.WEAPONS.forEach(function (weapon) {
             if (weapon.type === 'dirt') return;
             if (weapon.id !== 'babyMissile' && !((ammo[weapon.id] || 0) > 0)) return;
+            var shot = weapon.flight ? aim(weapon.flight) : plain;
             var worth = 0;
-            [-1, 0, 1].forEach(function (k) {
+            [0, -1, 1].forEach(function (k) {
+                // hopeless on the mark already: no need to try the misses
+                if (k !== 0 && best && worth * 2 - (weapon.price || 0) < best.worth * 0.5 - 8) return;
                 var lost = SE.sim.trial(tanks, mine, shot.angle + k * diff.angleErr * 0.5,
-                    Math.min(100, power + k * diff.powerErr * 0.3), weapon, wind, hm, W, H);
+                    Math.min(100, shot.power + k * diff.powerErr * 0.3), weapon, wind, hm, W, H);
                 lost.forEach(function (dmg, i) {
                     var hp = tanks[i].hp === undefined ? 100 : tanks[i].hp;
                     var kill = dmg >= hp ? 30 : 0;
@@ -93,9 +97,9 @@ window.SE = window.SE || {};
             });
             // a little whim, so that equals take turns
             worth = worth * (1 + (rng() - 0.5) * 2 * diff.whim) - (weapon.price || 0);
-            if (!best || worth > best.worth) best = { worth: worth, id: weapon.id };
+            if (!best || worth > best.worth) best = { worth: worth, id: weapon.id, shot: shot };
         });
-        return best.id;
+        return best;
     }
 
     // Places the tank can drive to without getting hurt.

@@ -28,6 +28,7 @@ window.SE = window.SE || {};
         this.air = null;      // while a twister has it, see hazards.js
         this.frozen = 0;      // turns it will miss
         this.thawed = false;  // it just missed one, and cannot be frozen again yet
+        this.kick = 0;        // 1 when it has just fired, then down to 0; only drawn
         this.tilt = 0;        // rad, only drawn
         this.threatX = null;  // where an enemy shell landed close since the last turn
     }
@@ -71,18 +72,8 @@ window.SE = window.SE || {};
         };
     };
 
-    // barrelColor comes from the renderer (contrast-picked against the sky);
-    // black is the default when none is given.
-    Tank.prototype.draw = function (ctx, isActive, barrelColor) {
-        if (!this.alive) return;
+    Tank.prototype.drawModern = function (ctx, barrelColor) {
         var x = this.x, y = this.y;
-
-        ctx.save();
-        if (this.tilt) {
-            ctx.translate(x, y);
-            ctx.rotate(this.tilt);
-            ctx.translate(-x, -y);
-        }
         // barrel
         var m = this.muzzle();
         ctx.strokeStyle = barrelColor || '#000000';
@@ -135,11 +126,28 @@ window.SE = window.SE || {};
         // treads
         ctx.fillStyle = '#333';
         ctx.fillRect(x - w / 2 - 1, y + h / 2 - 2, w + 2, 4);
+    };
+
+    // barrelColor comes from the renderer (contrast-picked against the sky);
+    // black is the default when none is given.
+    Tank.prototype.draw = function (ctx, isActive, barrelColor) {
+        if (!this.alive) return;
+        var x = this.x, y = this.y;
+
+        ctx.save();
+        if (this.tilt) {
+            ctx.translate(x, y);
+            ctx.rotate(this.tilt);
+            ctx.translate(-x, -y);
+        }
+        if (this.weapon().old) SE.machines.draw(ctx, this, isActive);
+        else this.drawModern(ctx, barrelColor);
         ctx.restore();
 
         if (this.frozen > 0) SE.fx.drawIce(ctx, this);
 
-        // label: name + hp
+        // label: name + hp, higher over the tall old machines
+        y -= this.weapon().old ? 14 : 0;
         ctx.font = '11px monospace';
         ctx.textAlign = 'center';
         ctx.fillStyle = isActive ? '#ffee66' : '#e8e8e8';

@@ -23,5 +23,14 @@ window.SE.WEAPONS = [
     { id: 'flood',       name: 'Flood',        radius: 16, maxDamage: 0,   ammo: 2,        type: 'hazard',  price: 20, hazard: 'flood' },
     { id: 'volcano',     name: 'Volcano',      radius: 16, maxDamage: 0,   ammo: 1,        type: 'hazard',  price: 18, hazard: 'volcano' },
     { id: 'swarm',       name: 'Swarm',        radius: 16, maxDamage: 0,   ammo: 2,        type: 'hazard',  price: 24, hazard: 'swarm' },
-    { id: 'sunbeam',     name: 'Sunbeam',      radius: 16, maxDamage: 0,   ammo: 2,        type: 'hazard',  price: 14, hazard: 'beam' }
+    { id: 'sunbeam',     name: 'Sunbeam',      radius: 16, maxDamage: 0,   ammo: 2,        type: 'hazard',  price: 14, hazard: 'beam' },
+    // the old ones; their shots are in arsenal.js, their machines in machines.js
+    { id: 'cannonball',  name: 'Cannonball',   radius: 8,  maxDamage: 50,  ammo: 8,        type: 'ball',    price: 4,  old: 'cannon',   flight: { speed: 1.15, w: 0.3 } },
+    { id: 'grapeshot',   name: 'Grapeshot',    radius: 4,  maxDamage: 6,   ammo: 4,        type: 'pellet',  price: 7,  old: 'cannon',   flight: { speed: 1.2, w: 0.5 }, volley: { count: 16, spread: 6, speed: 0.1, time: 0.02 } },
+    { id: 'catapult',    name: 'Catapult',     radius: 11, maxDamage: 46,  ammo: 5,        type: 'boulder', price: 6,  old: 'catapult', flight: { w: 0.4 } },
+    { id: 'trebuchet',   name: 'Trebuchet',    radius: 50, maxDamage: 74,  ammo: 2,        type: 'stone',   price: 18, old: 'trebuchet', flight: { speed: 1.12, w: 0.15 } },
+    { id: 'ballista',    name: 'Ballista',     radius: 6,  maxDamage: 42,  ammo: 5,        type: 'bolt',    price: 6,  old: 'ballista', flight: { speed: 1.4, g: 0.45, w: 0.15 }, pierce: 48 },
+    { id: 'arrows',      name: 'Arrows',       radius: 4,  maxDamage: 5,   ammo: 4,        type: 'arrow',   price: 18,  old: 'bow',      flight: { w: 1.2 }, volley: { count: 24, spread: 2.6, speed: 0.05, time: 0.9 } },
+    { id: 'greekFire',   name: 'Greek Fire',   radius: 24, maxDamage: 10,  ammo: 3,        type: 'fire',    price: 12, old: 'catapult', flight: { w: 0.6 }, volume: 380, splash: 62 },
+    { id: 'powderKeg',   name: 'Powder Keg',   radius: 56, maxDamage: 76,  ammo: 3,        type: 'keg',     price: 10, old: 'catapult', flight: { w: 0.5 }, fuse: 2.2 }
 ];

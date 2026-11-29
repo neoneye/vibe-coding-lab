@@ -5,6 +5,24 @@ window.SE = window.SE || {};
 (function (SE) {
     'use strict';
 
+    // The shots that leave when `tank` fires: one, or a volley.
+    function launch(tank, weapon, seed) {
+        var m = tank.muzzle();
+        var volley = weapon.volley || { count: 1, spread: 0, speed: 0, time: 0 };
+        var rng = SE.mulberry32(seed || 1);
+        var shots = [];
+        for (var i = 0; i < volley.count; i++) {
+            var off = volley.count > 1 ? (rng() + rng() - 1) : 0;
+            var v = SE.physics.launchVelocity(tank.angle + off * volley.spread, tank.power, weapon.flight);
+            var k = volley.count > 1 ? 1 + (rng() * 2 - 1) * volley.speed : 1;
+            shots.push(new SE.Projectile({
+                x: m.x, y: m.y, vx: v.vx * k, vy: v.vy * k,
+                weapon: weapon, shooter: tank, wait: rng() * volley.time
+            }));
+        }
+        return shots;
+    }
+
     // A shell of `weapon` goes off at x, y. Changes hm and tanks, and returns
     // {hits, fire, hazard}; fire and hazard are to be stepped until done.
     function impact(x, y, weapon, proj, w, seed) {
@@ -15,7 +33,7 @@ window.SE = window.SE || {};
             return out;
         }
         out.hits = SE.applyExplosion(x, y, weapon, w.hm, w.tanks, w.H);
-        if (weapon.type === 'fire') out.fire = SE.fire.start(x, w.hm);
+        if (weapon.type === 'fire') out.fire = SE.fire.start(x, w.hm, weapon.volume, weapon.splash);
         return out;
     }
 
@@ -30,14 +48,14 @@ window.SE = window.SE || {};
         var shooter = w.tanks[me];
         shooter.angle = angle;
         shooter.power = power;
-        var m = shooter.muzzle(), v = SE.physics.launchVelocity(angle, power);
-        var flying = [new SE.Projectile({ x: m.x, y: m.y, vx: v.vx, vy: v.vy, weapon: weapon, shooter: shooter })];
+        var flying = launch(shooter, weapon, 1);
         var fires = [], hazards = [];
         var dt = 1 / 240;
         for (var i = 0; i < 240 * 40 && (flying.length || fires.length || hazards.length); i++) {
             var next = [];
             for (var p = 0; p < flying.length; p++) {
                 var events = flying[p].update(dt, wind, w.hm, W, H, w.tanks);
+                flying[p].notes.length = 0;
                 if (!events) { next.push(flying[p]); continue; }
                 for (var e = 0; e < events.length; e++) {
                     if (events[e].type === 'split') next = next.concat(events[e].children);
@@ -66,5 +84,5 @@ window.SE = window.SE || {};
         return lost;
     }
 
-    SE.sim = { impact: impact, trial: trial };
+    SE.sim = { launch: launch, impact: impact, trial: trial };
 })(window.SE);

@@ -13,6 +13,9 @@ window.SE = window.SE || {};
     var MOLE_TURN = 3.6;       // rad/s
     var SHOOTER_GRACE = 0.25;  // s during which the shooter can't be direct-hit
 
+    var KINDS = {};            // weapon type -> {update}, see arsenal.js
+    var DRAWS = {};            // weapon id -> draw(ctx, projectile), see machines.js
+
     function Projectile(opts) {
         this.x = opts.x;
         this.y = opts.y;
@@ -25,6 +28,10 @@ window.SE = window.SE || {};
         this.rolling = false;
         this.rollDir = 0;
         this.rollT = 0;
+        this.flight = this.weapon.flight; // see physics.js
+        this.wait = opts.wait || 0;       // s before it leaves, in a volley
+        this.struck = new Set();          // tanks it has hit, for shots that go on
+        this.notes = [];                  // events on the way, see arsenal.js
         this.trail = [];
         this.drilling = false;
         this.drilled = 0;   // px
@@ -37,7 +44,13 @@ window.SE = window.SE || {};
     //   {type:'fizzle'}          — left the world sideways, no explosion
     //   {type:'split', children} — MIRV apex; children are new Projectiles
     Projectile.prototype.update = function (dt, wind, hm, W, H, tanks) {
+        if (this.wait > 0) {
+            this.wait -= dt;
+            return null;
+        }
         this.t += dt;
+        var kind = KINDS[this.weapon.type];
+        if (kind) return kind.update(this, dt, wind, hm, W, H, tanks);
 
         if (this.drilling) {
             return this.updateDrilling(dt, hm, W, H, tanks);
@@ -171,6 +184,11 @@ window.SE = window.SE || {};
     };
 
     Projectile.prototype.draw = function (ctx) {
+        if (this.wait > 0) return;
+        if (DRAWS[this.weapon.id]) {
+            DRAWS[this.weapon.id](ctx, this);
+            return;
+        }
         if (this.drilling) {
             this.drawDrill(ctx);
             return;
@@ -263,5 +281,7 @@ window.SE = window.SE || {};
         return results;
     };
 
+    Projectile.KINDS = KINDS;
+    Projectile.DRAWS = DRAWS;
     SE.Projectile = Projectile;
 })(window.SE);

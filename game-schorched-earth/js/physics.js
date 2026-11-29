@@ -9,24 +9,27 @@ window.SE = window.SE || {};
     var WIND_ACCEL = 6;   // px/s^2 per wind unit (wind ranges about -10..10)
     var SPEED_PER_POWER = 4.4; // muzzle speed = power * this (power 0..100)
 
-    function launchVelocity(angleDeg, power) {
+    // flight: what a weapon does differently, {speed, g, w}: factors on muzzle
+    // speed, gravity and wind.
+    function launchVelocity(angleDeg, power, flight) {
         var a = angleDeg * Math.PI / 180;
-        var speed = power * SPEED_PER_POWER;
+        var speed = power * SPEED_PER_POWER * (flight && flight.speed !== undefined ? flight.speed : 1);
         return { vx: Math.cos(a) * speed, vy: -Math.sin(a) * speed };
     }
 
     function step(p, wind, dt) {
-        p.vx += wind * WIND_ACCEL * dt;
-        p.vy += GRAVITY * dt;
+        var f = p.flight;
+        p.vx += wind * WIND_ACCEL * (f && f.w !== undefined ? f.w : 1) * dt;
+        p.vy += GRAVITY * (f && f.g !== undefined ? f.g : 1) * dt;
         p.x += p.vx * dt;
         p.y += p.vy * dt;
     }
 
     // Simulate a shot against the heightmap. Returns {hitX, hitY, t} on
     // surface impact, or null if it leaves the world sideways / times out.
-    function simulateShot(x0, y0, angleDeg, power, wind, hm, W, H) {
-        var v = launchVelocity(angleDeg, power);
-        var p = { x: x0, y: y0, vx: v.vx, vy: v.vy };
+    function simulateShot(x0, y0, angleDeg, power, wind, hm, W, H, flight) {
+        var v = launchVelocity(angleDeg, power, flight);
+        var p = { x: x0, y: y0, vx: v.vx, vy: v.vy, flight: flight };
         var dt = 1 / 240;
         var maxT = 30;
         for (var t = 0; t < maxT; t += dt) {

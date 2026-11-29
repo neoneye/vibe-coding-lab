@@ -182,6 +182,34 @@ window.SE = window.SE || {};
         sweep(240, 90, 0.08, 0.16, 'square');
     }
 
+    // the old machines let go
+    function playLaunch(kind) {
+        if (!ready()) return;
+        if (kind === 'cannon') {
+            noiseBurst(3200, 120, 0.35, 0.9);
+            sweep(130, 34, 0.45, 0.9);
+            noiseBurst(500, 60, 0.9, 0.4);
+        } else if (kind === 'bow') {
+            for (var i = 0; i < 4; i++) sweep(340 + Math.random() * 120, 120, 0.1 + 0.03 * i, 0.12, 'triangle');
+            noiseBurst(4200, 1500, 0.7, 0.16);          // a flight of arrows
+        } else if (kind === 'ballista') {
+            sweep(210, 70, 0.16, 0.45, 'triangle');     // twang
+            sweep(420, 140, 0.1, 0.2, 'sawtooth');
+            noiseBurst(1800, 500, 0.14, 0.3);
+        } else {
+            sweep(90, 55, 0.22, 0.4, 'triangle');       // creak and slap of the arm
+            noiseBurst(900, 200, 0.16, 0.5);
+            noiseBurst(500, 900, 0.4, 0.12);            // swing
+        }
+    }
+
+    function playThud(power) {
+        if (!ready()) return;
+        var k = Math.min(1, power / 300);
+        noiseBurst(300 + 500 * (1 - k), 60, 0.1 + 0.25 * k, 0.1 + 0.6 * k);
+        sweep(120 - 50 * k, 35, 0.1 + 0.2 * k, 0.08 + 0.6 * k);
+    }
+
     function playDeath() {
         if (!ready()) return;
         sweep(400, 45, 0.7, 0.5, 'sawtooth'); // falling whine
@@ -201,6 +229,8 @@ window.SE = window.SE || {};
         playThunder: playThunder,
         playDrill: playDrill,
         playFreeze: playFreeze,
+        playLaunch: playLaunch,
+        playThud: playThud,
         playErupt: playErupt,
         playPop: playPop,
         playDeath: playDeath

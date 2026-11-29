@@ -218,6 +218,7 @@ window.SE = window.SE || {};
             hazardAcc: 0,                    // s not yet stepped
             scorch: new Float32Array(W),     // 0..1, how burnt each column looks
             frost: new Float32Array(W),      // 0..1, and how icy
+            stuck: [],                       // arrows in the ground, see SE.machines
             explosions: [],
             floats: [],
             aiTimer: 0,
@@ -317,20 +318,25 @@ window.SE = window.SE || {};
         tank.ammo[weapon.id]--;
         tank.movesInRow = 0;
         tank.thawed = false;
-        var m = tank.muzzle();
-        var v = SE.physics.launchVelocity(tank.angle, tank.power);
-        game.projectiles.push(new SE.Projectile({
-            x: m.x, y: m.y, vx: v.vx, vy: v.vy,
-            weapon: weapon, shooter: tank
-        }));
-        SE.audio.playFire();
+        tank.kick = 1;
+        SE.sim.launch(tank, weapon, Math.floor(Math.random() * 4294967296)).forEach(function (p) {
+            game.projectiles.push(p);
+        });
+        if (weapon.old) SE.audio.playLaunch(weapon.old);
+        else SE.audio.playFire();
+        if (weapon.old === 'cannon') SE.fx.gunsmoke(tank.muzzle(), tank.angle);
         game.phase = 'fire';
     }
 
     function resolveExplosion(x, y, weapon, shell) {
         var shooter = shell.shooter;
         // a fire bomb brings its own fireball
-        if (weapon.type !== 'fire' || !SE.fireGl.ok) {
+        if (weapon.type === 'stone') {
+            SE.fx.rubble(x, y, 46, 290);
+            SE.fx.dust(x, y, 22, 130);
+            SE.fx.shake(7);
+            SE.spectacle.ring(x, y, 10, 0.6);
+        } else if (weapon.type !== 'fire' || !SE.fireGl.ok) {
             game.explosions.push({
                 x: x, y: y,
                 maxR: Math.max(14, weapon.radius),
@@ -338,7 +344,13 @@ window.SE = window.SE || {};
                 dirt: weapon.type === 'dirt'
             });
         }
+        if (weapon.type === 'keg') {
+            SE.fx.rubble(x, y, 40, 300);
+            SE.fx.dust(x, y, 20, 140);
+            SE.fx.shake(7);
+        }
         if (weapon.type === 'hazard') SE.audio.playExplosion(22, true);
+        else if (weapon.type === 'stone') SE.audio.playThud(420);
         else SE.audio.playExplosion(weapon.type === 'fire' ? 75 : weapon.radius, weapon.type === 'dirt');
         game.shotExplosions.push(x);
         var lasting = weapon.type === 'fire' || weapon.type === 'hazard';
@@ -349,7 +361,7 @@ window.SE = window.SE || {};
         var out = SE.sim.impact(x, y, weapon, shell, world(), Math.floor(Math.random() * 4294967296));
         if (out.fire) {
             game.fires.push(out.fire);
-            SE.fireGl.ignite(x, y, W, H);
+            SE.fireGl.ignite(x, y, W, H, weapon.volume ? 0.6 : 1);
         }
         if (out.hazard) {
             game.hazards.push(out.hazard);
@@ -395,6 +407,18 @@ window.SE = window.SE || {};
     function hazardEvent(ev) {
         if (ev.type === 'hit') {
             addFloat(ev.tank, ev.dmg, ev.why);
+            if (ev.x !== undefined && ev.tank !== currentTank()) ev.tank.threatX = ev.x;
+        } else if (ev.type === 'thud') {
+            SE.audio.playThud(ev.power);
+            SE.fx.dust(ev.x, ev.y, Math.min(12, 2 + Math.round(ev.power / 35)), 20 + ev.power * 0.25);
+            SE.fx.rubble(ev.x, ev.y, Math.min(18, 1 + Math.round(ev.power / 22)), 50 + ev.power * 0.5);
+            if (ev.power > 150) SE.fx.shake(Math.min(4, ev.power / 110));
+            game.shotExplosions.push(ev.x);
+        } else if (ev.type === 'stick') {
+            SE.audio.playThud(12);
+            game.shotExplosions.push(ev.x);
+            game.stuck.push({ x: ev.x, y: ev.y, a: ev.a, kind: ev.kind, ground: game.hm[Math.max(0, Math.min(W - 1, Math.round(ev.x)))] });
+            if (game.stuck.length > 140) game.stuck.shift();
         } else if (ev.type === 'bolt') {
             SE.audio.playThunder();
             SE.fx.sparks(ev.x, ev.y, 22, 260);
@@ -641,6 +665,7 @@ window.SE = window.SE || {};
     function onKeyDown(e) {
         if (state !== 'playing') return;
         if (e.key === 'Escape') {
+            if (pickerOpen()) { closePicker(); e.stopImmediatePropagation(); return; }
             // leaving fullscreen comes first; press Escape again to quit
             if (document.fullscreenElement) document.exitFullscreen();
             else if (window.confirm('Quit to menu?')) quitToTitle();
@@ -654,6 +679,11 @@ window.SE = window.SE || {};
         var key = keyName(e);
         keys[key] = true;
         var tank = currentTank();
+        if (key === 'w') {
+            if (!e.repeat) togglePicker();
+            return;
+        }
+        closePicker();
         if (key === ' ') {
             commitTurn();
         } else if (key === 'v') {
@@ -703,6 +733,44 @@ window.SE = window.SE || {};
         if (keys.ArrowRight) tank.angle = Math.max(0, tank.angle - angleRate * dt);
         if (keys.ArrowUp) tank.power = Math.min(100, tank.power + powerRate * dt);
         if (keys.ArrowDown) tank.power = Math.max(5, tank.power - powerRate * dt);
+    }
+
+    // ---- the list of weapons, opened from the HUD
+
+    function pickerOpen() {
+        return !document.getElementById('picker').classList.contains('hidden');
+    }
+
+    function closePicker() {
+        document.getElementById('picker').classList.add('hidden');
+    }
+
+    function togglePicker() {
+        if (pickerOpen()) { closePicker(); return; }
+        if (!isHumanAiming() || game.move) return;
+        var tank = currentTank();
+        var host = document.getElementById('picker');
+        host.innerHTML = '';
+        [['Modern', false], ['Old', true]].forEach(function (group) {
+            var box = document.createElement('div');
+            box.className = 'pickgroup';
+            box.innerHTML = '<h3>' + group[0] + '</h3>';
+            SE.WEAPONS.forEach(function (w, i) {
+                if (!!w.old !== group[1]) return;
+                var left = tank.ammo[w.id];
+                var b = document.createElement('button');
+                b.innerHTML = '<span>' + w.name + '</span><i>' + (left === Infinity ? '∞' : '×' + left) + '</i>';
+                b.disabled = !(left > 0);
+                b.classList.toggle('picked', i === tank.weaponIdx);
+                b.addEventListener('click', function () {
+                    if (isHumanAiming()) currentTank().weaponIdx = i;
+                    closePicker();
+                });
+                box.appendChild(b);
+            });
+            host.appendChild(box);
+        });
+        host.classList.remove('hidden');
     }
 
     function bindUi() {
@@ -760,11 +828,14 @@ window.SE = window.SE || {};
         document.getElementById('btnWeaponNext').addEventListener('click', function () {
             if (isHumanAiming()) currentTank().cycleWeapon(1);
         });
+        document.getElementById('hudWeapon').addEventListener('click', togglePicker);
         document.getElementById('btnFire').addEventListener('click', function () {
+            closePicker();
             if (isHumanAiming()) commitTurn();
         });
         document.getElementById('btnMove').addEventListener('click', function () {
             this.blur(); // Space must reach the game, not press this again
+            closePicker();
             if (isHumanAiming()) toggleMove();
         });
 
@@ -815,6 +886,7 @@ window.SE = window.SE || {};
             for (var s = 0; s < steps && game.projectiles.length; s++) {
                 stepProjectiles(SIM_DT);
             }
+            announceDeaths();
             if (game.projectiles.some(function (p) { return p.drilling; })) {
                 game.drillSoundT = (game.drillSoundT || 0) - dt;
                 if (game.drillSoundT <= 0) { SE.audio.playDrill(); game.drillSoundT = 0.07; }
@@ -832,6 +904,7 @@ window.SE = window.SE || {};
             }
         }
 
+        game.tanks.forEach(function (t) { t.kick = Math.max(0, t.kick - dt / 1.1); });
         game.explosions = game.explosions.filter(function (ex) {
             ex.t += dt;
             return ex.t < ex.dur;
@@ -866,6 +939,7 @@ window.SE = window.SE || {};
         var survivors = [];
         game.projectiles.forEach(function (p) {
             var events = p.update(dt, game.wind, game.hm, W, H, game.tanks);
+            if (p.notes.length) p.notes.splice(0).forEach(hazardEvent);
             if (!events) { survivors.push(p); return; }
             events.forEach(function (ev) {
                 if (ev.type === 'explode') {
@@ -983,6 +1057,8 @@ window.SE = window.SE || {};
             !aiming || (moving && Math.round(game.move.offset) === 0);
         document.getElementById('btnMove').textContent = moving ? 'CANCEL' : 'MOVE';
         document.getElementById('btnMove').disabled = !aiming;
+        document.getElementById('hudWeapon').classList.toggle('usable', aiming && !moving);
+        if (!aiming) closePicker();
         drawWindsock();
     }
 
@@ -996,6 +1072,7 @@ window.SE = window.SE || {};
             ctx.translate(shake.x, shake.y);
             drawTerrain(game.hm, game.scorch);
             SE.fx.drawFrost(ctx, game.hm, game.frost);
+            SE.machines.drawStuck(ctx, game.stuck, game.hm);
             SE.fx.drawBack(ctx, game);
             var active = currentTank();
             game.tanks.forEach(function (t) {

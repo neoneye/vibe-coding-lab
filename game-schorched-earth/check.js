@@ -17,7 +17,9 @@ require('./js/hazards.js');
 require('./js/spectacle.js'); // must load without a DOM
 require('./js/fx.js');
 require('./js/elements-fx.js');
+require('./js/machines.js');
 require('./js/elements.js');
+require('./js/arsenal.js');
 require('./js/sim.js');
 require('./js/game.js');  // must load without touching the DOM
 
@@ -43,8 +45,8 @@ check('USA flag: 7 alternating stripes + starred canton',
 check('barrel contrast: light steel high up (dark sky), black low down',
     SE.game.barrelColorAt(60) === '#cfd8e4' &&
     SE.game.barrelColorAt(580) === '#000000');
-check('17 weapons, baby missile unlimited',
-    SE.WEAPONS.length === 17 && SE.WEAPONS[0].ammo === Infinity);
+check('25 weapons, baby missile unlimited',
+    SE.WEAPONS.length === 25 && SE.WEAPONS[0].ammo === Infinity);
 
 // --- terrain ---
 const rng = SE.mulberry32(1234);
@@ -400,6 +402,84 @@ check('hazards leave a sane battlefield on any terrain', sane);
 check('hazards repeat with the same seed', same);
 check('no hazard outstays its welcome (' + longest.toFixed(1) + ' s)', longest < 9.5);
 
+// --- old weapons ---
+const shoot = (id, angle, power, ground, tanks, wind = 0) => {
+    const hm = Float64Array.from(ground);
+    const me = Object.assign(tanks[0], { angle, power });
+    let flying = SE.sim.launch(me, weaponOf(id), 3);
+    const notes = [], ends = [];
+    const n0 = flying.length;
+    let t = 0;
+    while (flying.length && t < 40) {
+        flying = flying.filter(p => {
+            const ev = p.update(1 / 240, wind, hm, 960, 600, tanks);
+            notes.push(...p.notes.splice(0));
+            if (ev) ends.push(...ev);
+            return !ev;
+        });
+        t += 1 / 240;
+    }
+    return { notes, ends, t, hm, n0 };
+};
+const pair = (bx, ground = firePlain) => [at(100, ground), at(bx, ground)];
+let two = pair(330);
+let sh = shoot('cannonball', 8, 70, firePlain, two);
+check('a cannonball skips along the ground into a tank',
+    sh.notes.filter(n => n.type === 'thud').length >= 1 && lost(two[1]) > 15 && lost(two[0]) === 0 && sh.t < 20);
+const row = [at(100, firePlain), at(240, firePlain), at(310, firePlain)];
+shoot('cannonball', 3, 100, firePlain, row);
+check('a cannonball goes through one tank into the next', lost(row[1]) > 0 && lost(row[2]) > 0 && lost(row[1]) > lost(row[2]));
+const down = Float64Array.from(firePlain, (y, x) => 300 + Math.max(0, x - 250) * 0.35);
+two = pair(640, down);
+sh = shoot('catapult', 45, 46, down, two);
+check('a boulder rolls on downhill and crushes a tank', lost(two[1]) > 20 && sh.t < 14);
+const close = pair(190), wide = pair(640);
+sh = shoot('grapeshot', 2, 60, firePlain, close);
+const farBest = Math.max(...[30, 36, 42, 48].map(a => { const q = pair(640); shoot('grapeshot', a, 75, firePlain, q); return lost(q[1]); }));
+check('grapeshot is a spread, and worst close up', sh.n0 === 16 && lost(close[1]) > 40 && lost(close[1]) > 2 * farBest);
+const thin = Float64Array.from(firePlain, (y, x) => x >= 250 && x < 285 ? 340 : y);
+const thick = Float64Array.from(firePlain, (y, x) => x >= 250 && x < 345 ? 340 : y);
+const t1 = pair(420, thin), t2 = pair(420, thick);
+shoot('ballista', 1.5, 100, thin, t1);
+shoot('ballista', 1.5, 100, thick, t2);
+check('a ballista bolt goes through a thin wall, not a thick one', lost(t1[1]) > 30 && lost(t2[1]) === 0);
+const calmT = SE.physics.simulateShot(100, 380, 45, 80, 0, firePlain, 960, 600, weaponOf('trebuchet').flight);
+const windT = SE.physics.simulateShot(100, 380, 45, 80, 8, firePlain, 960, 600, weaponOf('trebuchet').flight);
+const windP = SE.physics.simulateShot(100, 380, 45, 80, 8, firePlain, 960, 600);
+check('the wind hardly moves a trebuchet stone',
+    Math.abs(windT.hitX - calmT.hitX) < 0.4 * Math.abs(windP.hitX - SE.physics.simulateShot(100, 380, 45, 80, 0, firePlain, 960, 600).hitX));
+two = pair(500);
+const arrowsAt = p => { const q = pair(500); const r = shoot('arrows', 60, p, firePlain, q); return { q, r }; };
+const bestArrows = [70, 72, 74, 76, 78].map(arrowsAt).sort((a, b) => lost(b.q[1]) - lost(a.q[1]))[0];
+check('arrows rain down: some hit, the rest stick in the ground',
+    bestArrows.r.n0 === 24 && lost(bestArrows.q[1]) >= 15 && bestArrows.q[1].alive &&
+    bestArrows.r.notes.filter(n => n.type === 'stick').length > 5);
+sh = shoot('powderKeg', 45, 50, firePlain, pair(800));
+check('a powder keg bounces first and blows up when its fuse is done',
+    sh.notes.some(n => n.type === 'thud') && sh.ends.some(e => e.type === 'explode') && sh.t > 3.5 && sh.t < 8);
+const small = SE.fire.start(480, firePlain, weaponOf('greekFire').volume, weaponOf('greekFire').splash);
+check('greek fire is a smaller fire', small.to - small.from < 140);
+let oldSane = true, oldLong = 0;
+for (let s = 1; s <= 25; s++) {
+    const g = SE.terrain.generate(960, 600, SE.mulberry32(s));
+    const r = SE.mulberry32(s + 50);
+    for (const w of SE.WEAPONS.filter(w => w.old && SE.Projectile.KINDS[w.type])) {
+        const ts = [120, 420, 780].map(x => at(x, g));
+        const res = shoot(w.id, 10 + r() * 160, 20 + r() * 80, g, ts, r() * 20 - 10);
+        oldLong = Math.max(oldLong, res.t);
+        for (const y of res.hm) if (!(y >= 0 && y <= 600)) oldSane = false;
+        for (const t of ts) if (!Number.isInteger(t.hp) || t.hp < 0 || t.alive !== t.hp > 0) oldSane = false;
+    }
+}
+check('old shots end and leave a sane battlefield (' + oldLong.toFixed(1) + ' s)', oldSane && oldLong < 20);
+check('AI aims a ballista by its own flight', (() => {
+    const g = new Float64Array(960).fill(400);
+    const me = Object.assign(at(120, g), { ammo: { ballista: 5 } }), foe3 = at(700, g);
+    const plan = SE.ai.planShot(me, foe3, 6, g, 960, 600, 'hard', null, zeroNoise);
+    const res = SE.physics.simulateShot(120, 384, plan.angle, plan.power, 6, g, 960, 600, weaponOf('ballista').flight);
+    return plan.weaponId === 'ballista' && Math.abs(res.hitX - 700) < 25;
+})());
+
 // --- trials ---
 const trialTanks = [at(150, firePlain), at(700, firePlain)];
 const trialGround = Float64Array.from(firePlain);
@@ -408,7 +488,7 @@ check('a trial changes nothing for real', trialTanks.every(t => t.hp === 100 && 
     trialGround.every(y => y === 400) && trialTanks[0].angle === undefined);
 check('a trial of every damaging weapon ends and can hurt', SE.WEAPONS.filter(w => w.type !== 'dirt').every(w => {
     for (let p = 60; p < 100; p += 0.5) {
-        if (SE.sim.trial(trialTanks, 0, 45, p, w, 0, trialGround, 960, 600)[1] > 10) return true;
+        if ([45, 12].some(a => SE.sim.trial(trialTanks, 0, a, p, w, 0, trialGround, 960, 600)[1] > 10)) return true;
     }
     console.log('     never hurt: ' + w.id);
     return false;
