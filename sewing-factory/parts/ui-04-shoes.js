@@ -181,14 +181,13 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
           const [Dx, Dy, yc] = vampC.get(key), x0 = sl(s, z) - back, S0 = bend([x0, 0, z]), r = clamp((yy - 0.05) / yc, 0, 1);
           // Up by the ankle the foot of the boot closes in round the shaft: nothing stands further forward there than the
           // shaft's own front at that place across the foot, so the top of the foot lies on the shaft and does not stand off it as a flap.
-          let bx = S0[0] + r * Dx; const by = S0[1] + r * Dy, wy = smooth(A[1] - 4.5 * k, A[1] - 1 * k, by);
-          if (wy > 0) { const xs = A[0] + (S.rz + e + 0.42) * Math.sqrt(Math.max(0, 1 - Math.pow(z / (S.rx + e + 0.42), 2))); if (bx > xs) bx = lerp(bx, xs, wy); }
+          const bx = S0[0] + r * Dx, by = S0[1] + r * Dy;
           const Q = [x0, yy - 0.05, z, sn]; Q.bent = [bx, by, z]; return Q; }
         return [sl(s, z) - back, yy - 0.05, z, sn];
       };
       if (shoe.smoothVamp) { const uT = sgn > 0 ? 0.25 : 0.75, tp = q => { const c = bootFoot(uT, q / sT, true); return bend([c[0], c[1], c[2]]); }, P0 = tp(V0), Pa = tp(V0 - 0.02), P2 = tp(V1);
         /* the curve leaves the top of the ankle inside the shaft, comes out down the front of the shaft and sweeps forward to the tip: hollow, as the front of a boot is */
-        { const xF = A[0] + S.rz + e + 0.42; vamp = [[xF, A[1] + 1.8 * k], [xF + 0.2 * k, A[1] - 5.2 * k], P2]; } }   /* it starts on the front of the shaft, a little above the ankle, and runs straight down it before it turns: so the top of the foot rises into the shaft in a curve, with no corner where they meet */
+        { const xF = A[0] + S.rz + e + 0.42; vamp = [[xF - 1.1, A[1] + 3.4 * k], [xF + 1.5 * k, A[1] - 2.4 * k], P2];   /* a full instep: from well up the front of the shaft the line comes forward and down in a shallow sweep to the toe. (A deeper hollow here left a dent between shaft and foot.) */ } }   /* it starts on the front of the shaft, a little above the ankle, and runs straight down it before it turns: so the top of the foot rises into the shaft in a curve, with no corner where they meet */
       /* a point the boot has already placed in the standing foot (see smoothVamp) is not bent again */
       const placeBent = q => { const dx = q[0] - A[0]; return [K[0] + f[0] * dx + l[0] * q[2], q[1] - lift + up, S.cz + f[2] * dx + l[2] * q[2]]; };
       const bootGeo = gridGeo(28, shoe.smoothVamp ? 96 : 48, (u, v) => { const Q = bootFoot(u, v); return Q.bent ? placeBent(Q.bent) : place(Q); }, true); add(bootGeo, shoe.upMat);
@@ -235,11 +234,13 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
         // one point of the boot's foot, brought onto the shaft; `top`: how far the point belongs to the top of the foot (0 to 1).
         // Where the top of the foot passed under the leg, well inside the shaft's line, it is kept a little inside the sleeve:
         // brought right out, it lay in the sleeve as a second layer and flickered through it. `extra`: this far off the sleeve
-        const pull = (x, yy, z, top, extra) => { const w = smooth(y0, y1, yy); if (w <= 0) return null;
-          const R = ring(yy), dx = x - R.C[0], dz = z - R.C[2], dl = Math.hypot(dx, dz), an = Math.atan2(dx, dz); if (dl < 1e-3) return null; let best = 0, bd = 9; for (let n = 0; n < NS; n++) { let d = Math.abs(R.a[n][0] - an); if (d > PI) d = TAU - d; if (d < bd) { bd = d; best = n; } }
+        const pull = (x, yy, z, top, extra) => { const w0 = smooth(y0, y1, yy); if (w0 <= 0) return null;
+          const R = ring(yy), dx = x - R.C[0], dz = z - R.C[2], dl = Math.hypot(dx, dz), an = Math.atan2(dx, dz); if (dl < 1e-3) return null;
+          /* the instep stands free in front of the shaft: only the sides and the back of the foot are drawn onto it */
+          const front = smooth(0.25, 0.8, (dx * f[0] + dz * f[2]) / dl), w = w0 * (1 - front); if (w <= 0) return null; let best = 0, bd = 9; for (let n = 0; n < NS; n++) { let d = Math.abs(R.a[n][0] - an); if (d > PI) d = TAU - d; if (d < bd) { bd = d; best = n; } }
           /* between the two nearest places round the shaft, so the foot lies evenly on it and not in facets */
           const nb = [R.a[(best + 1) % NS], R.a[(best + NS - 1) % NS]].map(q => { let d = Math.abs(q[0] - an); if (d > PI) d = TAU - d; return [d, q[1]]; }).sort((p1, p2) => p1[0] - p2[0])[0], rs = (R.a[best][1] * nb[0] + nb[1] * bd) / Math.max(1e-6, nb[0] + bd) + extra;
-          const f2 = lerp(dl, rs - 0.3 * top, w) / dl; return [R.C[0] + dx * f2, Math.min(yy, yCap), R.C[2] + dz * f2, dx / dl, dz / dl, w]; };
+          const f2 = lerp(dl, rs - 0.3 * top, w) / dl; return [R.C[0] + dx * f2, lerp(yy, Math.min(yy, yCap), 1 - front), R.C[2] + dz * f2, dx / dl, dz / dl, w]; };
         sleeveAt = (Q, extra) => { const r = pull(Q[0], Q[1], Q[2], 0, extra); return r ? [r[0], r[1], r[2]] : Q; };
         const rad = new Map();
         for (let i = 0; i < P.count; i++) { const col = i % 29, r = pull(P.getX(i), P.getY(i), P.getZ(i), smooth(0.3, 0.75, Math.sin((sgn > 0 ? col / 28 : 1 - col / 28) * TAU)), 0.11 * smooth(0.16, 0.24, Math.floor(i / 29) / (P.count / 29 - 1) * sT)); if (!r) continue;   /* the sections in front of the ankle lean forward and come to lie over those behind it; they are kept a hair further out, or the two flicker through each other */ P.setXYZ(i, r[0], r[1], r[2]); rad.set(i, [r[3], r[4], r[5]]); }
