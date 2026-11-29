@@ -863,7 +863,7 @@ platform boots (or barefoot). They are not
 part of the factory line: nothing is cut or sewn, and they stay on at every
 stage, so garments can be tried with them. Each shoe sets the heel height the
 foot is posed at and the thickness under it, and the figure stands that much
-taller. The dress form has no feet and wears none. `&shoe=flipflops|heels|boots|otk|hazmat|yellowboots|rainboots|tabi|patrolboots|derby|chunky`.
+taller. The dress form has no feet and wears none. `&shoe=flipflops|heels|boots|otk|hazmat|yellowboots|rainboots|tabi|patrolboots|derby|engineer|chunky`. The engineer boots are pull-on, with a straight mid-calf shaft, a stitched welt on a lug sole, a buckled strap over the instep and a small one at the top, and a curb chain hung from the instep strap round the back of the heel.
 
 ## The shoulders
 
