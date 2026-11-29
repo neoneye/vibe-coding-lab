@@ -35,6 +35,7 @@
   .note { font-size: 11px; color: #a39a8e; margin-top: 7px; line-height: 1.35; }
   .check { justify-content: flex-start; gap: 6px; }
   .check input { accent-color: #f0b884; margin: 0; }
+  #musicBtn { min-width: 104px; } #musicVol { flex: 1; width: auto; min-width: 60px; margin: 0; }
   #split { position: absolute; top: 0; bottom: 0; left: 50%; width: 0; display: none; z-index: 1; pointer-events: none; }
   #split .line { position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: rgba(255,255,255,0.9); box-shadow: 0 0 6px rgba(0,0,0,0.35); }
   #split .grip { pointer-events: auto; cursor: ew-resize; position: absolute; top: 50%; left: -15px; width: 30px; height: 30px; margin-top: -15px; border-radius: 50%; background: #fff; color: #3a2f27; font-size: 13px; display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 6px rgba(0,0,0,0.35); }
@@ -51,6 +52,7 @@
   <div class="card">
     <h1>Animal Haircut</h1>
     <p class="sub">Drag across the fleece to clip it. Drag the background (or right-drag) to orbit, scroll to zoom. Hold <b>B</b> to see the before.</p>
+    <div class="row"><button id="musicBtn" type="button">&#9835; Music on</button><input id="musicVol" type="range" min="0" max="1" step="0.01" aria-label="Music volume"></div>
   </div>
   <div class="card" id="cardAnimal"><h2>Animal <span class="chev">&#9662;</span></h2><div class="body"></div></div>
   <div class="card" id="cardTool"><h2>Tool <span class="chev">&#9662;</span></h2><div class="body"></div></div>
@@ -71,6 +73,7 @@
       <b>[ ]</b><span>brush size</span>
       <b>B</b><span>hold for before</span>
       <b>⌘Z</b><span>undo a stroke</span>
+      <b>M</b><span>music on or off</span>
     </div>
   </div></div>
 </div>
@@ -1559,9 +1562,43 @@ addEventListener('keydown', e => {
   if (e.key >= '1' && e.key <= '4') setTool(H.TOOLS[+e.key - 1]);
   else if (e.key === '[' || e.key === ']') { P.radius = THREE.MathUtils.clamp(P.radius * (e.key === '[' ? 0.85 : 1.18), 0.03, 0.4); syncInput('radius'); }
   else if (e.key === 'b' || e.key === 'B') bHeld = true;
+  else if ((e.key === 'm' || e.key === 'M') && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) music.toggle();
 });
 addEventListener('keyup', e => { if (e.key === 'b' || e.key === 'B') bHeld = false; });
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+// ------------------------------------------------------------------ music
+// The owner's song. A plain audio element, so it also plays when the page is
+// opened as a file. Browsers allow sound only after a click or a key press.
+const music = (() => {
+  const save = (k, v) => { try { localStorage.setItem('animal-haircut-' + k, v); } catch (e) { /* not available */ } };
+  const load = k => { try { return localStorage.getItem('animal-haircut-' + k); } catch (e) { return null; } };
+  const btn = $('musicBtn'), vol = $('musicVol');
+  let on = load('music') !== 'off', el = null;
+  const saved = parseFloat(load('volume'));
+  vol.value = saved >= 0 && saved <= 1 ? saved : 0.5;
+  function play() {
+    if (!on || document.hidden) return;
+    if (!el) { el = new Audio('music.mp3'); el.loop = true; el.volume = +vol.value; }
+    if (el.paused && !el.error) el.play().catch(() => { /* not allowed yet, or no file */ });
+  }
+  function show() { btn.textContent = '♫ Music ' + (on ? 'on' : 'off'); btn.classList.toggle('on', on); }
+  function toggle() {
+    if (on && !el) { play(); return; } // it was only waiting for a click
+    on = !on;
+    save('music', on ? 'on' : 'off');
+    if (on) play(); else if (el) el.pause();
+    show();
+  }
+  btn.addEventListener('click', toggle);
+  vol.addEventListener('input', () => { if (el) el.volume = +vol.value; save('volume', vol.value); });
+  // the first click or key starts it, but not one that is about to switch it off
+  addEventListener('pointerup', e => { if (e.target !== btn) play(); });
+  addEventListener('keydown', e => { if (e.key !== 'm' && e.key !== 'M' && e.target !== btn) play(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { if (el) el.pause(); } else if (el) play(); });
+  show();
+  return { toggle, get el() { return el; } };
+})();
 
 // ------------------------------------------------------------------ frame
 let showBase = bHeld ? 1 : 0, readT = 0, fpsAcc = 0, fpsN = 0;
@@ -1615,7 +1652,7 @@ try {
   if (cutName) { const cut = [...A.an.cuts, FULL_SHAVE].find(c => c.name.toLowerCase() === cutName.toLowerCase()); if (cut) instantCut(cut); }
   if (params.get('split') === '1') { P.split = true; syncInput('split'); splitEl.style.display = 'block'; }
   $('loading').remove();
-  window.__hc = { P, A, H, step, render, startCut, instantCut, camera, controls, renderer, switchAnimal };
+  window.__hc = { music, P, A, H, step, render, startCut, instantCut, camera, controls, renderer, switchAnimal };
   step(0); render();
   requestAnimationFrame(loop);
 } catch (err) { showErr(err); }
