@@ -182,7 +182,7 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
       };
       if (shoe.smoothVamp) { const uT = sgn > 0 ? 0.25 : 0.75, tp = q => { const c = bootFoot(uT, q / sT, true); return bend([c[0], c[1], c[2]]); }, P0 = tp(V0), Pa = tp(V0 - 0.02), P2 = tp(V1);
         /* the curve leaves the top of the ankle inside the shaft, comes out down the front of the shaft and sweeps forward to the tip: hollow, as the front of a boot is */
-        vamp = [P0, [A[0] + S.rz + e + 1.1 * k, A[1] - 2.6 * k], P2]; }
+        vamp = [P0, [A[0] + S.rz + e + 0.5 * k, A[1] - 6.2 * k], P2]; }
       /* a point the boot has already placed in the standing foot (see smoothVamp) is not bent again */
       const placeBent = q => { const dx = q[0] - A[0]; return [K[0] + f[0] * dx + l[0] * q[2], q[1] - lift + up, S.cz + f[2] * dx + l[2] * q[2]]; };
       add(gridGeo(28, shoe.smoothVamp ? 96 : 48, (u, v) => { const Q = bootFoot(u, v); return Q.bent ? placeBent(Q.bent) : place(Q); }, true), shoe.upMat);
