@@ -53,10 +53,13 @@ function reliefMap(kind) {
     else if (kind === 'crinkle') h[j * S + i] = 0.7 * Math.sin(TAU * 32 * i / S) * Math.sin(TAU * 32 * j / S) + 0.2 * hs(i >> 2, j >> 2, 14);   /* a grid of small puckers */
     else if (kind === 'chain') { const fx = Math.abs((i * 48 / S) % 1 - 0.5) * 2, fy = Math.abs((j * 48 / S) % 1 - 0.5) * 2, k = hs(Math.floor(i * 48 / S), Math.floor(j * 48 / S), 6); h[j * S + i] = 0.5 * (1 - smooth(0.55, 1, Math.max(fx, fy))) + 0.22 * (k - 0.5) * (fx - fy); }   // little plates, each tilted its own way, so they glint separately
     else if (kind === 'quilt') { const v = j / S * 5, d = Math.abs(v - Math.floor(v) - 0.5) * 2; h[j * S + i] = 4.2 * Math.sqrt(Math.max(0, 1 - d * d)) + 0.5 * smooth(0.45, 1, d) * Math.sin(TAU * 34 * i / S + 3 * hs(Math.floor(v), 0, 9)) * (0.5 + 0.5 * hs(i >> 4, Math.floor(v), 2)); }   // puffed channels, puckered where the stitching pulls them in
+    else if (kind === 'kid') {   /* glazed kidskin, worn: a net of fine creases, with coarser ones here and there, on a faint grain. A crease is the border between two cells of a scattered lattice. */
+      const edge = (N, k) => { const x = i / S * N, y = j / S * N, cx = Math.floor(x), cy = Math.floor(y); let f1 = 9, f2 = 9; for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) { const gx = cx + a, gy = cy + c, wx = ((gx % N) + N) % N, wy = ((gy % N) + N) % N, d = Math.hypot(gx + hs(wx, wy, k) - x, gy + hs(wx, wy, k + 1) - y); if (d < f1) { f2 = f1; f1 = d; } else if (d < f2) f2 = d; } return f2 - f1; };
+      h[j * S + i] = 0.9 * smooth(0, 0.3, edge(6, 31)) * (0.4 + 0.6 * hs(i >> 6, j >> 6, 9)) + 0.3 * smooth(0, 0.25, edge(19, 41)) + 0.12 * hs(i >> 1, j >> 1, 3); }
     else if (kind === 'nappa') h[j * S + i] = 0.05 * hs(i >> 1, j >> 1, 3) + 0.5 * Math.sin(TAU * (2 * i + j) / S + 2 * Math.sin(TAU * (i - 2 * j) / S)) + 0.35 * Math.sin(TAU * (3 * j - i) / S + 1.7);   /* no pebble: a trace of grain on long, shallow undulations */
     else h[j * S + i] = 0.16 * hs(i >> 1, j >> 1, 3) + 0.2 * hs(i >> 3, j >> 3, 4) + 0.12 * Math.sin(TAU * (9 * i + 4 * j) / S + 5 * hs(i >> 5, j >> 5, 5));
   }
-  const d = new Uint8Array(S * S * 4), K = kind === 'scales' ? 2.4 : kind === 'croc' ? 0.6 : kind === 'nappa' ? 0.28 : kind === 'quilt' ? 2.2 : 1.4;
+  const d = new Uint8Array(S * S * 4), K = kind === 'scales' ? 2.4 : kind === 'croc' ? 0.6 : kind === 'nappa' ? 0.28 : kind === 'kid' ? 0.75 : kind === 'quilt' ? 2.2 : 1.4;
   for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
     const dx = (h[j * S + (i + 1) % S] - h[j * S + (i + S - 1) % S]) * K, dy = (h[((j + 1) % S) * S + i] - h[((j + S - 1) % S) * S + i]) * K, l = Math.hypot(dx, dy, 1), k = 4 * (j * S + i);
     d[k] = 127.5 - 127.5 * dx / l; d[k + 1] = 127.5 - 127.5 * dy / l; d[k + 2] = 127.5 + 127.5 / l; d[k + 3] = 255;

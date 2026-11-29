@@ -40,7 +40,7 @@ function shoeMats() {
     oiled: M({ color: '#1b1b1d', roughness: 0.47, envMap: metalEnv(), envMapIntensity: 0.6 }), strapL: M({ color: '#101012', roughness: 0.36, envMap: metalEnv(), envMapIntensity: 0.8 }),
     pewter: M({ color: '#6e7076', roughness: 0.42, metalness: 0.92, envMap: metalEnv(), envMapIntensity: 1.1 }), silver: M({ color: '#b9bcc2', roughness: 0.3, metalness: 0.95, envMap: metalEnv(), envMapIntensity: 1.2 }),
     seamDark: M({ color: '#150a07', roughness: 0.7 }),
-    chocolate: M({ color: '#3b241b', roughness: 0.3, envMap: metalEnv(), envMapIntensity: 0.85 }),
+    chocolate: (() => { const n = reliefMap('kid'); n.repeat.set(2, 2); return M({ color: '#38241e', roughness: 0.32, envMap: metalEnv(), envMapIntensity: 0.9, normalMap: n, normalScale: new THREE.Vector2(0.3, 0.3) }); })(),   /* glazed kidskin with its creases */
     weltTan: M({ color: '#7d7059', roughness: 0.9 }),
   });
 }
