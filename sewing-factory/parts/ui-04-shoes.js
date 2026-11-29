@@ -232,16 +232,17 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
       let sleeveAt = null;   /* where a point lying on the boot's foot has gone, once the foot is drawn onto the shaft */
       if (shoe.fillet && yS > hA + 3) { const P = bootGeo.attributes.position, NS = 48, rows = new Map(), y1 = K[1] + 0.8 * k, y0 = K[1] - 3.6 * k, yCap = y1 + 0.9 * k;
         const ring = yq => { const yy = Math.min(yq, yCap) - up /* the leg is asked by its height at rest; the foot's points are where the stance has put them */, key = Math.round(yy * 4); if (!rows.has(key)) { const S2 = b.legSect(yy), C = b.poseLeg(sgn, [sgn * S2.cx, yy, S2.cz]), a = []; for (let i = 0; i < NS; i++) { const Q = on(i / NS, yy, 0.14); a.push([Math.atan2(Q[0] - C[0], Q[2] - C[2]), Math.hypot(Q[0] - C[0], Q[2] - C[2])]); } rows.set(key, { C, a }); } return rows.get(key); };
-        // one point of the boot's foot, brought onto the shaft; `top`: the strip along the very top of the foot, where it passes
-        // under the leg, which is kept a little inside the sleeve so the two layers do not lie in each other; `extra`: this far off the sleeve
+        // one point of the boot's foot, brought onto the shaft; `top`: how far the point belongs to the top of the foot (0 to 1).
+        // Where the top of the foot passed under the leg, well inside the shaft's line, it is kept a little inside the sleeve:
+        // brought right out, it lay in the sleeve as a second layer and flickered through it. `extra`: this far off the sleeve
         const pull = (x, yy, z, top, extra) => { const w = smooth(y0, y1, yy); if (w <= 0) return null;
           const R = ring(yy), dx = x - R.C[0], dz = z - R.C[2], dl = Math.hypot(dx, dz), an = Math.atan2(dx, dz); if (dl < 1e-3) return null; let best = 0, bd = 9; for (let n = 0; n < NS; n++) { let d = Math.abs(R.a[n][0] - an); if (d > PI) d = TAU - d; if (d < bd) { bd = d; best = n; } }
           /* between the two nearest places round the shaft, so the foot lies evenly on it and not in facets */
           const nb = [R.a[(best + 1) % NS], R.a[(best + NS - 1) % NS]].map(q => { let d = Math.abs(q[0] - an); if (d > PI) d = TAU - d; return [d, q[1]]; }).sort((p1, p2) => p1[0] - p2[0])[0], rs = (R.a[best][1] * nb[0] + nb[1] * bd) / Math.max(1e-6, nb[0] + bd) + extra;
-          const f2 = lerp(dl, top && dl < rs ? Math.max(dl, rs - 0.45) : rs, w) / dl; return [R.C[0] + dx * f2, Math.min(yy, yCap), R.C[2] + dz * f2, dx / dl, dz / dl, w]; };
-        sleeveAt = (Q, extra) => { const r = pull(Q[0], Q[1], Q[2], false, extra); return r ? [r[0], r[1], r[2]] : Q; };
+          const f2 = lerp(dl, rs - 0.3 * top, w) / dl; return [R.C[0] + dx * f2, Math.min(yy, yCap), R.C[2] + dz * f2, dx / dl, dz / dl, w]; };
+        sleeveAt = (Q, extra) => { const r = pull(Q[0], Q[1], Q[2], 0, extra); return r ? [r[0], r[1], r[2]] : Q; };
         const rad = new Map();
-        for (let i = 0; i < P.count; i++) { const col = i % 29, r = pull(P.getX(i), P.getY(i), P.getZ(i), Math.abs(col - (sgn > 0 ? 7 : 21)) <= 2, 0); if (!r) continue; P.setXYZ(i, r[0], r[1], r[2]); rad.set(i, [r[3], r[4], r[5]]); }
+        for (let i = 0; i < P.count; i++) { const col = i % 29, r = pull(P.getX(i), P.getY(i), P.getZ(i), smooth(0.3, 0.75, Math.sin((sgn > 0 ? col / 28 : 1 - col / 28) * TAU)), 0.11 * smooth(0.16, 0.24, Math.floor(i / 29) / (P.count / 29 - 1) * sT)); if (!r) continue;   /* the sections in front of the ankle lean forward and come to lie over those behind it; they are kept a hair further out, or the two flicker through each other */ P.setXYZ(i, r[0], r[1], r[2]); rad.set(i, [r[3], r[4], r[5]]); }
         P.needsUpdate = true; bootGeo.computeVertexNormals();
         /* where the foot lies on the shaft it is lit as the shaft is, straight out from the leg, so no line shows where the sleeve ends */
         { const n = bootGeo.attributes.normal; for (const [i, [nx, nz, w]] of rad) { const t = w * w, x = lerp(n.getX(i), nx, t), yv = lerp(n.getY(i), 0, t), z = lerp(n.getZ(i), nz, t), l2 = Math.hypot(x, yv, z) || 1; n.setXYZ(i, x / l2, yv / l2, z / l2); } }
