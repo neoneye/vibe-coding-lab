@@ -300,7 +300,7 @@ function buildFigure() {
       head.add(hh.cap); if (hooded) hh.locks.geometry.dispose(); else figure.add(hh.locks);
     }
   } else buildStand(b, y0);
-  if (S.mode !== 'stand') { const pr = Math.max(30, footX + 20), plate = new THREE.Mesh(new THREE.CylinderGeometry(pr, pr + 1, 1.2, 64), dark); plate.position.y = 0.6 - lift; plate.userData.floor = true; figure.add(plate); }
+  if (S.mode !== 'stand') { const pr = Math.max(30, footX + 20), plate = new THREE.Mesh(new THREE.CylinderGeometry(pr, pr + 0.3, 0.16, 64), dark); plate.position.y = 0.08 - lift; /* a thin plate: the figure stands at floor level, so a thick one swallowed the soles and the feet of the heels */ plate.userData.floor = true; figure.add(plate); }
   turnG.position.y = lift;   // heels raise the whole figure
   blob.scale.setScalar(S.mode === 'stand' ? 0.55 : 1);
   // tapes
