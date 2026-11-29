@@ -19,6 +19,9 @@ const SHOES = {
   // Pull-on engineer boots after the owner's reference photos: a straight mid-calf shaft, a round toe, a wide stitched welt on a lug
   // sole, a buckled strap over the instep and a small one at the top, and a curb chain from the instep strap round the back of the heel.
   engineer: { name: 'Black engineer boots with heel chains', kind: 'boot', heel: 3.2, platform: 0.6, sole: 1.25, toe: 1.1, welt: 1.15, heelTop: 3.5, heelTip: 3.4, heelSq: 0.3, ankle: 21, room: 0.75, soleMat: 'rubber', upMat: 'oiled', pipe: 1, lug: 1.9, engineer: true },
+  // Pointed ankle boots after the owner's reference photos: chocolate brown leather, a short close shaft with a zip up the inside,
+  // a long pointed toe on a thin sole, and a slim tapered heel covered in silver.
+  pointed: { name: 'Brown pointed ankle boots, silver heel', kind: 'boot', heel: 9.5, platform: 0, sole: 0.4, toe: 1.17, toeN: 1.25, welt: 0.1, heelTop: 1.55, heelTip: 0.5, heelSq: 0.8, ankle: 9, room: 0.5, soleMat: 'rubber', heelMat: 'silver', upMat: 'chocolate', zip: 'gore', hideToes: true },
   chunky: { name: 'Chunky boots', kind: 'boot', heel: 3.5, platform: 3.2, sole: 1.3, toe: 1.05, welt: 0.6, heelTop: 3.3, heelTip: 3.2, heelSq: 0.25, shaft: 5, soleMat: 'rubber', upMat: 'leather' },
 };
 if (!SHOES[S.shoe]) S.shoe = 'none';   // a saved or linked shoe that no longer exists
@@ -36,6 +39,7 @@ function shoeMats() {
     /* oiled: a waxy black work leather with a soft sheen; strapL: the smoother strap leather; pewter and silver: dull and bright metal; weltTan: the thread of a stitched welt */
     oiled: M({ color: '#1b1b1d', roughness: 0.47, envMap: metalEnv(), envMapIntensity: 0.6 }), strapL: M({ color: '#101012', roughness: 0.36, envMap: metalEnv(), envMapIntensity: 0.8 }),
     pewter: M({ color: '#6e7076', roughness: 0.42, metalness: 0.92, envMap: metalEnv(), envMapIntensity: 1.1 }), silver: M({ color: '#b9bcc2', roughness: 0.3, metalness: 0.95, envMap: metalEnv(), envMapIntensity: 1.2 }),
+    chocolate: M({ color: '#3b241b', roughness: 0.3, envMap: metalEnv(), envMapIntensity: 0.85 }),
     weltTan: M({ color: '#7d7059', roughness: 0.9 }),
   });
 }
@@ -83,7 +87,8 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
   // where it was drawn up, the foot is shaded as the leg is (facing straight out from the leg), so the light does not break at the join
   { const N = parts[0].attributes.normal; for (let i = 0; i < drawn.length && i < N.count; i++) { const d = drawn[i]; if (!d) continue; const t = smooth(0.05, 0.4, d[0]), x = lerp(N.getX(i), d[1], t), yy = lerp(N.getY(i), -0.05, t), z = lerp(N.getZ(i), d[2], t), ln = Math.hypot(x, yy, z) || 1; N.setXYZ(i, x / ln, yy / ln, z / ln); } }
   const toes = [[-3.1, 5.6, 1.3], [-1.05, 5.5, 1.05], [0.65, 5.0, 1.0], [2.2, 4.4, 0.95], [3.6, 3.7, 0.9]];   // z, length, radius: big toe on the inside
-  for (const [tz, tl, tr] of toes) {
+  /* in a pointed shoe the toes are pressed together inside the toe box; drawn at their natural spread they would stand out through it */
+  if (!(shoe && shoe.hideToes)) for (const [tz, tl, tr] of toes) {
     const x0 = rootX(tz * k + mid(0.84)) - 2.2 * k;   // rooted well inside the foot, so no edge shows where a toe begins
     parts.push(gridGeo(14, 18, (u, v) => {
       // a rounded tip one radius long (a longer taper reads as a cone), slightly flattened like a real toe
@@ -91,6 +96,8 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
       return place([x0 + x, tr * k * 0.8 + r * Math.sin(ph) * 0.8 + 0.2 * k * Math.sin(PI * v), tz * k + mid(0.84) + r * Math.cos(ph)]);
     }, true));
   }
+  /* such a boot hides the whole foot, ankle included, so the foot itself is not drawn: its blunt front end showed in the crease of the pointed toe box */
+  if (shoe && shoe.hideToes) { for (const g of parts) g.dispose(); parts.length = 0; }
   const worn = [];
   if (shoe && shoe.kind) {
     const MT = shoeMats(), P = shoe.platform, th = shoe.sole, sT = shoe.toe, add = (g, m) => worn.push({ geo: g, mat: MT[m] });
@@ -118,7 +125,7 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
       const v = Math.min(1, w / 0.84), shut = w > 0.84 ? Math.max(0, 1 - (w - 0.84) / 0.16) : 1;
       const ph = (sgn > 0 ? u : 1 - u) * TAU, r = lerp(shoe.heelTop, shoe.heelTip, Math.pow(v, 0.55)) * k * shut, a = r * sq(Math.cos(ph), shoe.heelSq), c = r * sq(Math.sin(ph), shoe.heelSq), fw = 0.6 * k * v;
       return [Ht[0] + f[0] * (a + fw) + l[0] * c, lerp(Ht[1] + 0.3, G, v), Ht[2] + f[2] * (a + fw) + l[2] * c];
-    }, true), shoe.soleMat);
+    }, true), shoe.heelMat || shoe.soleMat);   /* heelMat: a heel covered in something other than the sole's own material */
     // a tube along a path given in the foot's own frame
     const tube = (pt, r, m, n = 18) => add(gridGeo(8, n, (u, v) => {
       const C = place(pt(v)), D = place(pt(Math.min(1, v + 0.02))), E = place(pt(Math.max(0, v - 0.02))), T = new THREE.Vector3(D[0] - E[0], D[1] - E[1], D[2] - E[2]).normalize();
