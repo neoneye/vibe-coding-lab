@@ -221,10 +221,18 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
       if (yS > hA + 3 && (shoe.zip || shoe.gore || shoe.tab)) {
         const strip = (u0, du, q0, q1, mat, lift = 0.1, wide = v => 1) => add(gridGeo(6, 26, (uu, v) => on(u0 + (uu - 0.5) * du * wide(v), lerp(q0, q1, v), lift)), mat);
         const uIn = uOf(P => -sgn * P[0]), uOut = uOf(P => sgn * P[0]), uBack = uOf(P => -P[2]);
-        if (shoe.zip) strip(uIn, 0.016, hA - 1.5, yS - 0.2, shoe.zip);
-        // shoe.zipFoot: the zip runs on down the inside of the foot of the boot to the sole, slanting a little forward
-        if (shoe.zip && shoe.zipFoot) { const uT = sgn > 0 ? 0.25 : 0.75;
-          add(gridGeo(3, 30, (uu, t) => { const sv = lerp(0.265, 0.35, t) + (uu - 0.5) * 0.022, Q = bootFoot(lerp(lerp(uT, 0.5, 0.45), lerp(uT, 0.5, 1.5), t), sv / sT), B = Q.bent || bend(Q); return placeBent([B[0], B[1], B[2] - 0.09]); }), shoe.zip); }
+        if (shoe.zip && !shoe.zipFoot) strip(uIn, 0.016, hA - 1.5, yS - 0.2, shoe.zip);
+        // shoe.zipFoot: the zip is one straight line down the inside of the boot, from the top of the shaft to the sole, leaning
+        // a little forward on its way down. It is found on the two surfaces it crosses: on the shaft, at each height, the place
+        // round the leg that lies that far forward; on the foot of the boot, on each section, the height where the line passes.
+        if (shoe.zip && shoe.zipFoot) {
+          const fwd = P => (P[0] - K[0]) * f[0] + (P[2] - S.cz) * f[2], uFront = uOf(P => P[2]), mixU = (a, c, t) => { const d = ((c - a + 1.5) % 1) - 0.5; return (((a + d * t) % 1) + 1) % 1; };
+          const d0 = fwd(on(uIn, yS, 0)) + 0.5 * k, lineD = yy => d0 + 0.17 * (yS - yy), hw = 0.2 * k;
+          add(gridGeo(2, 30, (uu, t) => { const yy = lerp(yS - 0.15, yB, t), want = lineD(yy) + (uu - 0.5) * 2 * hw; let lo = -0.45, hi = 0.75; for (let n = 0; n < 22; n++) { const m = (lo + hi) / 2; if (fwd(on(mixU(uIn, uFront, m), yy, 0.1)) < want) lo = m; else hi = m; } return on(mixU(uIn, uFront, (lo + hi) / 2), yy, 0.1); }), shoe.zip);
+          const pts = [], secU = t => sgn > 0 ? 0.25 + 0.5 * t : 0.75 - 0.5 * t, at = (sv, t) => { const Q = bootFoot(secU(t), sv / sT); return Q.bent || bend(Q); }, miss = B => (B[0] - A[0]) - lineD(B[1] - lift + up);
+          for (let i = 0; i <= 60; i++) { const sv = lerp(0.16, 0.66, i / 60); let lo = 0.04, hi = 0.97; if (!(miss(at(sv, lo)) > 0 && miss(at(sv, hi)) < 0)) continue; for (let n = 0; n < 22; n++) { const m = (lo + hi) / 2; if (miss(at(sv, m)) > 0) lo = m; else hi = m; } pts.push(at(sv, (lo + hi) / 2)); }
+          if (pts.length > 1) add(gridGeo(2, pts.length - 1, (uu, t) => { const B = pts[Math.round(t * (pts.length - 1))]; return placeBent([B[0] + (uu - 0.5) * 2 * hw, B[1], B[2] - 0.1]); }), shoe.zip);
+        }
         if (shoe.gore) for (const u0 of [uIn, uOut]) strip(u0, 0.17, hA + 2.2, yS - 0.5, shoe.gore, 0.08, v => Math.sqrt(Math.min(1, v / 0.3)) * (0.8 + 0.2 * v));   // rounded at the bottom, a little wider at the top
         if (shoe.tab) strip(uBack, 0.035, yS - 1.6, yS + 2.8, shoe.tab, 0.22);
       }
