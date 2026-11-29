@@ -379,7 +379,10 @@
         return g; } },
     leatherpants: { name: 'Red leather bootcut trousers', cloth: 'nappa', print: 'solid', colour: '#701a2b', thread: '#5a1522', stretch: [1, 1], usual: ['nappa', 'leather', 'pu'],
       fit: [{ key: 'length', label: 'Leg length', min: 70, max: 104, def: 101, step: 1, unit: '%' }, { key: 'flare', label: 'Flare at the hem', min: 0, max: 10, def: 3.5, step: 0.5, unit: 'cm' }, { key: 'rise', label: 'Rise', min: -3, max: 8, def: 2, step: 0.5, unit: 'cm' }, { key: 'ease', label: 'Ease', min: 0.6, max: 3, def: 1, step: 0.1, unit: 'cm' }],
-      build: (b, f) => { const g = trousers(b, f, { low: true, close: true, long: true, bell: true }); g.trims = (g.trims || []).map(t => t.type === 'button' ? { ...t, style: 'dark' } : t); return g; } },
+      build: (b, f) => { const g = trousers(b, f, { low: true, close: true, long: true, bell: true }); g.trims = (g.trims || []).map(t => t.type === 'button' ? { ...t, style: 'dark' } : t);
+        /* leather is not overlocked: it does not fray, and an overlocked seam cannot be opened flat. Every seam is a plain lockstitch, opened and held down. */
+        for (const q of g.ops) if (/^(overlock[34]|safety5)$/.test(q.machine || '') && q.seam === 'superimposed') { q.machine = 'lock'; q.note = 'A plain lockstitched seam with a longer stitch (3 to 3.5 mm): every needle hole in leather is permanent, and holes too close together tear like a perforation. The seam is opened flat and its allowances are glued or topstitched down; leather does not fray, so nothing is overlocked.'; }
+        return g; } },
     // The jacket and the trousers worn together. Each is built by its own entry above; the trousers keep their smooth
     // leather, and their pieces are named apart from the jacket's.
     crocsuit: { name: 'Crocodile jacket with leather trousers', cloth: 'croc', print: 'solid', colour: '#a82f43', thread: '#9c3346', stretch: [1, 1], usual: ['croc', 'snakeskin', 'leather'],

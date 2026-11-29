@@ -65,7 +65,7 @@ const GLOSSARY = [['Seam allowance', 'The strip of cloth between the stitching a
   ['Ease in', 'To fit a longer edge to a shorter one without gathers or pleats, by spreading the extra length evenly along the seam.'], ['Notch', 'A small mark on the edge of a piece that matches a mark on its neighbour. These pieces have none: match the two ends of each seam and its middle.']];
 const flatLen = pts => { let L = 0; for (let i = 1; i < pts.length; i++) L += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); return L; };
 const cm = v => `${Math.abs(v) >= 10 ? Math.round(v) : +(+v).toFixed(1)} cm`;
-const OVERLOCKS = ['overlock3', 'overlock4', 'safety5'], SLICK = ['vinyl', 'pu', 'leather', 'snakeskin', 'coated', 'holo', 'clearpvc', 'holopvc', 'foil', 'holofoil'], FINE = ['net', 'tulle', 'chainmail', 'lame', 'holomesh'];
+const OVERLOCKS = ['overlock3', 'overlock4', 'safety5'], SLICK = ['vinyl', 'pu', 'leather', 'nappa', 'croc', 'snakeskin', 'coated', 'holo', 'clearpvc', 'holopvc', 'foil', 'holofoil'], FINE = ['net', 'tulle', 'chainmail', 'lame', 'holomesh'];
 // What to do with the pieces a step stitches on by position: panels, tapes, straps, the belt. Written from the pieces
 // themselves, with their sizes.
 function trimHow(ids, P, slick) {
