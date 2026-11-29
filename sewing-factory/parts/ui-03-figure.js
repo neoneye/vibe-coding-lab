@@ -278,7 +278,10 @@ function handGroup(joints, wristR) {
   chain([0.1, 9.85, 1.0], 1 * D, 0, [3.9, 2.6, 2.0], 0.9, [12 * D, 18 * D, 10 * D]);       // middle
   chain([0.1, 9.6, -0.95], -3 * D, 0, [3.6, 2.4, 1.95], 0.84, [15 * D, 22 * D, 12 * D]);     // ring
   chain([0.1, 8.9, -2.8], -8 * D, 0, [2.8, 1.8, 1.7], 0.72, [18 * D, 26 * D, 14 * D]);       // little
-  chain([0.85, 2.3, 2.55], 48 * D, 22 * D, [4.3, 3.1, 2.6], 1.12, [0, 14 * D, 18 * D]);    // thumb: from the heel of the hand, out to the side and a little across the palm
+  // thumb: its first bone starts inside the heel of the hand, near the wrist, and comes out through the side of the palm; the
+  // ball of the thumb is a mound over it, so the thumb grows out of the hand and does not hang under it from a ball
+  add(SPHERE, 1.2, 2.7, 1.55, 0.55, 3.3, 2.15).rotation.x = 0.5;
+  chain([0.5, 1.5, 2.2], 46 * D, 10 * D, [4.9, 3.1, 2.6], 1.1, [0, 12 * D, 16 * D]);
   return G;
 }
 function ball(mat, sx, sy, sz, x, y, z) { const m = new THREE.Mesh(SPHERE, mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.userData.keepGeo = true; return m; }
