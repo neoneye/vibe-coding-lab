@@ -50,7 +50,7 @@ def find_projects():
     projects = []
     for entry in sorted(os.listdir(SCRIPT_DIR)):
         subdir = os.path.join(SCRIPT_DIR, entry)
-        if not os.path.isdir(subdir):
+        if not os.path.isdir(subdir) or entry.startswith(("_", ".")):  # _site is Jekyll's build output
             continue
         if not os.path.isfile(os.path.join(subdir, "index.html")):
             continue
