@@ -249,7 +249,8 @@ let HAND_PALM = null, HAND_SEG = null;
 function handGroup(joints, wristR) {
   const G = new THREE.Group(), add = (geo, sx, sy, sz, x, y, z) => { const m = new THREE.Mesh(geo, skin); m.userData.keepGeo = true; m.scale.set(sx, sy, sz); m.position.set(x, y, z); G.add(m); return m; };
   if (!HAND_PALM) HAND_PALM = gridGeo(28, 26, (u, v) => {   // the palm: flat, wider at the knuckles than at the wrist, thicker at the heel of the thumb
-    const ph = TAU * u, c = Math.cos(ph), sn = Math.sin(ph), e = Math.sqrt(Math.max(0, 1 - Math.pow(2 * v - 1, 6))), sq = (t, q) => Math.sign(t) * Math.pow(Math.abs(t), q);
+    /* counted round this way, the palm's faces look outwards; the other way they looked in, and from the back of the hand one saw into it */
+    const ph = -TAU * u, c = Math.cos(ph), sn = Math.sin(ph), e = Math.sqrt(Math.max(0, 1 - Math.pow(2 * v - 1, 6))), sq = (t, q) => Math.sign(t) * Math.pow(Math.abs(t), q);
     const yy = lerp(0.2, 9.9, v), w = lerp(2.9, 4.25, smooth(0, 0.75, v)), th = lerp(1.55, 1.25, v) + 0.45 * Math.exp(-Math.pow((v - 0.3) / 0.25, 2)) * Math.max(0, c) * Math.max(0, sn);
     return [sq(c, 0.75) * th * e, yy - 0.5 * Math.pow(Math.abs(sn), 3) * (sn < 0 ? 1 : 0.2) * smooth(0.8, 1, v), sq(sn, 0.6) * w * e];
   }, true);
