@@ -21,7 +21,7 @@ const SHOES = {
   engineer: { name: 'Black engineer boots with heel chains', kind: 'boot', heel: 3.2, platform: 0.6, sole: 1.25, toe: 1.1, welt: 1.15, heelTop: 3.5, heelTip: 3.4, heelSq: 0.3, ankle: 21, room: 0.75, soleMat: 'rubber', upMat: 'oiled', pipe: 1, lug: 1.9, engineer: true },
   // Pointed ankle boots after the owner's reference photos: chocolate brown leather, a short close shaft with a zip up the inside,
   // a long pointed toe on a thin sole, and a slim tapered heel covered in silver.
-  pointed: { name: 'Brown pointed ankle boots, silver heel', kind: 'boot', heel: 9.5, platform: 0, sole: 0.4, toe: 1.17, toeN: 1.25, welt: 0.1, heelTop: 1.55, heelTip: 0.5, heelSq: 0.8, ankle: 9, room: 0.5, soleMat: 'rubber', heelMat: 'silver', upMat: 'chocolate', zip: 'gore', hideToes: true, smoothVamp: true, zipFoot: true, fillet: 0.9, heelIn: 0.45 },
+  pointed: { name: 'Brown pointed ankle boots, silver heel', kind: 'boot', heel: 9.5, platform: 0, sole: 0.4, toe: 1.17, toeN: 1.25, welt: 0.1, heelTop: 1.55, heelTip: 0.5, heelSq: 0.8, ankle: 9, room: 0.5, soleMat: 'rubber', heelMat: 'silver', upMat: 'chocolate', zip: 'gore', hideToes: true, smoothVamp: true, zipFoot: true, fillet: 0.9, heelIn: 0.45, frontSeam: true },
   chunky: { name: 'Chunky boots', kind: 'boot', heel: 3.5, platform: 3.2, sole: 1.3, toe: 1.05, welt: 0.6, heelTop: 3.3, heelTip: 3.2, heelSq: 0.25, shaft: 5, soleMat: 'rubber', upMat: 'leather' },
 };
 if (!SHOES[S.shoe]) S.shoe = 'none';   // a saved or linked shoe that no longer exists
@@ -39,6 +39,7 @@ function shoeMats() {
     /* oiled: a waxy black work leather with a soft sheen; strapL: the smoother strap leather; pewter and silver: dull and bright metal; weltTan: the thread of a stitched welt */
     oiled: M({ color: '#1b1b1d', roughness: 0.47, envMap: metalEnv(), envMapIntensity: 0.6 }), strapL: M({ color: '#101012', roughness: 0.36, envMap: metalEnv(), envMapIntensity: 0.8 }),
     pewter: M({ color: '#6e7076', roughness: 0.42, metalness: 0.92, envMap: metalEnv(), envMapIntensity: 1.1 }), silver: M({ color: '#b9bcc2', roughness: 0.3, metalness: 0.95, envMap: metalEnv(), envMapIntensity: 1.2 }),
+    seamDark: M({ color: '#150a07', roughness: 0.7 }),
     chocolate: M({ color: '#3b241b', roughness: 0.3, envMap: metalEnv(), envMapIntensity: 0.85 }),
     weltTan: M({ color: '#7d7059', roughness: 0.9 }),
   });
@@ -250,6 +251,16 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
         /* where the foot lies on the shaft it is lit as the shaft is, straight out from the leg, so no line shows where the sleeve ends */
         { const n = bootGeo.attributes.normal; for (const [i, [nx, nz, w]] of rad) { const t = w * w, x = lerp(n.getX(i), nx, t), yv = lerp(n.getY(i), 0, t), z = lerp(n.getZ(i), nz, t), l2 = Math.hypot(x, yv, z) || 1; n.setXYZ(i, x / l2, yv / l2, z / l2); } }
         { const n = bootGeo.attributes.normal, W = 29, nv = P.count / W - 1; for (let j = 0; j <= nv; j++) { const a = j * W, c = a + 28, x = n.getX(a) + n.getX(c), yv = n.getY(a) + n.getY(c), z = n.getZ(a) + n.getZ(c), l2 = Math.hypot(x, yv, z) || 1; n.setXYZ(a, x / l2, yv / l2, z / l2); n.setXYZ(c, x / l2, yv / l2, z / l2); } } }
+      // shoe.frontSeam: a seam down the middle of the front, from the top of the shaft over the instep to the tip of the toe,
+      // where the two halves of the upper are joined. It is a narrow dark line lying on the leather.
+      if (shoe.frontSeam) { const uT = sgn > 0 ? 0.25 : 0.75, hw = 0.075 * k, uF0 = uOf(P => P[2]), foot = [], pts = [], side = P => (P[0] - K[0]) * l[0] + (P[2] - S.cz) * l[2];
+        for (let i = 0; i <= 70; i++) { const Q = bootFoot(uT, lerp(0.24, sT * 0.992, i / 70) / sT), B = Q.bent || bend(Q); foot.push(placeBent([B[0] + 0.05, B[1] + 0.08, B[2]])); }
+        if (yS > hA + 3) { /* on the shaft it runs down the place that lies straight above the seam on the foot, so the two are one line */
+          const yEnd = yB + 0.1, s0 = side(foot.reduce((a, c) => Math.abs(c[1] - (yEnd + up)) < Math.abs(a[1] - (yEnd + up)) ? c : a)); let uF = uF0, bd = 1e9;
+          for (let n = -24; n <= 24; n++) { const u2 = (((uF0 + n * 0.004) % 1) + 1) % 1, d = Math.abs(side(on(u2, yEnd + 2, 0.09)) - s0); if (d < bd) { bd = d; uF = u2; } }
+          for (let i = 0; i <= 28; i++) pts.push(on(uF, lerp(yS - 0.1, yEnd, i / 28), 0.09)); }
+        for (const Z of foot) if (!pts.length || Z[1] < pts[pts.length - 1][1] - 0.02) pts.push(Z);
+        add(gridGeo(2, pts.length - 1, (uu, t) => { const B = pts[Math.round(t * (pts.length - 1))], d = (uu - 0.5) * 2 * hw; return [B[0] + l[0] * d, B[1], B[2] + l[2] * d]; }), 'seamDark'); }
       if (yS > hA + 3 && (shoe.zip || shoe.gore || shoe.tab)) {
         const strip = (u0, du, q0, q1, mat, lift = 0.1, wide = v => 1) => add(gridGeo(6, 26, (uu, v) => on(u0 + (uu - 0.5) * du * wide(v), lerp(q0, q1, v), lift)), mat);
         const uIn = uOf(P => -sgn * P[0]), uOut = uOf(P => sgn * P[0]), uBack = uOf(P => -P[2]);
