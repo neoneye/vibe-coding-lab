@@ -987,9 +987,11 @@ addEventListener("keyup", e => keys.delete(e.code));
 addEventListener("blur", () => { keys.clear(); sound.update(false, 0, false); });
 // A hidden tab stops rAF, so sound.update never runs: suspend the context so the hum cannot drone on.
 document.addEventListener("visibilitychange", () => {
+  if (sound.music) { if (document.hidden) sound.music.pause(); else sound.playMusic(); }
   if (!sound.ctx) return;
   if (document.hidden) sound.ctx.suspend(); else sound.ctx.resume();
 });
+addEventListener("pointerup", () => sound.ensure());  // a slider or level button starts the music too
 ui.go.addEventListener("click", e => {
   if (e.detail > 1) return;  // a double-click on Start must not immediately Stop
   sound.ensure();
@@ -1046,9 +1048,24 @@ function drawEffects(dt) {
 }
 
 // ---- sound ----
+const MUSIC_VOL = 0.4;
 class Sound {
-  constructor(muted) { this.ctx = null; this.muted = muted; this.lastThump = 0; }
+  constructor(muted) { this.ctx = null; this.muted = muted; this.lastThump = 0; this.music = null; }
+  // The owner's song. A plain audio element: routed into Web Audio it would be silent on file://.
+  // Browsers allow it only after a click or key press, so ensure() tries again on each.
+  playMusic() {
+    if (this.muted || document.hidden) return;
+    if (!this.music) {
+      this.music = new Audio();
+      this.music.preload = "none";
+      this.music.src = "music.mp3";
+      this.music.loop = true;
+      this.music.volume = MUSIC_VOL;
+    }
+    if (this.music.paused && !this.music.error) this.music.play().catch(() => { /* not allowed yet, or no file */ });
+  }
   ensure() {
+    this.playMusic();
     if (this.ctx) { if (this.ctx.state === "suspended") this.ctx.resume(); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
@@ -1117,6 +1134,7 @@ class Sound {
   toggleMute() {
     this.muted = !this.muted;
     if (this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.6, this.ctx.currentTime, 0.02);
+    if (!this.muted) this.playMusic(); else if (this.music) this.music.pause();
   }
 }
 const sound = new Sound(save.muted);
