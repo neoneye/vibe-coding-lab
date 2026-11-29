@@ -84,6 +84,8 @@ function uiMeasures() {
     const row = document.createElement('div'); row.className = 'row'; row.style.marginTop = '8px';
     for (const [k, label] of [['c1', 'Colour'], ['c2', 'Second colour']]) { const sp = document.createElement('span'); sp.textContent = label; if (k === 'c2') sp.style.marginLeft = '10px'; const inp = document.createElement('input'); inp.type = 'color'; inp.value = S.hair[k]; inp.oninput = () => { S.hair[k] = inp.value; needBody = true; saveSettings(); }; row.append(sp, inp); }
     hrP.appendChild(row);
+    /* how the hair is worn */
+    { const cw = document.createElement('div'); cw.className = 'seg'; cw.style.marginTop = '8px'; for (const [id, label] of Object.entries(SF.HAIR_CUTS)) { const bt = document.createElement('button'); bt.textContent = label; bt.className = (S.hair.cut || 'loose') === id ? 'on' : ''; bt.onclick = () => { S.hair.cut = id; needBody = true; saveSettings(); uiMeasures(); }; cw.appendChild(bt); } hrP.appendChild(cw); }
     const mx = document.createElement('div'); mx.className = 'seg'; mx.style.marginTop = '8px';
     for (const [id, label] of Object.entries(SF.HAIR_MIX)) { const bt = document.createElement('button'); bt.textContent = label; bt.className = S.hair.mix === id ? 'on' : ''; bt.onclick = () => { S.hair.mix = id; needBody = true; saveSettings(); uiMeasures(); }; mx.appendChild(bt); }
     hrP.appendChild(mx);

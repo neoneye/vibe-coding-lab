@@ -38,9 +38,9 @@ Standard figures derive most of their shape from height, chest, waist and hip. T
    bone a separate piece with a ball at every joint, like an artist's wooden hand)
    or natural (the same bones run together, with no joint showing); `&hands=jointed`
    or `&hands=natural` in a link. A Hair card gives the figure hair
-   or leaves it hairless: three styles after wig-block references (two-tone long,
+   or leaves it hairless: four styles after reference photos (two-tone long,
    black curls, brown waves), two colours used as one colour, split at the parting,
-   on the tips or as streaks, and sliders for length, curl and volume. The hair is
+   on the tips or as streaks, and sliders for length, curl and volume. The hair is worn loose, or slicked back into a bun (`&haircut=slick`): combed flat from the hairline with a parting in front and wound into a knot low on the back of the head, where Length sets the size of the knot and Volume how far the hair stands off the scalp; the fourth style, a blonde slicked-back bun (`&hair=slick`), comes that way. The hair is
    worn, like the shoes, not cut or sewn; it hangs under gravity and lies on the
    head, neck and shoulders, and is tucked away under a hood. A Legs card sets the buttocks,
    the gap between the thighs (as a share of the hip width) and the thigh, knee,

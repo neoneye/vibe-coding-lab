@@ -91,7 +91,11 @@ const SF = {};
     twotone: { name: 'Two-tone long', len: 38, curl: 3, vol: 25, c1: '#8a6746', c2: '#ead6a8', mix: 'split' },
     curls: { name: 'Black curls', len: 24, curl: 82, vol: 75, c1: '#1a1512', c2: '#40342c', mix: 'one' },
     waves: { name: 'Brown waves', len: 46, curl: 36, vol: 40, c1: '#4b2a17', c2: '#6f4124', mix: 'streaks' },
+    slick: { name: 'Blonde slicked-back bun', cut: 'slick', len: 42, curl: 0, vol: 12, c1: '#d0a856', c2: '#f0dc9c', mix: 'streaks' },
   };
+  // How the hair is worn. Loose: it hangs from the scalp. Slick: combed flat back from the hairline, with a parting in front, and
+  // twisted into a knot low on the back of the head; then Length sets the size of the knot and Volume how far the hair stands off the scalp.
+  SF.HAIR_CUTS = { loose: 'Loose', slick: 'Slicked back into a bun' };
   SF.HAIR = [
     { key: 'len', label: 'Length', min: 3, max: 75, step: 1, def: 38 },
     { key: 'curl', label: 'Curl', min: 0, max: 100, step: 1, def: 0, unit: '%' },

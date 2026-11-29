@@ -136,11 +136,54 @@ function hairMat() {
   if (HAIR_MAT) return HAIR_MAT;
   const c = document.createElement('canvas'); c.width = 128; c.height = 256; const g = c.getContext('2d'); let sd = 11; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
   for (let x = 0; x < 128; x++) { const v = Math.round(255 * (0.62 + 0.38 * rnd())), end = 256 * (0.74 + 0.26 * rnd()); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(x, 0, 1, end); }   // strands of uneven shade that end at uneven lengths
-  const t = new THREE.CanvasTexture(c); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  const t = new THREE.CanvasTexture(c); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.wrapS = THREE.RepeatWrapping;
   HAIR_MAT = new THREE.MeshStandardMaterial({ map: t, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.62, metalness: 0 }); HAIR_MAT.userData.shared = true;
   return HAIR_MAT;
 }
-function buildHair(H, o) {   // H: the hair settings; o: { hr, hy, hs, pos, quat, hq, bodyAt(th, y), yTop, yLow }
+// Hair combed flat back and knotted low on the back of the head. It is the scalp's own surface, a little proud of it
+// and shaded strand by strand; the strands run from the middle of the forehead over and round the head to the knot,
+// which leaves a parting up the middle in front. The knot is a rope of hair wound on itself.
+let SLICK_MAT = null;
+function slickHair(H, o) {
+  const sm = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  const { hr, hy } = o, NU = 200, NV = 240, W = NU + 1, base = HEAD_BASE, vol = H.vol / 100, sc = 1.022 + 0.05 * vol;
+  const c1 = new THREE.Color(H.c1), c2 = new THREE.Color(H.c2), tmp = new THREE.Color(), hash = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const above = P => { const a = Math.atan2(Math.abs(P[0]), P[2]); return P[1] - lerp(lerp(0.6, -0.02, sm(0.75, 1.45, a)), -0.42, sm(1.5, 2.5, a)); };
+  // where the knot sits: the point of the head furthest back and a little down
+  let kb = 0, bd = -1e9; for (let k = 0; k < base.length; k++) { const P = base[k], d = -0.34 * P[1] - 0.94 * P[2] - 0.3 * Math.abs(P[0]); if (d > bd) { bd = d; kb = k; } }
+  const Bp = base[kb], al = Math.hypot(Bp[0], Bp[1], Bp[2]) || 1, ax = [0, Bp[1] / al, Bp[2] / al];
+  // two directions across that axis; the strands are counted round it, starting from straight down the face, where there is no hair
+  const f = [0, -0.5, 1], fd = f[1] * ax[1] + f[2] * ax[2], e1 = [0, -(f[1] - fd * ax[1]), -(f[2] - fd * ax[2])], l1 = Math.hypot(e1[1], e1[2]) || 1; e1[1] /= l1; e1[2] /= l1;
+  const e2 = [ax[1] * e1[2] - ax[2] * e1[1], 0, 0];
+  const n = base.length, cp = new Float32Array(n * 3), cc = new Float32Array(n * 4), cu = new Float32Array(n * 2), ci = [], inR = new Uint8Array(n);
+  for (let k = 0; k < n; k++) { const P = base[k], ab = above(P), l = Math.hypot(P[0], P[1], P[2]) || 1;
+    const phi = Math.atan2(P[0] * e2[0], P[1] * e1[1] + P[2] * e1[2]), ang = Math.acos(clamp((P[1] * ax[1] + P[2] * ax[2]) / l, -1, 1));
+    cp[3 * k] = P[0] * sc; cp[3 * k + 1] = P[1] * sc; cp[3 * k + 2] = P[2] * sc; inR[k] = ab > -0.06 ? 1 : 0;
+    cu[2 * k] = phi / TAU * 9; cu[2 * k + 1] = 0.08 + 0.5 * ang / PI;
+    const lock = Math.floor((phi / TAU + 0.5) * 150), st = H.mix === 'streaks' ? 0.6 * sm(0.62, 0.9, hash(lock)) : H.mix === 'split' && P[0] > 0 ? 1 : 0;   /* streaks are fine lighter strands among the rest, not bands */
+    tmp.copy(c1).lerp(c2, st); if (H.mix === 'tips') tmp.lerp(c2, sm(1.0, 0.25, ang));
+    tmp.multiplyScalar(0.93 + 0.1 * hash(lock + 91) + 0.04 * Math.sin(phi * 9));
+    // the parting: a narrow line of scalp from the hairline to the crown
+    const part = (1 - sm(0.008, 0.03, Math.abs(P[0]))) * sm(-0.25, 0.1, P[2]) * sm(0.5, 0.62, P[1]); if (part > 0) tmp.lerp(new THREE.Color('#ecdcc6'), 0.7 * part);
+    cc[4 * k] = tmp.r; cc[4 * k + 1] = tmp.g; cc[4 * k + 2] = tmp.b; cc[4 * k + 3] = clamp(0.5 + ab * 14, 0, 1); }
+  for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) { const a = j * W + i, b = a + 1, c = a + W, d = c + 1; if (inR[a] && inR[b] && inR[c] && inR[d]) ci.push(a, b, d, a, d, c); }
+  const cap = new THREE.BufferGeometry(); cap.setAttribute('position', new THREE.BufferAttribute(cp, 3)); cap.setAttribute('color', new THREE.BufferAttribute(cc, 4)); cap.setAttribute('uv', new THREE.BufferAttribute(cu, 2)); cap.setIndex(ci); cap.computeVertexNormals();
+  if (!SLICK_MAT) { SLICK_MAT = new THREE.MeshStandardMaterial({ map: hairMat().map, vertexColors: true, alphaTest: 0.5, roughness: 0.34, metalness: 0, envMap: skinEnv(), envMapIntensity: 0.35 }); SLICK_MAT.userData.shared = true; }
+  const G = new THREE.Group(); G.scale.setScalar(hr); G.position.set(0, hy, 0.5); G.add(new THREE.Mesh(cap, SLICK_MAT));
+  // the knot: too short a cut cannot be tied, and under a hood it is tucked away
+  if (H.len >= 9 && !o.hooded) { const sB = lerp(0.62, 1.3, sm(9, 70, H.len)), R = 0.14 * sB, tube = 0.1 * sB;
+    const kn = new THREE.TorusKnotGeometry(R, tube, 140, 12, 2, 3), P = kn.attributes.position, U = kn.attributes.uv, col = new Float32Array(P.count * 3);
+    for (let k = 0; k < P.count; k++) { const along = U.getX(k), round = U.getY(k), lock = Math.floor(round * 12), st = H.mix === 'streaks' ? 0.6 * sm(0.62, 0.9, hash(lock + 7)) : H.mix === 'tips' ? 1 : 0;
+      tmp.copy(c1).lerp(c2, st).multiplyScalar(0.84 + 0.14 * hash(lock + 33)); col[3 * k] = tmp.r; col[3 * k + 1] = tmp.g; col[3 * k + 2] = tmp.b; U.setXY(k, round * 3 + along * 5, 0.3); }
+    kn.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const knot = new THREE.Mesh(kn, SLICK_MAT); knot.scale.set(1, 1, 0.75);
+    knot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(ax[0], ax[1], ax[2])); knot.position.set(Bp[0] * sc + ax[0] * tube * 0.35, Bp[1] * sc + ax[1] * tube * 0.35, Bp[2] * sc + ax[2] * tube * 0.35); G.add(knot);
+    const core = new THREE.SphereGeometry(R * 0.9, 20, 14), cc2 = new Float32Array(core.attributes.position.count * 3); tmp.copy(c1).multiplyScalar(0.7); for (let k = 0; k < cc2.length; k += 3) { cc2[k] = tmp.r; cc2[k + 1] = tmp.g; cc2[k + 2] = tmp.b; }
+    core.setAttribute('color', new THREE.BufferAttribute(cc2, 3)); const cm = new THREE.Mesh(core, SLICK_MAT); cm.scale.set(1, 1, 0.5); cm.quaternion.copy(knot.quaternion); cm.position.copy(knot.position); G.add(cm); }
+  return { cap: G, locks: new THREE.Mesh(new THREE.BufferGeometry(), hairMat()) };
+}
+function buildHair(H, o) {   // H: the hair settings; o: { hr, hy, hs, pos, quat, hq, bodyAt(th, y), yTop, yLow, hooded }
+  if (H.cut === 'slick') return slickHair(H, o);
   const sm = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
   let sd = 20261128; const rnd = () => { sd = (sd + 0x6D2B79F5) | 0; let t = Math.imul(sd ^ (sd >>> 15), 1 | sd); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const { hr, hy, hs, hq } = o, NU = 200, NV = 240, W = NU + 1, base = HEAD_BASE, curl = H.curl / 100, vol = H.vol / 100;

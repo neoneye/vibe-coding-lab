@@ -5,7 +5,7 @@ const S = {
 };
 S.M = { ...SF.FORMS[S.form] };
 S.hands = ['ellipsoid', 'jointed', 'natural'].includes(Q.get('hands')) ? Q.get('hands') : 'ellipsoid';
-const hairOf = id => ({ style: id, len: 38, curl: 0, vol: 30, c1: '#4b2a17', c2: '#ead6a8', mix: 'one', ...SF.HAIR_STYLES[id] });
+const hairOf = id => ({ style: id, cut: 'loose', len: 38, curl: 0, vol: 30, c1: '#4b2a17', c2: '#ead6a8', mix: 'one', ...SF.HAIR_STYLES[id] });
 S.hair = hairOf(SF.HAIR_STYLES[Q.get('hair')] ? Q.get('hair') : 'none');
 const STILL = Q.has('still');
 // The Model and Pose sliders, the figure choice, the shoes and the garment are kept in local storage, so a reload
@@ -26,7 +26,7 @@ if (!STILL) try {
   if (o && !Q.has('hair') && o.hair && SF.HAIR_STYLES[o.hair.style]) {
     const h = hairOf(o.hair.style), hex = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
     for (const d of SF.HAIR) if (ok(o.hair[d.key], d.min, d.max)) h[d.key] = o.hair[d.key];
-    if (hex(o.hair.c1)) h.c1 = o.hair.c1; if (hex(o.hair.c2)) h.c2 = o.hair.c2; if (SF.HAIR_MIX[o.hair.mix]) h.mix = o.hair.mix;
+    if (hex(o.hair.c1)) h.c1 = o.hair.c1; if (hex(o.hair.c2)) h.c2 = o.hair.c2; if (SF.HAIR_MIX[o.hair.mix]) h.mix = o.hair.mix; if (SF.HAIR_CUTS[o.hair.cut]) h.cut = o.hair.cut;
     S.hair = h;
   }
   if (o && typeof o.temp === 'number' && o.temp >= 0 && o.temp <= 1) S.temp = o.temp;
