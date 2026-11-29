@@ -224,6 +224,8 @@ window.SE = window.SE || {};
             move: null,  // while a human picks where to drive, see enterMove
             drive: null  // while a tank drives, see startDrive
         };
+        SE.fireGl.init(canvas);
+        SE.fireGl.reset();
         state = 'playing';
         showHud();
         banner('Round ' + match.round + ' of ' + match.totalRounds, 1600);
@@ -309,23 +311,28 @@ window.SE = window.SE || {};
     }
 
     function resolveExplosion(x, y, weapon, shooter) {
-        game.explosions.push({
-            x: x, y: y,
-            maxR: Math.max(14, weapon.radius),
-            t: 0, dur: 0.45,
-            dirt: weapon.type === 'dirt'
-        });
-        SE.audio.playExplosion(weapon.radius, weapon.type === 'dirt');
+        // a fire bomb brings its own fireball
+        if (weapon.type !== 'fire' || !SE.fireGl.ok) {
+            game.explosions.push({
+                x: x, y: y,
+                maxR: Math.max(14, weapon.radius),
+                t: 0, dur: 0.45,
+                dirt: weapon.type === 'dirt'
+            });
+        }
+        SE.audio.playExplosion(weapon.type === 'fire' ? 75 : weapon.radius, weapon.type === 'dirt');
         game.shotExplosions.push(x);
         if (weapon.type === 'fire') {
-            game.fires.push(SE.fire.start(x, W));
+            game.fires.push(SE.fire.start(x, game.hm));
+            SE.fireGl.ignite(x, y, W, H);
         } else {
             // fresh ground, or fresh dirt on top
             for (var c = Math.max(0, Math.ceil(x - weapon.radius));
                 c <= Math.min(W - 1, x + weapon.radius); c++) game.scorch[c] = 0;
         }
         game.tanks.forEach(function (t) {
-            if (t !== shooter && Math.abs(t.x - x) < weapon.radius + 30) t.threatX = x;
+            var near = weapon.type === 'fire' ? 140 : weapon.radius + 30;
+            if (t !== shooter && Math.abs(t.x - x) < near) t.threatX = x;
         });
         var hits = SE.applyExplosion(x, y, weapon, game.hm, game.tanks, H);
         hits.forEach(function (h) {
@@ -510,6 +517,7 @@ window.SE = window.SE || {};
 
     function showMatchEnd() {
         state = 'matchEnd';
+        SE.fireGl.reset(); // the battlefield is not drawn any more
         var best = Math.max.apply(null, match.scores);
         var winners = match.slots.filter(function (s, i) {
             return match.scores[i] === best;
@@ -529,6 +537,7 @@ window.SE = window.SE || {};
     function quitToTitle() {
         if (autoAdvanceTimer) { clearTimeout(autoAdvanceTimer); autoAdvanceTimer = null; }
         state = 'title';
+        SE.fireGl.reset();
         game = null;
         match = null;
         showScreen('title');
@@ -696,6 +705,8 @@ window.SE = window.SE || {};
     // ---------------------------------------------------------------- update
 
     function update(dt) {
+        // also behind the score table, so a last fire burns out
+        if (game) SE.fireGl.update(dt, game.hm, game.fires, game.wind, H);
         if (state !== 'playing' || !game) return;
         processAimKeys(dt);
 
@@ -712,7 +723,8 @@ window.SE = window.SE || {};
             for (var s = 0; s < steps && game.projectiles.length; s++) {
                 stepProjectiles(SIM_DT);
             }
-            if (game.fires.length) updateFires(steps, dt);
+            // the fire itself burns in real time
+            if (game.fires.length) updateFires(Math.max(1, Math.round(dt / SIM_DT)), dt);
             if (game.projectiles.length === 0 && game.fires.length === 0) endOfShot();
         } else if (game.phase === 'drive') {
             updateDrive(dt);
@@ -887,10 +899,11 @@ window.SE = window.SE || {};
             });
             if (state === 'playing' && game.move) drawMove();
             game.projectiles.forEach(function (p) { p.draw(ctx); });
-            game.fires.forEach(drawFire);
+            if (!SE.fireGl.ok) game.fires.forEach(drawFire);
             game.explosions.forEach(drawExplosion);
             game.floats.forEach(drawFloat);
             updateHud();
+            SE.fireGl.render(canvas);
         } else if (menuTerrain) {
             drawTerrain(menuTerrain);
         }
@@ -957,6 +970,7 @@ window.SE = window.SE || {};
         return notes.length ? notes.join(', ') : 'Space to drive';
     }
 
+    // Stand-in for SE.fireGl where there is no WebGL2.
     // Tongues of flame every few columns, in three layers from red to pale
     // yellow. Two beats of a sine each make the flicker.
     var FLAME_LAYERS = [

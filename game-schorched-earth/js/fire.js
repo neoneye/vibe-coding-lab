@@ -6,24 +6,33 @@ window.SE = window.SE || {};
 (function (SE) {
     'use strict';
 
-    var VOLUME = 70;       // px^2 of fuel in one bomb
+    var VOLUME = 950;      // px^2 of fuel in one bomb
+    var SPLASH = 140;      // px to each side that the bomb throws its fuel
+    var SPLASH_UP = 45;    // px of rising ground the splash still clears
     var POUR_TIME = 0.25;  // s to spill it
     var FLOW = 0.25;       // share of a level difference evened out per step
     var FLOW_MAX = 0.35;   // most of a column's fuel that leaves one way per step
-    var BURN = 0.3;        // px/s a film burns away, plus the same per px of depth
+    var BURN = 0.35;       // px/s that a film burns away
+    var BURN_DEEP = 0.6;   // more px/s per px of depth
     var LIT = 0.04;        // thinner than this shows no flame and does no harm
     var MAX_TIME = 8;      // s
-    var DPS = 18;          // damage per second to a tank with fire all along its hull
-    var FULL_HEAT = 0.4;   // px of fuel that burns at full heat
-    var MAX_DAMAGE = 60;   // per tank and bomb
+    var DPS = 28;          // damage per second to a tank with fire all along its hull
+    var FULL_HEAT = 1.5;   // px of fuel that burns at full heat
+    var MAX_DAMAGE = 95;   // per tank and bomb
     var REACH_Y = 16;      // px above or below the tank's ground that fire still reaches
 
-    function start(x, width) {
+    function start(atX, hm) {
+        var width = hm.length;
+        var x = Math.max(0, Math.min(width - 1, Math.round(atX)));
+        var from = x, to = x;
+        while (from > 0 && from > x - SPLASH && hm[from - 1] > hm[x] - SPLASH_UP) from--;
+        while (to < width - 1 && to < x + SPLASH && hm[to + 1] > hm[x] - SPLASH_UP) to++;
         return {
-            x: Math.max(0, Math.min(width - 1, Math.round(x))),
+            x: x,
+            from: from, to: to, // the splash
             fuel: new Float64Array(width),
             out: new Float64Array(width + 1), // flow over each column border, scratch
-            lo: 0, hi: -1,                    // columns that may hold fuel
+            lo: from, hi: to,                 // columns that may hold fuel
             t: 0,
             done: false,
             heat: new Map(),   // tank -> damage so far, with fractions
@@ -37,8 +46,13 @@ window.SE = window.SE || {};
         var fuel = f.fuel, out = f.out, w = fuel.length, x;
         f.t += dt;
         if (f.t <= POUR_TIME + dt / 2) {
-            fuel[f.x] += VOLUME * dt / POUR_TIME;
-            if (f.hi < f.lo) { f.lo = f.x; f.hi = f.x; }
+            // most of it where the bomb struck, thinning out to the sides
+            var share = VOLUME * dt / POUR_TIME / (SPLASH + 1);
+            for (x = f.from; x <= f.to; x++) {
+                fuel[x] += share * (1 - Math.abs(x - f.x) / (SPLASH + 1));
+            }
+            f.lo = Math.min(f.lo, f.from);
+            f.hi = Math.max(f.hi, f.to);
         }
 
         // out[i]: what crosses from column i-1 to column i. Over the sides of
@@ -63,7 +77,7 @@ window.SE = window.SE || {};
 
         var left = 0;
         for (x = lo; x <= hi; x++) {
-            fuel[x] = Math.max(0, fuel[x] - (BURN + BURN * fuel[x]) * dt);
+            fuel[x] = Math.max(0, fuel[x] - (BURN + BURN_DEEP * fuel[x]) * dt);
             if (fuel[x] > LIT) left++;
         }
         while (lo <= hi && fuel[lo] === 0) lo++;
@@ -101,7 +115,7 @@ window.SE = window.SE || {};
     // What a bomb at column x would do to a tank standing at {x, y}.
     function estimate(x, hm, tank) {
         var dummy = { x: tank.x, y: tank.y, hp: Infinity, alive: true };
-        var f = start(x, hm.length);
+        var f = start(x, hm);
         while (!f.done) step(f, 1 / 240, hm, [dummy]);
         return f.heat.get(dummy) || 0;
     }

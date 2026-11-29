@@ -114,8 +114,9 @@ window.SE = window.SE || {};
 
     function playBurn() {
         if (!ready()) return;
-        noiseBurst(700 + Math.random() * 500, 200, 0.22, 0.14);             // roar
-        if (Math.random() < 0.7) noiseBurst(6500, 2500, 0.03, 0.12);        // crackle
+        noiseBurst(500 + Math.random() * 500, 120, 0.3, 0.24);              // roar
+        if (Math.random() < 0.4) sweep(70, 35, 0.3, 0.2);                   // rumble
+        if (Math.random() < 0.7) noiseBurst(6500, 2500, 0.03, 0.14);        // crackle
     }
 
     function playDeath() {

@@ -11,5 +11,5 @@ window.SE.WEAPONS = [
     { id: 'dirtBomb',    name: 'Dirt Bomb',    radius: 55, maxDamage: 0,   ammo: 3,        type: 'dirt'    },
     { id: 'roller',      name: 'Roller',       radius: 42, maxDamage: 55,  ammo: 5,        type: 'roller'  },
     { id: 'mirv',        name: 'MIRV',         radius: 30, maxDamage: 36,  ammo: 2,        type: 'mirv'    },
-    { id: 'fireBomb',    name: 'Fire Bomb',    radius: 18, maxDamage: 8,   ammo: 3,        type: 'fire'    }
+    { id: 'fireBomb',    name: 'Fire Bomb',    radius: 46, maxDamage: 25,  ammo: 3,        type: 'fire'    }
 ];

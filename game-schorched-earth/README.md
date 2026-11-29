@@ -52,15 +52,19 @@ on its difficulty, and it does not dodge two turns in a row.
 Baby Missile (unlimited) · Missile ×10 · Big Nuke ×2 · Dirt Bomb ×3 (piles
 dirt instead of damage) · Roller ×5 (rolls downhill before detonating) ·
 MIRV ×2 (splits into 5 warheads at apex) ·
-Fire Bomb ×3 (burning fuel that runs downhill and pools; it digs no crater, but
-a tank in a hollow burns badly). Ammo replenishes every round.
+Fire Bomb ×3 (throws burning fuel over a wide stretch of ground, which runs
+downhill and pools; it digs no crater, but a tank in a hollow rarely survives). Ammo replenishes every round.
 
 Wind changes each turn and bends every shot. Terrain is fully destructible;
 tanks undermined by a blast fall and take fall damage.
 
 ## Development
 
-Core math (terrain, ballistics, AI) is pure functions — sanity-check with:
+The fire is drawn by `js/firegl.js`, a port of the GPU combustion simulation in
+[t2-fire](../t2-fire/) with the terrain solid to the gas. Without WebGL2 the game
+falls back to plain flames. What the fire hurts is decided in `js/fire.js`.
+
+Core math (terrain, ballistics, AI, fire) is pure functions — sanity-check with:
 
 ```bash
 node check.js

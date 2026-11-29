@@ -11,6 +11,7 @@ require('./js/tank.js');
 require('./js/projectile.js');
 require('./js/drive.js');
 require('./js/fire.js');
+require('./js/firegl.js'); // must load without a DOM
 require('./js/audio.js'); // must load without an AudioContext
 require('./js/game.js');  // must load without touching the DOM
 
@@ -143,7 +144,7 @@ for (const [r, out] of [[22, true], [38, true], [75, false]]) {
 
 // --- fire ---
 const burn = (x, ground, tanks) => {
-    const f = SE.fire.start(x, ground.length);
+    const f = SE.fire.start(x, ground);
     let t = 0;
     const seen = new Set();
     while (!f.done && t < 20) {
@@ -156,12 +157,12 @@ const burn = (x, ground, tanks) => {
 const firePlain = new Float64Array(960).fill(400);
 const onPlain = burn(480, firePlain, []);
 check('fire on flat ground spreads the same both ways',
-    onPlain.hi - 480 > 20 && onPlain.hi - 480 < 70 && Math.abs((onPlain.hi - 480) - (480 - onPlain.lo)) <= 1);
-check('fire burns out by itself', onPlain.f.done && onPlain.t < 8);
+    onPlain.hi - 480 > 110 && onPlain.hi - 480 < 180 && Math.abs((onPlain.hi - 480) - (480 - onPlain.lo)) <= 1);
+check('fire burns out by itself', onPlain.f.done && onPlain.t < 8 && onPlain.t > 3);
 check('fire leaves the ground as it was', firePlain.every(y => y === 400));
 const tilt = Float64Array.from(firePlain, (y, x) => 300 + x * 0.3);
 const onTilt = burn(480, tilt, []);
-check('fire runs downhill', onTilt.hi - 480 > 2 * (480 - onTilt.lo));
+check('fire runs downhill', onTilt.hi - 480 > 1.2 * (480 - onTilt.lo));
 const firePit = Float64Array.from(firePlain);
 SE.terrain.carve(firePit, 480, 400, 38, 600);
 const at = (x, ground) => { const t = mkTank(x, 'F'); t.settle(ground); return t; };
@@ -169,7 +170,7 @@ const flatVictim = at(480, firePlain), pitVictim = at(480, firePit), farVictim =
 burn(480, firePlain, [flatVictim, farVictim]);
 burn(480, firePit, [pitVictim]);
 check('fire burns the tank in it and spares the one far away',
-    flatVictim.hp < 80 && flatVictim.hp > 40 && farVictim.hp === 100);
+    flatVictim.hp < 35 && flatVictim.hp > 5 && farVictim.hp === 100);
 check('a tank in a pit burns worse, up to the cap',
     pitVictim.hp < flatVictim.hp && pitVictim.hp >= 100 - SE.fire.MAX_DAMAGE);
 check('burning keeps hit points whole', Number.isInteger(flatVictim.hp) && Number.isInteger(pitVictim.hp));
