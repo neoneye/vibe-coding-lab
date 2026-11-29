@@ -11,7 +11,8 @@
   #score { position: fixed; top: 3vh; left: 0; right: 0; text-align: center; color: #ff0; font-weight: 700;
     font-size: clamp(56px, 13vh, 150px); line-height: 1; pointer-events: none; }
   #caption { position: fixed; top: calc(3vh + clamp(56px, 13vh, 150px) + 6px); left: 0; right: 0; text-align: center;
-    color: #ff0; font-weight: 700; font-size: clamp(16px, 2.6vh, 26px); pointer-events: none; }
+    color: #ff0; font-weight: 700; font-size: clamp(16px, 2.6vh, 26px); pointer-events: none;
+    text-shadow: 0 0 3px #00f, 1px 1px 1px #00f, -1px 1px 1px #00f, 1px -1px 1px #00f, -1px -1px 1px #00f, 0 0 5px #00f; }  /* yellow on the yellow track */
   #fuel { position: fixed; top: calc(3vh + clamp(56px, 13vh, 150px) + 44px); left: 50%; width: 160px; margin-left: -80px;
     height: 6px; background: rgba(255,255,255,0.25); display: none; pointer-events: none; }
   #fuelFill { height: 100%; width: 100%; background: #ff0; }
@@ -22,10 +23,13 @@
     background: rgba(0, 0, 90, 0.35); overflow-y: auto; }
   #panel.hidden { display: none; }
   #levels { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
-  #levels button { flex: 1 1 100%; text-align: left; background: none; border: 1px solid rgba(255,255,255,0.35);
+  #levels button { flex: 1 1 100%; display: flex; justify-content: space-between; gap: 8px; text-align: left; background: none; border: 1px solid rgba(255,255,255,0.35);
     color: #fff; font: 13px "Helvetica Neue", Helvetica, Arial, sans-serif; padding: 5px 8px; cursor: pointer; }
   #levels button.current { border-color: #ff0; color: #ff0; }
-  #levels button:disabled { opacity: 0.35; cursor: default; }
+  #levels .mark { white-space: nowrap; }
+  #levels .done { color: #0f0; }
+  #levels .failed { color: #ffb060; }
+  #levels .new { color: rgba(255,255,255,0.55); }
   .row { margin: 0 0 10px; font-size: 13px; }
   .row .top { display: flex; justify-content: space-between; margin-bottom: 4px; }
   .row .val { color: #ff0; }
@@ -297,21 +301,23 @@ const VehicleConfig = {
 const Save = {
   KEY: "lithium.v1",
   fresh() {
-    return { values: VehicleConfig.defaults(), unlocked: 1, best: LEVELS.map(() => 0), level: 0, muted: false, music: true };
+    return { values: VehicleConfig.defaults(), best: LEVELS.map(() => 0), tried: LEVELS.map(() => false), level: 0, muted: false, music: true };
   },
   sanitize(raw) {
     const s = Save.fresh();
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return s;
     s.values = VehicleConfig.clamp(raw.values);
     const int = (x, lo, hi, d) => { const n = Math.round(Number(x)); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
-    s.unlocked = int(raw.unlocked, 1, Tracks.count, 1);
     if (Array.isArray(raw.best)) s.best = s.best.map((_, i) => int(raw.best[i], 0, 10, 0));
-    while (s.unlocked < Tracks.count && s.best[s.unlocked - 1] === 10) s.unlocked++;  // a level added after it was all done
-    s.level = int(raw.level, 0, s.unlocked - 1, 0);
+    const tried = Array.isArray(raw.tried) ? raw.tried : [];
+    s.tried = s.best.map((b, i) => b > 0 || tried[i] === true);  // older saves have only the scores
+    s.level = int(raw.level, 0, Tracks.count - 1, 0);
     s.muted = !!raw.muted;
     s.music = raw.music !== false;  // saves from before the switch have music on
     return s;
   },
+  // "done", "failed" (driven, not yet cleared) or "new"
+  status(s, i) { return s.best[i] >= 10 ? "done" : s.tried[i] ? "failed" : "new"; },
 };
 
 // Airless tire: a hub, a tread and nothing but springy spokes between. The tread is a hoop of AIRLESS.n
@@ -780,17 +786,19 @@ const LithiumTests = {
     });
     test("save sanitize survives junk", () => {
       const f = Save.fresh();
-      ok(f.unlocked === 1 && f.level === 0 && f.best.length === 6 && f.muted === false && f.music === true, "fresh");
+      ok(f.level === 0 && f.best.length === 6 && f.muted === false && f.music === true, "fresh");
       ok(Save.sanitize({}).music === true && Save.sanitize({ music: false }).music === false, "music");
-      const s = Save.sanitize({ values: { cargo: 99 }, unlocked: 42, best: [3, "x", 99], level: 7, muted: 1 });
-      ok(s.values.cargo === 6 && s.unlocked === 6, "values/unlocked");
+      const s = Save.sanitize({ values: { cargo: 99 }, unlocked: 42, best: [3, "x", 99], level: 7, muted: 1, tried: [false, true, 0, "yes"] });
+      ok(s.values.cargo === 6, "values");
+      ok([0, 1, 2, 3].map(i => Save.status(s, i)).join() === "failed,failed,done,new", "status");
       ok(JSON.stringify(s.best) === "[3,0,10,0,0,0]", "best " + JSON.stringify(s.best));
       ok(s.level === 5 && s.muted === true, "level/muted");
-      const done = Save.sanitize({ unlocked: 5, best: [10, 10, 10, 10, 10] });  // finished before level 6 existed
-      ok(done.unlocked === 6 && done.best.length === 6, "a finished game opens the new level");
-      for (const junk of [null, 5, "x", [], { unlocked: -3, level: -1 }]) {
+      const old = Save.sanitize({ unlocked: 3, best: [10, 10, 4, 0, 0], level: 2 });  // from when levels had to be unlocked
+      ok(old.best.map((_, i) => Save.status(old, i)).join() === "done,done,failed,new,new,new" && !("unlocked" in old), "old save");
+      ok(f.best.every((_, i) => Save.status(f, i) === "new"), "fresh: all new");
+      for (const junk of [null, 5, "x", [], { tried: "x", best: 7, level: -1 }]) {
         const j = Save.sanitize(junk);
-        ok(j.unlocked === 1 && j.level === 0 && j.best.length === 6, "junk " + JSON.stringify(junk));
+        ok(j.tried.every(t => t === false) && j.level === 0 && j.best.length === 6, "junk " + JSON.stringify(junk));
       }
     });
 
@@ -1261,15 +1269,18 @@ function renderLevels() {
   for (let i = 0; i < Tracks.count; i++) {
     const b = document.createElement("button");
     b.type = "button";
-    b.textContent = `${i + 1}  ${Tracks.name(i)}` + (i < save.unlocked ? `  ·  best ${save.best[i]}` : "");
-    b.disabled = i >= save.unlocked;
+    const status = Save.status(save, i), name = document.createElement("span"), mark = document.createElement("span");
+    name.textContent = `${i + 1}  ${Tracks.name(i)}`;
+    mark.textContent = status === "done" ? "✓ completed" : status === "failed" ? `✗ failed · best ${save.best[i]}` : "not tried yet";
+    mark.className = "mark " + status;
+    b.append(name, mark);
     if (i === level) b.classList.add("current");
     b.addEventListener("click", () => setLevel(i));
     ui.levels.appendChild(b);
   }
 }
 function setLevel(i) {
-  if (mode !== "garage" || i < 0 || i >= save.unlocked) return;
+  if (mode !== "garage" || i < 0 || i >= Tracks.count) return;
   level = i; lastResult = ""; lastScore = 0;
   persist(); renderLevels(); rebuild(); updateHud();
 }
@@ -1277,7 +1288,7 @@ function setLevel(i) {
 function updateHud() {
   ui.score.textContent = mode === "garage" ? lastScore : monitor ? monitor.score : 0;
   ui.caption.textContent = mode === "garage"
-    ? (lastResult || `level ${level + 1} · ${Tracks.name(level)}` + (save.best[level] ? ` · best ${save.best[level]}` : ""))
+    ? (lastResult || `level ${level + 1} · ${Tracks.name(level)}` + (Save.status(save, level) === "done" ? " · completed" : save.best[level] ? ` · best ${save.best[level]}` : ""))
     : mode === "over" ? lastResult : "";
   const showFuel = mode === "run" && sim.spec.fuel > 0;
   ui.fuel.style.display = showFuel ? "block" : "none";
@@ -1291,6 +1302,8 @@ function startRun() {
   if (document.activeElement) document.activeElement.blur();
   lastResult = ""; lastScore = 0;
   rebuild();
+  save.tried[level] = true;
+  persist();
   sim.start();
   monitor = new RunMonitor(sim.geom);
   mode = "run";
@@ -1345,12 +1358,8 @@ function winRun() {
     setTimeout(() => {
       renderer.setClearColor(C.sky);
       const next = level + 1;
-      if (next < Tracks.count) {
-        save.unlocked = Math.max(save.unlocked, next + 1);
-        level = next; lastScore = 0; lastResult = `level ${next} cleared!`;
-      } else {
-        lastResult = "all tracks done!";
-      }
+      lastResult = save.best.every(b => b === 10) ? "all tracks done!" : `level ${next} cleared!`;
+      if (next < Tracks.count) { level = next; lastScore = 0; }
       persist();
       stopRun();
     }, 300);
@@ -1622,7 +1631,6 @@ window.__lithium = {
 const q = new URLSearchParams(location.search);
 if (q.has("shot")) {
   const lv = Math.max(0, Math.min(Tracks.count - 1, Number(q.get("level")) || 0));
-  save.unlocked = Math.max(save.unlocked, lv + 1);
   level = lv;
   values = VehicleConfig.clamp(SOLUTIONS[lv].values);
   syncSliders(); renderLevels();

@@ -10,7 +10,7 @@ and if it passes the track.*
 - **Run:** Space starts; Enter or a click starts and stops. Hold Space for the booster and use ← → to tilt.
   The Music switch at the top right turns the music on or off and leaves the other sounds. M mutes sound
   and music (the help line shows "sound on" or "muted"), R restarts a run (also during the brief game-over
-  pause), 1–6 picks an unlocked level. Stop and R keep the best score reached so far. Sound is suspended
+  pause), 1–6 picks a level. Stop and R keep the best score reached so far. Sound is suspended
   while the tab is hidden. The win flash is fast, like the 2016 prototype's; with the system setting
   "reduce motion" it is three slow flashes (200 ms each) instead.
 - **Airless tire:** a hub, a tread and nothing but springy spokes between, as on a non-pneumatic tire. The tread
@@ -18,9 +18,10 @@ and if it passes the track.*
   pull straight and hang the hub up (they turn cyan). The spokes are far softer than a real tire's, so that the
   squeeze is easy to see: a resting car sinks by about a third of the wheel radius. They are made to suit the
   weight of the car, so every car squeezes them about alike.
-- **Levels:** Bumps, Steep places, Pitfalls, Rope bridge, Friction varies, Seesaws. A seesaw is a ramp up until
-  the car has passed the post; then the board tips and is a ramp down. Every level can be cleared with sliders
-  alone; `test.mjs` checks one solution per level headless.
+- **Levels:** Bumps, Steep places, Pitfalls, Rope bridge, Friction varies, Seesaws. Pick any. The list shows which
+  are completed, which were tried but not yet cleared (with the best score), and which are not tried yet; this is
+  remembered. A seesaw is a ramp up until the car has passed the post; then the board tips and is a ramp down.
+  Every level can be cleared with sliders alone; `test.mjs` checks one solution per level headless.
 
 The soundtrack, `music.mp3`, is the owner's own song. It starts with the first click or key press (browsers
 don't allow sound before then) and loops. To change it, replace the file; without it the game runs without
