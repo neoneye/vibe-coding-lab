@@ -271,12 +271,13 @@ function handGroup(joints, wristR) {
     });
   };
   const D = PI / 180;
+  // A positive first angle leans a bone towards the thumb's side of the hand (+z), a negative one towards the little finger's.
   // fingers: where each starts on the palm, its splay, its three bones, its thickness, and how far each joint is curled
-  chain([0.1, 9.55, 2.95], -5 * D, 0, [3.5, 2.3, 1.9], 0.86, [10 * D, 16 * D, 9 * D]);     // index
-  chain([0.1, 9.85, 1.0], -1 * D, 0, [3.9, 2.6, 2.0], 0.9, [12 * D, 18 * D, 10 * D]);       // middle
-  chain([0.1, 9.6, -0.95], 3 * D, 0, [3.6, 2.4, 1.95], 0.84, [15 * D, 22 * D, 12 * D]);     // ring
-  chain([0.1, 8.9, -2.8], 8 * D, 0, [2.8, 1.8, 1.7], 0.72, [18 * D, 26 * D, 14 * D]);       // little
-  chain([0.85, 2.3, 2.55], -48 * D, 22 * D, [4.3, 3.1, 2.6], 1.12, [0, 14 * D, 18 * D]);    // thumb: from the heel of the hand, out to the side and a little across the palm
+  chain([0.1, 9.55, 2.95], 5 * D, 0, [3.5, 2.3, 1.9], 0.86, [10 * D, 16 * D, 9 * D]);     // index
+  chain([0.1, 9.85, 1.0], 1 * D, 0, [3.9, 2.6, 2.0], 0.9, [12 * D, 18 * D, 10 * D]);       // middle
+  chain([0.1, 9.6, -0.95], -3 * D, 0, [3.6, 2.4, 1.95], 0.84, [15 * D, 22 * D, 12 * D]);     // ring
+  chain([0.1, 8.9, -2.8], -8 * D, 0, [2.8, 1.8, 1.7], 0.72, [18 * D, 26 * D, 14 * D]);       // little
+  chain([0.85, 2.3, 2.55], 48 * D, 22 * D, [4.3, 3.1, 2.6], 1.12, [0, 14 * D, 18 * D]);    // thumb: from the heel of the hand, out to the side and a little across the palm
   return G;
 }
 function ball(mat, sx, sy, sz, x, y, z) { const m = new THREE.Mesh(SPHERE, mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.userData.keepGeo = true; return m; }
