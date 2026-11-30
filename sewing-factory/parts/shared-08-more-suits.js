@@ -107,7 +107,7 @@
       return [top[0] - h[0] * o, top[1] - d, top[2] - h[2] * o];
     } };
     const c0 = 0.2, c1 = TAU - 0.2;
-    pieces.push({ id: 'collar', name: 'Collar', chart: collar, grain: PI, nu: 40, nv: 8, layer: 1.5, rot: true, B: lin([c0, 0], [c1, 0]), T: lin([c0, 1], [c1, 1]), L: lin([c0, 0], [c0, 1]), R: lin([c1, 0], [c1, 1]) });
+    pieces.push({ id: 'collar', name: 'Collar', chart: collar, grain: PI, nu: 40, nv: 8, layer: 1.5, turned: 0.42, rot: true, B: lin([c0, 0], [c1, 0]), T: lin([c0, 1], [c1, 1]), L: lin([c0, 0], [c0, 1]), R: lin([c1, 0], [c1, 1]) });
     // belt, in the same cloth, with a covered buckle
     const bs = SF.makeShell(body, { ease: eL + 0.7, loose: 0.25 }), b0 = yW - 1.6, b1 = yW + 1.8;   /* outside both the bodice and the fuller legs */
     if (!o.plain) pieces.push({ id: 'belt', name: 'Belt', chart: torsoChart(bs), grain: 0, nu: 44, nv: 2, layer: 1.4, rot: true, B: lin([-PI, b0], [PI, b0]), T: lin([-PI, b1], [PI, b1]), L: lin([-PI, b0], [-PI, b1]), R: lin([PI, b0], [PI, b1]) });

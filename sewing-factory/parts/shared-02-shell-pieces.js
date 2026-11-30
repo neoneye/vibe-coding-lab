@@ -147,7 +147,7 @@
       const k = need / d; return [dx * k, P[1], cz + dz * k];
     };
   };
-  const armChart = (body, rg, sgn) => ({ orient: sgn, flipY: true, yq: true, f: (p, q) => body.armPoint(sgn, p, q, rg(q)) });
+  const armChart = (body, rg, sgn) => ({ orient: sgn, face: -sgn /* along the arm the grid runs up from the wrist, so its own normal points in */, flipY: true, yq: true, f: (p, q) => body.armPoint(sgn, p, q, rg(q)) });
 
   // -------- boundary helpers. A boundary is fn(s ∈ [0,1]) → [p, q].
   const lin = (a, b) => s => [lerp(a[0], b[0], s), lerp(a[1], b[1], s)];
@@ -255,6 +255,7 @@
     }
     const off = (spec.layer || 0) * 0.28;
     if (off) for (let k = 0; k < N * 3; k++) pos[k] += nor[k] * off;
+    if (spec.turned) for (let j = 0; j <= nv; j++) if (j / nv > spec.turned) for (let i = 0; i < 3 * W; i++) nor[3 * j * W + i] *= -1;   // turned: from this far up it is folded over (the fall of a collar), and its outside is the other face
     // flat: centre on the bounding box, measure the area
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (let k = 0; k < N; k++) { x0 = Math.min(x0, flat[2 * k]); x1 = Math.max(x1, flat[2 * k]); y0 = Math.min(y0, flat[2 * k + 1]); y1 = Math.max(y1, flat[2 * k + 1]); }

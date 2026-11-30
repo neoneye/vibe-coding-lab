@@ -75,7 +75,7 @@
         const rcW = Math.max(body.armR(body.armLen - 2) + 1.5, rg(tEnd) * TAU / (TAU + 0.5) * 0.975) /* long enough for the sleeve end it is sewn to: on an arm that tapers steeply to the wrist the sleeve end is much the larger, more than can be eased in */, rc = t => rcW, cc = armChart(body, rc, sgn), t0 = tEnd - 0.4, t1 = tEnd + cuffH - 0.4, a0 = -PI * 0.5, a1 = a0 + TAU + 0.5;
         pieces.push({ id: 'cuff' + s, name: `Cuff, ${side}`, chart: cc, grain: a0 + PI, nu: 22, nv: 3, layer: 1, rot: true, B: lin([a0, t1], [a1, t1]), T: lin([a0, t0], [a1, t0]), L: lin([a0, t1], [a0, t0]), R: lin([a1, t1], [a1, t0]) });
         const P = cc.f(a1 - 0.25, (t0 + t1) / 2), n = norm(SF.vec.sub(P, body.armPoint(sgn, 0, (t0 + t1) / 2, 0)));
-        trims.push(button('cbtn' + s, 'cuff' + s, [P[0] + n[0] * 0.5, P[1] + n[1] * 0.5, P[2] + n[2] * 0.5], n, 0.55, jk ? 'tack' : un ? 'dark' : 'sewn'));
+        trims.push(button('cbtn' + s, 'cuff' + s, [P[0] + n[0] * 0.15, P[1] + n[1] * 0.15, P[2] + n[2] * 0.15], n, 0.55, jk ? 'tack' : un ? 'dark' : 'sewn'));
       }
     }
     // collar: a band standing up from the neckline that folds over and falls outside
@@ -110,7 +110,7 @@
         // evened out along the collar, where the fall meets the surface a little sooner on one line than on the next
         const x = clamp((s - 0.4) / 0.6, 0, 1) * 48, n = Math.min(47, Math.floor(x)), step = (TAU - 0.14) / 60, o = [0, 0, 0]; [1, 6, 15, 20, 15, 6, 1].forEach((w, i) => { const t = Math.round((clamp(th + (i - 3) * step, 0.07, TAU - 0.07) - 0.07) / step) * step + 0.07, R = run(t), P = lerp3(along(R, n), along(R, n + 1), x - n); for (let k = 0; k < 3; k++) o[k] += P[k] * w / 64; }); return o; }; }
     const c0 = 0.07, c1 = TAU - 0.07;
-    pieces.push({ id: 'collar', name: pf ? 'Hood' : 'Collar', chart: collar, grain: PI, nu: 60, nv: pf ? 24 : 20, layer: pf ? 1.5 : 0, rot: !pf, B: lin([c0, 0], [c1, 0]), T: lin([c0, 1], [c1, 1]), L: lin([c0, 0], [c0, 1]), R: lin([c1, 0], [c1, 1]) });
+    pieces.push({ id: 'collar', name: pf ? 'Hood' : 'Collar', chart: collar, grain: PI, nu: 60, nv: pf ? 24 : 20, layer: pf ? 1.5 : 0, turned: 0.42, rot: !pf, B: lin([c0, 0], [c1, 0]), T: lin([c0, 1], [c1, 1]), L: lin([c0, 0], [c0, 1]), R: lin([c1, 0], [c1, 1]) });
     if (un) for (const sgn of [1, -1]) {
       const sd = sgn > 0 ? 'L' : 'R', side = sgn > 0 ? 'left' : 'right', t0 = sgn > 0 ? 0.3 : -0.95, t1 = sgn > 0 ? 0.95 : -0.3, tm = (t0 + t1) / 2, yP1 = y.bust + 5, yP0 = yP1 - 12.5, yF1 = yP1 + 0.9, yF0 = yF1 - 4.2;
       pieces.push({ id: 'pocket' + sd, name: `Chest pocket, ${side}`, chart: tc, grain: tm, nu: 6, nv: 6, layer: 2.2, B: u => [lerp(t0, t1, u), yP0 + 1.4 * Math.abs(2 * u - 1)], T: lin([t0, yP1], [t1, yP1]), L: lin([t0, yP0 + 1.4], [t0, yP1]), R: lin([t1, yP0 + 1.4], [t1, yP1]) });
@@ -410,7 +410,7 @@
       ops.push({ name: 'Side seams', machine: seam, seam: 'superimposed', joins: [J(fL + '.' + sfx('L', 'side'), 'back.sideL', 0.1), J(fR + '.' + sfx('R', 'side'), 'back.sideR', 0.1)], note: P ? 'From the armhole down to the hem, in one pass on the overlock.' : 'From the armhole down to the hem. The seam allowances are opened and glued or topstitched flat, since such cloth cannot be pressed with a hot iron.' });
       if (shirt) {
         const c0 = 0.2, c1 = TAU - 0.2;
-        pieces.push({ id: 'collar', name: 'Collar', chart: foldCollar(body, shell, ynF, ynB, 3.6), grain: PI, nu: 40, nv: 8, layer: 1.5, rot: true, B: lin([c0, 0], [c1, 0]), T: lin([c0, 1], [c1, 1]), L: lin([c0, 0], [c0, 1]), R: lin([c1, 0], [c1, 1]) });
+        pieces.push({ id: 'collar', name: 'Collar', chart: foldCollar(body, shell, ynF, ynB, 3.6), grain: PI, nu: 40, nv: 8, layer: 1.5, turned: 0.42, rot: true, B: lin([c0, 0], [c1, 0]), T: lin([c0, 1], [c1, 1]), L: lin([c0, 0], [c0, 1]), R: lin([c1, 0], [c1, 1]) });
         ops.push({ name: 'Attach the collar', machine: 'lock', seam: 'superimposed', bring: ['collar'], stitch: [{ e: 'collar.b', in: 0.3 }, { e: 'collar.t', in: 0.5 }, { e: 'collar.l', in: 0.5 }, { e: 'collar.r', in: 0.5 }], note: 'The collar is made up first (stitched, turned, topstitched), then sewn round the neckline.' });
       } else {
         const c0 = P ? 0 : 0.05, c1 = P ? TAU : TAU - 0.05, yc0 = y.neck - 0.6, yc1 = y.neck + (P ? 2.6 : 3.4);

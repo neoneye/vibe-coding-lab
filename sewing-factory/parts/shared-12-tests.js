@@ -142,7 +142,15 @@
     for (const [i, id] of SewTests.garments().entries()) { if (!SewTests.mine(i)) continue;
       const g = SF.buildGarment(id, b, {}); let lo = 999; for (const p of g.pieces) if (Object.keys(p.spec.segs || {}).some(k => /^inseam/.test(k))) for (let k = 1; k < p.pos.length; k += 3) lo = Math.min(lo, p.pos[k]);
       if (lo < b.y.knee) assert(g.legs && g.legs.sect, `${id}: its legs end ${lo.toFixed(0)} cm from the floor, but it returns no legs, so a boot would not take them in`); }
-  });
+  }, true);
+  SewTests.add('sleeves: the outside of a sleeve and of a cuff is the side away from the arm, where their stitches are drawn', () => {
+    const b = SF.makeBody({ ...SF.FORMS.w }), V = SF.vec;
+    for (const [i, id] of SewTests.garments().entries()) { if (!SewTests.mine(i)) continue;
+      for (const p of SF.buildGarment(id, b, {}).pieces) { if (!/^(sleeve|cuff|cap|puff|wrist)[LR]$/.test(p.id) || p.spec.ribbon) continue;
+        let out = 0, n = 0;
+        for (let u = 0.1; u < 0.95; u += 0.1) for (let v = 0.1; v < 0.6; v += 0.1) { const P = p.at(u, v), sgn = P[0] > 0 ? 1 : -1, A = b.arms[sgn], d = V.sub(P, A.S), t = V.dot(d, A.d); if (Math.abs(P[0]) < b.M.shoulder / 4 || t < 4 || Math.sqrt(V.dot(d, d) - t * t) > 13) continue /* a cuff of a trouser leg, say */; n++; if (V.dot(p.norAt(u, v), [0, 1, 2].map(k => d[k] - A.d[k] * t)) > 0) out++; }
+        if (n > 8) assert(out > 0.7 * n, `${id}: ${p.id} faces inwards (${out} of ${n})`); } }
+  }, true);
   SewTests.add('categories: every garment is in a product group, every texture in a texture group, and the table of fabrics is right', () => {
     const all = Object.keys(SF.GARMENTS), listed = new Set(SF.PRODUCTS.flatMap(g => g.ids)), cl = new Set(SF.TEXTURES.flatMap(t => t.cloths)), pr = new Set(SF.TEXTURES.flatMap(t => t.prints));
     for (const id of all) assert(listed.has(id), `${id} is in no product group`);
@@ -153,7 +161,7 @@
     for (const [i, id] of SewTests.garments().entries()) { if (!SewTests.mine(i)) continue;
       const G = SF.GARMENTS[id], g = SF.buildGarment(id, b, {}), has = [...new Set(g.pieces.filter(p => p.spec.kind !== 'zip').map(p => { const f = { cloth: G.cloth, print: G.print, ...(p.spec.fab || {}) }; return f.cloth + '/' + f.print; }))].sort().join(' ');
       assert(has === SF.fabricsOf(id).map(f => f.join('/')).sort().join(' '), `${id}: FABRICS in shared-09c-categories.js should say '${has}'`); }
-  });
+  }, true);
   SewTests.add('fabric: every cloth has a weave, and swim tricot is the stretchy one', () => {
     for (const [id, c] of Object.entries(SF.CLOTHS)) { const t = SF.fabricTile(id, 'solid', '#808080', 32); assert(t.length === 32 * 32 * 4 && t[3] === 255, id); assert(c.name && c.note && c.thread, id); }
     assert(SF.CLOTHS.tricot.stretch > 40 && SF.CLOTHS.denim.stretch === 0);

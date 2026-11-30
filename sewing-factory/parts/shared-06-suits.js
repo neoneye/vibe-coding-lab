@@ -60,7 +60,7 @@
         if (q < 0.65) { const t = (q - 0.35) / 0.3; return [px, lerp(yc + 0.5, yc - 4.2, Math.sin(PI * t)), lerp(a, c, t)]; }
         const t = (q - 0.65) / 0.35, yy = lerp(yc + 0.5, yc + 4, t); return [px, yy, zc(true, yy) - lerp(1.5, 0.6, t)]; };
       const wd = u => 0.3 + 1.9 * Math.sin(PI * u);
-      pieces.push({ id: 'gusset', name: 'Crotch gusset', chart: { orient: 1, f: gf }, grain: 0, nu: 6, nv: 30, small: true, push: P => P, B: lin([-0.3, 0], [0.3, 0]), T: lin([-0.3, 1], [0.3, 1]), L: u => [-wd(u), u], R: u => [wd(u), u] });
+      pieces.push({ id: 'gusset', name: 'Crotch gusset', chart: { orient: 1, face: -1, f: gf }, grain: 0, nu: 6, nv: 30, small: true, push: P => P, B: lin([-0.3, 0], [0.3, 0]), T: lin([-0.3, 1], [0.3, 1]), L: u => [-wd(u), u], R: u => [wd(u), u] });
     }
     if (short) {
       const back = (fit.zip | 0) === 2, sg = back ? -1 : 1, path = [], yTop = (back ? ynB(PI) : ynF(0)) - 0.3, yEnd = lerp(yW, y.crotch, o.shortZip === true ? 0.3 : o.shortZip);
