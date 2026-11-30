@@ -223,7 +223,9 @@ function buildSkeleton(b, head, hr, hy, footAt = {}) {
   sk(holeMat, hr * 0.07, hr * 0.11, hr * 0.07, 0, hy - hr * 0.26, 0.5 + hr * 0.75); sk(holeMat, hr * 0.26, hr * 0.02, hr * 0.06, 0, hy - hr * 0.6, 0.5 + hr * 0.7);
   return G;
 }
+const bootTuck = {};   // per side: how trousers worn inside the boots are drawn in, or null
 function buildFigure() {
+  bootTuck[1] = bootTuck[-1] = null;
   figure.traverse(o => { if (o.geometry && !o.userData.keepGeo) pendingDispose.push(o.geometry); }); figure.clear();
   const b = body, y = b.y, H = b.M.height, y0 = y.crotch - b.CAP;
   let lift = 0, footX = 0; const footAt = {};
@@ -254,7 +256,8 @@ function buildFigure() {
       for (let j = 0; j < NLV; j++) if (yv(j / NLV) > y.crotch) for (const i of [0, W - 1]) { const k = j * W + i, a = j * W + (i ? W - 2 : 1), ny = ln.getY(a), nz = ln.getZ(a), l = Math.hypot(ny, nz) || 1; ln.setXYZ(k, 0, ny / l, nz / l); }
       figure.add(new THREE.Mesh(lg, skin));
       const shoe = SHOES[S.shoe] && SHOES[S.shoe].kind ? SHOES[S.shoe] : null;
-      const ft = footParts(b, sgn, shoe ? shoe.heel : 0, shoe, garment && garment.legs && garment.legs.loose ? garment.legs.hem + 0.6 : Infinity); lift = sgn > 0 ? ft.lift : Math.max(lift, ft.lift) /* with the legs posed differently, the figure stands on the lower foot */; footX = Math.max(footX, ft.footX); footAt[sgn] = ft.at; const sock = garment && garment.legs && garment.legs.sock && S.dress !== false ? (sockMat = sockMat || Object.assign(new THREE.MeshStandardMaterial({ roughness: 0.8 }), { userData: { shared: true } }), sockMat.map = fabTex(fabOf('legL')), sockOpen(), sockMat) : null;   /* a stocking's foot: the figure's own foot in the stocking's cloth */ for (const g of ft.parts) { figure.add(new THREE.Mesh(g, sock && !sock.map.userData.open ? sock : skin)); if (sock && sock.map.userData.open) { const ov = new THREE.Mesh(g, sock); ov.userData.keepGeo = true; ov.renderOrder = 2; figure.add(ov); } }   // a net or lace foot: the skin's own foot, with the stocking drawn over it so the skin shows in the holes for (const m of ft.balls) figure.add(m);
+      const ft = footParts(b, sgn, shoe ? shoe.heel : 0, shoe, garment && garment.legs && garment.legs.loose ? garment.legs.hem + 0.6 : Infinity, garment && S.dress !== false ? garment.legs : null); lift = sgn > 0 ? ft.lift : Math.max(lift, ft.lift) /* with the legs posed differently, the figure stands on the lower foot */; footX = Math.max(footX, ft.footX); footAt[sgn] = ft.at; const sock = garment && garment.legs && garment.legs.sock && S.dress !== false ? (sockMat = sockMat || Object.assign(new THREE.MeshStandardMaterial({ roughness: 0.8 }), { userData: { shared: true } }), sockMat.map = fabTex(fabOf('legL')), sockOpen(), sockMat) : null;   /* a stocking's foot: the figure's own foot in the stocking's cloth */ for (const g of ft.parts) { figure.add(new THREE.Mesh(g, sock && !sock.map.userData.open ? sock : skin)); if (sock && sock.map.userData.open) { const ov = new THREE.Mesh(g, sock); ov.userData.keepGeo = true; ov.renderOrder = 2; figure.add(ov); } }   // a net or lace foot: the skin's own foot, with the stocking drawn over it so the skin shows in the holes for (const m of ft.balls) figure.add(m);
+      bootTuck[sgn] = ft.tuck;
       for (const w of ft.worn) figure.add(new THREE.Mesh(w.geo, w.mat));
       // Shoulder: the arm grows out of the torso like modelled clay. The first rows of this surface lie on the
       // torso itself (a loop round the shoulder that shrinks), so it starts flush and with the torso's own shading;

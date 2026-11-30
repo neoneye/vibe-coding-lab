@@ -315,6 +315,14 @@ function machineOpts() { if (mv) mv.setOptions({ speed: +$('mspeed').value, cuta
 
 // -------- rebuilds
 let needBody = true, needGarment = true;
+// Trousers that go into the boots: only how they are worn changes, the flat pieces stay as drafted.
+function tuckIn() {
+  if (!bootTuck[1] && !bootTuck[-1]) return;
+  for (const p of garment.pieces) { if (!(p.spec.chart && p.spec.chart.f0)) continue;
+    const fn = bootTuck[p.pos[0] < 0 ? -1 : 1], yMax = Math.max(body.y.knee + 14, body.y.knee * 1.3); if (!fn) continue;
+    for (let k = 0; k < p.pos.length; k += 3) if (p.pos[k + 1] < yMax) { const Q = fn([p.pos[k], p.pos[k + 1], p.pos[k + 2]]); p.pos[k] = Q[0]; p.pos[k + 1] = Q[1]; p.pos[k + 2] = Q[2]; } }
+  for (const t of garment.trims) { const fn = bootTuck[t.pos[0] < 0 ? -1 : 1]; if (fn && t.pos[1] < body.y.knee) t.pos = fn(t.pos); }
+}
 function rebuild() {
   const fresh = needBody;
   if (needBody) { saveSettings(); body = SF.makeBody(S.mode === 'stand' ? { ...S.M, ...Object.fromEntries(SF.POSE.map(d => [d.key, d.def])), ...Object.fromEntries(SF.POSE_R.map(d => [d.key, undefined])) } : S.M);   // a dress form has no limbs to pose
@@ -324,6 +332,7 @@ function rebuild() {
     needGarment = false;
     garment = SF.buildGarment(S.garment, body, S.fit); marker = SF.makeMarker(garment.pieces);
     buildFigure();   // after the garment: stand or hanging rail, and how much of a boot shows, depend on it
+    tuckIn();
     const keep = objs.map(o => [o.p.id, o.f, o.w]), keepT = trimObjs.map(o => [o.t.id, o.f, o.w]);
     buildTable(); buildPieces();
     S.op = clamp(S.op, 0, garment.ops.length - 1);

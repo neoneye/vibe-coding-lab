@@ -90,6 +90,7 @@
       rx += bell; rz += bell;
       return { cx: S.cx + (rx - S.rx) - Math.max(0.6, 0.6 * e) - 0.55 * bell, rx, rz, cz: S.cz, ease: e, sharp: o.close ? 3 : 9, close: !!o.close, bell };
     };
+    legs.sect = legG;   // the leg of the trousers at a height, for a boot that has to go over it or under it
     // o.vband: the waistband dips to a V at the centre front, and the front legs are cut down to meet it
     const dip = o.vband ? 3.2 : 0, vF = th => dip * Math.exp(-Math.pow(th / 0.85, 2)), topF = p => yTop - vF(p * PI);
     /* a longer leg needs more rows, or the cloth cuts straight across where the body turns quickly at the crotch */

@@ -50,7 +50,7 @@ function shoeMats() {
     weltTan: M({ color: '#7d7059', roughness: 0.9 }),
   });
 }
-function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose trouser legs come down to this height, over the boot
+function footParts(b, sgn, heel, shoe, cover = Infinity, legs = null) {   // cover: loose trouser legs come down to this height, over the boot; legs: the trousers themselves (hem, and sect: the leg at a height)
   const L = b.M.footLen || 0.152 * b.M.height /* footLen: a foot length given in cm */, k = L / 25.5, hA = b.y.ankle, S = b.legSect(hA), xa = 0.25 * L, xb = 0.72 * L;
   const al = Math.asin(clamp(heel / (0.67 * L), 0, 0.85));
   const bend = p => {
@@ -105,7 +105,7 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
   }
   /* such a boot hides the whole foot, ankle included, so the foot itself is not drawn: its blunt front end showed in the crease of the pointed toe box */
   if (shoe && shoe.hideToes) { for (const g of parts) g.dispose(); parts.length = 0; }
-  const worn = [];
+  const worn = []; let tuckLegs = null;   // tuckLegs: how the cloth of trousers worn inside the boot is drawn in
   if (shoe && shoe.kind) {
     const MT = shoeMats(), P = shoe.platform, th = shoe.sole, sT = shoe.toe, add = (g, m) => worn.push({ geo: g, mat: MT[m] });
     const sl = (s, z) => s * L - 0.33 * (z - zBig) * smooth(0.45, 0.84, s);                                  // the same slant of the toe line as the foot
@@ -302,12 +302,25 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
         // instep. So the leather goes on down past the foot to the floor, and the shoe stands on one closed wedge with no heel of its own.
         // Own axes: x forward from the ankle, y up from the floor, z to the outside. It is all worked out on the leg at rest; the foot
         // then stays flat under the ankle while the shaft swings out with the leg.
-        const V3 = SF.vec, g0 = G - up, K0 = [sgn * S.cx, hA, S.cz], yK = hA - g0, yTop = yS - g0, yCut = Math.min(yTop, Math.max(hA + 7, cover) - g0) /* under a loose trouser leg it stops inside the hem */;
+        const V3 = SF.vec, g0 = G - up, K0 = [sgn * S.cx, hA, S.cz], yK = hA - g0, yTop = yS - g0; let yCut = yTop, hemC = null;
         const W = (x, y, z) => { const P = [K0[0] + f[0] * x + l[0] * z, y + g0, K0[2] + f[2] * x + l[2] * z], w = smooth(-3, 5, y - yK), F2 = [P[0] + K[0] - K0[0], P[1] + up, P[2]]; return w > 0 ? V3.lerp3(F2, b.poseLeg(sgn, P), w) : F2; };
         // how far the bare leg reaches each way at a height, from its own middle, and where that middle is
         const bare = y => { const yy = y + g0, S2 = b.legSect(yy), cx = (sgn * S2.cx - K0[0]) * f[0] + (S2.cz - K0[2]) * f[2], cz = (sgn * S2.cx - K0[0]) * l[0] + (S2.cz - K0[2]) * l[2], a = [0, 0, 0, 0]; for (let i = 0; i < 72; i++) { const Q = b.lower(sgn, i / 72, yy), x = (Q[0] - K0[0]) * f[0] + (Q[2] - K0[2]) * f[2] - cx, z = (Q[0] - K0[0]) * l[0] + (Q[2] - K0[2]) * l[2] - cz; a[0] = Math.min(a[0], x); a[1] = Math.max(a[1], x); a[2] = Math.min(a[2], z); a[3] = Math.max(a[3], z); } return { cx, cz, a }; };
         const bareC = new Map(), bareAt = y => { const key = Math.round(y * 8); if (!bareC.has(key)) bareC.set(key, bare(key / 8)); return bareC.get(key); };
         const full = [0, 0, 0, 0]; for (let i = 0; i <= 24; i++) { const A = bareAt(lerp(yK + 6, yTop, i / 24)).a; for (let n = 0; n < 4; n++) full[n] = n % 2 ? Math.max(full[n], A[n]) : Math.min(full[n], A[n]); }   // a straight shaft: the width the leg has at its fullest, nearly all the way
+        // Trousers: worn over the boot if the hem is wide enough to go round it, with the boot stopping inside the hem. Narrower ones are
+        // tucked into it: `tuckLegs` draws a point of the cloth in to the leg inside the shaft, and above it lets it out again.
+        if (legs && legs.sect && legs.hem < yS) { const c = legs.sect(legs.hem + 0.5), X = sgn * c.cx - K0[0], Z = c.cz - K0[2], x = X * f[0] + Z * f[2];
+          if (x + c.rz > 7.0 * k && x - c.rz < -6.6 * k) { yCut = Math.min(yTop, Math.max(hA + 7, legs.hem + 0.6) - g0); hemC = y => { const c2 = legs.sect(Math.max(legs.hem, y + g0)), X2 = sgn * c2.cx - K0[0], Z2 = c2.cz - K0[2]; return [X2 * f[0] + Z2 * f[2], X2 * l[0] + Z2 * l[2], c2.rz - 1.1, c2.rx - 1.1]; }; }   // hemC: the boot's top is drawn in where the hem would be too small for it
+          else {
+            const axis = []; for (let y = Math.min(legs.hem, hA) - 3; y <= yS + 16; y += 0.5) { const S2 = b.legSect(y), C = b.poseLeg(sgn, [sgn * S2.cx, y, S2.cz]); axis.push({ y, C, rx: S2.rx, rz: S2.rz }); }
+            let most = 0; for (let i = 0; i <= 10; i++) { const y = lerp(Math.max(legs.hem, hA + 4), yS, i / 10), c2 = legs.sect(y), S2 = b.legSect(y); most = Math.max(most, c2.rx - S2.rx, c2.rz - S2.rz); }
+            const reach = clamp(3.2 * most, 5, 14);   // the fuller the cloth, the higher above the boot it begins to draw in
+            tuckLegs = Q => { let n = 0, bd = 1e9; for (let i = 0; i < axis.length; i++) { const d = V3.dist(axis[i].C, Q); if (d < bd) { bd = d; n = i; } } if (n === axis.length - 1) return Q;
+              const A = axis[n], T = V3.norm(V3.sub(axis[Math.min(axis.length - 1, n + 1)].C, axis[Math.max(0, n - 1)].C)), h = V3.dot(V3.sub(Q, A.C), T), yy = A.y + h, w = 1 - smooth(yS - 1.5, yS + reach, yy); if (w <= 0) return Q;
+              const O = [0, 1, 2].map(i => A.C[i] + T[i] * h), dv = V3.sub(Q, O), r = V3.len(dv) || 1e-6, rho = 1 / Math.sqrt((dv[0] * dv[0] + dv[1] * dv[1]) / (r * r * A.rx * A.rx) + dv[2] * dv[2] / (r * r * A.rz * A.rz)) + lerp(-0.6, 0.55, smooth(yS - 14, yS - 3, yy)); if (r <= rho) return Q;
+              return [0, 1, 2].map(i => O[i] + dv[i] / r * lerp(r, rho, w)); };
+          } }
         const extAt = y => { const A = bareAt(y); return A.a.map((v, n) => (n < 2 ? A.cx : A.cz) + lerp(v, full[n], 0.88) + (n % 2 ? 1 : -1) * (e + 0.2)); };
         const yJ = Math.min(yK + 17 * k, yTop - 3), J = extAt(yJ), xh = -6.9 * k, xT = xh + 0.99 * L, hB = yK - 3.2 * k;   // yJ: from here up it is a plain shaft; xh: the back of the heel, xT: the tip of the toe
         const back = SF.pchip([0, 0.45 * hB, hB, yK + 3.2 * k, yJ], [xh + 1.1 * k, xh + 0.35 * k, xh, Math.max(xh + 1.1 * k, J[0] + 0.9 * k), J[0]]);
@@ -318,7 +331,9 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
         const wide = (s, x) => { const X = clamp((x - s.a) / (s.c - s.a), 0, 1), we = s.w * Math.sqrt(Math.max(0, 1 - Math.pow(2 * X - 1, 2))); if (s.t >= 1) return we; const F = clamp((x - s.a) / (xT - s.a), 0, 1), h = clamp(F / 0.15, 0, 1), u = clamp((s.c - x) / s.r, 0, 1); return lerp(base(F) * Math.sqrt(1 - (1 - h) * (1 - h)) * Math.pow(Math.max(0, 1 - Math.pow(1 - u, 2.3)), 1 / 2.3), we, s.t); };
         const pt = (s, y, x, sd, out = 0) => { const F = clamp((x - s.a) / (xT - s.a), 0, 1), zL = s.over && Math.abs(x - s.over.x) < s.over.hx ? Math.sqrt(1 - Math.pow((x - s.over.x) / s.over.hx, 2)) : 0, mz = lerp(cen(F), s.m, s.t), z0 = mz + sd * wide(s, x), zo = zL ? lerp(mz, sd > 0 ? s.over.z1 : s.over.z0, zL) : z0, z = (sd > 0 ? Math.max(z0, zo) : Math.min(z0, zo)) + sd * out, toe = smooth(0.62, 1, F) * (1 - s.t);
           const fold = shoe.slouch * 0.16 * Math.exp(-Math.pow((y - yK - 3.0 * k) / (5.5 * k), 2)) * Math.sin(1.2 * y / k + 1.7 * Math.sin(0.35 * x / k + 0.2 * z / k) + 0.16 * z / k) * (0.6 + 0.4 * Math.cos(0.5 * x / k - 0.25 * z / k)), xm = (s.a + s.c) / 2, g = 1 + fold;   // soft folds round the ankle
-          return W(xm + (x - xm) * g - 0.16 * (z + 2.5 * k) * toe, y, s.m * s.t + (z - s.m * s.t) * g); };
+          let px = xm + (x - xm) * g - 0.16 * (z + 2.5 * k) * toe, pz = s.m * s.t + (z - s.m * s.t) * g;
+          if (hemC && y > legs.hem - g0 - 5) { const H = hemC(y), q = Math.hypot((px - H[0]) / H[2], (pz - H[1]) / H[3]); if (q > 1) { const w = lerp(1, 1 / q, smooth(legs.hem - g0 - 5, legs.hem - g0 - 0.6, y)); px = H[0] + (px - H[0]) * w; pz = H[1] + (pz - H[1]) * w; } }
+          return W(px, y, pz); };
         const side = (sd, x, y, out = 0) => pt(sec(y), y, x, sd, out);
         // rows evenly along the front line, then up the shaft
         const ys = [0]; { const N = 600, q = [[0, front(0)]], cum = [0]; for (let i = 1; i <= N; i++) { const y = yJ * i / N; q.push([y, front(y)]); cum.push(cum[i - 1] + Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1])); } for (let n = 1, j = 0; n <= 90; n++) { const c = cum[N] * n / 90; while (j < N - 1 && cum[j + 1] < c) j++; ys.push(q[j + 1][0]); } for (let n = 1; n <= 26; n++) ys.push(lerp(yJ, yTop, n / 26)); if (yCut < yTop) { while (ys.length > 2 && ys[ys.length - 1] >= yCut) ys.pop(); ys.push(yCut); } }
@@ -416,5 +431,5 @@ function footParts(b, sgn, heel, shoe, cover = Infinity) {   // cover: loose tro
     }
   }
   const extra = shoe && shoe.kind ? shoe.sole + shoe.platform : 0;
-  return { parts, worn, lift: lift - up + extra, footX: Math.abs(K[0]), balls: [], at: (d, w, h) => place([xa + d, h, w]) };   // at: a point in the posed foot, from the ankle along the foot, sideways and up from the sole (for the bones)
+  return { parts, worn, tuck: tuckLegs, lift: lift - up + extra, footX: Math.abs(K[0]), balls: [], at: (d, w, h) => place([xa + d, h, w]) };   // at: a point in the posed foot, from the ankle along the foot, sideways and up from the sole (for the bones)
 }
