@@ -41,7 +41,7 @@
     const y = body.y, shell = SF.makeShell(body, { ease: fit.ease, loose: un ? 0.12 : 0.9, hangTop: y.armpit, ...(pf && fit.flare ? { flare: fit.flare * 0.004, flareTop: y.waist } : {}) });
     const tc = torsoChart(shell), H = PI / 2;
     const yHem = y.crotch + 2 - fit.length, big = Math.max(0, body.M.chest * 0.052 - 4.8), yU = y.armpit - 4 - 1.6 * big, yS = y.shoulder + 0.6, yT = y.neck + 0.2, W = 0.4 + 0.04 * big;   // a fuller arm needs a deeper, wider armhole
-    const sc = sleeveScoop(body, shell, W, yU, yS, 0.2), ynF = neckFn(yT, 5.5, 1.5), ynB = neckFn(yT, 1.6, 2), yY = yU + 0.62 * (yS - yU), ov = jk ? 0.012 : 0.085;   // a zip front meets edge to edge; a buttoned one laps over
+    const sc = sleeveScoop(body, shell, W, yU, yS, 0.2), ynF = neckOval(body, shell, yT, 5.5, 1.6), ynB = ynF, yY = yU + 0.62 * (yS - yU), ov = jk ? 0.012 : 0.085;   // a zip front meets edge to edge; a buttoned one laps over
     const pieces = [], trims = [];
     const sideF = fnq(q => H - sc(q), yHem, yT), fr = (a, b) => [frac(a, yHem, yT), frac(b, yHem, yT)];
     const segsR = { side: ['R', ...fr(yHem, yU)], armhole: ['R', ...fr(yU, yS)], shoulder: ['R', ...fr(yS, yT)], placket: ['L', 0, 1], hem: ['B', 0, 1], neck: ['T', 0, 1] };
@@ -80,7 +80,7 @@
     }
     // collar: a band standing up from the neckline that folds over and falls outside
     // a hood, worn down, is the same construction with a long fall at the back: it hangs behind the shoulders as a pouch
-    const fall = pf ? th => 6 + 22 * Math.pow((1 - Math.cos(th)) / 2, 1.5) : th => 4.4 + 3.2 * Math.pow((1 + Math.cos(th)) / 2, 3);
+    const fall = pf ? th => 6 + 22 * Math.pow((1 - Math.cos(th)) / 2, 1.5) : th => 5.4 + 5 * Math.pow((1 + Math.cos(th)) / 2, 2.2);
     const collar = {
       orient: 1, f(th, s) {
         const yn = Math.cos(th) > 0 ? ynF(th) : ynB(th), B = shell(th, yn), k = Math.min(1, s / 0.4), rr = body.neckR + (pf ? 2.4 : 0.9);
@@ -92,8 +92,25 @@
         return [top[0] - h[0] * o, top[1] - d, top[2] - h[2] * o];
       },
     };
+    // Worn, the fall lies on the garment, not in it. Where it meets the surface of the body pieces it goes on along that surface, down the
+    // chest, the shoulder or the back, for as much of its width as is left. Its cut is unchanged.
+    { const free = collar.f, gap = 0.75, runs = new Map(), rad = P => Math.hypot(P[0], P[2]); collar.f0 = free;
+      const run = th => { if (runs.has(th)) return runs.get(th); const N = 48, pts = [], cum = [0]; for (let n = 0; n <= N; n++) { pts.push(free(th, 0.4 + 0.6 * n / N)); if (n) cum.push(cum[n - 1] + dist(pts[n - 1], pts[n])); }
+        // the surface on this side of the neck, as a line from above the neckline down, standing off by the gap
+        const line = []; for (let q = yT + 1; q > yT - 14; q -= 0.25) line.push(shell(th, q)); const off = line.map((P, n) => { const A = line[Math.max(0, n - 1)], B = line[Math.min(line.length - 1, n + 1)], dr = rad(B) - rad(A), dy = B[1] - A[1], l = Math.hypot(dr, dy) || 1, r = rad(P) || 1, nr = -dy / l * gap, ny = dr / l * gap; return [P[0] + P[0] / r * nr, P[1] + ny, P[2] + P[2] / r * nr]; });
+        const inside = P => { const r = rad(P); for (let n = 1; n < off.length; n++) if (off[n][1] <= P[1] && off[n - 1][1] >= P[1]) { const t = (off[n - 1][1] - P[1]) / ((off[n - 1][1] - off[n][1]) || 1); return r < lerp(rad(off[n - 1]), rad(off[n]), t); } return P[1] < off[off.length - 1][1]; };
+        let c = 8; while (c <= N && !inside(pts[c])) c++;   // where the fall first meets it (never at the very fold)
+        let hit = 0; if (c <= N) { let b = 1e9; off.forEach((P, n) => { const d = dist(P, pts[c]); if (d < b) { b = d; hit = n; } }); }
+        const R = { N, pts, cum, off, c, hit }; runs.set(th, R); return R; };
+      const along = (R, n) => { if (n <= R.c - 1 || R.c > R.N) return R.pts[n]; let left = R.cum[n] - R.cum[R.c - 1] - dist(R.pts[R.c - 1], R.off[R.hit]), k = R.hit; if (left <= 0) return lerp3(R.pts[R.c - 1], R.off[R.hit], clamp((R.cum[n] - R.cum[R.c - 1]) / (dist(R.pts[R.c - 1], R.off[R.hit]) || 1), 0, 1)); while (k + 1 < R.off.length) { const l = dist(R.off[k], R.off[k + 1]); if (left <= l) return lerp3(R.off[k], R.off[k + 1], left / (l || 1)); left -= l; k++; } return R.off[k]; };
+      collar.f = (th, s) => {
+        // the seam: the base of the stand is tucked in under the edge of the neckline, so nothing shows between the two
+        if (s < 0.12) { const yn = Math.cos(th) > 0 ? ynF(th) : ynB(th), Q = shell(th, yn - 0.8), o = outOf(Q); return lerp3([Q[0] - o[0] * 0.15, Q[1], Q[2] - o[2] * 0.15], free(th, 0.12), s / 0.12); }
+        if (pf || s <= 0.4) return free(th, s);   // a hood hangs free
+        // evened out along the collar, where the fall meets the surface a little sooner on one line than on the next
+        const x = clamp((s - 0.4) / 0.6, 0, 1) * 48, n = Math.min(47, Math.floor(x)), step = (TAU - 0.14) / 60, o = [0, 0, 0]; [1, 6, 15, 20, 15, 6, 1].forEach((w, i) => { const t = Math.round((clamp(th + (i - 3) * step, 0.07, TAU - 0.07) - 0.07) / step) * step + 0.07, R = run(t), P = lerp3(along(R, n), along(R, n + 1), x - n); for (let k = 0; k < 3; k++) o[k] += P[k] * w / 64; }); return o; }; }
     const c0 = 0.07, c1 = TAU - 0.07;
-    pieces.push({ id: 'collar', name: pf ? 'Hood' : 'Collar', chart: collar, grain: PI, nu: 36, nv: pf ? 18 : 8, layer: 1.5, rot: !pf, B: lin([c0, 0], [c1, 0]), T: lin([c0, 1], [c1, 1]), L: lin([c0, 0], [c0, 1]), R: lin([c1, 0], [c1, 1]) });
+    pieces.push({ id: 'collar', name: pf ? 'Hood' : 'Collar', chart: collar, grain: PI, nu: 60, nv: pf ? 24 : 20, layer: pf ? 1.5 : 0, rot: !pf, B: lin([c0, 0], [c1, 0]), T: lin([c0, 1], [c1, 1]), L: lin([c0, 0], [c0, 1]), R: lin([c1, 0], [c1, 1]) });
     if (un) for (const sgn of [1, -1]) {
       const sd = sgn > 0 ? 'L' : 'R', side = sgn > 0 ? 'left' : 'right', t0 = sgn > 0 ? 0.3 : -0.95, t1 = sgn > 0 ? 0.95 : -0.3, tm = (t0 + t1) / 2, yP1 = y.bust + 5, yP0 = yP1 - 12.5, yF1 = yP1 + 0.9, yF0 = yF1 - 4.2;
       pieces.push({ id: 'pocket' + sd, name: `Chest pocket, ${side}`, chart: tc, grain: tm, nu: 6, nv: 6, layer: 2.2, B: u => [lerp(t0, t1, u), yP0 + 1.4 * Math.abs(2 * u - 1)], T: lin([t0, yP1], [t1, yP1]), L: lin([t0, yP0 + 1.4], [t0, yP1]), R: lin([t1, yP0 + 1.4], [t1, yP1]) });

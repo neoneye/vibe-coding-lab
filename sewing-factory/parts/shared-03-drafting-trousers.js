@@ -55,6 +55,11 @@
   // Mesh rows for a panel with an armhole: fine, and with a row (almost) at the height where the armhole ends at the shoulder.
   const armRows = (f, n0, n1) => { let best = n0, e = 1; for (let n = n0; n <= n1; n++) { const d = Math.abs(f * n - Math.round(f * n)); if (d < e - 1e-6) { e = d; best = n; } } return best; };
   const roundScoop = (W, yU, yS) => q => q <= yU || q >= yS ? 0 : W * Math.pow(1 - Math.pow(Math.abs(2 * (q - yU) / (yS - yU) - 1), 3.5), 1 / 3.5);
+  // A neck opening drawn as it is seen head-on: half an oval in front and half an oval behind, both a wide to each side, meeting on the shoulder at
+  // height yT. (neckFn gives a height for every angle; on a garment that stands out on the shoulders that runs far out over the collarbones.)
+  const neckOval = (body, shell, yT, drop, dropB, n = 2.3) => { const H = PI / 2, a = shell(H, yT)[0], yS = shell(H, yT)[1], D = [Math.max(0.2, yS - shell(0, yT - drop)[1]), Math.max(0.2, yS - shell(PI, yT - dropB)[1])], tab = [];
+    for (let k = 0; k <= 180; k++) { const th = PI * k / 180, d = D[th <= H ? 0 : 1]; let lo = yT - Math.max(drop, dropB) - 4, hi = yT; for (let i = 0; i < 32; i++) { const m = (lo + hi) / 2, P = shell(th, m); if (Math.pow(Math.abs(P[0]) / a, n) + Math.pow(Math.max(0, yS - P[1]) / d, n) > 1 + 1e-9) lo = m; else hi = m; } tab.push((lo + hi) / 2); }
+    tab[90] = yT; return th => { const u = Math.abs(((th + PI) % TAU + TAU) % TAU - PI) / PI * 180, k = Math.min(179, Math.floor(u)); return lerp(tab[k], tab[k + 1], u - k); }; };
   const neckFn = (yT, drop, k = 1.6) => th => yT - drop * Math.pow(Math.abs(Math.cos(th)), k);
 
   // Sleeveless tops, as they are really made: front and back each end in a corner on the upper chest and on the
