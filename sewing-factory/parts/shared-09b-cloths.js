@@ -137,6 +137,11 @@
       W.push([Math.round(r * Math.cos(a)), Math.round(r * Math.sin(a)), hash2(i, 3, seed) * TAU, 0.6 + 0.8 * hash2(i, 4, seed)]);
     }
     const s = 1 / Math.sqrt(n);
-    return (x, y) => { let re = 0, im = 0; for (const w of W) { const p = TAU * (w[0] * x + w[1] * y) + w[2]; re += w[3] * Math.cos(p); im += w[3] * Math.sin(p); } return [re * s, im * s]; };
+    // On the 512 × 512 grid of a fabric tile the angle of every wave is a sum of a part that goes with the column and one that goes with the
+    // row, so their cosines and sines are looked up and multiplied together. Anywhere else they are worked out.
+    const G = 512; let T = null; const table = () => { T = new Float64Array(n * G * 4); W.forEach((w, k) => { for (let i = 0; i < G; i++) { const a = TAU * w[0] * i / G, b = TAU * w[1] * i / G + w[2], q = 4 * (i * n + k); T[q] = w[3] * Math.cos(a); T[q + 1] = w[3] * Math.sin(a); T[q + 2] = Math.cos(b); T[q + 3] = Math.sin(b); } }); };
+    return (x, y) => { const i = x * G, j = y * G; let re = 0, im = 0;
+      if (i >= 0 && j >= 0 && i < G && j < G && i === (i | 0) && j === (j | 0)) { if (!T) table(); for (let k = 0, p = 4 * i * n, q = 4 * j * n + 2; k < n; k++, p += 4, q += 4) { re += T[p] * T[q] - T[p + 1] * T[q + 1]; im += T[p] * T[q + 1] + T[p + 1] * T[q]; } return [re * s, im * s]; }
+      for (const w of W) { const p = TAU * (w[0] * x + w[1] * y) + w[2]; re += w[3] * Math.cos(p); im += w[3] * Math.sin(p); } return [re * s, im * s]; };
   }
 
