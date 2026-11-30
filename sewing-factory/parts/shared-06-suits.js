@@ -8,16 +8,16 @@
     const pieces = low.pieces.filter(p => p.id !== 'band'), lowOps = low.ops.filter(q => !/waistband/.test(q.name));
     const yU = y.armpit - 3.5, yS = y.shoulder + (o.sleeveless ? 0.1 : 0.6), yT = y.neck + 0.2, sc = o.sleeveless ? roundScoop(0.44, yU, yS) : sleeveScoop(body, shell, 0.4, yU, yS), ynF = neckFn(yT, o.neckF ?? 1.4, o.neckK ?? 1.5), ynB = neckFn(yT, o.neckB ?? 1.0, 2);
     const fr = (a, b) => [frac(a, yW, yT), frac(b, yW, yT)], sg = (a, b) => ({ ['side' + a]: ['L', ...fr(yW, yU)], ['arm' + a]: ['L', ...fr(yU, yS)], ['sh' + a]: ['L', ...fr(yS, yT)], ['side' + b]: ['R', ...fr(yW, yU)], ['arm' + b]: ['R', ...fr(yU, yS)], ['sh' + b]: ['R', ...fr(yS, yT)], waist: ['B', 0, 1], neck: ['T', 0, 1] });
-    const sideF = fnq(q => H - sc(q), yW, yT), sideB = fnq(q => H + sc(q), yW, yT);
-    pieces.push({ id: 'front', name: 'Bodice front', chart: tc, grain: 0, nu: 22, nv: 26, ...(o.front ? { fab: o.front, place: true } : {}), B: lin([-H, yW], [H, yW]), T: fnp(-H, H, ynF), L: mir(sideF), R: sideF, segs: sg('R', 'L') });
-    pieces.push({ id: 'back', name: 'Bodice back', chart: tc, grain: PI, nu: 22, nv: 26, ...(o.back ? { fab: o.back, place: true } : {}), B: lin([H, yW], [3 * H, yW]), T: fnp(H, 3 * H, ynB), L: sideB, R: mir(sideB, PI), segs: sg('L', 'R') });
+    const sideF = fnq(q => H - sc(q), yW, yT), sideB = fnq(q => H + sc(q), yW, yT), rows = o.sleeveless ? 26 : armRows(frac(yS, yW, yT), 56, 72);
+    pieces.push({ id: 'front', name: 'Bodice front', chart: tc, grain: 0, nu: 22, nv: rows, ...(o.front ? { fab: o.front, place: true } : {}), B: lin([-H, yW], [H, yW]), T: fnp(-H, H, ynF), L: mir(sideF), R: sideF, segs: sg('R', 'L') });
+    pieces.push({ id: 'back', name: 'Bodice back', chart: tc, grain: PI, nu: 22, nv: rows, ...(o.back ? { fab: o.back, place: true } : {}), B: lin([H, yW], [3 * H, yW]), T: fnp(H, 3 * H, ynB), L: sideB, R: mir(sideB, PI), segs: sg('L', 'R') });
     if (!o.sleeveless) for (const sgn of [1, -1]) {
       const s = sgn > 0 ? 'L' : 'R', A0 = body.rest.arms[sgn], tOf = P => SF.vec.dot(SF.vec.sub(P, A0.S), A0.d);
       const tU = tOf(shell(sgn * H, yU)) + 1.5, tTop = Math.min(-0.5, tOf(shell(sgn * H, yS))), tEnd = clamp(fit.sleeve, tU + 4, body.armLen - 1);
       const rg0 = t => body.armR(clamp(t, 0, body.armLen)) + lerp(2.7, 0.45, smooth(1, 17, t)), rg = fitSleeve(body, shell, sc, yU, yS, sgn, rg0, tTop, tU), ac = armChart(body, rg, sgn), cap = th => lerp(tTop, tU, (1 - Math.cos(th)) / 2);
-      const hole = u => { const a = lerp(-PI, PI, u), q = lerp(yU, yS, (1 + Math.cos(a)) / 2); const P = shell(sgn * (H - 1.22 * sc(q) * Math.sign(Math.sin(a))), q), o = outOf(P); return [P[0] + o[0] * 0.9, P[1], P[2] + o[2] * 0.9]; };
-      pieces.push({ id: 'sleeve' + s, name: `Sleeve, ${sgn > 0 ? 'left' : 'right'}`, chart: ac, grain: 0, nu: 22, nv: 26, B: lin([-PI, tEnd], [PI, tEnd]), T: fnp(-PI, PI, cap), L: lin([-PI, tEnd], [-PI, tU]), R: lin([PI, tEnd], [PI, tU]),
-        segs: { cap: ['T', 0, 1], underA: ['L', 0, 1], underB: ['R', 0, 1], wrist: ['B', 0, 1] }, weld: { fn: hole, fill: (u, k) => { const a = lerp(-PI, PI, u), q = lerp(yU, yS, (1 + Math.cos(a)) / 2); return shell(sgn * (H - k * sc(q) * Math.sign(Math.sin(a))), q); } /* the garment's surface inside the armhole: k = 1 is the armhole edge, 0 its middle line */, depth: 0.16 } });
+      const hole = closeHole(shell, sc, yU, yS, sgn);
+      pieces.push({ id: 'sleeve' + s, name: `Sleeve, ${sgn > 0 ? 'left' : 'right'}`, chart: ac, grain: 0, nu: 44, nv: 40, B: lin([-PI, tEnd], [PI, tEnd]), T: fnp(-PI, PI, cap), L: lin([-PI, tEnd], [-PI, tU]), R: lin([PI, tEnd], [PI, tU]),
+        segs: { cap: ['T', 0, 1], underA: ['L', 0, 1], underB: ['R', 0, 1], wrist: ['B', 0, 1] }, weld: { fn: hole, fill: (u, k) => { const a = lerp(-PI, PI, u), q = lerp(yU, yS, (1 + Math.cos(a)) / 2); return shell(sgn * (H - k * sc(q) * Math.sign(Math.sin(a))), q); } /* the garment's surface inside the armhole: k = 1 is the armhole edge, 0 its middle line */, depth: 0.16, ball: 0.8, over: headOver(body, shell, sc, yU, yS, sgn) } });
       if (o.badge && sgn > 0) { const t0 = tU + 4.5, t1 = tU + 11, w = 0.6, pc = armChart(body, t => rg(t) + 0.3, sgn), bow = (p0, d) => u => [p0 + d * Math.sin(PI * u), lerp(t1, t0, u)];
         pieces.push({ id: 'patch', name: 'Sleeve badge', chart: pc, grain: 0, nu: 8, nv: 8, fab: o.badge, small: true, B: lin([-w, t1], [w, t1]), T: lin([-w, t0], [w, t0]), L: bow(-w, -0.14), R: bow(w, 0.14) }); }
       if (o.gold) {

@@ -21,7 +21,8 @@
   function stretches(list, n) {
     const tot = list.reduce((s, l) => s + l[0], 0), at = [0]; for (const l of list) at.push(at[at.length - 1] + l[0] / tot);
     if (n) for (let i = 1; i < at.length - 1; i++) at[i] = Math.round(at[i] * n) / n;
-    return { f: s => { let i = 0; while (i < list.length - 1 && s > at[i + 1]) i++; return list[i][1](clamp((s - at[i]) / (at[i + 1] - at[i]), 0, 1)); }, at };
+    const seen = new Map();   // a mesh asks for the same points of its edge once for every column, and some take a search to find
+    return { f: s => { let p = seen.get(s); if (!p) { let i = 0; while (i < list.length - 1 && s > at[i + 1]) i++; p = list[i][1](clamp((s - at[i]) / (at[i + 1] - at[i]), 0, 1)); seen.set(s, p); } return [p[0], p[1]]; }, at };
   }
   // Takes the one-piece back out of a suit and puts in two halves. Seams and stitch rows that named the back are handed
   // to the half whose edge it is now; the crotch and the neck belong to both.

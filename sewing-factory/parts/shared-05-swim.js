@@ -365,19 +365,20 @@
     const fq = top => (a, b) => [frac(a, yK, top), frac(b, yK, top)], topOf = n => n === 'R' ? yTR : o.one ? yUL : yT;   // each side edge runs up to its own top
     const sg = (a, b, topR) => { const tp = n => n === 'R' && topR !== undefined ? topR : topOf(n), fa = fq(tp(a)), fb = fq(tp(b)); return { ['leg' + a]: ['L', ...fa(yK, yLeg)], ['side' + a]: ['L', ...fa(yLeg, yU)], ['arm' + a]: ['L', ...fa(yU, yS)], ['sh' + a]: ['L', ...fa(yS, tp(a))], ['leg' + b]: ['R', ...fb(yK, yLeg)], ['side' + b]: ['R', ...fb(yLeg, yU)], ['arm' + b]: ['R', ...fb(yU, yS)], ['sh' + b]: ['R', ...fb(yS, tp(b))], crotch: ['B', 0, 1], neck: ['T', 0, 1] }; };
     const sideF = fnq(q => lcF(q) - sc(q), yK, yT), sideB = fnq(q => PI - (lcB(q) - sc(q)), yK, yT), sideFR = fnq(q => lcF(q) - sc(q), yK, yTR), sideBR = fnq(q => PI - (lcB(q) - sc(q)), yK, yTR), sideFL = o.one ? fnq(q => lcF(q), yK, yUL) : sideF, sideBL = o.one ? fnq(q => PI - lcB(q), yK, yUL) : sideB;
+    const rows = o.sleeveless ? (o.legRound ? 120 : 40) : o.legRound ? armRows(frac(yS, yK, yT), 112, 128) : armRows(frac(yS, yK, yT), 76, 92);
     const pieces = [
-      { id: 'front', name: 'Front', chart: tc, grain: 0, nu: 20, nv: o.legRound ? 120 : 40, ...(o.front ? { fab: o.front, place: true } : {}), B: lin([-t0, yK], [t0, yK]), T: fnp(-H, H, ynF), L: mir(sideFR), R: sideFL, segs: sg('R', 'L') },
-      { id: 'back', name: 'Back', chart: tc, grain: PI, nu: 20, nv: 40, ...(o.back ? { fab: o.back, place: true } : {}), B: lin([PI - t0, yK], [PI + t0, yK]), T: fnp(H, 3 * H, ynB), L: sideBL, R: mir(sideBR, PI), segs: sg('L', 'R') },
+      { id: 'front', name: 'Front', chart: tc, grain: 0, nu: 20, nv: rows, ...(o.front ? { fab: o.front, place: true } : {}), B: lin([-t0, yK], [t0, yK]), T: fnp(-H, H, ynF), L: mir(sideFR), R: sideFL, segs: sg('R', 'L') },
+      { id: 'back', name: 'Back', chart: tc, grain: PI, nu: 20, nv: rows, ...(o.back ? { fab: o.back, place: true } : {}), B: lin([PI - t0, yK], [PI + t0, yK]), T: fnp(H, 3 * H, ynB), L: sideBL, R: mir(sideBR, PI), segs: sg('L', 'R') },
     ];
     const yG = y.crotch + 7, gs = fnq(q => lcF(q) * 0.96, yK, yG);
     pieces.push({ id: 'gusset', name: 'Gusset lining', chart: tc, grain: 0, nu: 6, nv: 8, layer: -0.4, B: lin([-t0 * 0.96, yK], [t0 * 0.96, yK]), T: lin([-lcF(yG) * 0.96, yG], [lcF(yG) * 0.96, yG]), L: mir(gs), R: gs });
     if (!o.sleeveless) for (const sgn of [1, -1]) {
-      const close = true, s = sgn > 0 ? 'L' : 'R', A0 = body.rest.arms[sgn], tOf = P => SF.vec.dot(SF.vec.sub(P, A0.S), A0.d);
+      const s = sgn > 0 ? 'L' : 'R', A0 = body.rest.arms[sgn], tOf = P => SF.vec.dot(SF.vec.sub(P, A0.S), A0.d);
       const tU = tOf(shell(sgn * H, yU)) + 1.5, tTop = Math.min(-0.5, tOf(shell(sgn * H, yS))), tEnd = clamp(fit.sleeve, tU + 4, body.armLen - 1);
       const rg0 = t => body.armR(clamp(t, 0, body.armLen)) + lerp(2.7, 0.45, smooth(1, 17, t)) /* room over the top of the arm, skin-tight from the elbow down */, rg = fitSleeve(body, shell, sc, yU, yS, sgn, rg0, tTop, tU), ac = armChart(body, rg, sgn), cap = th => lerp(tTop, tU, (1 - Math.cos(th)) / 2);
-      const hole = u => { const a = lerp(-PI, PI, u), q = lerp(yU, yS, (1 + Math.cos(a)) / 2); const P = shell(sgn * (H - (close ? 1.08 : 1.22) * sc(q) * Math.sign(Math.sin(a))), q), o = outOf(P), k = close ? 0.3 : 0.9; return [P[0] + o[0] * k, P[1], P[2] + o[2] * k]; };   // the seam sits just proud of the body, over the top of the arm
-      pieces.push({ id: 'sleeve' + s, name: `Sleeve, ${sgn > 0 ? 'left' : 'right'}`, chart: ac, grain: 0, nu: 22, nv: 26, ...(o.plain ? {} : { fab: { colour: '#d3222b' } }), B: lin([-PI, tEnd], [PI, tEnd]), T: fnp(-PI, PI, cap), L: lin([-PI, tEnd], [-PI, tU]), R: lin([PI, tEnd], [PI, tU]),
-        segs: { cap: ['T', 0, 1], underA: ['L', 0, 1], underB: ['R', 0, 1], wrist: ['B', 0, 1] }, weld: { fn: hole, fill: (u, k) => { const a = lerp(-PI, PI, u), q = lerp(yU, yS, (1 + Math.cos(a)) / 2); return shell(sgn * (H - k * sc(q) * Math.sign(Math.sin(a))), q); } /* the garment's surface inside the armhole: k = 1 is the armhole edge, 0 its middle line */, depth: 0.16, ball: 0.8 } });   // the sleeve stays a tube round the arm until just before the seam, so the shoulder never shows through it
+      const hole = closeHole(shell, sc, yU, yS, sgn);
+      pieces.push({ id: 'sleeve' + s, name: `Sleeve, ${sgn > 0 ? 'left' : 'right'}`, chart: ac, grain: 0, nu: 44, nv: 40, ...(o.plain ? {} : { fab: { colour: '#d3222b' } }), B: lin([-PI, tEnd], [PI, tEnd]), T: fnp(-PI, PI, cap), L: lin([-PI, tEnd], [-PI, tU]), R: lin([PI, tEnd], [PI, tU]),
+        segs: { cap: ['T', 0, 1], underA: ['L', 0, 1], underB: ['R', 0, 1], wrist: ['B', 0, 1] }, weld: { fn: hole, fill: (u, k) => { const a = lerp(-PI, PI, u), q = lerp(yU, yS, (1 + Math.cos(a)) / 2); return shell(sgn * (H - k * sc(q) * Math.sign(Math.sin(a))), q); } /* the garment's surface inside the armhole: k = 1 is the armhole edge, 0 its middle line */, depth: 0.16, ball: 0.8, over: headOver(body, shell, sc, yU, yS, sgn) } });   // the sleeve stays a tube round the arm until just before the seam, so the shoulder never shows through it
     }
     const hemE = ['front.legL', 'front.legR', 'back.legL', 'back.legR', 'front.neck', 'back.neck'];
     const ops = [

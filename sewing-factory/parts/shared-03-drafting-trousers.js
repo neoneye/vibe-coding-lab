@@ -26,6 +26,34 @@
     let lo = W, hi = W + most; for (let i = 0; i < 16; i++) { const m = (lo + hi) / 2; if (len(m) < need) lo = m; else hi = m; }
     return scoop(hi, yU, yS);
   };
+  // A close sleeve, as worn, kept outside the body: where its straight way from the arm to the armhole would cut through
+  // the shoulder it lies on the bodice's own surface instead (on a full chest the arm's tube ran wholly inside the
+  // shoulder there), and lower down it clears the swell of the shoulder muscle. Both are soft maxima, so no crease.
+  const softMax = (a, b, k) => { const t = (a - b) / k; return t > 20 ? a : b + k * Math.log(1 + Math.exp(t)); };
+  const headOver = (body, shell, sc, yU, yS, sgn) => {
+    // the shell as [direction, distance, θ] at whole half centimetres of height, worked out once for each height that is asked for
+    const N = 60, rows = new Map(), rowAt = n => { let r = rows.get(n); if (!r) { r = []; for (let i = 0; i <= N; i++) { const th = PI * i / N, S = shell(sgn * th, n / 2); r.push([Math.atan2(sgn * S[0], S[2]), Math.hypot(S[0], S[2]), th]); } rows.set(n, r); } return r; };
+    const inRow = (n, at) => { const r = rowAt(n); let lo = 0, hi = N; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (r[m][0] < at) lo = m; else hi = m; } const k = clamp((at - r[lo][0]) / ((r[hi][0] - r[lo][0]) || 1), 0, 1); return [lerp(r[lo][1], r[hi][1], k), lerp(r[lo][2], r[hi][2], k)]; };
+    return P => {
+      const A = body.arms[sgn], t = SF.vec.dot(SF.vec.sub(P, A.S), A.d);
+      if (t > 0 && t < 18) {
+        const c = [0, 1, 2].map(i => A.S[i] + A.d[i] * t), v = SF.vec.sub(P, c), r = SF.vec.len(v), q = clamp((t + 3.5) / 16.5, 0, 1), need = body.armR(t) * (1 + 0.24 * q * q * (3 - 2 * q) * Math.exp(-Math.pow((t - 2) / 6, 2))) + 0.4, k = smooth(1, 6, t) * (1 - smooth(13, 18, t));
+        if (r > 0.5) { const g = 1 + k * (softMax(r, need, 0.15) / r - 1); P = c.map((x, i) => x + v[i] * g); }
+      }
+      const w = smooth(yU - 5, yU - 0.5, P[1]); if (w <= 0 || P[1] > yS + 2 || sgn * P[0] <= 0) return P;
+      const at = Math.atan2(sgn * P[0], P[2]), n = Math.floor(P[1] * 2), f = P[1] * 2 - n, a = inRow(n, at), b = inRow(n + 1, at), R = lerp(a[0], b[0], f), th = lerp(a[1], b[1], f);   // the shell in the same direction
+      const off = Math.abs(th - PI / 2), open = sc(Math.min(P[1], yS - 0.3)), lie = lerp(0.15, -0.35, smooth(1.06 * open + 0.02, 1.08 * open + 0.09, off));   // on the bodice's surface inside the armhole, just under the bodice past its edge
+      const r = Math.hypot(P[0], P[2]), g = 1 + w * (softMax(r, R + lie, 0.15) / r - 1);
+      return [P[0] * g, P[1], P[2] * g];
+    };
+  };
+  // Where the head of a close sleeve is sewn: a little over the bodice's armhole edge, just proud of it.
+  const closeHole = (shell, sc, yU, yS, sgn) => u => {
+    const a = lerp(-PI, PI, u), q = lerp(yU, yS + 0.3, (1 + Math.cos(a)) / 2) /* at the top it laps the end of the shoulder seam */, sn = Math.sin(a), P = shell(sgn * (PI / 2 - (1.08 * sc(q) + 0.04 * Math.min(1, 3 * Math.abs(sn))) * Math.sign(sn)), q), o = outOf(P);
+    return [P[0] + o[0] * 0.3, P[1], P[2] + o[2] * 0.3];
+  };
+  // Mesh rows for a panel with an armhole: fine, and with a row (almost) at the height where the armhole ends at the shoulder.
+  const armRows = (f, n0, n1) => { let best = n0, e = 1; for (let n = n0; n <= n1; n++) { const d = Math.abs(f * n - Math.round(f * n)); if (d < e - 1e-6) { e = d; best = n; } } return best; };
   const roundScoop = (W, yU, yS) => q => q <= yU || q >= yS ? 0 : W * Math.pow(1 - Math.pow(Math.abs(2 * (q - yU) / (yS - yU) - 1), 3.5), 1 / 3.5);
   const neckFn = (yT, drop, k = 1.6) => th => yT - drop * Math.pow(Math.abs(Math.cos(th)), k);
 
