@@ -178,6 +178,7 @@
       case 'foilsnake': return foilSnakeAt(x, y, g);
       case 'python': return pythonAt(x + 0.004, y + 0.005, g);
       case 'oilbloom': return oilAt(x, y, g);
+      case 'nightscales': { const K = SF.snakeSkin(), q = skinPx(x, y), h = K.id[q], f = 0.5 + 0.25 * Math.sin(TAU * (x + 0.4 * Math.sin(TAU * y))) + 0.25 * Math.sin(TAU * (2 * y - x)); return mix(g, h > 0.992 ? [78, 34, 46] : mix([40, 44, 62], mix([32, 66, 106], [28, 84, 104], smooth(0.5, 0.9, h)), clamp(1.25 * f - 0.25 + 0.25 * (h - 0.5), 0, 1)), 0.75); }   // dark blue scales, each its own shade, with a red one here and there
       case 'holodots': return holoDotsAt(x, y, g);
       case 'pinksnake': {   // Python skin, printed the way the cloth is: every scale is one flat colour. A large dark pattern of
         // saddles and blotches, the same on both sides of a centre line, is decided scale by scale, so its edges are
@@ -392,7 +393,21 @@
     if (gold > 0) c = mix(c, mix([150, 106, 62], [232, 186, 128], clamp(0.2 + 0.65 * id + 0.2 * v[0], 0, 1)), gold);
     const line = smooth(big ? 0.8 : 0.64, big ? 0.97 : 0.9, d); return mix(c, gold > 0.3 ? [36, 24, 14] : pt > 0.3 ? [15, 10, 8] : [7, 7, 8], line * (gold > 0.3 ? 0.92 : 0.85));
   }
-  SF.scaleAt = (x, y) => { const v = y * 16, r = Math.floor(v), u = x * 12 + (r & 1) * 0.5, fx = Math.abs(u - Math.floor(u) - 0.5) * 2, fy = Math.abs(v - r - 0.5) * 2; return Math.pow(Math.pow(fx, 3) + Math.pow(fy, 3), 1 / 3); };
+  // Snake scales, 24 cm to the tile and made once: small rounded scales lying in slanting rows, which grow to a belt of large ones winding up
+  // the tile, each scale the cell of its own point. The points are strewn at a spacing that varies over the tile and then evened out.
+  // Gives for each pixel of a 512 × 512 tile how far it is inside its scale (in cm, its corners rounded), the scale's random number, and its size.
+  let SKN = null;
+  SF.snakeSkin = () => { if (SKN) return SKN; const L = 24, EY = 0.74 /* a scale is longer than it is wide */, wr = d => d - L * Math.round(d / L), rnd = (n, k) => hash2(n, k, 133), B = 48, cell = L / B;
+    const size = (x, y) => { const c = 8.2 + 2 * Math.sin(TAU * y / L + 0.6) + 0.8 * Math.sin(TAU * 2 * y / L), c2 = 20 + 1.2 * Math.sin(TAU * y / L + 3.2), b = Math.max(1 - smooth(1.2, 6, Math.abs(wr(x - c))), 0.55 * (1 - smooth(0.6, 3.4, Math.abs(wr(x - c2))))); return lerp(0.46, 1.3, b); };
+    let P = [], grid = Array.from({ length: B * B }, () => []); const at = v => ((Math.floor(v / cell) % B) + B) % B, near = (x, y, R, fn) => { const n = Math.ceil(R / cell), gx = at(x), gy = at(y); for (let a = -n; a <= n; a++) for (let b = -n; b <= n; b++) for (const i of grid[((gy + b + B) % B) * B + (gx + a + B) % B]) fn(i); };
+    const D = (p, x, y) => { const dx = wr(x - p[0]), dy = wr(y - p[1]) * EY; return Math.sqrt(dx * dx + dy * dy) / p[2]; };
+    for (let n = 0; n < 15000; n++) { const x = L * rnd(n, 1), y = L * rnd(n, 2), z = size(x, y); let ok = true; near(x, y, 1.6, i => { if (ok && D(P[i], x, y) * P[i][2] < 0.8 * (z + P[i][2]) / 2) ok = false; }); if (ok) { grid[at(y) * B + at(x)].push(P.length); P.push([x, y, z]); } }
+    const G = 144; for (let it = 0; it < 4; it++) { const A = P.map(() => [0, 0, 0]); for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) { const x = (i + 0.5) / G * L, y = (j + 0.5) / G * L; let b = 9, w = -1; near(x, y, 1.5, n => { const d = D(P[n], x, y); if (d < b) { b = d; w = n; } }); if (w >= 0) { const a = A[w]; a[0] += wr(x - P[w][0]); a[1] += wr(y - P[w][1]); a[2]++; } }
+      P = P.map((p, n) => { const a = A[n]; return a[2] < 3 ? p : [(p[0] + a[0] / a[2] + L) % L, (p[1] + a[1] / a[2] + L) % L, p[2]]; }); grid = Array.from({ length: B * B }, () => []); P.forEach((p, n) => grid[at(p[1]) * B + at(p[0])].push(n)); }
+    const S = 512, g = new Float32Array(S * S), id = new Float32Array(S * S), z = new Float32Array(S * S); for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) { const x = (i + 0.5) / S * L, y = (j + 0.5) / S * L; let a = 9, b = 9, c = 9, w = 0; near(x, y, Math.min(1.7, 0.45 + 0.95 * size(x, y)), n => { const d = D(P[n], x, y); if (d < a) { c = b; b = a; a = d; w = n; } else if (d < b) { c = b; b = d; } else if (d < c) c = d; });
+      const u = b - a, v = c - a, k = 0.16, q = j * S + i; g[q] = Math.max(0, -k * Math.log(Math.exp(-u / k) + Math.exp(-v / k)) + k * 0.25) * P[w][2] / 2; id[q] = rnd(w, 7); z[q] = P[w][2]; }
+    return SKN = { S, g, id, z }; };
+  const skinPx = (x, y) => { const K = SF.snakeSkin(), w = v => Math.floor((v - Math.floor(v)) * K.S) % K.S; return w(y) * K.S + w(x); };
   // Weave or knit structure as a brightness factor at pixel (i, j) of an S × S tile; all periods divide S.
   function weaveAt(weave, i, j, S) {
     const h = (a, b, k = 0) => hash2(a, b, 3, k);
@@ -420,7 +435,7 @@
       case 'leather': return 0.93 + 0.14 * h(i >> 1, j >> 1, 7) * h(i >> 3, j >> 2, 8);
       /* nappa: almost even, with only a faint cloudiness where the dye took differently */
       case 'nappa': { const x = i / S, y = j / S; return 0.96 + 0.035 * Math.sin(TAU * (x + 2 * y) + 2 * Math.sin(TAU * (2 * x - y))) + 0.025 * Math.sin(TAU * (3 * x + y) + 1.3) + 0.02 * (h(i >> 1, j >> 1, 7) - 0.5); }
-      case 'scales': { const d = SF.scaleAt(i / S, j / S); return 1.25 - 0.75 * smooth(0.72, 1, d) + 0.1 * (1 - d); }
+      case 'scales': { const K = SF.snakeSkin(), q = skinPx(i / S, j / S); return lerp(0.3, 0.94 + 0.22 * K.id[q], smooth(0.012, 0.06, K.g[q])); }
       // crocodile: dark grooves round every scale; the tops are rubbed paler where the glaze has worn, each scale differently
       case 'croc': { const x = i / S, y = j / S, [d, k] = SF.crocAt(x, y), worn = smooth(0.25, 0.75, 0.5 + 0.28 * Math.sin(TAU * (5 * x + 2 * y) + 6 * k) + 0.22 * Math.sin(TAU * (3 * y - 4 * x) + 4 * k)) * (1 - smooth(0.55, 0.92, d)); const blotch = 0.5 + 0.3 * Math.sin(TAU * (x + 2 * y) + 2 * Math.sin(TAU * (2 * x - y))) + 0.2 * Math.sin(TAU * (3 * x + y) + 1.3); return (0.94 + 0.14 * (k - 0.5) + 0.3 * worn * (0.55 + 0.6 * blotch) + 0.1 * (blotch - 0.5) + 0.05 * (h(i, j, 33) - 0.5)) * (1 - 0.36 * smooth(0.86, 1, d)); }   /* the emboss is shallow: the scales read mostly by colour, dark in the grooves and rubbed pale in patches on the tops */
       case 'crackfoil': { const v = 0.5 * h(i >> 1, j >> 1, 21) + 0.3 * h(i, j, 22) + 0.3 * h(i >> 2, j >> 1, 23); return v < 0.5 ? 0.12 : 0.8 + 0.32 * h(i >> 1, j, 24); }   /* specks of foil on a dark ground */

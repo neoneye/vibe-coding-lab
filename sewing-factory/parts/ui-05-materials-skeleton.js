@@ -47,7 +47,7 @@ function reliefMap(kind) {
   if (_relief[kind]) return _relief[kind];
   const S = 512, h = new Float32Array(S * S), hs = (a, b, k) => { let x = Math.imul(a, 374761393) ^ Math.imul(b, 668265263) ^ Math.imul(k, 2246822519); x = Math.imul(x ^ (x >>> 13), 1274126177); return ((x ^ (x >>> 16)) >>> 0) / 4294967296; };
   for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
-    if (kind === 'scales') { const d = SF.scaleAt(i / S, j / S); h[j * S + i] = 1.6 * (1 - smooth(0.55, 1, d)) + 0.5 * (1 - d * d); }
+    if (kind === 'scales' || kind === 'flatscales') { const K = SF.snakeSkin(), q = j * S + i; h[q] = 0.75 * smooth(0, 0.11, K.g[q]) + 0.35 * Math.min(0.35, K.g[q]); }   /* flat plates with a soft shoulder and a shallow groove: the skin is nearly smooth */
     else if (kind === 'finescales') { const [d, k, big] = SF.snakeScaleAt(i / S, j / S); h[j * S + i] = big ? 0.55 * (1 - smooth(0.6, 1, d)) + 0.2 * (1 - d * d) : 0.3 * (1 - smooth(0.55, 1, d)) + 0.02 * k; }   /* flat-topped scales with a narrow groove round each, so a highlight runs on from scale to scale */
     else if (kind === 'croc') { const [d, k, big] = SF.crocAt(i / S, j / S); h[j * S + i] = (0.8 + 0.2 * big) * (1 - smooth(0.74, 1, d)) + 0.08 * (1 - d * d) + 0.08 * (k - 0.5) + 0.04 * hs(i >> 1, j >> 1, 21); }   /* flat-topped tiles with a rounded shoulder and a narrow groove, each a hair higher or lower, with a fine grain */
     else if (kind === 'sequin') { const N = 40, r = j * N / S, row = Math.floor(r), c = i * N / S + (row & 1) * 0.5, cx = Math.floor(c), fx = c - cx - 0.5, fy = r - row - 0.5; h[j * S + i] = Math.hypot(fx, fy) * 2 < 0.94 ? 0.5 + 2.6 * (hs(cx % N, row, 11) - 0.5) * fx + 2.6 * (hs(cx % N, row, 12) - 0.5) * fy : 0; }   /* flat discs, each tilted its own way */
@@ -66,7 +66,7 @@ function reliefMap(kind) {
     else if (kind === 'nappa') h[j * S + i] = 0.05 * hs(i >> 1, j >> 1, 3) + 0.5 * Math.sin(TAU * (2 * i + j) / S + 2 * Math.sin(TAU * (i - 2 * j) / S)) + 0.35 * Math.sin(TAU * (3 * j - i) / S + 1.7);   /* no pebble: a trace of grain on long, shallow undulations */
     else h[j * S + i] = 0.16 * hs(i >> 1, j >> 1, 3) + 0.2 * hs(i >> 3, j >> 3, 4) + 0.12 * Math.sin(TAU * (9 * i + 4 * j) / S + 5 * hs(i >> 5, j >> 5, 5));
   }
-  const d = new Uint8Array(S * S * 4), K = kind === 'scales' ? 2.4 : kind === 'croc' ? 0.6 : kind === 'nappa' ? 0.28 : kind === 'cable' ? 0.55 : kind === 'finerib' ? 0.7 : kind === 'stockinette' ? 0.8 : kind === 'kid' ? 0.75 : kind === 'quilt' ? 2.2 : 1.4;
+  const d = new Uint8Array(S * S * 4), K = kind === 'scales' ? 0.55 : kind === 'flatscales' ? 0.2 : kind === 'croc' ? 0.6 : kind === 'nappa' ? 0.28 : kind === 'cable' ? 0.55 : kind === 'finerib' ? 0.7 : kind === 'stockinette' ? 0.8 : kind === 'kid' ? 0.75 : kind === 'quilt' ? 2.2 : 1.4;
   for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
     let dx, dy; if (kind === 'holofacets') { const [id, , , side, band] = SF.holoFacet(i / S, j / S); dx = (side ? 0.06 : -0.06) + 0.26 * (hs(id, 1, 31) - 0.5); dy = (band & 1 ? 0.15 : -0.1) + 0.2 * (hs(id, 2, 32) - 0.5); }   /* a stamp of small flat facets, each tilted its own way, the same in every repeat */
     else { dx = (h[j * S + (i + 1) % S] - h[j * S + (i + S - 1) % S]) * K, dy = (h[((j + 1) % S) * S + i] - h[((j + S - 1) % S) * S + i]) * K; }

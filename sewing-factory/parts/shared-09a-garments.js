@@ -303,7 +303,7 @@
     ringduo: { name: 'Two-tone ring monokini', cloth: 'tricot', print: 'solid', colour: '#f7dfba', thread: '#e6cda6', stretch: [0.86, 0.94], usual: ['tricot', 'crinkle'],
       fit: [{ key: 'leg', label: 'Leg cut height', min: 4, max: 18, def: 14, step: 0.5, unit: 'cm' }, { key: 'waist', label: 'Width of the strip at the waist', min: 30, max: 90, def: 50, step: 1, unit: '%' }],
       build: (b, f) => monokini(b, f, { halter: true, plunge: true, ring: true, side: {}, sideW: 3, backBand: 3, blockLow: { colour: '#a8563d' } }) },
-    nightsnake: { name: 'Dark snake keyhole monokini', cloth: 'holosnake', print: 'solid', colour: '#141a33', thread: '#161a2c', stretch: [0.86, 0.94], usual: ['holosnake', 'hololycra', 'gloss'],
+    nightsnake: { name: 'Dark snake keyhole monokini', cloth: 'holosnake', print: 'nightscales', colour: '#171c2b', thread: '#161a2c', stretch: [0.86, 0.94], usual: ['holosnake', 'hololycra', 'gloss'],
       fit: [{ key: 'leg', label: 'Leg cut height', min: 4, max: 18, def: 10, step: 0.5, unit: 'cm' }, { key: 'waist', label: 'Width of the strip at the waist', min: 30, max: 90, def: 88, step: 1, unit: '%' }],
       build: (b, f) => monokini(b, f, { keyhole: true, side: {}, sideW: 3.4, backBand: 4.5 }) },
     bluewrap: { name: 'Blue cross-wrap swimsuit', cloth: 'tricot', print: 'solid', colour: '#1c36e2', thread: '#1c36e2', stretch: [0.86, 0.94], usual: ['tricot', 'gloss'],

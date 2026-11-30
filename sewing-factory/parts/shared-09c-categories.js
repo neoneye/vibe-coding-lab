@@ -45,7 +45,7 @@
     TEX('Lace', '', 'lace floralnet guipure picot edgelace heartlace'),
     TEX('Openwork', '', 'eyelet lasercut ladder tiers'),
     TEX('Quilted and coated', 'quilt coated'),
-    TEX('Snake and crocodile', 'croc snakeskin holosnake snakefoil', 'pinksnake python foilsnake'),
+    TEX('Snake and crocodile', 'croc snakeskin holosnake snakefoil', 'pinksnake python foilsnake nightscales'),
     TEX('Leopard and zebra', '', 'leopard pinkleopard zebra zebragrey'),
     TEX('Flowers and fruit', '', 'floral embroidery mintfront mintback mintdense mintspray floralnet guipure cherries lasercut'),
     TEX('Stripes and checks', '', 'stripes bandstripe tickstripe pastel gingham windowplaid crochetstripe hourglass slantbands yokeblock'),

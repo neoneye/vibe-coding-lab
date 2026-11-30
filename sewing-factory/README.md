@@ -620,8 +620,11 @@ Three are cut-away shapes:
   brown bottom at a ring; a band ties across the back. The lower fronts are a
   second layer in the other colour, as on the black and leopard one.
 - **Dark snake keyhole monokini**: a new cloth, *iridescent snake-embossed
-  lycra* (dark, with scales that flash blue and violet), one opening under the
-  bust, hip ties and a band across the back. The ruffles on the straps and
+  lycra* in the print *night-blue scales*, one opening under the bust, hip ties and
+  a band across the back. Its scales, and those of the snake-skin jacket's
+  *scale-embossed leather*, are `SF.snakeSkin`: about 900 rounded scales to a 24 cm
+  tile, small ones in slanting rows growing to belts of large ones, each with its
+  own size and tone, nearly flat with a thin groove round it. The ruffles on the straps and
   under the bust are left out.
 - **Blue cross-wrap swimsuit** (its own builder, rebuilt from the references):
   two wide halves that start at the sides of the bust, cross over the upper
