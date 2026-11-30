@@ -218,7 +218,7 @@
       if (spec.weld.over) for (let k = 0; k < W * nv; k++) { const Q = spec.weld.over([pos[3 * k], pos[3 * k + 1], pos[3 * k + 2]]); pos[3 * k] = Q[0]; pos[3 * k + 1] = Q[1]; pos[3 * k + 2] = Q[2]; }   // all but the seam itself
     }
     if (spec.push) for (let k = 0; k < pos.length; k += 3) { const Q = spec.push([pos[k], pos[k + 1], pos[k + 2]]); pos[k] = Q[0]; pos[k + 1] = Q[1]; pos[k + 2] = Q[2]; }   // worn shape only: the flat pattern is already drawn
-    return finishPiece(spec, nu, nv, pos, flat, ch.orient);
+    return finishPiece(spec, nu, nv, pos, flat, ch.face ?? ch.orient);   // face: which way the outside is, where that is not the way the pattern is laid
   };
 
   function buildRibbon(spec) {

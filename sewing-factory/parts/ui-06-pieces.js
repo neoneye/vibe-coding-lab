@@ -106,6 +106,7 @@ function buildPieces() {
       if (p.spec.weld.fill) liner.add(new THREE.Mesh(gridGeo(48, 6, (u, v) => { const P = p.spec.weld.fill(u, lerp(1.08, 0, v)), l = Math.hypot(P[0], P[2]) || 1, k = 1 - (p.spec.weld.over ? 0.3 : 0.12) / l; return [P[0] * k, P[1] - (p.spec.weld.over ? 0.3 : 0), P[2] * k]; }, true), mat));
       liner.visible = false; cloth.add(liner); o.liner = liner;
     }
+    if (p.spec.liner) { const l = new THREE.Group(); for (const [fn, a, b, round] of p.spec.liner) l.add(new THREE.Mesh(gridGeo(a, b, fn, round), mat)); l.visible = false; cloth.add(l); o.liner = l; }   // the same for a sleeve that brings its own
     objs.push(o);
   });
   // 'heart': a flat heart of glass stones, lying on the cloth

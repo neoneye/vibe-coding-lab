@@ -9,7 +9,7 @@
     ['Rompers and unitards', 'flowerromper pinkromper sportromper plaidromper redunitard yokeunitard'],
     ['Catsuits and jumpsuits', 'catsuitred catsuitbeige goldsuit ladderjersey ladderwet sequinsuit tailoredsuit crewnavy prisonorange hazmat'],
     ['Lingerie and corsets', 'wingcorset lacehalter lacebralette heartset meshbrief redfoilbody sequinbody fishnets lacestockings'],
-    ['Tops', 'croptop tubetop vesttop holotop seamtee meshtee meshtop wraptee crosstop cablehalter gatherhalter bandhalter ladderhalter brownhalter lacebralette wingcorset'],
+    ['Tops', 'croptop tubetop vesttop holotop seamtee meshtee meshtop greytee wraptee crosstop cablehalter gatherhalter bandhalter ladderhalter brownhalter lacebralette wingcorset'],
     ['Shirts', 'shirt satinshirt snapshirt goldleopard patrol'],
     ['Dresses', 'dress bluedress golddress goldslip pinkslip glossdress sidedress longdress halterdress crossdress plungedress drapehalter keyholemini cutdress skaterred pinkvinyl sequindress chaindress harlequindress knitdress thedress stripedress uniformbelt uniformcoat'],
     ['Skirts', 'tennisskirt dotskirt leatherskirt pinkskirt silverskirt holoskirt chainskirt tutu'],
@@ -50,7 +50,7 @@
     TEX('Flowers and fruit', '', 'floral embroidery mintfront mintback mintdense mintspray floralnet guipure cherries lasercut'),
     TEX('Stripes and checks', '', 'stripes bandstripe tickstripe pastel gingham windowplaid crochetstripe hourglass slantbands yokeblock'),
     TEX('Dots and diamonds', '', 'dots harlequin holodots'),
-    TEX('Tie-dye, paisley and heather', '', 'rainbow boho melange oilbloom camo'),
+    TEX('Tie-dye, paisley and heather', '', 'rainbow boho melange heather oilbloom camo'),
     TEX('Pictures', '', 'vestsuit yincats yincats2 dragon'),
   ];
   // The cloths and prints of every garment that has pieces of more than its own one: a list of cloth/print, as drafted at the usual

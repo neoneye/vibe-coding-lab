@@ -142,6 +142,9 @@
       case 'rainbow': return rainbowAt(x, y, g);
       // heather yarn: fibres of two shades spun together, which shows as short flecks along the courses
       case 'crochetstripe': { const [k, d, t, u] = SF.shellAt(x, y), C = [[92, 28, 50], [212, 150, 48], g, [160, 137, 124]][k % 4], i = Math.floor(x * 512), j = Math.floor(y * 512), n = hash2(i >> 1, j >> 1, 5), yarn = 0.5 + 0.5 * Math.cos(TAU * (3 * u + (u % 1 < 0.5 ? 1 : -1) * t * 1.2)); return mix(mix(C, [20, 10, 8], 0.34 * (1 - smooth(0, 0.26, d)) + 0.08 * yarn), [245, 235, 220], 0.16 * n * n); }
+      // fine heather: a few per cent of dark and of white fibre in the yarn; along each course the share of it swells and fades, so it shows as short level streaks
+      case 'heather': { const j = Math.floor(y * 512), run = (n, sd, r) => { const X = x * n + hash2(r, 3, sd) * n, i = Math.floor(X), t = X - i, u = t * t * (3 - 2 * t), w = k => hash2(((k % n) + n) % n, r, sd); return lerp(w(i), w(i + 1), u); };
+        const a = run(40, 11, j), b = run(22, 12, j >> 1), d = run(64, 13, j >> 1), c = run(9, 14, j >> 2); return mix(mix(g, [250, 250, 252], clamp(1.1 * (a - 0.45), 0, 1) * 0.5 + 0.12 * c), [104, 108, 124], Math.pow(clamp(1.5 * (b * 0.6 + d * 0.4) - 0.55, 0, 1), 1.5) * 0.55); }
       case 'melange': { const i = Math.floor(x * 512), j = Math.floor(y * 512), a = hash2(i >> 2, j, 5), b = hash2(i >> 3, j >> 1, 6); return mix(mix(g, [235, 238, 245], 0.34 * a * a), [20, 22, 30], 0.22 * b * b); }
       // open mesh: a lattice of diamond holes; what shows through them is the skin
       case 'mesh': { const N = 20, u = x * N, v = y * 16, r = Math.floor(v), fx = Math.abs((((u + (r & 1) * 0.5) % 1) + 1) % 1 - 0.5), fy = Math.abs(v - r - 0.5); return mix(g, SKIN, smooth(0.5, 0.36, fx * 1.25 + fy)); }

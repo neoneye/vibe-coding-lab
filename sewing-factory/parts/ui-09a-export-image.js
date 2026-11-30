@@ -33,7 +33,7 @@ const DOC_CSS = `
 @media print { .sheet { box-shadow: none; max-width: none; padding: 0; } .sheet nav.toc { display: none; } }`;
 const escH = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 // What the edges of the pieces are called in the document. A trailing L or R on an edge's own name is the wearer's side.
-const EDGE_WORDS = { side: 'side seam', arm: 'armhole', sh: 'shoulder', shoulder: 'shoulder', hem: 'hem', neck: 'neckline', waist: 'waist edge', cap: 'sleeve head', underA: 'underarm edge, front', underB: 'underarm edge, back', wrist: 'sleeve end',
+const EDGE_WORDS = { side: 'side seam', arm: 'armhole', sh: 'shoulder', shoulder: 'shoulder', hem: 'hem', neck: 'neckline', waist: 'waist edge', cap: 'sleeve head', endA: 'short end', endB: 'other short end', underA: 'underarm edge, front', underB: 'underarm edge, back', wrist: 'sleeve end',
   inseam: 'inside leg', rise: 'front rise', seat: 'seat seam', crotch: 'crotch edge', top: 'top edge', bottom: 'bottom edge', leg: 'leg opening', cut: 'cut-out edge', key: 'keyhole edge', join: 'centre join', in: 'panel seam', cf: 'centre seam', cb: 'centre back edge', v: 'V seam', n: 'back neck part', free: 'free edge', bot: 'bottom edge', sewn: 'inner edge', curve: 'panel curve',
   panel: 'panel seam', armhole: 'armhole', l: 'left edge', r: 'right edge', t: 'top edge', b: 'bottom edge', f: 'front edge', collar: 'collar edge', yoke: 'yoke seam', fly: 'fly edge', pocket: 'pocket edge' };
 const edgeWord = n => { if (EDGE_WORDS[n]) return EDGE_WORDS[n]; const m = /^(.*?)([LR])$/.exec(n); return m && EDGE_WORDS[m[1]] ? `${EDGE_WORDS[m[1]]}, ${m[2] === 'L' ? 'left' : 'right'}` : n; };

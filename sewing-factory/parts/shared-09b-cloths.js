@@ -70,6 +70,7 @@
     dragon: { name: 'Red dragon brocade' },
     crochetstripe: { name: 'Shell-stitch stripes' },
     melange: { name: 'Mélange (heather)' },
+    heather: { name: 'Fine heather' },
     mesh: { name: 'Open mesh' },
     dots: { name: 'Polka dots' },
     harlequin: { name: 'Harlequin diamonds' },
