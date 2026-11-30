@@ -350,7 +350,7 @@
       // a little more; they meet on the shoulder, where they run straight back. (A height for every angle, as the other suits
       // have it, runs out wide over the collarbones and comes to a point on the shoulder.)
       ring = o.cutIn ? (() => { const a = body.sect(y.neck).a + o.neckOut, find = f => { let lo = y.shoulder - 8, hi = yN + 3; for (let k = 0; k < 34; k++) { const m = (lo + hi) / 2; if (f(m) > 0) lo = m; else hi = m; } return (lo + hi) / 2; };
-        const qS = find(m => shell(H, m)[0] - a), yS = shell(H, qS)[1], DF = yS - shell(0, yN - fit.neck)[1], DB = yS - shell(PI, yN - 1.6)[1];
+        const qS = find(m => shell(H, m)[0] - a), yS = shell(H, qS)[1], DF = yS - shell(0, yN - fit.neck)[1], DB = Math.max(0.15, yS - shell(PI, yN - (o.collar ? 0.3 : 1.6))[1]);
         const at = th => find(m => { const P = shell(th, m); return Math.pow(Math.abs(P[0]) / a, 2.3) + Math.pow(Math.max(0, yS - P[1]) / (Math.cos(th) > 0 ? DF : DB), 2.3) - 1; }), tab = []; for (let k = 0; k <= 180; k++) tab.push(at(PI * k / 180));
         return { qS, at: th => { let u = Math.abs(((th + PI) % TAU + TAU) % TAU - PI) / PI * 180; const k = Math.min(179, Math.floor(u)); return lerp(tab[k], tab[k + 1], u - k); } }; })() : null,
       yT = ring ? ring.qS : yN, sc = o.sleeveless ? roundScoop(0.44, yU, yS) : sleeveScoop(body, shell, 0.4, yU, yS);   /* sleeveless: the opening ends at the shoulder tip; higher up the body narrows and pinches it to a point */
@@ -382,10 +382,13 @@
     const fq = top => (a, b) => [frac(a, yK, top), frac(b, yK, top)], topOf = n => n === 'R' ? yTR : o.one ? yUL : yT;   // each side edge runs up to its own top
     const sg = (a, b, topR) => { const tp = n => n === 'R' && topR !== undefined ? topR : topOf(n), fa = fq(tp(a)), fb = fq(tp(b)); return { ['leg' + a]: ['L', ...fa(yK, yLeg)], ['side' + a]: ['L', ...fa(yLeg, yU)], ['arm' + a]: ['L', ...fa(yU, yA)], ['sh' + a]: ['L', ...fa(yA, tp(a))], ['leg' + b]: ['R', ...fb(yK, yLeg)], ['side' + b]: ['R', ...fb(yLeg, yU)], ['arm' + b]: ['R', ...fb(yU, yA)], ['sh' + b]: ['R', ...fb(yA, tp(b))], crotch: ['B', 0, 1], neck: ['T', 0, 1] }; };
     const along = (pf, top) => fnq(pf, yK, top), sideF = along(q => lcF(q) - scF(q), yT), sideB = along(q => PI - (lcB(q) - scB(q)), yT), sideFR = along(q => lcF(q) - scF(q), yTR), sideBR = along(q => PI - (lcB(q) - scB(q)), yTR), sideFL = o.one ? fnq(q => lcF(q), yK, yUL) : sideF, sideBL = o.one ? fnq(q => PI - lcB(q), yK, yUL) : sideB;
+    // o.cutIn: at its top the armhole turns out to the shoulder at once. The inside of the piece opens out gradually over the
+    // last stretch instead; following the edge, it would fold over on itself beside a deep neckline.
+    const calm = f => { const vA = frac(cut.qc - 7, yK, yT), a = f(vA)[0], b = f(1)[0]; return v => [v <= vA ? f(v)[0] : lerp(a, b, (v - vA) / (1 - vA)), f(v)[1]]; };
     const rows = cut ? cut.NR : o.sleeveless ? (o.legRound ? 120 : 40) : o.legRound ? armRows(frac(yS, yK, yT), 112, 128) : armRows(frac(yS, yK, yT), 76, 92);
     const pieces = [
-      { id: 'front', name: 'Front', chart: tc, grain: 0, nu: cut ? 36 : 20, nv: rows, ...(o.front ? { fab: o.front, place: true } : {}), B: lin([-t0, yK], [t0, yK]), T: fnp(-H, H, ynF), L: mir(sideFR), R: sideFL, segs: sg('R', 'L') },
-      { id: 'back', name: 'Back', chart: tc, grain: PI, nu: cut ? 36 : 20, nv: rows, ...(o.back ? { fab: o.back, place: true } : {}), B: lin([PI - t0, yK], [PI + t0, yK]), T: fnp(H, 3 * H, ynB), L: sideBL, R: mir(sideBR, PI), segs: sg('L', 'R') },
+      { id: 'front', name: 'Front', chart: tc, grain: 0, nu: cut ? 36 : 20, nv: rows, ...(cut ? { trueInset: true } : {}), ...(o.front ? { fab: o.front, place: true } : {}), B: lin([-t0, yK], [t0, yK]), T: fnp(-H, H, ynF), L: mir(sideFR), R: sideFL, ...(cut ? { Ls: calm(mir(sideFR)), Rs: calm(sideFL) } : {}), segs: sg('R', 'L') },
+      { id: 'back', name: 'Back', chart: tc, grain: PI, nu: cut ? 36 : 20, nv: rows, ...(cut ? { trueInset: true } : {}), ...(o.back ? { fab: o.back, place: true } : {}), B: lin([PI - t0, yK], [PI + t0, yK]), T: fnp(H, 3 * H, ynB), L: sideBL, R: mir(sideBR, PI), ...(cut ? { Ls: calm(sideBL), Rs: calm(mir(sideBR, PI)) } : {}), segs: sg('L', 'R') },
     ];
     const yG = o.shortGusset ? lerp(yK, y.crotch, 0.35) : y.crotch + 7 /* o.shortGusset: only under the crotch, so it does not black out a sheer panel that runs all the way down */, gs = fnq(q => lcF(q) * 0.96, yK, yG);
     pieces.push({ id: 'gusset', name: 'Gusset lining', chart: tc, grain: 0, nu: 6, nv: 8, layer: -0.4, B: lin([-t0 * 0.96, yK], [t0 * 0.96, yK]), T: lin([-lcF(yG) * 0.96, yG], [lcF(yG) * 0.96, yG]), L: mir(gs), R: gs });
@@ -420,9 +423,9 @@
       const topAt = p => { let lo = yK, hi = yT; for (let n = 0; n < 26; n++) { const m = (lo + hi) / 2; if (m < ynF(p(m))) lo = m; else hi = m; } return lo; };
       const V = line(0, 0.4), qV = topAt(V), P = fnq(V, yK, qV), F = pieces[0], SL = { ...F.segs }, strip = d => Object.fromEntries(Object.entries(SL).filter(([k]) => k.endsWith(d) && !/^(crotch|neck)$/.test(k)));
       pieces.splice(0, 1,
-        { ...F, id: 'frontR', name: 'Side front, right', nu: 22, T: fnp(-H, -V(qV), ynF), B: lin([-t0, yK], [-V(yK), yK]), R: mir(P), segs: { ...strip('R'), v: ['R', 0, 1], crotch: ['B', 0, 1], neck: ['T', 0, 1] } },
-        { ...F, ...(o.vPanel.fab ? { fab: o.vPanel.fab } : {}), id: 'frontV', name: 'Centre front V', nu: 20, T: fnp(-V(qV), V(qV), ynF), B: lin([-V(yK), yK], [V(yK), yK]), L: mir(P), R: P, segs: { vR: ['L', 0, 1], vL: ['R', 0, 1], crotch: ['B', 0, 1], neck: ['T', 0, 1] } },
-        { ...F, id: 'frontL', name: 'Side front, left', nu: 22, T: fnp(V(qV), H, ynF), B: lin([V(yK), yK], [t0, yK]), L: P, segs: { ...strip('L'), v: ['L', 0, 1], crotch: ['B', 0, 1], neck: ['T', 0, 1] } });
+        { ...F, id: 'frontR', name: 'Side front, right', nu: 22, T: fnp(-H, -V(qV), ynF), B: lin([-t0, yK], [-V(yK), yK]), R: mir(P), Ls: null, Rs: null, segs: { ...strip('R'), v: ['R', 0, 1], crotch: ['B', 0, 1], neck: ['T', 0, 1] } },
+        { ...F, ...(o.vPanel.fab ? { fab: o.vPanel.fab } : {}), id: 'frontV', name: 'Centre front V', nu: 20, T: fnp(-V(qV), V(qV), ynF), B: lin([-V(yK), yK], [V(yK), yK]), L: mir(P), R: P, Ls: null, Rs: null, segs: { vR: ['L', 0, 1], vL: ['R', 0, 1], crotch: ['B', 0, 1], neck: ['T', 0, 1] } },
+        { ...F, id: 'frontL', name: 'Side front, left', nu: 22, T: fnp(V(qV), H, ynF), B: lin([V(yK), yK], [t0, yK]), L: P, Ls: null, Rs: null, segs: { ...strip('L'), v: ['L', 0, 1], crotch: ['B', 0, 1], neck: ['T', 0, 1] } });
       // every operation on the front now works on the parts of it
       const part = sg => /[LR]$/.test(sg) ? ['front' + sg.slice(-1)] : ['frontR', 'frontV', 'frontL'], side = e => e.flatMap(([id, sg]) => id === 'front' ? part(sg).map(n => [n, sg]) : [[id, sg]]);
       for (const q of ops) {

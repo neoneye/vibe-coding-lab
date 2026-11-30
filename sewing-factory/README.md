@@ -653,6 +653,9 @@ The rest are options on existing builders:
   have its own cloth. A shiny black elastic ribbon (*Ribbon width*, 0 for none),
   cut straight, is sewn down each side of the V, 7 mm outside its seam. The gusset
   lining is cut short so that it does not show through the mesh.
+  The other sleeveless suits built on the long-sleeve swimsuit (two-cats, colour-band,
+  hourglass, sequin with chains, iridescent high-neck, pink racer, waistcoat) have the
+  same armhole and neck opening.
 - **Black cross-halter dress** (plunge halter dress): each bodice half crosses
   over the chest to the other side of the neck, leaving an opening below the
   crossing.

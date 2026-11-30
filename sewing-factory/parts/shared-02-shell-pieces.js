@@ -162,9 +162,10 @@
     const nu = spec.nu || 14, nv = spec.nv || 22, W = nu + 1, N = W * (nv + 1), ch = spec.chart;
     const P00 = spec.B(0), P10 = spec.B(1), P01 = spec.T(0), P11 = spec.T(1);
     const pq = spec.fill || ((u, v) => {   // spec.fill: a piece whose outline is too bent for the patch below gives its own (u, v) → [p, q]
-      const l = spec.L(v), r = spec.R(v), b = spec.B(u), t = spec.T(u), o = [];
+      // spec.Ls, Rs: softened side edges that the inside of the piece follows, so a sharp turn of the edge does not run on as a crease right across it
+      const l0 = spec.L(v), r0 = spec.R(v), l = spec.Ls ? spec.Ls(v) : l0, r = spec.Rs ? spec.Rs(v) : r0, b = spec.B(u), t = spec.T(u), o = [];
       for (let k = 0; k < 2; k++) o[k] = (1 - u) * l[k] + u * r[k] + (1 - v) * b[k] + v * t[k]
-        - ((1 - u) * (1 - v) * P00[k] + u * (1 - v) * P10[k] + (1 - u) * v * P01[k] + u * v * P11[k]);
+        - ((1 - u) * (1 - v) * P00[k] + u * (1 - v) * P10[k] + (1 - u) * v * P01[k] + u * v * P11[k]) + (1 - u) ** 10 * (l0[k] - l[k]) + u ** 10 * (r0[k] - r[k]);
       return o;
     });
     const pos = new Float32Array(N * 3), flat = new Float32Array(N * 2), par = new Float32Array(N * 2);
@@ -269,6 +270,11 @@
       const d = inset ? clamp(inset / Math.max(1, across !== !!spec.rot ? piece.w : piece.h), 0, 0.45) : 0, out = [];
       for (let k = 0; k <= steps; k++) {
         const s = lerp(s0, s1, k / steps);
+        if (inset && spec.trueInset) {   // measured on the worn piece, for a piece whose rows lie much further apart in one place than in another
+          const at = x => side === 'L' ? [x, s] : side === 'R' ? [1 - x, s] : side === 'B' ? [s, x] : [s, 1 - x]; let x = 0, L = 0, P = piece.at(...at(0)); const st = 0.5 / (across ? nu : nv);
+          while (x < 0.45) { const Q = piece.at(...at(x + st)), l = dist(P, Q); if (L + l >= inset) { x += st * (inset - L) / l; break; } L += l; x += st; P = Q; }
+          out.push(at(x)); continue;
+        }
         out.push(side === 'L' ? [d, s] : side === 'R' ? [1 - d, s] : side === 'B' ? [s, d] : [s, 1 - d]);
       }
       return out;
