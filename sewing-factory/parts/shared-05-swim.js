@@ -351,7 +351,7 @@
   // a little more (out); they meet on the shoulder, where they run straight back. dF, dB: how far below yN the middles lie.
   // (A height for every angle, as other suits have it, runs out wide over the collarbones and comes to a point on the shoulder.)
   function ringNeck(body, shell, out, yN, dF, dB) {
-    const y = body.y, H = PI / 2, a = body.sect(y.neck).a + out, find = f => { let lo = y.shoulder - 8, hi = yN + 3; for (let k = 0; k < 34; k++) { const m = (lo + hi) / 2; if (f(m) > 0) lo = m; else hi = m; } return (lo + hi) / 2; };
+    const y = body.y, H = PI / 2, a = body.sect(y.neck).a + out, find = f => { let lo = Math.min(y.shoulder - 8, yN - Math.max(dF, dB) - 1), hi = yN + 3; for (let k = 0; k < 34; k++) { const m = (lo + hi) / 2; if (f(m) > 0) lo = m; else hi = m; } return (lo + hi) / 2; };
     const qS = find(m => shell(H, m)[0] - a), yS = shell(H, qS)[1], DF = yS - shell(0, yN - dF)[1], DB = Math.max(0.15, yS - shell(PI, yN - dB)[1]);
     const at = th => find(m => { const P = shell(th, m); return Math.pow(Math.abs(P[0]) / a, 2.3) + Math.pow(Math.max(0, yS - P[1]) / (Math.cos(th) > 0 ? DF : DB), 2.3) - 1; }), tab = []; for (let k = 0; k <= 180; k++) tab.push(at(PI * k / 180));
     return { qS, at: th => { let u = Math.abs(((th + PI) % TAU + TAU) % TAU - PI) / PI * 180; const k = Math.min(179, Math.floor(u)); return lerp(tab[k], tab[k + 1], u - k); } };

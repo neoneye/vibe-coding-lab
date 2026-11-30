@@ -683,9 +683,9 @@ The rest are options on existing builders:
   teal leaves in satin stitch, which cover the cloth's own texture. The belt is left out.
 - **Red vinyl unitard** and **navy and yellow swim unitard** (catsuit without
   sleeves or collar, legs to mid-thigh): the second has a yellow yoke as a
-  placement print; its white side stripes barely show. Its neckline is an oval
-  seen head-on and its armholes are cut in to narrow straps (`ringNeck`,
-  `cutArm`, `tankFill`); the straps of its pattern are laid flat by their true
+  placement print; its white side stripes barely show. Both have an oval
+  neckline seen head-on and armholes cut in to narrow straps (`ringNeck`,
+  `cutArm`, `tankFill`); the straps of the pattern are laid flat by their true
   lengths.
 - **Gold ring keyhole monokini** (monokini whose tall cups stay apart: their inner edges run side by side down into the opening, an open metal ring sits in the gap, and a lace knotted to each side of it runs round the body to a bow at the back; each front half is cut in two at the ring, so the two cups and the two lower fronts can each take their own fabric; front and back narrow to the hip and meet there in a side seam a couple of centimetres long).
 - **Black zip sports romper** (catsuit with short legs and short sleeves, a

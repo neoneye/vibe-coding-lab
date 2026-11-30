@@ -397,7 +397,7 @@
       build: (b, f) => ladderback(b, f) },
     redunitard: { name: 'Red vinyl unitard', cloth: 'vinyl', print: 'solid', colour: '#c4121c', thread: '#9c0e16', stretch: [0.9, 0.95], usual: ['vinyl', 'gloss', 'pu'],
       fit: [{ key: 'length', label: 'Leg length', min: 8, max: 100, def: 38, step: 1, unit: '%' }],
-      build: (b, f) => catsuit(b, { ...f, zip: 0, sleeve: 20 }, { sleeveless: true, noCollar: true, neckF: 8, neckB: 13 }) },
+      build: (b, f) => catsuit(b, { ...f, zip: 0, sleeve: 20 }, { sleeveless: true, noCollar: true, neckF: 8.5, neckB: 13, neckOut: 2.5, cutIn: 0.67, corner: 12 }) },
     yokeunitard: { name: 'Navy and yellow swim unitard', cloth: 'tricot', print: 'solid', colour: '#1c2238', thread: '#1c2238', stretch: [0.86, 0.94], usual: ['tricot', 'gloss'],
       fit: [{ key: 'length', label: 'Leg length', min: 8, max: 100, def: 30, step: 1, unit: '%' }],
       build: (b, f) => catsuit(b, { ...f, zip: 2, sleeve: 20 }, { sleeveless: true, noCollar: true, neckF: 8.5, neckB: 9, neckOut: 2.5, cutIn: 0.67, corner: 12, shortZip: 0.3, front: { print: 'yokeblock' }, back: { print: 'yokeblock' } }) },
