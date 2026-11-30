@@ -483,6 +483,8 @@
     // Every piece that does not follow the legs by itself (skirts, dress and coat bodies, their zips and straps) is kept
     // outside the posed legs. Trouser legs and swimwear follow the stance in their own charts; sleeves are on the arms.
     { const push = legPush(body); if (push) for (const sp of raw.pieces) if (!sp.push && !sp.weld && !(sp.chart && (sp.chart.f0 || sp.chart.flipY))) sp.push = push; }
+    // On a side without a sleeve the cloth lies on the rounded join of arm and torso.
+    { const has = s => raw.pieces.some(p => p.id === 'sleeve' + s), L = has('L'), R = has('R'); if (!L || !R) { const lift = SF.shoulderPush(body, sgn => sgn > 0 ? L : R); for (const sp of raw.pieces) if (!sp.weld && !(sp.chart && sp.chart.flipY)) { const own = sp.push; sp.push = own ? P => lift(own(P)) : lift; } } }
     const pieces = raw.pieces.map(sp => SF.buildPiece(sp, sp.ribbon ? [1, 1] : G.stretch)), byId = Object.fromEntries(pieces.map(p => [p.id, p]));
     const trimIds = new Set(raw.trims.map(t => t.id));
     const get = pid => { const p = byId[pid]; if (!p) throw new Error(`${id}: unknown piece "${pid}"`); return p; };

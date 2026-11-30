@@ -249,6 +249,16 @@ function buildFigure() {
     // The upper neck is shaded by the same rule as the part of the head drawn down onto it (see headMesh), so the light
     // does not break where the two meet.
     { const P = tg.attributes.position, N = tg.attributes.normal; for (let k = 0; k < P.count; k++) { const t = smooth(y.neck - 4, y.neck + 1.3, P.getY(k)); if (!t) continue; const px = P.getX(k), pz = P.getZ(k), bb = pz > 0 ? 0.95 : 1.05, nz = pz / (bb * bb), nl = Math.hypot(px, nz) || 1, x = lerp(N.getX(k), px / nl, t), yy = lerp(N.getY(k), 0, t), z = lerp(N.getZ(k), nz / nl, t), l = Math.hypot(x, yy, z) || 1; N.setXYZ(k, x / l, yy / l, z / l); } }
+    // A side with a sleeve keeps the plain shoulder under it: the sleeve covers the join, and is drafted on that shape.
+    const sleeve = sgn => garment && S.dress !== false ? garment.byId['sleeve' + (sgn > 0 ? 'L' : 'R')] : null, joint = SF.shoulderField(b);
+    const reach = Object.fromEntries([1, -1].map(g => [g, joint.K * lerp(1.1, 0.5, joint.hang[g])]));   // a hanging arm's join is narrow
+    { const P = tg.attributes.position, N = tg.attributes.normal, seen = [];   // the torso's part of the rounded join
+      for (let k = 0; k < P.count; k++) {
+        const p = [P.getX(k), P.getY(k), P.getZ(k)], sgn = p[0] >= 0 ? 1 : -1; if (p[1] < joint.y0 + 1 || p[1] > y.neck - 0.5 || sleeve(sgn)) continue;
+        const d = joint.arm(sgn, p).d; if (d > reach[sgn] || d < -1.6) continue;
+        const q = joint.settle(sgn, p); P.setXYZ(k, ...q); seen.push([k, sgn, q, smooth(reach[sgn], reach[sgn] * 0.7, d)]);
+      }
+      for (const [k, sgn, q, e] of seen) { const h = joint.shade(sgn, q), w = h.w * e, g = h.n, x = lerp(N.getX(k), g[0], w), yy = lerp(N.getY(k), g[1], w), z = lerp(N.getZ(k), g[2], w), l = Math.hypot(x, yy, z) || 1; N.setXYZ(k, x / l, yy / l, z / l); } }
     figure.add(new THREE.Mesh(tg, skin));
     for (const sgn of [1, -1]) {
       const legLow = SHOES[S.shoe] && SHOES[S.shoe].hideToes ? -1.6 /* a boot that hides the whole foot: the leg stops inside its shaft, or with the leg swung out its bare end showed between shaft and foot */ : SHOES[S.shoe] && SHOES[S.shoe].heel > 0 ? 2.5 : 1.3;   // the foot is drawn up round the ankle and hides the leg's end there, so the leg stops just under the ankle (further down it showed through the heel). On a raised heel the foot tips away from the leg, and the leg runs on down into it as before
@@ -265,11 +275,22 @@ function buildFigure() {
       // Shoulder: the arm grows out of the torso like modelled clay. The first rows of this surface lie on the
       // torso itself (a loop round the shoulder that shrinks), so it starts flush and with the torso's own shading;
       // then it eases over to the arm's rings. No joint ball and no cut end of a tube.
-      const tJ = 13, yU = y.armpit - 2.5, yT = y.shoulder + 2.6, yc = (yU + yT) / 2, ry = (yT - yU) / 2, Wt = 0.62;
+      const slv = sleeve(sgn), tS = 13, tJ = slv ? tS : Math.min(Math.max(17, joint.exit[sgn] + 12), 0.5 * b.armLen - 4.5), NA = slv ? 56 : 44, yU = y.armpit - 2.5, yT = y.shoulder + 2.6, yc = (yU + yT) / 2, ry = (yT - yU) / 2, Wt = 0.62;
       const loop = (al, sc) => vt(sgn * (PI / 2 - Wt * sc * Math.sin(al)), yc + ry * sc * Math.cos(al));
       // the part of this surface that leaves the torso and becomes the arm, kept for the sleeves (see the sleeve liner)
-      shoulderSurf[sgn] = (al, q) => { const w = q * q * (3 - 2 * q), t = lerp(-3.5, tJ, q), T = loop(al, lerp(0.84, 0.3, q)), A = b.armPoint(sgn, al, t, b.armR(Math.max(0, t)) * (1 + 0.24 * Math.exp(-Math.pow((t - 2) / 6, 2)))); return [lerp(T[0], A[0], w), lerp(T[1], A[1], w), lerp(T[2], A[2], w)]; };
-      figure.add(new THREE.Mesh(gridGeo(28, 30, (u, v) => {
+      shoulderSurf[sgn] = (al, q) => { const w = q * q * (3 - 2 * q), t = lerp(-3.5, tS, q), T = loop(al, lerp(0.84, 0.3, q)), A = b.armPoint(sgn, al, t, b.armR(Math.max(0, t)) * (1 + 0.24 * Math.exp(-Math.pow((t - 2) / 6, 2)))); return [lerp(T[0], A[0], w), lerp(T[1], A[1], w), lerp(T[2], A[2], w)]; };
+      const A1 = b.arms[sgn];
+      let joinN = null;   // the normals of the join's last ring, shared with the arm that goes on from it
+      if (!slv) {
+        // the arm's part of the join: a round end at the joint, then rings along the arm, each point moved out to the skin
+        const NJ = 27, vC = 0.26, rr = [], W = NA + 1, g = gridGeo(NA, NJ, (u, v) => {
+          const al = sgn > 0 ? TAU * u : -TAU * u, t = v <= vC ? 0 : tJ * (v - vC) / (1 - vC), ps = v < vC ? PI / 2 * (v / vC) : PI / 2, c = b.armFrame(sgn, t).c, R = b.armPoint(sgn, al, t, 1), e = [0, 1, 2].map(i => (R[i] - c[i]) * Math.sin(ps) - A1.d[i] * Math.cos(ps)), P = [0, 1, 2].map(i => c[i] + e[i] * (v >= 1 ? b.armR(t) : joint.rArm(sgn, t, Math.sin(al) * Math.sin(ps))));
+          const deep = joint.torso(P).d < -1.6, Q = v >= 1 || deep ? P : joint.settle(sgn, P); rr.push(deep ? null : [Q, t]); return Q;
+        }, true), N = g.attributes.normal;
+        rr.forEach((r, k) => { if (!r) return; const [Q, t] = r; if (t > tJ - 0.5) return; const h = joint.shade(sgn, Q), n = h.n, w = (1 - smooth(tJ - 4, tJ - 0.5, t)) * h.w; if (!w) return; const x = lerp(N.getX(k), n[0], w), yy = lerp(N.getY(k), n[1], w), z = lerp(N.getZ(k), n[2], w), l = Math.hypot(x, yy, z) || 1; N.setXYZ(k, x / l, yy / l, z / l); });
+        joinN = []; for (let i = 0; i <= NA; i++) { const k = NJ * W + i; joinN.push([N.getX(k), N.getY(k), N.getZ(k)]); }
+        figure.add(new THREE.Mesh(g, skin));
+      } else figure.add(new THREE.Mesh(gridGeo(28, 30, (u, v) => {
         const al = sgn > 0 ? TAU * u : -TAU * u, v1 = 0.22;
         if (v <= v1) return loop(al, lerp(1, 0.84, v / v1));
         const q = (v - v1) / (1 - v1), w = q * q * (3 - 2 * q), t = lerp(-3.5, tJ, q);
@@ -277,8 +298,8 @@ function buildFigure() {
         return [lerp(T[0], A[0], w), lerp(T[1], A[1], w), lerp(T[2], A[2], w)];
       }, true), skin));
       // a sleeve's rows are too far apart to follow a sharply bent elbow, and the elbow came through them: under a sleeve it is drawn a little slimmer
-      const slv = garment && S.dress !== false ? garment.byId['sleeve' + (sgn > 0 ? 'L' : 'R')] : null, A1 = b.arms[sgn], tuck = slv && slv.spec.B && slv.spec.B(0)[1] > A1.tE + 6 ? Math.min(1.1, A1.be * 0.9) : 0;
-      figure.add(new THREE.Mesh(gridGeo(56, 36, (u, v) => { const t = lerp(tJ, S.hands === 'natural' ? b.armLen - b.armCuff + 0.1 : b.armLen, v); return b.armPoint(sgn, sgn > 0 ? TAU * u : -TAU * u, t, b.armR(t) - tuck * smooth(A1.tE - 7, A1.tE - 2, t) * (1 - smooth(A1.tE + 2, A1.tE + 7, t))); }, true), skin)) /* a natural hand brings the end of the forearm with it */;
+      const tuck = slv && slv.spec.B && slv.spec.B(0)[1] > A1.tE + 6 ? Math.min(1.1, A1.be * 0.9) : 0;
+      const armG = gridGeo(NA, 36, (u, v) => { const t = lerp(tJ, S.hands === 'natural' ? b.armLen - b.armCuff + 0.1 : b.armLen, v); return b.armPoint(sgn, sgn > 0 ? TAU * u : -TAU * u, t, b.armR(t) - tuck * smooth(A1.tE - 7, A1.tE - 2, t) * (1 - smooth(A1.tE + 2, A1.tE + 7, t))); }, true); if (joinN) joinN.forEach((n, i) => armG.attributes.normal.setXYZ(i, ...n)); figure.add(new THREE.Mesh(armG, skin)) /* a natural hand brings the end of the forearm with it */;
       const hp = b.armPoint(sgn, 0, b.armLen + 0.045 * H, 0), hf = b.armFrame(sgn, b.armLen), hx = new THREE.Vector3(...hf.A.u), hy2 = new THREE.Vector3(...hf.d).negate();
       if (S.hands === 'ellipsoid') { const hand = ball(skin, 2.2, 0.052 * H, 3.6, hp[0], hp[1], hp[2]); hand.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(hx, hy2, new THREE.Vector3().crossVectors(hx, hy2))); figure.add(hand); }
       else {   // a hand with fingers: wrist at the end of the arm, fingers on along it, the palm towards the body and the thumb forward

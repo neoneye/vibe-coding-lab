@@ -232,7 +232,7 @@ Pose has the pose buttons, the arm, elbow, stance and head sliders and their
 Randomize and Reset. An **Animated** toggle beside them makes Randomize, Reset
 and the pose presets move the figure to the new pose over about 1.3 seconds
 instead of jumping to it. The figure and the garment are rebuilt for every
-in-between pose (about 30 to 40 ms a step for most garments, about 130 ms for
+in-between pose (about 30 to 50 ms a step for most garments, about 130 ms for
 the swimwear), so the transition is timed by the clock and shows fewer steps on
 a slow machine. Touching a pose slider stops it. Shoes has the shoe picker. On Pose, Shoes and Type the
 chosen garment is shown on the figure.
@@ -969,6 +969,15 @@ The close sleeves of catsuits, long-sleeve swimsuits and the wrap tee are kept
 outside the body as worn (`headOver`): where the tube of the arm would run inside
 the shoulder, the sleeve lies on the bodice's own surface instead.
 
+Where the arm leaves the torso the two are one shape with a rounded join, in any
+pose (`parts/shared-01b-shoulder.js`): the skin is a smooth minimum of the
+distance to the torso and the distance to the arm, and both meshes are moved on
+to it and shaded by it. The join is widest where the two surfaces meet at a right
+angle and closes to nothing where they face each other, so a hanging arm does not
+grow on to the side. Cloth without a sleeve is lifted with the join. On a side
+with a sleeve the plain shoulder is kept under it. The wider the chest, the
+further down the arm the join lies.
+
 ## The lower body
 
 Each side of the lower body is one surface: the thigh, whose ring opens out
@@ -1059,6 +1068,7 @@ them into one self-contained page when it builds the site. The parts, in the ord
 | `parts/style.css` | the page's styles |
 | `parts/body.html` | the page's markup: header, side panels, canvas |
 | `parts/shared-01-body.js` | test harness, small helpers, measurements, figures and the body model |
+| `parts/shared-01b-shoulder.js` | the rounded join of arm and torso |
 | `parts/shared-02-shell-pieces.js` | the garment shell, charts, and how one pattern piece is built and unrolled |
 | `parts/shared-03-drafting-trousers.js` | shared drafting blocks; trousers, jeans, shorts |
 | `parts/shared-04-shirt-dress.js` | hosiery, shirt, dress, slip dress, skirt, tops, halter dress |
