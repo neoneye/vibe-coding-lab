@@ -645,7 +645,9 @@ The rest are options on existing builders:
 
 - **Black bodysuit with a sheer V** (long-sleeve swimsuit without its sleeves;
   `cutIn`: the armhole runs straight up, well inside the arm, to a short shoulder
-  seam, and its edges are elasticated and coverstitched). The front is cut as three
+  seam, and its edges are elasticated and coverstitched; the neck opening is half an
+  oval in front and half an oval behind, running straight back over the shoulders).
+  The front is cut as three
   pieces (`vPanel`): a centre V of fine mesh from the neck to the crotch (its width
   at both ends is a fit setting) and a side front on each side of it, so each can
   have its own cloth. A shiny black elastic ribbon (*Ribbon width*, 0 for none),
