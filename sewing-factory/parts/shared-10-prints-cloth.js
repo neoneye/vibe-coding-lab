@@ -153,6 +153,7 @@
       case 'harlequin': { const u = x * 3, v = y * 2, d = Math.abs(u - Math.floor(u) - 0.5) + Math.abs(v - Math.floor(v) - 0.5); return d < 0.5 ? g : [34, 30, 28]; }   // diamonds of the ground colour on black
       case 'pastel': { const C = [[246, 170, 190], [250, 200, 160], [250, 236, 160], [200, 232, 170], [170, 226, 200], [166, 204, 240], [190, 184, 238], [226, 180, 226]], t = x * 16, f = t - Math.floor(t), i = ((Math.floor(t) % 8) + 8) % 8; return mix(C[i], [252, 250, 246], smooth(0.36, 0.5, Math.abs(f - 0.5))); }   // eight pastel stripes with a fine white line between; 16 per tile, so the tile wraps
       case 'fishnet1': case 'fishnet2': case 'fishnet3': case 'fishnet4': { return netAt(x, y, g, [8, 16, 32, 64][+print.slice(-1) - 1]); }
+      case 'edgelace': { const u = x * 48, v = y * 48, r = Math.floor(v), fx = u + (r & 1) * 0.5 - Math.floor(u + (r & 1) * 0.5) - 0.5, fy = v - r - 0.5; return mix(mix(g, [255, 255, 255], 0.14 * smooth(0.1, 0.3, Math.abs(fy))), [70, 20, 50], 0.22 * smooth(0.22, 0.12, Math.hypot(fx, fy))); }   // a close ground with rows of tiny eyelets
       case 'picot': {   // a narrow elastic with loops along its edge: rows of small rings on a close net
         const u = x * 40, v = y * 40, fx = u - Math.floor(u) - 0.5, fy = v - Math.floor(v) - 0.5, d = Math.hypot(fx, fy);
         return mix(SKIN, g, Math.max(smooth(0.1, 0.02, Math.abs(d - 0.36)), smooth(0.14, 0.06, Math.abs(fy)) * 0.9)); }
@@ -312,6 +313,8 @@
       case 'jersey': { const u = i & 7, v = j & 7, a = Math.abs(u - 3.5) / 3.5; return 0.9 + 0.2 * Math.abs(((v / 8 + a * 0.5) % 1) - 0.5); }
       case 'sequin': { const N = 40, r = j * N / S, row = Math.floor(r), c = i * N / S + (row & 1) * 0.5, cx = Math.floor(c), d = Math.hypot(c - cx - 0.5, r - row - 0.5) * 2; return d < 0.94 ? 0.7 + 0.75 * h(cx % N, row, 9) : 0.42; }
       case 'rib': { const u = (i * 36 / S) % 1; return 0.78 + 0.3 * smooth(0, 0.3, u) * smooth(1, 0.55, u) + 0.04 * (((j * 96 / S + Math.abs(u - 0.4) * 2) % 1) - 0.5); }
+      case 'finerib': { const u = (i * 96 / S) % 1; return 0.93 + 0.1 * Math.sin(Math.PI * u); }
+      case 'stockinette': { const u = i * 30 / S, f = u - Math.floor(u), v = j * 40 / S + Math.abs(f - 0.5) * 1.5; return 0.84 + 0.14 * Math.pow(Math.abs(Math.sin(TAU * f)), 0.6) + 0.1 * Math.cos(TAU * v); }   /* columns of Vs */
       case 'cable': { const u = i * 20 / S, c = Math.floor(u), f = u - c, r = c & 1 ? Math.abs(Math.sin(Math.PI * 3 * f)) : smooth(0.2, 0.06, Math.abs(f - 0.5 - 0.2 * Math.sin(TAU * 16 * j / S + c * 1.7))); return 0.93 + 0.08 * r; }
       case 'crochet': return 0.98 + 0.04 * Math.sin(TAU * 64 * j / S) * Math.sin(TAU * 64 * i / S);
       case 'crinkle': return 0.97 + 0.07 * Math.sin(TAU * 32 * i / S) * Math.sin(TAU * 32 * j / S);
