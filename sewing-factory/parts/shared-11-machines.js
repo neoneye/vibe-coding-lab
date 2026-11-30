@@ -310,6 +310,7 @@
     elastic: { name: 'Elastic application', desc: 'A strip of elastic sewn to the edge of a ply with a stitch that stretches.' },
     edge: { name: 'Edge finish', desc: 'The raw edge of a single ply wrapped in thread so it cannot fray.' },
     topstitch: { name: 'Topstitch', desc: 'A turned-under edge (pocket, yoke, fly) stitched down flat on to the ply below.' },
+    binding: { name: 'Binding', desc: 'A strip wrapped round a raw edge, so that it shows on both sides and shuts the edge in.' },
     zip: { name: 'Zip setting', desc: 'The folded edge of the opening stitched to the zip tape, close beside the teeth.' },
     bartack: { name: 'Bar tack', desc: 'A dense bar of stitches across a belt loop or pocket corner.' },
     buttonhole: { name: 'Buttonhole', desc: 'A slot bound by two zigzag beads and two end bars, cut open afterwards.' },

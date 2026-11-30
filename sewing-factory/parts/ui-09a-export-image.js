@@ -34,7 +34,7 @@ const DOC_CSS = `
 const escH = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 // What the edges of the pieces are called in the document. A trailing L or R on an edge's own name is the wearer's side.
 const EDGE_WORDS = { side: 'side seam', arm: 'armhole', sh: 'shoulder', shoulder: 'shoulder', hem: 'hem', neck: 'neckline', waist: 'waist edge', cap: 'sleeve head', underA: 'underarm edge, front', underB: 'underarm edge, back', wrist: 'sleeve end',
-  inseam: 'inside leg', rise: 'front rise', seat: 'seat seam', crotch: 'crotch edge', top: 'top edge', bottom: 'bottom edge', leg: 'leg opening', cut: 'cut-out edge', key: 'keyhole edge', join: 'centre join', in: 'panel seam', cf: 'centre seam', curve: 'panel curve',
+  inseam: 'inside leg', rise: 'front rise', seat: 'seat seam', crotch: 'crotch edge', top: 'top edge', bottom: 'bottom edge', leg: 'leg opening', cut: 'cut-out edge', key: 'keyhole edge', join: 'centre join', in: 'panel seam', cf: 'centre seam', cb: 'centre back edge', v: 'V seam', n: 'back neck part', free: 'free edge', bot: 'bottom edge', sewn: 'inner edge', curve: 'panel curve',
   panel: 'panel seam', armhole: 'armhole', l: 'left edge', r: 'right edge', t: 'top edge', b: 'bottom edge', f: 'front edge', collar: 'collar edge', yoke: 'yoke seam', fly: 'fly edge', pocket: 'pocket edge' };
 const edgeWord = n => { if (EDGE_WORDS[n]) return EDGE_WORDS[n]; const m = /^(.*?)([LR])$/.exec(n); return m && EDGE_WORDS[m[1]] ? `${EDGE_WORDS[m[1]]}, ${m[2] === 'L' ? 'left' : 'right'}` : n; };
 // How each kind of seam is worked, step by step, at a home machine. The factory's own machine is named beside it.
@@ -81,19 +81,30 @@ function trimHow(ids, P, slick) {
   if (out.length) out.push(slick ? 'Do not iron. Wipe off any chalk with a damp cloth.' : 'Press each piece under a cloth once it is stitched down.');
   return out;
 }
+// A binding: a strip wrapped round a raw edge. Some are drawn as pieces of their own, at their finished width; some are only named by the edges they go on.
+function bindHow(t, cover, hold, list) {
+  const st = t.bind.strips, w = st.length ? st.reduce((a, s) => a + s.w, 0) / st.length : 0.8, n = Math.max(0.6, w), run = st.length ? st : t.stitched.map(e => ({ name: `${e.piece}, ${e.edge}`, len: e.len })), give = t.bind.stretch >= 20;
+  return [(st.length ? `The strips are drawn, and laid in the cutting plan, at their finished width of ${cm(w)}. Cut them four times as wide, ${cm(4 * n)}, and 2 cm longer than they are drawn: ` : `Cut a strip for each edge, four times as wide as the finished binding (${cm(4 * n)} for one of ${cm(n)}) and 2 cm longer than the edge: `) + `${list(run.map(s => `${s.name}: ${cm(s.len + 2)}`), 8)}. ${give ? 'Cut them across the roll, whichever way the plan lays them, so that their greatest stretch runs along them.' : 'Cut them on the bias, at 45 degrees to the selvedge: a strip cut along the grain will not bend round a curve.'}`,
+    `Lay a strip on the edge, right sides together and raw edges level, and hold it with ${hold}${give ? ', stretching it very slightly round the curves' : ''}. Sew ${cm(n)} in from the edge${give ? ' with a stitch that stretches' : ''}. On a ring, such as a wrist or a leg, join the two ends of the strip first.`,
+    `Trim the edge to a little less than ${cm(n)}. Fold the strip over it to the wrong side and turn its own raw edge under, so that the fold just covers the first row. At a point or a corner fold a mitre; at an end turn the strip in.`,
+    `Stitch from the right side close to the inner edge of the binding${cover ? ' with the coverstitch (or a stretch twin needle)' : ''}, ${cm(t.len)} in all, catching the fold underneath.`, t.slick ? 'Do not iron.' : 'Press lightly from the wrong side.'];
+}
 // How one step is worked, written from what the step actually joins: which pieces, how long, how much to ease, how
 // deep the hem, how long the elastic. What a machine cannot do (an overlocker cannot sew backwards) is not asked of it.
 // A join the audit found faulty is not eased here: the step is blocked, and these lines apply once it is corrected.
 function howFor(seam, mid, t) {
   const ovl = OVERLOCKS.includes(mid), cover = mid === 'cover', hold = t.slick ? 'clips' : 'pins', list = (a, n = 6) => a.slice(0, n).join('; ') + (a.length > n ? `; and ${a.length - n} more` : '');
+  if (t.bind) return bindHow(t, cover, hold, list);
   const eased = t.joins.filter(j => j.fit === 'ease' && !j.gather), gathered = t.joins.filter(j => j.gather), stay = t.joins.some(j => j.mixed);
   const bj = t.joins.find(j => j.band);
   const bandLine = bj && seam !== 'elastic' ? [`First make up the ${bj.band.name.toLowerCase()}: it is a doubled strip, cut ${cm(2 * bj.band.width + 2)} wide (twice its finished width of ${cm(bj.band.width)}, plus seam allowances) and ${cm(bj.band.length + 2)} long. Fold it lengthwise right sides together, stitch across both short ends, turn it right side out and press${bj.lap ? `. It is ${cm(bj.lap)} longer than the edge it is sewn to: that extra is the lap that carries the button` : ''}.`] : [];
+  const clear = seam === 'superimposed' && /clear elastic/i.test(t.note || '') ? [`Cut clear elastic, 6 to 8 mm wide, 2 cm longer than each seam: ${list(t.joins.map(j => cm(Math.max(j.a.len, j.b.len) + 2)))}. Lay it on the wrong side of the upper layer along the stitching line${ovl ? ', through the tape slot of the foot if there is one' : ''}, and let the machine sew it in with the seam, neither stretched nor slack. Sew the first 2 cm of elastic alone to get it started, hold it up in front of the foot, and put no ${hold} through it.`] : [];
   if (seam === 'superimposed' && t.joins.length) return [...bandLine,
     `Lay each pair of edges listed under Join right sides together, raw edges level${t.joins.length > 1 ? ` (${t.joins.length} seams in this step)` : ''}.${stay ? ' Where a stretch cloth meets one that does not stretch, lay the stretch cloth underneath, against the feed dogs, and stitch a narrow tape into the seam so it cannot grow.' : ''}`,
     ...(gathered.length ? [`Gather first: ${list(gathered.map(j => `${j.ease.longer} is cut ${cm(j.ease.by)} fuller on purpose`))}. Run two rows of long stitches (4 mm) inside the seam allowance of the fuller edge, draw up the bobbin threads until it is as long as the edge it meets, and spread the gathers evenly.`] : []),
     eased.length ? `Match the two ends of each seam, then halve and quarter both edges and hold them together with ${hold} at those points. The edges are not the same length: ${list(eased.map(j => `${j.ease.longer} is ${cm(j.ease.by)} longer`))}. Spread that extra evenly between the ${hold}; do not let it collect at one end.`
       : `Match the two ends of each seam, then the middle, and hold with ${hold}${ovl ? ' placed clear of the knife' : ' across the stitching line about every 8 cm'}.${gathered.length || t.joins.some(j => j.fit === 'fault') ? '' : ' The edges are the same length, so neither is stretched.'}`,
+    ...clear,
     ovl ? `Feed each seam through the overlocker with the cut edges against the knife guide, ${cm(t.len)} in all. It trims, sews and wraps the edge in one pass. Take each ${t.slick ? 'clip' : 'pin'} out before it reaches the knife. An overlocker cannot sew backwards: run off the end and leave a 5 cm chain of thread.`
       : `Sew along the stitching line, 1 cm in from the cut edge, ${cm(t.len)} in all. Start and finish each seam with three or four stitches back and forth so it cannot run open.`,
     ovl ? 'Thread each chain back under the stitches with a blunt needle, or knot it close to the cloth. Press the seam to one side: an overlocked seam cannot be pressed open.' : t.slick ? 'Do not iron. Finger-press the allowances open, or roll them flat with a seam roller.' : 'Press each seam flat as it was sewn, then press the allowances open.'];

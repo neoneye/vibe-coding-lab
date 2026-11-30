@@ -85,7 +85,7 @@
       pieces.push(Z.piece);
     }
     const ops = [
-      { name: 'Shoulder seams', machine: 'overlock4', seam: 'superimposed', joins: [J('front.shL', 'back.shL', 0.3), J('front.shR', 'back.shR', 0.3)], bring: ['front', 'back'], note: 'Coated stretch cloth is sewn like swimwear, with one difference: the surface drags under the foot, so it is fed with a roller foot or a strip of tissue, and nothing is pinned because every hole stays.' },
+      { name: 'Shoulder seams', machine: 'overlock4', seam: 'superimposed', joins: [J('front.shL', 'back.shL', 0.3), J('front.shR', 'back.shR', 0.3)], bring: ['front', 'back'], note: 'Stretch cloth is sewn on the overlock, whose looped threads give with it. If the cloth has a coating, its surface drags under the foot: feed it with a roller foot or a strip of tissue, and use clips, because every pin hole stays.' },
       { name: 'Set in the sleeves', machine: 'overlock4', seam: 'superimposed', joins: [J('sleeveL.cap', 'front.armL+back.armL', 0.3), J('sleeveR.cap', 'front.armR+back.armR', 0.3)], note: 'The sleeves go in flat while the sides are still open.' },
       { name: 'Close side and underarm seams of the bodice', machine: 'overlock4', seam: 'superimposed', joins: [J('front.sideL', 'back.sideL', 0.1), J('front.sideR', 'back.sideR', 0.1), J('sleeveL.underA', 'sleeveL.underB'), J('sleeveR.underA', 'sleeveR.underB')], note: 'One run from the waist, through the armpit and down to the wrist.' },
       ...lowOps,

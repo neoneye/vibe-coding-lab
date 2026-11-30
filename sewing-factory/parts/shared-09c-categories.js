@@ -65,7 +65,7 @@
     meshzip: 'dotfoil/solid net/fishnet4 tricot/solid', pythongold: 'tricot/python foil/solid', zipgold: 'smoothfoil/solid tricot/solid', zipsilver: 'champfoil/solid tricot/solid',
     crosslace: 'tricot/solid foil/solid', meshinset: 'tricot/solid net/fishnet3', sequinbody: 'sequin/solid net/fishnet4 tricot/solid', lacehalter: 'net/heartlace tricot/solid',
     redfoilbody: 'foil/meshswirl net/fishnet4 foil/solid tricot/solid', cablehalter: 'cable/solid crinkle/solid', lacebralette: 'jersey/melange net/guipure satin/solid net/picot', ladderhalter: 'tricot/solid tricot/mesh',
-    sheervbody: 'jersey/solid net/fishnet5 shinyribbon/solid', flowerromper: 'sequinrows/embroidery satin/solid', yokeunitard: 'tricot/solid tricot/yokeblock', vestswim: 'tricot/vestsuit tricot/solid',
+    sheervbody: 'jersey/solid net/fishnet5 shinyribbon/solid', flowerromper: 'sequinrows/embroidery satinlycra/solid', yokeunitard: 'tricot/solid tricot/yokeblock', vestswim: 'tricot/vestsuit tricot/solid',
     meshtee: 'holomesh/solid jersey/solid tricot/solid', denimhearts: 'stretchdenim/solid jersey/solid', meshtop: 'tulle/solid tricot/solid', raincoat: 'clearpvc/solid pu/solid',
     crewgrey: 'chino/solid jersey/solid', uniformbelt: 'chino/solid pu/solid', crocsuit: 'nappa/solid croc/solid', redmonokini: 'foil/solid chainmail/solid',
     thedress: 'thedress/tiers thedress/lace',
