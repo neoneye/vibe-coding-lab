@@ -407,7 +407,7 @@ const MazeCore = (() => {
   // Each kind has its own idea of where to go: straight after the player, to where the player is heading, or on its own
   // rounds until the player is near. All of them lose interest for a while now and then.
   const LOOPS = 0.2, MON_SPEED = 0.7, CATCH_R = 0.85, MON_R = 0.3, SCARE_T = 2.3, CAUGHT_T = 3.4, LEAN_IN = 0.65, STRIDE = 1.35;
-  const KINDS = [{ name: 'chaser', pace: 1, height: 6.1 }, { name: 'ambusher', pace: 0.94, height: 6.8 }, { name: 'prowler', pace: 1.12, height: 5.5 }];
+  const KINDS = [{ name: 'chaser', pace: 1, height: 3.05 }, { name: 'ambusher', pace: 0.94, height: 3.25 }, { name: 'prowler', pace: 1.12, height: 2.9 }];
   const monsterCount = (m) => (m.w <= 5 ? 1 : m.w <= 8 ? 2 : m.w <= 12 ? 3 : 5);
   class Hunt {
     constructor(m, seed = 1) {
@@ -677,6 +677,7 @@ const CMTests = {
     }
 
     // Monsters.
+    check('a little taller than the hedge', C.KINDS.every((k) => k.height > 2.15 + 0.6 && k.height < 2.15 + 1.2));
     const LOOPS = C.LOOPS;
     {   // turns: only changes of direction count, not going back
       const m = C.makeMaze(8, 8, 4, 1), h = new C.Hunt(m, 1); h.cell = 9; h.dir = null;
@@ -727,7 +728,7 @@ const CMTests = {
 </script>
 <script type="module">
 import * as THREE from 'three';
-const { DEG, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, index, clearance, Hunt, KINDS, monsterCount, LOOPS, MON_SPEED, SCARE_T, CAUGHT_T, STRIDE, headFromMatrix, meanHead, relative, HeadFilter, walkFromLean, turnFromYaw, lensK, lensRadius, lensAngle, lensHalf, Rig, DemoHead, DEFAULTS, REST, TURN_SPAN, BACK_START } = MazeCore;
+const { DEG, THICK, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, index, clearance, Hunt, KINDS, monsterCount, LOOPS, MON_SPEED, SCARE_T, CAUGHT_T, STRIDE, headFromMatrix, meanHead, relative, HeadFilter, walkFromLean, turnFromYaw, lensK, lensRadius, lensAngle, lensHalf, Rig, DemoHead, DEFAULTS, REST, TURN_SPAN, BACK_START } = MazeCore;
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const stage = $('stage'), video = $('video');
@@ -980,6 +981,52 @@ function flagstones() {
     return [150 * k, 142 * k, 130 * k, j * 0.7 + 0.5 * n1(u, v) + 0.12 * n2(u, v)];
   });
 }
+// Precast concrete, 2.4 m across: two segments of 1.2 m. The top of the picture is 2.4 m up; the wall ends below it.
+function concrete() {
+  const big = fbm(301, 3, 5), fine = fbm(317, 110, 2), mid = fbm(331, 12, 3), run = noise2(347, 64), run2 = noise2(353, 24), crack = fbm(367, 4, 5);
+  return surface(1024, 4, (u, v) => {
+    const y = (1 - v) * 2.4, x = u * 2, f = x - Math.floor(x), j = Math.min(f, 1 - f) * 1.2;   // metres to the joint between segments
+    const joint = clamp((j - 0.004) / 0.008, 0, 1), bevel = clamp((j - 0.008) / 0.03, 0, 1), tone = Math.floor(x) % 2 ? 0.93 : 1.04;
+    const top = clamp((2.0 - y) / 1.7, 0, 1), streak = Math.max(0, run(u, v * 0.06) * 0.6 + run2(u, v * 0.05) * 0.6 - 0.56) * (1 - top * 0.75) * 2.2;   // dirt run down from the pipe
+    const damp = clamp(1 - (y - 0.1 - 0.35 * big(u, 0.3)) / 0.3, 0, 1), holes = [[0.22, 0.5], [0.78, 0.5], [0.22, 1.45], [0.78, 1.45]].reduce((a, [hx, hy]) => Math.max(a, 1 - clamp((Math.hypot((f - hx) * 1.2, y - hy) - 0.016) / 0.01, 0, 1)), 0);
+    const c = clamp(1 - Math.abs(crack(u, v) - 0.5) * 60, 0, 1) * clamp((mid(v, u) - 0.45) * 8, 0, 1), chip = clamp((mid(u, v) - 0.66) * 14, 0, 1) * clamp(1 - (j - 0.02) / 0.12, 0, 1);
+    const board = 0.03 * Math.sin(y * 2 * Math.PI / 0.2) * (Math.sin(y * 2 * Math.PI / 0.2) > 0.96 ? 1 : 0), pores = clamp((0.27 - fine(u, v)) * 9, 0, 1);
+    const k = tone * (0.98 + 0.5 * (big(u, v) - 0.5) + 0.22 * (mid(u, v) - 0.5) + 0.1 * (fine(u, v) - 0.5)) * (0.25 + 0.75 * joint) * (1 - 0.42 * clamp(streak, 0, 1)) * (1 - 0.3 * damp) * (1 - 0.8 * holes) * (1 - 0.55 * c) * (1 - 0.3 * pores);
+    return [196 * k * (1 - 0.06 * damp), 194 * k, 186 * k * (1 - 0.08 * damp), 0.6 * bevel + 0.3 * big(u, v) + 0.14 * fine(u, v) + board - 0.5 * holes - 0.35 * c - 0.2 * pores - 0.5 * chip];
+  });
+}
+// Graffiti, as a sheet of 4 x 2 pictures with transparent ground.
+const PAINTED = 8;
+function graffiti() {
+  const n = 512, c = document.createElement('canvas'); c.width = n * 4; c.height = n * 2; const x = c.getContext('2d'), R = rng(404);
+  const spray = (px, py, r, colour, k = 1) => { x.fillStyle = colour; for (let i = 0; i < 900 * k; i++) { const a = R() * 6.28, d = r * Math.pow(R(), 0.6) * 1.15; x.globalAlpha = 0.12 + 0.35 * R(); x.beginPath(); x.arc(px + Math.cos(a) * d, py + Math.sin(a) * d * 0.8, 0.8 + 2.4 * R() * R(), 0, 7); x.fill(); } x.globalAlpha = 1; };
+  const line = (pts, w, colour) => { x.strokeStyle = colour; x.lineWidth = w; x.lineCap = x.lineJoin = 'round'; x.shadowColor = colour; x.shadowBlur = w * 0.45; x.beginPath(); pts.forEach((p, i) => x[i ? 'lineTo' : 'moveTo'](p[0], p[1])); x.stroke(); x.shadowBlur = 0; };
+  const drips = (list, colour) => { for (const [px, py] of list) line([[px, py], [px + R() * 3, py + 26 + R() * 90]], 3 + R() * 3, colour); };
+  const word = (t, size, px, py, fill, edge, tilt = 0) => {
+    x.save(); x.translate(px, py); x.rotate(tilt); x.font = `900 ${size}px Impact, "Arial Black", "Helvetica Neue", sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle';
+    const gap = size * 0.07, w = x.measureText(t).width + gap * (t.length - 1), s = Math.min(1, 440 / w); x.scale(s, 1); let cx = -w / 2;
+    for (const ch of t) { const cw = x.measureText(ch).width; x.save(); x.translate(cx + cw / 2, (R() - 0.5) * size * 0.14); x.rotate((R() - 0.5) * 0.14); x.lineJoin = 'round'; x.strokeStyle = edge; x.lineWidth = size * 0.1; x.strokeText(ch, 0, 0); x.fillStyle = fill; x.fillText(ch, 0, 0); x.restore(); cx += cw + gap; }
+    x.restore();
+  };
+  const cell = (i, fn) => { x.save(); x.beginPath(); x.rect((i % 4) * n, Math.floor(i / 4) * n, n, n); x.clip(); x.translate((i % 4) * n, Math.floor(i / 4) * n); fn(); x.restore(); };
+  cell(0, () => { spray(256, 250, 220, '#f2d23a', 8); word('WARUM?', 170, 256, 240, '#d7263d', '#14110f', -0.06); drips([[110, 300], [250, 310], [390, 296]], '#d7263d'); });
+  cell(1, () => { spray(256, 250, 200, '#2a6fd6', 6); word('RUN', 250, 256, 240, '#f4f1e6', '#163a8a', 0.05); drips([[140, 330], [330, 340]], '#f4f1e6'); });
+  cell(2, () => {   // a mouth full of teeth
+    spray(256, 260, 190, '#101010', 8); x.fillStyle = '#8f1420'; x.beginPath(); x.ellipse(256, 270, 190, 110, 0, 0, 7); x.fill(); x.fillStyle = '#efe6c8';
+    for (let i = 0; i < 12; i++) { const a = 90 + i * 30, h = 50 + R() * 50, o = 12 + Math.abs(i - 5.5) * 7; x.beginPath(); x.moveTo(a - 14, 168 + o); x.lineTo(a + 14, 168 + o); x.lineTo(a, 168 + o + h); x.fill(); x.beginPath(); x.moveTo(a - 14, 372 - o); x.lineTo(a + 14, 372 - o); x.lineTo(a, 372 - o - h * 0.8); x.fill(); }
+    drips([[150, 350], [256, 375], [350, 355]], '#8f1420');
+  });
+  cell(3, () => { word('HALT', 150, 256, 200, '#1a1a1a', 'rgba(0,0,0,0)', 0); line([[60, 290], [452, 290]], 10, '#1a1a1a'); line([[90, 400], [400, 400]], 14, '#b01822'); line([[340, 350], [405, 400], [340, 450]], 14, '#b01822'); });
+  cell(4, () => {   // an eye
+    spray(256, 256, 210, '#35a06a', 7); x.fillStyle = '#f3efdf'; x.beginPath(); x.moveTo(50, 256); x.quadraticCurveTo(256, 60, 462, 256); x.quadraticCurveTo(256, 452, 50, 256); x.fill();
+    x.fillStyle = '#e08a1e'; x.beginPath(); x.arc(256, 256, 88, 0, 7); x.fill(); x.fillStyle = '#0c0c0c'; x.beginPath(); x.ellipse(256, 256, 22, 80, 0, 0, 7); x.fill();
+    line([[50, 256], [140, 180], [256, 152], [372, 180], [462, 256], [372, 332], [256, 360], [140, 332], [50, 256]], 14, '#101010'); drips([[180, 345], [256, 362], [330, 345]], '#101010');
+  });
+  cell(5, () => { word('FREIHEIT', 150, 256, 180, '#e36bb0', '#2b1030', -0.1); line([[70, 330], [150, 290], [240, 350], [330, 290], [440, 340]], 16, '#39c2c9'); line([[60, 235], [450, 130]], 11, '#15110f'); drips([[110, 220], [400, 150]], '#15110f'); });
+  cell(6, () => { for (let k = 0; k < 9; k++) for (let i = 0; i < 5; i++) { const px = 60 + (k % 3) * 140, py = 70 + Math.floor(k / 3) * 135; if (i < 4) line([[px + i * 22, py], [px + i * 22 + R() * 8 - 4, py + 90]], 7, '#191614'); else if (k < 8) line([[px - 14, py + 76], [px + 84, py + 14]], 7, '#191614'); } });
+  cell(7, () => { word('NO WAY', 150, 256, 160, '#f08a24', '#1b1b1b', 0.04); word('OUT', 190, 256, 330, '#f08a24', '#1b1b1b', -0.05); drips([[120, 240], [300, 400], [380, 390]], '#f08a24'); });
+  const t = texture(c); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return t;
+}
 function gridTexture(line, back, cells) {
   const n = 512, c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d');
   x.fillStyle = back; x.fillRect(0, 0, n, n); x.strokeStyle = line;
@@ -994,6 +1041,18 @@ const cache = {};
 const once = (k, fn) => cache[k] || (cache[k] = fn());
 
 // ---- Building the maze ----
+// At the first scare in a maze the hedges are gone and concrete stands in their place, until the next maze.
+let walled = false, sets = null;
+function showWalls() {
+  if (!sets) return;
+  for (const o of sets.before) o.visible = !walled;
+  for (const o of sets.after) o.visible = walled;
+  scene.background.set(walled ? 0x8f9391 : 0xd3e3ec); scene.fog.color.set(walled ? 0x888c8a : 0xc9dbe0); scene.fog.near = walled ? 7 : 14; scene.fog.far = walled ? 42 : 75;
+  sets.hemi.color.set(walled ? 0xc3cacc : 0xd6e6ff); sets.hemi.groundColor.set(walled ? 0x6a6862 : 0x8a8a58); sets.hemi.intensity = walled ? 2.6 : 2.3;
+  sets.sun.color.set(walled ? 0xd5dade : 0xfff0d0); sets.sun.intensity = walled ? 1.0 : 2.7;
+  sets.floor.color.set(walled ? 0x8c8c8a : 0xffffff); sets.lawn.color.set(walled ? 0x4a4a42 : 0x5d7a3a);
+  renderer.shadowMap.needsUpdate = true;
+}
 const THEMES = {
   hedge: { height: 2.15, tile: 1.6, exposure: 1.0 },
   stone: { height: 2.5, tile: 2.4, exposure: 1.15 },
@@ -1081,6 +1140,52 @@ function leafCards(m, height) {
   mesh.receiveShadow = true; mesh.frustumCulled = false;
   return mesh;
 }
+// The wall of the 1980s: thin slabs with a round pipe along the top, painted over here and there.
+const SLAB = { h: 1.98, half: 0.12, pipe: 0.19 };
+function concreteWalls(m) {
+  const G = new THREE.Group(), cut = THICK / 2 - SLAB.half, walls = m.walls.map((b) => ({ x0: b.x0 + cut, x1: b.x1 - cut, z0: b.z0 + cut, z1: b.z1 - cut }));
+  const add = (g, mat) => { const o = new THREE.Mesh(g, mat); o.castShadow = o.receiveShadow = true; G.add(o); return o; }, tex = once('concrete', concrete);
+  add(wallGeometry({ walls }, SLAB.h, 2.4, 0.5), new THREE.MeshStandardMaterial({ ...tex, vertexColors: true, roughness: 0.95 }));
+  const pipes = [], grey = col(0xc9c9c2), hole = col(0x161616);
+  for (const b of walls) {
+    const along = b.x1 - b.x0 > b.z1 - b.z0, z = (b.z0 + b.z1) / 2, x = (b.x0 + b.x1) / 2, a0 = (along ? b.x0 : b.z0) + SLAB.half, a1 = (along ? b.x1 : b.z1) - SLAB.half;   // from crossing to crossing
+    const at = (a) => (along ? [a, z] : [x, a]), meets = (a) => { const [px, pz] = at(a); return walls.some((o) => o !== b && px > o.x0 - 0.01 && px < o.x1 + 0.01 && pz > o.z0 - 0.01 && pz < o.z1 + 0.01); };
+    const turn = (a) => { const [px, pz] = at(a); return new THREE.Matrix4().makeRotationY(along ? 0 : -Math.PI / 2).setPosition(px, SLAB.h + 0.02, pz); };
+    // Where it meets another wall the pipe goes round the corner; a free end is open.
+    const free = [!meets(a0), !meets(a1)], e0 = a0 - (free[0] ? SLAB.half + 0.03 : 0), e1 = a1 + (free[1] ? SLAB.half + 0.03 : 0), len = e1 - e0;
+    const g = new THREE.CylinderGeometry(SLAB.pipe, SLAB.pipe, len, 22, 1, true).rotateZ(Math.PI / 2), uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 0.5, 0.5 + 0.02 * uv.getY(i) * len);
+    pipes.push([g, turn((e0 + e1) / 2), grey]);
+    [e0, e1].forEach((e, i) => {
+      const s = i ? 1 : -1;
+      if (free[i]) pipes.push([new THREE.TorusGeometry(SLAB.pipe - 0.02, 0.022, 6, 22).rotateY(Math.PI / 2), turn(e), grey], [new THREE.CircleGeometry(SLAB.pipe - 0.02, 22).rotateY(s * Math.PI / 2), turn(e + s * 0.004), hole]);
+      else { const o = new THREE.SphereGeometry(SLAB.pipe - 0.002, 22, 14), w = o.attributes.uv; for (let k = 0; k < w.count; k++) w.setXY(k, 0.25, 0.5); pipes.push([o, turn(e), grey]); }
+    });
+    for (let a = a0 + 2.4; a < a1 - 1; a += 2.4) pipes.push([new THREE.CylinderGeometry(SLAB.pipe + 0.015, SLAB.pipe + 0.015, 0.12, 22).rotateZ(Math.PI / 2), turn(a - 1.2), col(0xaeaea7)]);   // sleeves
+  }
+  add(merged(pipes), new THREE.MeshStandardMaterial({ vertexColors: true, map: once('concreteGrain', () => { const n1 = fbm(377, 8, 4), n2 = fbm(379, 30, 2); return surface(256, 2, (u, v) => { const k = 0.62 + 0.5 * n1(u, v) + 0.2 * (n2(u, v) - 0.5); return [235 * k, 235 * k, 230 * k, n2(u, v)]; }).map; }), roughness: 0.95 }));
+  // Graffiti on some of the faces; every picture turns up once before any comes again.
+  const R = rng(m.seed * 7 + 5), q = new Quads(); let bag = [];
+  const reserved = new Set([m.start, m.exit]);
+  for (let i = 0; i < m.w * m.h; i++) for (const d of MazeCore.DIRS) {
+    if (m.open[i] & d.b || reserved.has(i) || R() > 0.5) continue;
+    if (!bag.length) bag = Array.from({ length: PAINTED }, (_, n) => n);
+    const k = bag.splice(Math.floor(R() * bag.length), 1)[0];
+    const c = centre(m, i), f = m.P / 2 - SLAB.half - 0.006, w = 0.66 + R() * 0.26, y0 = 0.14 + R() * 0.16, y1 = y0 + 1.4 + R() * 0.2, off = (R() - 0.5) * 0.3;
+    const right = { x: -d.dz, z: d.dx }, cx = c.x + d.dx * f + right.x * off, cz = c.z + d.dz * f + right.z * off;   // facing the wall, right of it
+    const P = (s, y) => [cx + right.x * s * w, y, cz + right.z * s * w], U = (a, b) => [(k % 4 + 0.01 + 0.98 * a) / 4, 1 - (Math.floor(k / 4) + 0.99 - 0.98 * b) / 2];
+    q.add([P(-1, y0), P(1, y0), P(1, y1), P(-1, y1)], [-d.dx, 0, -d.dz], [U(0, 0), U(1, 0), U(1, 1), U(0, 1)], [0.7, 0.7, 0.82, 0.82]);
+  }
+  const paint = add(q.geometry(), new THREE.MeshStandardMaterial({ map: once('graffiti', graffiti), vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+  paint.castShadow = false; paint.renderOrder = 1;
+  return G;
+}
+function greyDome() {   // low cloud
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 512; const x = c.getContext('2d'), img = x.createImageData(1024, 512), n = fbm(131, 4, 6), n2 = fbm(137, 9, 4);
+  for (let y = 0; y < 512; y++) for (let i = 0; i < 1024; i++) { const v = Math.min(y, 255) / 256, el = 1 - v, a = n(i / 1024, v * 1.5 / (0.4 + el)) * 0.7 + n2(i / 1024, v * 1.5 / (0.4 + el)) * 0.3, t = clamp(v * v * v, 0, 1), s = (70 + 120 * (a - 0.2)) * (1 - t) + 148 * t, k = (y * 1024 + i) * 4; img.data[k] = s * 0.96; img.data[k + 1] = s; img.data[k + 2] = s * 1.01; img.data[k + 3] = 255; }
+  x.putImageData(img, 0, 0);
+  const t = texture(c); t.wrapT = THREE.ClampToEdgeWrapping; t.minFilter = THREE.LinearFilter; t.generateMipmaps = false;
+  const o = new THREE.Mesh(new THREE.SphereGeometry(180, 48, 24), new THREE.MeshBasicMaterial({ map: t, side: THREE.BackSide, fog: false, depthWrite: false })); o.renderOrder = -1; return o;
+}
 function skyDome() {
   const c = document.createElement('canvas'); c.width = 1024; c.height = 512;
   const x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 0, 512);
@@ -1106,14 +1211,14 @@ const COLOURS = [0xd84a3a, 0xe9b22f, 0x3d7fd6, 0xe77fb0, 0xf2efe4, 0x8d5bd0, 0x2
 const openDir = (m, i) => MazeCore.DIRS.find((d) => m.open[i] & d.b);
 function build() {
   if (scene) scene.traverse((o) => { o.geometry?.dispose(); if (o.material && !Object.values(cache).includes(o.material)) { if (o.material.map && !Object.values(cache).some((c) => c === o.material.map || c.map === o.material.map)) o.material.map.dispose(); o.material.dispose(); } o.shadow?.map?.dispose(); if (o.isInstancedMesh) o.dispose(); });
-  const name = opt.theme, T = THEMES[name], m = maze;
-  theme = name; scene = new THREE.Scene(); renderer.toneMappingExposure = T.exposure; lamp = null;
+  const name = opt.theme, T = { ...THEMES[name] }, m = maze;
+  if (name === 'stone' && opt.monsters) T.height = 2.15;   // an open vault, with walls they look over
+  theme = name; scene = new THREE.Scene(); sets = null; renderer.toneMappingExposure = T.exposure; lamp = null;
   const W = m.w * m.P, D = m.h * m.P;
   let wallMat, stand;
   if (name === 'hedge') {
     scene.background = new THREE.Color(0xd3e3ec); scene.fog = new THREE.Fog(0xc9dbe0, 14, 75);
-    scene.add(skyDome());
-    scene.add(new THREE.HemisphereLight(0xd6e6ff, 0x8a8a58, 2.3));
+    const sky = skyDome(), hemi = new THREE.HemisphereLight(0xd6e6ff, 0x8a8a58, 2.3); scene.add(sky, hemi);
     const sun = new THREE.DirectionalLight(0xfff0d0, 2.7), r = Math.hypot(W, D) / 2 + 1;
     sun.position.set(W / 2 + r * 0.55, r * 1.35, D / 2 + r * 0.75); sun.target.position.set(W / 2, 0, D / 2);
     Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 0.5, far: r * 4 });
@@ -1123,7 +1228,11 @@ function build() {
     const gr = once('gravel', gravel);
     const floor = plane(m, 0, 1.5, new THREE.MeshStandardMaterial({ ...gr, roughness: 1 })); floor.receiveShadow = true; scene.add(floor);
     const lawn = new THREE.Mesh(new THREE.CircleGeometry(170, 48).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x5d7a3a })); lawn.position.set(W / 2, -0.03, D / 2); scene.add(lawn);
-    scene.add(contactShadow(m, 0.006, 0.55), leafCards(m, T.height));
+    const leaves = leafCards(m, T.height); scene.add(contactShadow(m, 0.006, 0.55), leaves);
+    if (opt.monsters) {   // what it turns into at the first scare, ready beforehand
+      const grey = greyDome(), slabs = concreteWalls(m); scene.add(grey, slabs);
+      sets = { before: [sky, leaves], after: [grey, slabs], hemi, sun, floor: floor.material, lawn: lawn.material };
+    }
     stand = new THREE.MeshStandardMaterial({ color: 0xb9b2a2, roughness: 0.9 });
   } else if (name === 'stone') {
     scene.background = new THREE.Color(0x030302); scene.fog = new THREE.FogExp2(0x030302, 0.09);
@@ -1131,7 +1240,7 @@ function build() {
     lamp = new THREE.SpotLight(0xffe9c4, 24, 18, 0.85, 1, 1.25); lampTarget = lamp.target; scene.add(lamp, lampTarget);
     wallMat = new THREE.MeshStandardMaterial({ ...once('stone', stoneWall), vertexColors: true, roughness: 0.92 });
     const fl = once('flag', flagstones);
-    scene.add(plane(m, 0, 2.4, new THREE.MeshStandardMaterial({ ...fl, roughness: 0.85 })), plane(m, opt.monsters ? 8 : T.height, 2.4, new THREE.MeshStandardMaterial({ ...once('stone', stoneWall), color: 0xa09a90, roughness: 1 }), true));
+    scene.add(plane(m, 0, 2.4, new THREE.MeshStandardMaterial({ ...fl, roughness: 0.85 })), plane(m, opt.monsters ? 5 : T.height, 2.4, new THREE.MeshStandardMaterial({ ...once('stone', stoneWall), color: 0xa09a90, roughness: 1 }), true));
     scene.add(contactShadow(m, 0.006, 0.8));
     stand = new THREE.MeshStandardMaterial({ color: 0x8d8678, roughness: 0.9 });
   } else {
@@ -1144,6 +1253,7 @@ function build() {
   addMonsters();
   const walls = new THREE.Mesh(wallGeometry(m, T.height, T.tile, name === 'grid' ? 1 : 0.45), wallMat);
   walls.castShadow = walls.receiveShadow = true; scene.add(walls);
+  if (sets) { sets.before.push(walls); showWalls(); }
 
   // Something different in every dead end, to find your way by.
   m.boxes = m.walls.map((b) => ({ ...b })); landmarks.length = 0;
@@ -1186,7 +1296,7 @@ function build() {
 
 // ---- Monsters ----
 // Stilt-legged things that have grown into the hedge: long limbs, a ragged mantle, a bone face with a crown of thorns.
-// Local frame: feet on y = 0, facing +z, about 6 m tall at scale 1.
+// Local frame: feet on y = 0, facing +z, modelled 6 units tall and scaled to a little more than the hedge.
 const EYES = [0xffa51f, 0xff3524, 0xb8ff5c];
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 function merged(parts) {   // [geometry, matrix or null, colour or null]
@@ -1317,7 +1427,7 @@ const bone = () => once('bone', () => {   // pits and fine cracks
   const t = surface(512, 7, (u, v) => { const c = Math.min(1, Math.abs(n1(u, v) - 0.5) * 22), e = Math.min(1, Math.abs(n2(v, u) - 0.5) * 16), p = clamp((n3(u, v) - 0.28) * 4, 0, 1), k = (0.45 + 0.55 * c) * (0.72 + 0.28 * e) * (0.75 + 0.25 * p) * (0.8 + 0.4 * n2(u, v)); return [255 * k, 246 * k, 228 * k, 0.5 * c + 0.25 * e + 0.25 * p]; });
   for (const k of ['map', 'normalMap']) t[k].repeat.set(3, 2); return t;
 });
-const UP = V3(0, 1, 0);
+const UP = V3(0, 1, 0), THICK_SET = 1.3, HEAD_SIZE = 1.25;
 class MonsterView {
   constructor(i) {
     const wire = theme === 'grid', tint = theme === 'stone' ? 0xb9b4a8 : 0x8d8066, neon = [0xff9a2e, 0xff3b6b, 0x9dff5c][i % 3], G = this.group = new THREE.Group(); G.visible = false;
@@ -1333,19 +1443,19 @@ class MonsterView {
     add(h.head, boneMat, this.head); this.jaw = add(h.jaw, boneMat, this.head); this.jaw.position.set(0, -0.2, -0.02);
     const e = add(h.eyes, new THREE.MeshBasicMaterial({ vertexColors: true, color: EYES[i % 3], toneMapped: false, fog: false }), this.head), p = add(h.pupils, new THREE.MeshBasicMaterial({ color: 0x050200 }), this.head);
     for (const o of [e, p]) o.castShadow = o.receiveShadow = false;
-    this.lift = 0; this.gape = 0.1; this.turn = new THREE.Quaternion();
+    this.lift = 0; this.crane = 0; this.gape = 0.1; this.torso.scale.set(THICK_SET, 1, THICK_SET); for (const L of [...this.legs, ...this.arms]) L.end.scale.setScalar(1.25); this.turn = new THREE.Quaternion();
   }
-  bone(o, a, b) { const d = b.clone().sub(a), l = d.length(); o.position.copy(a).addScaledVector(d, 0.5); o.scale.set(1, l, 1); o.quaternion.setFromUnitVectors(UP, d.divideScalar(l || 1)); }
+  bone(o, a, b) { const d = b.clone().sub(a), l = d.length(); o.position.copy(a).addScaledVector(d, 0.5); o.scale.set(THICK_SET, l, THICK_SET); o.quaternion.setFromUnitVectors(UP, d.divideScalar(l || 1)); }
   limb(L, a, c, l1, l2, pole) {   // two bones from a to c, bending toward the pole
     const d = c.clone().sub(a), len = Math.min(d.length(), (l1 + l2) * 0.999); d.normalize(); const end = a.clone().addScaledVector(d, len);
     const x = (l1 * l1 - l2 * l2 + len * len) / (2 * len), h = Math.sqrt(Math.max(0, l1 * l1 - x * x)), side = pole.clone().addScaledVector(d, -pole.dot(d)).normalize();
     const k = a.clone().addScaledVector(d, x).addScaledVector(side, h); this.bone(L.up, k, a); this.bone(L.lo, end, k); return end;
   }
   // a: { x, z, yaw, walked, height }. look: what it looks at (world). at: { pos, roll } puts the head there, for a scare.
-  pose(a, t, dt, look, { near = 0, gape = 0.12, at = null } = {}) {
+  pose(a, t, dt, look, { near = 0, over = 0, gape = 0.12, at = null } = {}) {
     const G = this.group, s = a.height / 6; G.visible = true; G.position.set(a.x, 0, a.z); G.rotation.y = a.yaw; G.scale.setScalar(s); G.updateMatrixWorld(true);
     const ph = a.walked / s / STRIDE, bob = 0.07 * Math.cos(ph * 2 * Math.PI), sway = 0.07 * Math.sin(ph * Math.PI);
-    const ease = 1 - Math.exp(-dt / 0.25); this.lift += (near - this.lift) * ease; this.gape += (gape - this.gape) * (1 - Math.exp(-dt / 0.08));
+    const ease = 1 - Math.exp(-dt / 0.25); this.lift += (near - this.lift) * ease; this.crane += (over - this.crane) * ease; this.gape += (gape - this.gape) * (1 - Math.exp(-dt / 0.08));
     const low = this.lift, hip = V3(sway, 3.12 + bob - 0.2 * low, -0.1), sho = V3(sway * 0.5, 4.6 + bob - 0.45 * low, 0.45 + 0.35 * low);
     for (const L of this.legs) {
       let f = ph / 2 + (L.s > 0 ? 0.5 : 0); f -= Math.floor(f);
@@ -1362,7 +1472,7 @@ class MonsterView {
       pos = G.worldToLocal(at.pos.clone()); face = G.worldToLocal(look.clone());
       H.scale.setScalar(1 / s);
     } else {
-      pos = V3(sway + 0.16 * Math.sin(t * 0.7), 5.5 + bob - 1.9 * low + 0.06 * Math.sin(t * 1.9), 1.0 + 0.75 * low); H.scale.setScalar(1);
+      pos = V3(sway + 0.16 * Math.sin(t * 0.7), 5.5 + bob - 1.9 * low + 0.75 * this.crane + 0.06 * Math.sin(t * 1.9), 1.0 + 0.75 * low - 0.35 * this.crane); H.scale.setScalar(HEAD_SIZE);
       face = look ? G.worldToLocal(look.clone()) : V3(1.6 * Math.sin(t * 0.45), 4.4, 6);
     }
     const m = new THREE.Matrix4().lookAt(face, pos, UP), want = new THREE.Quaternion().setFromRotationMatrix(m);
@@ -1451,6 +1561,10 @@ function poseScare(v, who, t, dt, now) {
   scareLight.position.copy(camera.position).addScaledVector(up, -0.42).addScaledVector(f, 0.1); scareLight.intensity = theme === 'hedge' ? 1.3 : 0.5;
   if (lamp) lamp.intensity = 0.9;
 }
+function inSight(a, d) {   // no hedge between it and the player
+  for (let t = 0.1; t < d; t += 0.1) if (clearance(maze, rig.x + (a.x - rig.x) * t / d, rig.z + (a.z - rig.z) * t / d) < 0.01) return false;
+  return true;
+}
 function drawMonsters(dt, now) {
   if (scareLight) scareLight.intensity = 0;
   if (lamp) lamp.intensity = 24;
@@ -1460,8 +1574,8 @@ function drawMonsters(dt, now) {
   if (h.phase === 'scare') { if (h.t < 1.45) poseScare(views[0], KINDS[0].height, h.t, dt, t); dark = smooth01((h.t - 1.28) / 0.14) * (1 - smooth01((h.t - 1.75) / 0.5)); }
   else if (h.phase === 'caught' || h.phase === 'over') { const k = h.killer; if (h.t < 1.6 && h.phase === 'caught') poseScare(views[k.id], k.height, h.t, dt, t); dark = h.phase === 'over' ? 1 : smooth01((h.t - 1.2) / 0.25); }
   else if (h.phase === 'hunt') for (const a of h.monsters) {
-    const d = Math.hypot(a.x - rig.x, a.z - rig.z), aware = a.mood === 'hunt' || a.dist[h.cell] <= 1;
-    views[a.id].pose(a, t + a.id * 7, dt, aware && d < 14 ? camera.position : null, { near: aware ? clamp((6.5 - d) / 4, 0, 1) : 0, gape: a.grace > 0 ? 0.75 : aware && d < 5 ? 0.45 + 0.1 * Math.sin(t * 6) : 0.1 + 0.05 * Math.sin(t * 2) });
+    const d = Math.hypot(a.x - rig.x, a.z - rig.z), aware = a.mood === 'hunt' || a.dist[h.cell] <= 1, open = d < 14 && inSight(a, d);
+    views[a.id].pose(a, t + a.id * 7, dt, aware && d < 14 ? camera.position : null, { near: aware && open ? clamp((4.5 - d) / 3, 0, 1) : 0, over: aware && !open ? clamp((11 - d) / 4, 0, 1) : 0, gape: a.grace > 0 ? 0.75 : aware && d < 5 ? 0.45 + 0.1 * Math.sin(t * 6) : 0.1 + 0.05 * Math.sin(t * 2) });
   }
   darkness = dark; $('dark').style.opacity = dark.toFixed(3);
   const any = views.some((v) => v.group.visible);
@@ -1481,13 +1595,14 @@ function stepMonsters(dt) {
   for (const e of h.step({ x: rig.x, z: rig.z, lean, clear: h.phase === 'lurk' ? clearAhead() : 2 }, opt.speed * opt.monSpeed / 100, dt)) {
     if (e === 'rustle') rustle();
     else if (e === 'scare') { scream(1.35); shake = 1; }
-    else if (e === 'run') { flash('Run', 'They are taller than the hedge. Look up, and listen.'); roar(h.monsters[0]); }
+    else if (e === 'run') { flash('Run', 'Watch for heads above the walls, and listen.'); roar(h.monsters[0]); }
     else if (e === 'spawn') roar(h.monsters[h.monsters.length - 1]);
     else if (e === 'caught') { scream(1.3, 0.85); shake = 1; flashMsg = null; }
     else if (e === 'over') { restart(); return; }
   }
+  if (h.phase === 'scare' && h.t > 1.5 && !walled) { walled = true; showWalls(); }   // while it is dark
   if (h.phase === 'hunt') h.monsters.forEach((a, i) => {
-    if (i < before.length && Math.floor(a.walked / (a.height / 6) / STRIDE) !== before[i]) { const d = Math.hypot(a.x - rig.x, a.z - rig.z); thump(a); shake = Math.max(shake, 0.16 * clamp(1 - d / 8, 0, 1)); }
+    if (i < before.length && Math.floor(a.walked / (a.height / 6) / STRIDE) !== before[i]) { const d = Math.hypot(a.x - rig.x, a.z - rig.z); thump(a); shake = Math.max(shake, 0.1 * clamp(1 - d / 6, 0, 1)); }
   });
 }
 
@@ -1495,6 +1610,7 @@ function stepMonsters(dt) {
 const rig = new Rig();
 let seed = clamp(Math.round(+params.get('seed')) || 1 + Math.floor(Math.random() * 999999), 1, 999999), visited = new Set(), won = 0, demo = null, hunt = null;
 function newMaze(s) {
+  walled = false;
   seed = s; $('optSeed').value = s; maze = makeMaze(opt.size, opt.size, seed, opt.monsters ? LOOPS : undefined); build(); restart();
 }
 function restart() {
@@ -1668,11 +1784,11 @@ function move(p, x, y, z) { if (p.positionX) { p.positionX.value = x; p.position
 function env(g, t, pts) { g.gain.setValueAtTime(0.0001, t); for (const [d, v] of pts) g.gain.linearRampToValueAtTime(v, t + d); }
 function voice(a) {
   let v = voices.get(a); if (v) return v;
-  const ctx = audio, pan = place(ctx, a.x, 3, a.z), lp = ctx.createBiquadFilter(), breath = ctx.createGain(), growl = ctx.createGain();
+  const ctx = audio, pan = place(ctx, a.x, 2.4, a.z), lp = ctx.createBiquadFilter(), breath = ctx.createGain(), growl = ctx.createGain();
   lp.type = 'lowpass'; lp.frequency.value = 800; lp.connect(pan).connect(ctx.bus); breath.gain.value = growl.gain.value = 0;
   const src = ctx.createBufferSource(), bp = ctx.createBiquadFilter(); src.buffer = ctx.long; src.loop = true; bp.type = 'bandpass'; bp.frequency.value = 520 / a.kind.pace; bp.Q.value = 1.4; src.connect(bp).connect(breath).connect(lp); src.start(0, a.id * 0.7);
   const shape = ctx.createWaveShaper(), am = ctx.createGain(), lfo = ctx.createOscillator(), depth = ctx.createGain(); shape.curve = curve(5); am.gain.value = 0.5; depth.gain.value = 0.5; lfo.type = 'sawtooth'; lfo.frequency.value = 19 + a.id * 3; lfo.connect(depth).connect(am.gain);
-  const oscs = [lfo, src]; for (const f of [41, 61.5, 83]) { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f * (6.2 / a.height); o.detune.value = Math.random() * 20; o.connect(am); o.start(); oscs.push(o); }
+  const oscs = [lfo, src]; for (const f of [41, 61.5, 83]) { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f * (3.1 / a.height); o.detune.value = Math.random() * 20; o.connect(am); o.start(); oscs.push(o); }
   lfo.start(); am.connect(shape).connect(growl).connect(lp);
   v = { pan, lp, breath, growl, stop() { const t = ctx.currentTime; for (const g of [breath, growl]) { g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(0, t, 0.05); } for (const o of oscs) o.stop(t + 0.4); setTimeout(() => pan.disconnect(), 600); } };
   voices.set(a, v); return v;
@@ -1688,7 +1804,7 @@ function updateSounds() {
   let nearest = 99;
   for (const a of hunt.monsters) {
     const v = voice(a), d = Math.hypot(a.x - rig.x, a.z - rig.z), straight = Math.max(1, d / maze.P), open = clamp(1.6 - (a.dist[hunt.cell] / straight) * 0.6, 0, 1), still = mode === 'camera' && (!headOn || paused) || mode === 'demo' && paused;
-    nearest = Math.min(nearest, d); move(v.pan, a.x, 3, a.z);
+    nearest = Math.min(nearest, d); move(v.pan, a.x, 2.4, a.z);
     v.lp.frequency.setTargetAtTime(420 + 3600 * open * open, t, 0.15);
     const rate = a.mood === 'hunt' ? 3.4 : 2, br = Math.max(0, Math.sin(performance.now() / 1000 * rate + a.id * 2));
     v.breath.gain.setTargetAtTime(still ? 0.05 : 0.5 * br * br, t, 0.06);
@@ -1707,16 +1823,16 @@ function burst(out, t, freq, q, dur, gain, type = 'bandpass') {
 function heartbeat(g) { const t = audio.currentTime; tone(audio.bus, t, 62, 38, 0.16, g); tone(audio.bus, t + 0.19, 52, 34, 0.18, g * 0.7); }
 function thump(a) {   // a foot comes down
   if (!soundOn()) return;
-  const v = voice(a), t = audio.currentTime; tone(v.pan, t, 95, 30, 0.32, 1.5); burst(v.lp, t, 900, 0.8, 0.22, 0.5);
+  const v = voice(a), t = audio.currentTime; tone(v.pan, t, 110, 36, 0.24, 1.2); burst(v.lp, t, 1100, 0.8, 0.18, 0.5);
 }
 function rustle() {   // something moves behind the hedge
   if (!soundOn()) return;
   const s = Math.random() < 0.5 ? -1 : 1, yaw = rig.yaw + s * 2.1, p = place(audio, rig.x - Math.sin(yaw) * 2.5, 2.5, rig.z - Math.cos(yaw) * 2.5); p.connect(audio.bus);
-  for (let i = 0; i < 9; i++) burst(p, audio.currentTime + 0.1 + i * 0.07 + Math.random() * 0.05, 2400 + Math.random() * 2000, 0.8, 0.12, 0.5 * Math.random());
+  for (let i = 0; i < 9; i++) burst(p, audio.currentTime + 0.1 + i * 0.07 + Math.random() * 0.05, (walled ? 500 : 2400) + Math.random() * 2000, 0.8, 0.12, 0.5 * Math.random());
 }
 function roar(a) {
   if (!soundOn()) return;
-  const t = audio.currentTime, p = place(audio, a.x, 4, a.z), g = audio.createGain(), sh = audio.createWaveShaper(); p.rolloffFactor = 0.8; sh.curve = curve(6); env(g, t, [[0.15, 0.8], [0.9, 1], [1.8, 0.0001]]); g.connect(p).connect(audio.bus);
+  const t = audio.currentTime, p = place(audio, a.x, 2.6, a.z), g = audio.createGain(), sh = audio.createWaveShaper(); p.rolloffFactor = 0.8; sh.curve = curve(6); env(g, t, [[0.15, 0.8], [0.9, 1], [1.8, 0.0001]]); g.connect(p).connect(audio.bus);
   for (const f of [320, 760, 1500]) { const b = audio.createBiquadFilter(); b.type = 'bandpass'; b.Q.value = 2.2; b.frequency.setValueAtTime(f * 0.7, t); b.frequency.linearRampToValueAtTime(f * 1.35, t + 0.6); b.frequency.linearRampToValueAtTime(f * 0.6, t + 1.8); sh.connect(b).connect(g); }
   for (const f of [58, 87, 119]) { const o = audio.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(f * 0.8, t); o.frequency.linearRampToValueAtTime(f * 1.7, t + 0.5); o.frequency.linearRampToValueAtTime(f * 0.6, t + 1.8); const og = audio.createGain(); og.gain.value = 0.25; o.connect(og).connect(sh); o.start(t); o.stop(t + 1.9); }
 }
@@ -1844,9 +1960,10 @@ function draw(dt, now = performance.now()) {
   camera.updateMatrixWorld();
   drawMonsters(dt, now);
   if (warm) {   // draw them once, unseen, so that the first real sight does not stutter
-    warm = false; views.forEach((v, i) => v.pose({ x: rig.x - Math.sin(rig.yaw) * 4, z: rig.z - Math.cos(rig.yaw) * 4, yaw: rig.yaw, walked: i, height: 6 }, 0, 0, null));
+    warm = false; if (sets) for (const o of [...sets.before, ...sets.after]) o.visible = true;
+    views.forEach((v, i) => v.pose({ x: rig.x - Math.sin(rig.yaw) * 4, z: rig.z - Math.cos(rig.yaw) * 4, yaw: rig.yaw, walked: i, height: 3 }, 0, 0, null));
     if (opt.fisheye) renderFisheye(); else renderer.render(scene, camera);
-    drawMonsters(dt, now); if (theme === 'hedge') renderer.shadowMap.needsUpdate = true;
+    showWalls(); drawMonsters(dt, now); if (theme === 'hedge') renderer.shadowMap.needsUpdate = true;
   }
   if (lamp) {
     lamp.position.set(rig.head.x, rig.head.y + 0.12, rig.head.z);
@@ -1864,7 +1981,7 @@ function frame(now) {
   step(dt, now); messages(now); draw(dt, now); updateSounds();
 }
 refresh(); apply(); newMaze(seed);
-window.__maze = { MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+window.__maze = { MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, walled: () => walled, concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
 if (params.has('demo')) setMode('demo'); else if (params.has('keys')) setMode('keys');
 for (let i = 0; i < (+params.get('pump') || 0) * 60; i++) step(1 / 60, performance.now());
 renderer.setAnimationLoop(frame);
