@@ -76,7 +76,7 @@ function buildPieces() {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(idx);
     const f = fabOf(p.id), cl = SF.CLOTHS[f.cloth];
-    const mat = zip ? new THREE.MeshStandardMaterial({ map: zipTexture(), roughness: 0.6, metalness: 0.2, side: THREE.DoubleSide })
+    const mat = zip ? new THREE.MeshStandardMaterial({ ...(p.spec.hidden ? { color: '#121215' } : { map: zipTexture() }), roughness: 0.6, metalness: 0.2, side: THREE.DoubleSide })
       : new THREE.MeshPhysicalMaterial({ iridescence: cl.irid || 0, iridescenceIOR: cl.metal ? 1.6 : 2.3, iridescenceThicknessRange: cl.metal ? [240, 520] : [250, 620], iridescenceThicknessMap: cl.irid && (!cl.metal || cl.flat) ? iridMap() : null, map: fabTex(f), roughness: cl.rough, metalness: cl.metal || 0, envMap: clothEnv(cl), envMapIntensity: 1.3, normalMap: clothRelief(cl), normalScale: FOIL_N, side: THREE.DoubleSide });
     if (!zip) photoCloth(mat, cl);
     const mesh = new THREE.Mesh(g, mat); mesh.userData.piece = p.id; cloth.add(mesh);
@@ -96,7 +96,7 @@ function buildPieces() {
       if (shoulderSurf[sgn]) liner.add(new THREE.Mesh(gridGeo(28, 22, (u, v) => { const P = shoulderSurf[sgn](sgn > 0 ? TAU * u : -TAU * u, v), c = b.armFrame(sgn, lerp(-3.5, 13, v)).c, d = [P[0] - c[0], P[1] - c[1], P[2] - c[2]], l = Math.hypot(d[0], d[1], d[2]) || 1; return [P[0] + d[0] / l * 0.32, P[1] + d[1] / l * 0.32, P[2] + d[2] / l * 0.32]; }, true), mat));
       // and on down the upper arm
       if (t1 > 12.5) liner.add(new THREE.Mesh(gridGeo(24, 16, (u, v) => { const t = lerp(12.5, t1, v); return b.armPoint(sgn, (sgn > 0 ? u : 1 - u) * TAU, t, b.armR(Math.min(b.armLen, Math.max(0, t))) + 0.34); }, true), mat));
-      const ball = new THREE.Mesh(new THREE.SphereGeometry(b.armR(0) + 0.2, 24, 16), mat); ball.position.set(...b.armFrame(sgn, 0).c); liner.add(ball);
+      const ball = new THREE.Mesh(new THREE.SphereGeometry((b.armR(0) + 0.2) * (p.spec.weld.ball || 1), 24, 16), mat); ball.position.set(...b.armFrame(sgn, 0).c); liner.add(ball);
       // and the armhole itself is closed with a patch of the same cloth, lying just under the bodice's own surface.
       // Without it the shoulder showed as a sliver between the bodice edge and the sleeve when the arm moved.
       if (p.spec.weld.fill) liner.add(new THREE.Mesh(gridGeo(48, 6, (u, v) => { const P = p.spec.weld.fill(u, lerp(1.08, 0, v)), l = Math.hypot(P[0], P[2]) || 1, k = 1 - 0.12 / l; return [P[0] * k, P[1], P[2] * k]; }, true), mat));
@@ -109,7 +109,7 @@ function buildPieces() {
   garment.trims.forEach((t, i) => {
     const ring = t.style === 'ring', wings = t.style === 'wings', heart = t.style === 'heart', tack = t.style === 'pull' || ring || wings || heart || t.style === 'tack', m = new THREE.Mesh(heart ? heartGeo(t.r) : ring ? new THREE.TorusGeometry(t.r * 0.86, t.r * 0.14, 10, 40).rotateX(Math.PI / 2) : wings ? new THREE.BoxGeometry(t.r * 0.5, 0.16, t.r * 0.32) : new THREE.CylinderGeometry(t.r, t.r * 1.06, 0.26, 24), new THREE.MeshStandardMaterial({ color: ring ? '#d9b25c' : wings || heart ? '#e6eaf0' : tack ? '#b87a4a' : t.style === 'dark' ? '#1a1a1c' : t.style === 'red' ? '#7a2226' : t.style === 'steel' ? '#d5d8dd' : '#f1eee6', roughness: heart ? 0.22 : tack ? 0.35 : t.style === 'steel' ? 0.3 : 0.5, metalness: wings ? 0.25 : heart ? 0.1 : tack ? 0.9 : t.style === 'steel' ? 0.35 : 0 }));
     if (wings) for (const sg of [1, -1]) { const w = new THREE.Mesh(new THREE.BoxGeometry(t.r * 0.95, 0.12, t.r * 0.2), m.material); w.position.set(sg * t.r * 0.62, 0, -t.r * 0.1); w.rotation.y = sg * 0.22; m.add(w); }   /* 'wings': a small bar with a swept wing each side; 'dark': a black sewn button */   /* 'ring': an open metal ring, not a solid disc */
-    if (t.style === 'pull') { m.geometry.dispose(); m.geometry = new THREE.BoxGeometry(t.r, 0.34, t.r * 1.5); m.material = new THREE.MeshStandardMaterial({ color: '#cfc7b2', roughness: 0.35, metalness: 0.6, envMap: metalEnv(), envMapIntensity: 1.1 }); const tab = new THREE.Mesh(new THREE.BoxGeometry(t.r * 0.95, 0.12, t.r * 2.4), m.material); tab.position.set(0, 0.2, t.r * 1.9); tab.rotation.x = 0.06; m.add(tab); }   /* 'pull': a zip slider with its tab hanging down */
+    if (t.style === 'pull') { m.geometry.dispose(); m.geometry = new THREE.BoxGeometry(t.r, 0.34, t.r * 1.5); m.material = new THREE.MeshStandardMaterial({ color: t.colour || '#cfc7b2', roughness: 0.35, metalness: 0.6, envMap: metalEnv(), envMapIntensity: 1.1 }); const tab = new THREE.Mesh(new THREE.BoxGeometry(t.r * 0.95, 0.12, t.r * 2.4), m.material); tab.position.set(0, 0.2, t.r * 1.9); tab.rotation.x = 0.06; m.add(tab); }   /* 'pull': a zip slider with its tab hanging down */
     if (ring) {   // each lace ends in a loop round the ring's rim, so it can be seen to hold on to it
       m.userData.knots = [];
       for (const sg of [1, -1]) { const id = 'bridge' + (sg > 0 ? 'L' : 'R'); if (!garment.byId[id]) continue;
@@ -173,7 +173,7 @@ function buildStitches() {
         if (m.len) { const a = along(-L + 0.08, 0), b = along(L - 0.08, 0); slits.push(a[0], a[1], a[2], b[0], b[1], b[2]); } }
     }
     const geo = new LineSegmentsGeometry(); geo.setPositions(seg.length ? seg : [0, 0, 0, 0, 0, 0]);
-    const mat = new LineMaterial({ color: S.thread, linewidth: 0.17, worldUnits: true }); lineMats.push(mat);
+    const mat = new LineMaterial({ color: op.thread || S.thread, linewidth: 0.17, worldUnits: true }); mat.userData.own = op.thread; lineMats.push(mat);   /* op.thread: a seam sewn in a thread of its own, whatever the garment's */
     const mesh = new LineSegments2(geo, mat); mesh.frustumCulled = false; cloth.add(mesh);
     if (slits.length) { const sg = new LineSegmentsGeometry(); sg.setPositions(slits); const sm = new LineSegments2(sg, new LineMaterial({ color: '#0d0606', linewidth: 0.2, worldUnits: true })); sm.frustumCulled = false; sm.renderOrder = 1; mesh.add(sm); }
     opLines.push({ mesh, geo, n: seg.length / 6, seg, shown: -1 });
@@ -347,7 +347,7 @@ function rebuild() {
 function retexture() {
   if (sockMat && garment && garment.byId.legL) { const was = !!(sockMat.map && sockMat.map.userData.open); sockMat.map = fabTex(fabOf('legL')); sockOpen(); if (was !== sockMat.map.userData.open) needBody = true; }   // a change between solid and open cloth changes how the foot is built
   for (const o of objs) if (o.p.spec.kind !== 'zip') { const f = fabOf(o.p.id); o.mesh.material.map = fabTex(f); o.mesh.material.roughness = SF.CLOTHS[f.cloth].rough; if (o.mesh.material.userData.uPhoto) o.mesh.material.userData.uPhoto.value = SF.CLOTHS[f.cloth].photo ? 1 : 0; o.mesh.material.metalness = SF.CLOTHS[f.cloth].metal || 0; o.mesh.material.iridescence = SF.CLOTHS[f.cloth].irid || 0; o.mesh.material.iridescenceThicknessMap = SF.CLOTHS[f.cloth].irid && (!SF.CLOTHS[f.cloth].metal || SF.CLOTHS[f.cloth].flat) ? iridMap() : null; o.mesh.material.iridescenceIOR = SF.CLOTHS[f.cloth].metal ? 1.6 : 2.3; o.mesh.material.envMap = clothEnv(SF.CLOTHS[f.cloth]); o.mesh.material.normalMap = clothRelief(SF.CLOTHS[f.cloth]); o.mesh.material.needsUpdate = true; }
-  for (const m of lineMats) m.color.set(S.thread);
+  for (const m of lineMats) m.color.set(m.userData.own || S.thread);
   for (const o of trimObjs) for (const [k, id] of o.mesh.userData.knots || []) k.material.color.set(fabOf(id).colour);
   syncMachine(); uiFabric();
 }

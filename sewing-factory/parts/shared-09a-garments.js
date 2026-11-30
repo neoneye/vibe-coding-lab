@@ -259,6 +259,15 @@
     bluewrap: { name: 'Blue cross-wrap swimsuit', cloth: 'tricot', print: 'solid', colour: '#1c36e2', thread: '#1c36e2', stretch: [0.86, 0.94], usual: ['tricot', 'gloss'],
       fit: [{ key: 'rise', label: 'Bottom rise', min: 0, max: 16, def: 11, step: 0.5, unit: 'cm' }, { key: 'side', label: 'Side seam height', min: 2, max: 10, def: 2, step: 0.5, unit: 'cm' }],
       build: crosswrap },
+    openback: { name: 'Black open-back bodysuit', cloth: 'mattcoat', print: 'solid', colour: '#1d1d1f', thread: '#101012', stretch: [0.9, 0.95], usual: ['mattcoat', 'pu', 'vinyl', 'jersey'],
+      fit: [{ key: 'leg', label: 'Leg cut height', min: -2, max: 16, def: 3, step: 0.5, unit: 'cm' }, { key: 'open', label: 'Width of the opening', min: 5, max: 18, def: 13, step: 0.5, unit: 'cm' }, { key: 'low', label: 'Opening ends above the waist', min: 2, max: 22, def: 9, step: 0.5, unit: 'cm' }, { key: 'sleeve', label: 'Sleeve length', min: 16, max: 70, def: 70, step: 1, unit: 'cm' }],
+      build: openback },
+    meshzip: { name: 'Purple zip bodysuit with mesh', cloth: 'dotfoil', print: 'solid', colour: '#9676ea', thread: '#6a52b8', stretch: [0.86, 0.94], usual: ['dotfoil', 'foil', 'hololycra', 'gloss'],
+      fit: [{ key: 'leg', label: 'Leg cut height', min: -2, max: 14, def: 9, step: 0.5, unit: 'cm' }, { key: 'band', label: 'Width of the armhole bands', min: 1.5, max: 5, def: 3.2, step: 0.1, unit: 'cm' }],
+      build: meshzip },
+    oilracer: { name: 'Oil-film fly-back swimsuit', cloth: 'filmlycra', print: 'oilbloom', colour: '#3a2a52', thread: '#1c1a22', stretch: [0.86, 0.94], usual: ['filmlycra', 'hololycra', 'gloss'],
+      fit: [{ key: 'leg', label: 'Leg cut height', min: -2, max: 16, def: 13.5, step: 0.5, unit: 'cm' }, { key: 'neck', label: 'Neckline depth', min: 5, max: 20, def: 11, step: 0.5, unit: 'cm' }, { key: 'open', label: 'Width of the back opening', min: 40, max: 100, def: 100, step: 1, unit: '%' }, { key: 'low', label: 'Opening ends below the waist', min: -4, max: 8, def: 3, step: 0.5, unit: 'cm' }],
+      build: flyback },
     zipkeyhole: { name: 'Black zip keyhole bodysuit', cloth: 'vinyl', print: 'solid', colour: '#0e0e10', thread: '#0e0e10', stretch: [0.9, 0.95], usual: ['vinyl', 'gloss', 'pu'],
       fit: [{ key: 'leg', label: 'Leg cut height', min: -2, max: 16, def: 14, step: 0.5, unit: 'cm' }, { key: 'open', label: 'Size of the opening', min: 40, max: 130, def: 100, step: 1, unit: '%' }, { key: 'back', label: 'Back depth', min: 2, max: 30, def: 4, step: 0.5, unit: 'cm' }],
       build: (b, f) => cutoutsuit(b, f, { oval: true }) },
@@ -484,7 +493,7 @@
     // fullness it is given (spec.full: which edge, and how many times the length of the edge it is sewn to).
     for (const p of pieces) if (p.spec.full) for (const o of ops) for (const j of o.joins || []) for (const [mine, other] of [[j.a, j.b], [j.b, j.a]]) if (mine.length === 1 && mine[0][0] === p.id && mine[0][1] === p.spec.full.seg) { const want = p.spec.full.times * other.reduce((a, e) => a + byId[e[0]].edgeLen(e[1]), 0), W = p.nu + 1; let wid = 0;
       // the strip is cut straight: as wide as it is drawn, and as long as its fullness asks
-      for (let jj = 0; jj <= p.nv; jj++) wid += dist(p.at(0, jj / p.nv), p.at(1, jj / p.nv)) / (p.nv + 1);
+      for (let jj = 0; jj <= p.nv; jj++) wid += (p.spec.full.w ?? dist(p.at(0, jj / p.nv), p.at(1, jj / p.nv))) / (p.nv + 1);
       for (let jj = 0; jj <= p.nv; jj++) for (let i = 0; i <= p.nu; i++) { p.flat[2 * (jj * W + i)] = (i / p.nu - 0.5) * wid; p.flat[2 * (jj * W + i) + 1] = (jj / p.nv - 0.5) * want; } SF.reflat(p); }
     // A collar or hood is drawn standing on the neck, but it is cut to the neckline it is sewn to: its flat piece is
     // drafted to that length, along its neck edge, whatever the drawing made of it.

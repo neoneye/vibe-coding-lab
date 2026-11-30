@@ -7,6 +7,18 @@
     const taper = Math.pow(Math.max(0, 1 - Math.min(1, fm)), 2);
     return smooth(-0.08, 0.08, re / m - 0.1 - 1.1 * taper);
   }
+  // -------- oil-film bloom: what a thin film on dark metal looks like where it has begun to react. The film's thickness is a
+  // height field, and the colour is read off it: violet where it is thinnest, then olive, then green, then blue, the order
+  // in which a film steps through its colours as it thickens. So every green flake has an olive rim, and the blue lies
+  // inside the green. The flakes are slivers with sharp ends, because the field is folded where two slopes meet.
+  const oW = waves(61, 2, 6, 9), oA = waves(67, 5, 10, 12), oB = waves(73, 13, 30, 18), oP = waves(71, 1, 3, 7);
+  function oilAt(x, y, g) {
+    const w = oW(x, y), X = x + 0.035 * w[0], Y = y + 0.035 * w[1], a = oA(X, Y), b = oB(X, Y), p = oP(x, y), tri = v => Math.abs(v) < 1 ? Math.abs(v) : 1;
+    const t = 0.15 + 0.56 * Math.max(0, 0.75 * Math.abs(a[0]) - 0.55 * Math.abs(a[1])) + 0.36 * Math.max(0, Math.abs(b[0]) * 0.8 - 0.55 * Math.abs(b[1])) - 0.16 * tri(b[1]) + 0.24 * p[0] + 0.11 * (hash2(Math.round(x * 512), Math.round(y * 512), 5) - 0.5);
+    const S = [[-0.2, [112, 44, 160]], [0.1, [150, 44, 158]], [0.22, [146, 54, 122]], [0.31, [126, 104, 60]], [0.44, [104, 140, 60]], [0.55, [40, 138, 108]], [0.68, [26, 110, 152]], [0.86, [34, 70, 176]], [1.2, [66, 48, 176]]];
+    let i = 0; while (i < S.length - 2 && t > S[i + 1][0]) i++;
+    return mix(mix(S[i][1], S[i + 1][1], clamp((t - S[i][0]) / (S[i + 1][0] - S[i][0]), 0, 1)), g, 0.1);
+  }
   // -------- leopard, the procedural rosettes of leopard-pattern/
   const LP = { cells: 6, breakup: 0.45, thickness: 0.3, flecks: 0.45, irregular: 0.6, seed: 7 };
   function cellFeature(cx, cy, o) {
@@ -131,6 +143,7 @@
         return mix(netAt(x, y, g, 32), g, Math.min(1, petal * vein + 0.9 * leaf)); }
       case 'bandstripe': { const v = y * 6 + 0.5, f = v - Math.floor(v); return (Math.floor(v) & 1) ? mix([232, 228, 216], [0, 0, 0], 0.05 * smooth(0.9, 1, f)) : g; }   // woven bands as wide as a hand, the cloth's colour and unbleached white turn about
       case 'tickstripe': { const u = x * 12 + 0.5, k = Math.floor(u) % 3, f = u - Math.floor(u); return k === 0 ? g : k === 1 ? [226, 224, 214] : (f < 0.3 ? g : [226, 224, 214]); }   // a broad stripe, a white one, then a narrow stripe: mattress ticking
+      case 'oilbloom': return oilAt(x, y, g);
       case 'shimmersnake': {   // thousands of tiny foil dots in gold, cream, brown and red on a dark ground; which colours turn up where follows a large, soft snake marking
         const N = 84, v = y * N, j = Math.floor(v), u = x * N + (j & 1 ? 0.5 : 0), i = Math.floor(u), dx = u - i - 0.5, dy = v - j - 0.5;
         if (dx * dx + dy * dy > 0.15) return [58, 34, 24];
@@ -280,6 +293,7 @@
       case 'scales': { const d = SF.scaleAt(i / S, j / S); return 1.25 - 0.75 * smooth(0.72, 1, d) + 0.1 * (1 - d); }
       // crocodile: dark grooves round every scale; the tops are rubbed paler where the glaze has worn, each scale differently
       case 'croc': { const x = i / S, y = j / S, [d, k] = SF.crocAt(x, y), worn = smooth(0.25, 0.75, 0.5 + 0.28 * Math.sin(TAU * (5 * x + 2 * y) + 6 * k) + 0.22 * Math.sin(TAU * (3 * y - 4 * x) + 4 * k)) * (1 - smooth(0.55, 0.92, d)); const blotch = 0.5 + 0.3 * Math.sin(TAU * (x + 2 * y) + 2 * Math.sin(TAU * (2 * x - y))) + 0.2 * Math.sin(TAU * (3 * x + y) + 1.3); return (0.94 + 0.14 * (k - 0.5) + 0.3 * worn * (0.55 + 0.6 * blotch) + 0.1 * (blotch - 0.5) + 0.05 * (h(i, j, 33) - 0.5)) * (1 - 0.36 * smooth(0.86, 1, d)); }   /* the emboss is shallow: the scales read mostly by colour, dark in the grooves and rubbed pale in patches on the tops */
+      case 'dotfoil': return 0.84 + 0.3 * h(i >> 1, j >> 1, 9) * (0.6 + 0.4 * h(i, j, 10));   /* fine dots, each throwing back a little more or less light */
       case 'foil': return 0.985 + 0.03 * h(i >> 3, j >> 1, 5);
       case 'tricot': return 0.97 + 0.05 * ((i & 3) === 0 ? -1 : 0.3) + 0.02 * ((j & 1) ? 1 : -1);
     }
