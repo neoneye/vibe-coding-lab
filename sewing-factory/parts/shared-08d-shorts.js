@@ -76,7 +76,7 @@
     const sec = q => frac(q, y.crotch, yW), X1 = q => lerp(0.64, 0.5, sec(q)), X2 = q => lerp(0.955, 0.9, sec(q)), A = f => q => Math.max(0.2, angOut(shell, q, f(q) * wide(q), false)), A1 = A(X1), A2 = A(X2);
     const cross = Af => { let lo = yK + 1, hi = yLeg; for (let i = 0; i < 28; i++) { const m = (lo + hi) / 2; if (lcF(m) < Af(m)) lo = m; else hi = m; } return (lo + hi) / 2; }, q1 = cross(A1), q2 = Math.max(q1 + 0.8, cross(A2));
     const leg = (a, b) => s => { const q = lerp(a, b, s); return [lcF(q), q]; }, line = (Af, a) => s => { const q = lerp(a, yW, s); return [s <= 0 ? lcF(a) : lerp(lcF(a), Af(q), smooth(a, a + 1.5, q)), q]; };
-    const L1 = line(A1, q1), L2 = line(A2, q2), mid = stretches([[q1 - yK, leg(yK, q1)], [yW - q1, L1]], 60), m1 = L1(1)[0], m2 = L2(1)[0];
+    const L1 = stretches([[1, line(A1, q1)]]).f, L2 = stretches([[1, line(A2, q2)]]).f, mid = stretches([[q1 - yK, leg(yK, q1)], [yW - q1, L1]], 60), m1 = L1(1)[0], m2 = L2(1)[0];
     pieces.push({ id: 'front', name: 'Front', chart: tc, grain: 0, nu: 28, nv: 60, B: lin([-t0, yK], [t0, yK]), T: lin([-m1, yW], [m1, yW]), L: mir(mid.f), R: mid.f, segs: { legR: ['L', 0, mid.at[1]], prinR: ['L', mid.at[1], 1], legL: ['R', 0, mid.at[1]], prinL: ['R', mid.at[1], 1], crotch: ['B', 0, 1], waist: ['T', 0, 1] } });
     const pair = (id, name, d) => { for (const s of ['L', 'R']) pieces.push({ chart: tc, ...place(s, false, d), id: id + s, name: `${name}, ${s === 'L' ? 'left' : 'right'}` }); };
     pair('mesh', 'Mesh panel', { fab: MESH, nu: 14, nv: 34, inn: L1, out: L2, B: leg(q1, q2), T: lin([m1, yW], [m2, yW]), edges: { in: ['in', 0, 1], out: ['out', 0, 1], leg: ['B', 0, 1], waist: ['T', 0, 1] } });

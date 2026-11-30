@@ -122,7 +122,7 @@
     // o.vband: the waistband dips to a V at the centre front, and the front legs are cut down to meet it
     const dip = o.vband ? 3.2 : 0, vF = th => dip * Math.exp(-Math.pow(th / 0.85, 2)), topF = p => yTop - vF(p * PI);
     /* a longer leg needs more rows, or the cloth cuts straight across where the body turns quickly at the crotch */
-    const rowK = clamp(Math.pow((yTop - yH) / 105, 1.8), 1, 3);
+    const rowK = long && o.close ? Math.max(1, (yTop - yH) / 105 * 5.4) /* skin-tight: about two rows to a centimetre, or the cloth gapes where the legs part */ : clamp(Math.pow((yTop - yH) / 105, 1.8), 1, 3);
     const pieces = [], trims = [], sC = frac(yc, yH, topF(0));
     const yk = [yTop - 3, yTop - 7.5];
     for (const sgn of [1, -1]) {

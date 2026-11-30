@@ -323,6 +323,7 @@
       case 'scales': { const d = SF.scaleAt(i / S, j / S); return 1.25 - 0.75 * smooth(0.72, 1, d) + 0.1 * (1 - d); }
       // crocodile: dark grooves round every scale; the tops are rubbed paler where the glaze has worn, each scale differently
       case 'croc': { const x = i / S, y = j / S, [d, k] = SF.crocAt(x, y), worn = smooth(0.25, 0.75, 0.5 + 0.28 * Math.sin(TAU * (5 * x + 2 * y) + 6 * k) + 0.22 * Math.sin(TAU * (3 * y - 4 * x) + 4 * k)) * (1 - smooth(0.55, 0.92, d)); const blotch = 0.5 + 0.3 * Math.sin(TAU * (x + 2 * y) + 2 * Math.sin(TAU * (2 * x - y))) + 0.2 * Math.sin(TAU * (3 * x + y) + 1.3); return (0.94 + 0.14 * (k - 0.5) + 0.3 * worn * (0.55 + 0.6 * blotch) + 0.1 * (blotch - 0.5) + 0.05 * (h(i, j, 33) - 0.5)) * (1 - 0.36 * smooth(0.86, 1, d)); }   /* the emboss is shallow: the scales read mostly by colour, dark in the grooves and rubbed pale in patches on the tops */
+      case 'crackfoil': { const v = 0.5 * h(i >> 1, j >> 1, 21) + 0.3 * h(i, j, 22) + 0.3 * h(i >> 2, j >> 1, 23); return v < 0.5 ? 0.12 : 0.8 + 0.32 * h(i >> 1, j, 24); }   /* specks of foil on a dark ground */
       case 'dotfoil': return 0.84 + 0.3 * h(i >> 1, j >> 1, 9) * (0.6 + 0.4 * h(i, j, 10));   /* fine dots, each throwing back a little more or less light */
       case 'foil': return 0.985 + 0.03 * h(i >> 3, j >> 1, 5);
       case 'tricot': return 0.97 + 0.05 * ((i & 3) === 0 ? -1 : 0.3) + 0.02 * ((j & 1) ? 1 : -1);
