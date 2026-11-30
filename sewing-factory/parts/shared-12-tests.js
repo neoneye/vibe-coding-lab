@@ -137,6 +137,12 @@
       assert(edge <= 2.5 * mid + 14 * S * 3, `${pr}: edge ${edge} vs interior ${mid}`);
     }
   });
+  SewTests.add('legs: a garment with trouser legs below the knee tells the boots about them', () => {
+    const b = SF.makeBody({ ...SF.FORMS.w });
+    for (const [i, id] of SewTests.garments().entries()) { if (!SewTests.mine(i)) continue;
+      const g = SF.buildGarment(id, b, {}); let lo = 999; for (const p of g.pieces) if (Object.keys(p.spec.segs || {}).some(k => /^inseam/.test(k))) for (let k = 1; k < p.pos.length; k += 3) lo = Math.min(lo, p.pos[k]);
+      if (lo < b.y.knee) assert(g.legs && g.legs.sect, `${id}: its legs end ${lo.toFixed(0)} cm from the floor, but it returns no legs, so a boot would not take them in`); }
+  });
   SewTests.add('categories: every garment is in a product group, every texture in a texture group, and the table of fabrics is right', () => {
     const all = Object.keys(SF.GARMENTS), listed = new Set(SF.PRODUCTS.flatMap(g => g.ids)), cl = new Set(SF.TEXTURES.flatMap(t => t.cloths)), pr = new Set(SF.TEXTURES.flatMap(t => t.prints));
     for (const id of all) assert(listed.has(id), `${id} is in no product group`);

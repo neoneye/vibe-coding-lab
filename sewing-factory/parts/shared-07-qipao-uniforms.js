@@ -195,7 +195,7 @@
     const low = trousers(body, { length: fit.length, rise: 1, ease: 0.9 }, { knit: true, high: true, close: true, long: true });
     for (const p of top.pieces) if (p.id === 'front' || p.id === 'back') p.name = 'Jacket ' + p.name.toLowerCase();
     for (const q of top.ops) if (q.name === 'Hem the skirt and sleeves') q.name = 'Hem the jacket and sleeves';
-    return { pieces: [...low.pieces, ...top.pieces], trims: [...(low.trims || []), ...top.trims], ops: [...low.ops, ...top.ops] };
+    return { pieces: [...low.pieces, ...top.pieces], trims: [...(low.trims || []), ...top.trims], ops: [...low.ops, ...top.ops], legs: low.legs };
   }
 
   // Two-piece prison uniform: a loose hip-length jacket buttoned down the front, over loose pull-on trousers. Both are
