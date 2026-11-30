@@ -933,7 +933,7 @@ After the owner's reference photos, without the print and the lettering on them.
   and armholes cut away to the neck, and a brief that dips in front and rises
   over the hips, in silver *metallic lycra* (new cloth). The back of the top is a guess.
 - **White knit dress, mock neck** (`knitdress`): a close dress in a chunky
-  *stocking stitch* (new cloth), sleeveless, straight down from the hip. The
+  *stocking stitch* (new cloth), sleeveless with the armholes cut well in, straight down from the hip. The
   picture ends at the waist: the skirt and its length are a guess (slider).
 
 ### Two ladder-back catsuits and silver leggings
