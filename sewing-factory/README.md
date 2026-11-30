@@ -665,10 +665,12 @@ The rest are options on existing builders:
   crossing.
 - **Pink glossy racer swimsuit** (sleeveless high-neck swimsuit with a back
   zip, in pink glossy tricot).
-- **Bronze shimmer long-sleeve bodysuit** (long-sleeve swimsuit with a deep
-  scoop, in holographic lycra with a new print, *Shimmer dots, snake*: tiny
-  foil dots in gold, cream, brown and red whose mix follows a large, soft
-  snake marking).
+- **Bronze shimmer long-sleeve bodysuit** (long-sleeve swimsuit with the scooped neck
+  opening of the sleeveless suits, `neckOut`): new cloth *holographic dot lycra* with
+  the new print *holographic foil dots*. Thousands of tiny gold foil dots on a dark
+  knit, embossed with one stamp 4 cm square that repeats edge to edge: nested
+  chevrons of small facets (`SF.holoFacet`), each tilted its own way and the same in
+  every repeat, so columns of bright Vs light up where the cloth faces the light.
 - **Floral sequin romper** (`sequinromper`, on the catsuit with short legs): the
   opening at the front runs straight down from a choker and curves in to a point,
   drawn as it is seen head-on; the bodice front is two halves joined below it.

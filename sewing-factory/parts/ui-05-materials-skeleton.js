@@ -68,7 +68,9 @@ function reliefMap(kind) {
   }
   const d = new Uint8Array(S * S * 4), K = kind === 'scales' ? 2.4 : kind === 'croc' ? 0.6 : kind === 'nappa' ? 0.28 : kind === 'cable' ? 0.55 : kind === 'finerib' ? 0.7 : kind === 'stockinette' ? 0.8 : kind === 'kid' ? 0.75 : kind === 'quilt' ? 2.2 : 1.4;
   for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
-    const dx = (h[j * S + (i + 1) % S] - h[j * S + (i + S - 1) % S]) * K, dy = (h[((j + 1) % S) * S + i] - h[((j + S - 1) % S) * S + i]) * K, l = Math.hypot(dx, dy, 1), k = 4 * (j * S + i);
+    let dx, dy; if (kind === 'holofacets') { const [id, , , side, band] = SF.holoFacet(i / S, j / S); dx = (side ? 0.06 : -0.06) + 0.26 * (hs(id, 1, 31) - 0.5); dy = (band & 1 ? 0.15 : -0.1) + 0.2 * (hs(id, 2, 32) - 0.5); }   /* a stamp of small flat facets, each tilted its own way, the same in every repeat */
+    else { dx = (h[j * S + (i + 1) % S] - h[j * S + (i + S - 1) % S]) * K, dy = (h[((j + 1) % S) * S + i] - h[((j + S - 1) % S) * S + i]) * K; }
+    const l = Math.hypot(dx, dy, 1), k = 4 * (j * S + i);
     d[k] = 127.5 - 127.5 * dx / l; d[k + 1] = 127.5 - 127.5 * dy / l; d[k + 2] = 127.5 + 127.5 / l; d[k + 3] = 255;
   }
   const t = new THREE.DataTexture(d, S, S); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 8; t.needsUpdate = true;

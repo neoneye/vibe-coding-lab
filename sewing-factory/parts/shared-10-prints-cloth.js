@@ -178,14 +178,7 @@
       case 'foilsnake': return foilSnakeAt(x, y, g);
       case 'python': return pythonAt(x + 0.004, y + 0.005, g);
       case 'oilbloom': return oilAt(x, y, g);
-      case 'shimmersnake': {   // thousands of tiny foil dots in gold, cream, brown and red on a dark ground; which colours turn up where follows a large, soft snake marking
-        const N = 84, v = y * N, j = Math.floor(v), u = x * N + (j & 1 ? 0.5 : 0), i = Math.floor(u), dx = u - i - 0.5, dy = v - j - 0.5;
-        if (dx * dx + dy * dy > 0.15) return [58, 34, 24];
-        const h = Math.abs(Math.sin(((i % N) + N) % N * 127.1 + j * 311.7) * 43758.5453) % 1, T = Math.PI * 2;
-        const P = 0.6 * (0.5 + 0.5 * Math.cos(T * (3 * y + 0.22 * Math.sin(T * 2 * x)))) + 0.4 * (0.5 + 0.5 * Math.cos(T * (4 * x + 0.3 * Math.sin(T * 3 * y))));
-        const c = P > 0.44 ? (h < 0.5 ? [240, 228, 196] : h < 0.84 ? [222, 178, 88] : [236, 204, 84]) : (h < 0.5 ? [142, 88, 46] : h < 0.68 ? [176, 60, 44] : h < 0.9 ? [214, 168, 80] : [236, 222, 188]);
-        return mix(c, g, 0.12);
-      }
+      case 'holodots': return holoDotsAt(x, y, g);
       case 'pinksnake': {   // Python skin, printed the way the cloth is: every scale is one flat colour. A large dark pattern of
         // saddles and blotches, the same on both sides of a centre line, is decided scale by scale, so its edges are
         // stepped along the scales; along those edges some scales are dark and some light, which grades the tone.
@@ -332,6 +325,17 @@
         if (on && d < 0.2) c = mix(c, f.t === 4 ? [240, 214, 120] : [112, 60, 24], smooth(0.2, 0.1, d)); }
     }
     return c;
+  }
+  // The holographic foil of dotted party lycra: a stamp of small mirror facets 4 cm square, repeated edge to edge. The facets lie in nested
+  // chevrons; each is tilted its own way, the same in every repeat, so where the cloth faces the light the stamp shows as a column of bright
+  // Vs. Gives the facet's number, where in it a point is, and which side of the V it is on.
+  SF.holoFacet = (x, y) => { const u = x * 6, v = y * 6, fu = u - Math.floor(u), fv = v - Math.floor(v), side = fu < 0.5 ? 0 : 1, a = Math.abs(fu - 0.5) * 2, w = fv + 0.42 * (1 - a) + 1, b = w * 6, n = Math.floor(b), k = a * 5 + (n % 2) * 0.5, m = Math.floor(k); return [(n % 6) * 14 + m * 2 + side, k - m - 0.5, b - n - 0.5, side, n % 6]; };
+  function holoDotsAt(x, y, g) {
+    // the dots: a close hexagonal lattice, 96 to the tile across
+    const NX = 96, NY = 112, r = Math.floor(y * NY), cx = x * NX + (r & 1) * 0.5, c = Math.floor(cx), d = Math.hypot((cx - c - 0.5) * 24 / NX, (y * NY - r - 0.5) * 24 / NY), [id, , , , band] = SF.holoFacet((c + 0.5 - (r & 1) * 0.5) / NX, (r + 0.5) / NY);
+    const p = hash2(id, 1, 91), q = hash2(c % NX, r, 92), pal = (band & 1) === (p < 0.12 ? 1 : 0) ? (p < 0.5 ? [206, 172, 104] : p < 0.8 ? [178, 152, 86] : [224, 204, 150]) : (p < 0.45 ? [132, 86, 46] : p < 0.75 ? [122, 102, 56] : [124, 62, 36]);
+    let col = mix(pal, g, 0.35); if (q > 0.985) col = [128, 178, 146]; else if (q > 0.97) col = [176, 164, 204]; else if (q < 0.04) col = [142, 52, 34];
+    return mix([40, 27, 19], col, smooth(0.112, 0.085, d));
   }
   // Embroidery scattered on a cloth, 24 cm to the tile: red poppies each with a small cream flower and a spray of berries, loose
   // cream flowers stitched in gold, and pairs of curved teal leaves like a swallow's wings. Drawn in satin stitch. The colour carries
