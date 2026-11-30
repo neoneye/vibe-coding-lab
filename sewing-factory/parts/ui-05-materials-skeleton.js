@@ -48,7 +48,7 @@ function reliefMap(kind) {
   const S = 512, h = new Float32Array(S * S), hs = (a, b, k) => { let x = Math.imul(a, 374761393) ^ Math.imul(b, 668265263) ^ Math.imul(k, 2246822519); x = Math.imul(x ^ (x >>> 13), 1274126177); return ((x ^ (x >>> 16)) >>> 0) / 4294967296; };
   for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
     if (kind === 'scales') { const d = SF.scaleAt(i / S, j / S); h[j * S + i] = 1.6 * (1 - smooth(0.55, 1, d)) + 0.5 * (1 - d * d); }
-    else if (kind === 'finescales') { const [d, k] = SF.snakeScaleAt(i / S, j / S); h[j * S + i] = 0.62 * (1 - smooth(0.6, 1, d)) + 0.1 * k + (1 - d * d) * 0.18; }   /* low domes, each a hair higher or lower than the next */
+    else if (kind === 'finescales') { const [d, k, big] = SF.snakeScaleAt(i / S, j / S); h[j * S + i] = big ? 0.55 * (1 - smooth(0.6, 1, d)) + 0.2 * (1 - d * d) : 0.3 * (1 - smooth(0.55, 1, d)) + 0.02 * k; }   /* flat-topped scales with a narrow groove round each, so a highlight runs on from scale to scale */
     else if (kind === 'croc') { const [d, k, big] = SF.crocAt(i / S, j / S); h[j * S + i] = (0.8 + 0.2 * big) * (1 - smooth(0.74, 1, d)) + 0.08 * (1 - d * d) + 0.08 * (k - 0.5) + 0.04 * hs(i >> 1, j >> 1, 21); }   /* flat-topped tiles with a rounded shoulder and a narrow groove, each a hair higher or lower, with a fine grain */
     else if (kind === 'sequin') { const N = 40, r = j * N / S, row = Math.floor(r), c = i * N / S + (row & 1) * 0.5, cx = Math.floor(c), fx = c - cx - 0.5, fy = r - row - 0.5; h[j * S + i] = Math.hypot(fx, fy) * 2 < 0.94 ? 0.5 + 2.6 * (hs(cx % N, row, 11) - 0.5) * fx + 2.6 * (hs(cx % N, row, 12) - 0.5) * fy : 0; }   /* flat discs, each tilted its own way */
     else if (kind === 'rib') { const u = (i * 36 / S) % 1; h[j * S + i] = 1.7 * Math.pow(Math.max(0, Math.sin(PI * Math.min(1, u / 0.72))), 0.7) + 0.16 * Math.abs(((j * 96 / S + Math.abs(u - 0.36) * 2) % 1) - 0.5) + 0.15 * hs(i, j, 3); }   /* rounded columns with a groove between them */
@@ -83,7 +83,7 @@ function iridMap() {
   return (_iridT = t);
 }
 // glow: a thin cloth lets light through, so its folds are never quite dark
-function clothGlow(m, cl) { m.emissive.set(cl.glow ? '#ffffff' : '#000000'); m.emissiveMap = cl.glow ? m.map : null; m.emissiveIntensity = cl.glow || 1; }
+function clothGlow(m, cl) { m.clearcoat = cl.coat || 0; m.envMapIntensity = cl.env || 1.3; m.clearcoatRoughness = 0.13; m.clearcoatNormalMap = cl.coat ? clothRelief(cl) : null; m.clearcoatNormalScale.set(0.4, 0.4);   /* coat: a clear glossy film over the cloth */ m.emissive.set(cl.glow ? '#ffffff' : '#000000'); m.emissiveMap = cl.glow ? m.map : null; m.emissiveIntensity = cl.glow || 1; }
 const clothEnv = cl => cl.metal || cl.gloss ? metalEnv() : null, clothRelief = cl => cl.relief ? reliefMap(cl.relief) : cl.metal && !cl.flat ? foilNormal() : null;   // flat: a metallic cloth stretched smooth, with no foil creases
 const linen = new THREE.MeshStandardMaterial({ color: '#d6c4a2', roughness: 0.95 }); linen.userData.shared = true;
 const seamMat = new THREE.MeshStandardMaterial({ color: '#a8946f', roughness: 1 }); seamMat.userData.shared = true;

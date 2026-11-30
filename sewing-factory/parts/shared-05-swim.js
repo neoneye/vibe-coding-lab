@@ -55,7 +55,7 @@
       if (!o.belt && !hS) {
         const path = []; for (let i = 0; i <= 8; i++) { const P = shell(sgn * lerp(wHip - 0.04, H + 0.12, i / 8), lerp(yLeg + 0.3, yBk - 0.8, i / 8)), n = outOf(P); path.push([P[0] + n[0] * 0.4, P[1], P[2] + n[2] * 0.4]); }
         pieces.push({ id: 'chain' + sd, name: o.side ? `Hip tie, ${side}` : `Hip chain, ${side}`, ribbon: true, width: o.side ? o.sideW || 1 : 0.7, nv: 16, small: true, fab: o.side ? (o.blockLow || o.side) : CH, path });
-        if (o.hipRings) { const P = shell(sgn * (wHip - 0.04), yLeg + 0.3), n = outOf(P); trims.push(button('hipring' + sd, 'front' + sd, [P[0] + n[0] * 0.5, P[1], P[2] + n[2] * 0.5], [n[0], 0, n[2]], 1.7, 'tack')); extra.push('hipring' + sd); }
+        if (o.hipRings) { const P = shell(sgn * (wHip - 0.04), yLeg + 0.3), n = outOf(P); trims.push(button('hipring' + sd, 'front' + sd, [P[0] + n[0] * 0.5, P[1], P[2] + n[2] * 0.5], [n[0], 0, n[2]], 1.7, 'ring')); extra.push('hipring' + sd); }
       }
     }
     if (o.belt) {   // one chain: from one top corner of the back, round the front (lying over it, not fixed to it), to the other
@@ -74,8 +74,8 @@
       pieces.push({ id: 'tiebow', name: 'Bow of the lace', ribbon: true, width: 0.6, nv: 60, small: true, out: () => [0, 0, -1], path: [[1.2, yBr - 8, zB + 0.3], [0.5, yBr - 3, zB + 0.1], [0.2, yBr, zB], [3.6, yBr + 1.5, zB - 0.2], [3.8, yBr - 1.3, zB - 0.2], [0, yBr, zB - 0.3], [-3.8, yBr - 1.3, zB - 0.2], [-3.6, yBr + 1.5, zB - 0.2], [-0.2, yBr, zB], [-0.5, yBr - 3, zB + 0.1], [-1.2, yBr - 8, zB + 0.3]] }); extra.push('tiebow');
     } else if (o.gap) { const path = []; for (let i = 0; i <= 8; i++) { const P = shell(lerp(-o.gap - 0.04, o.gap + 0.04, i / 8), yBr), n = outOf(P); path.push([P[0] + n[0] * 0.5, P[1], P[2] + n[2] * 0.5]); }
       pieces.push({ id: 'bridge', name: 'Strap between the cups', ribbon: true, width: 1, nv: 16, small: true, path }); extra.push('bridge'); }
-    if (o.ring) { trims.push(button('ring', 'frontL', zp(o.gap ? yBr : (k1 + yV) / 2, o.gap ? 1 : 0.6), [0, 0, 1], 1.5, o.tieBack ? 'ring' : 'tack')); extra.push('ring'); }
-    if (o.ring2) { trims.push(button('ring2', 'frontL', zp((k0 + k1) / 2, 0.6), [0, 0, 1], 1.3, 'tack')); extra.push('ring2'); }
+    if (o.ring) { trims.push(button('ring', 'frontL', zp(o.gap ? yBr : (k1 + yV) / 2, o.gap ? 1 : 0.6), [0, 0, 1], 1.5, 'ring')); extra.push('ring'); }
+    if (o.ring2) { trims.push(button('ring2', 'frontL', zp((k0 + k1) / 2, 0.6), [0, 0, 1], 1.3, 'ring')); extra.push('ring2'); }
     if (o.block) pieces.find(p => p.id === 'frontL').fab = o.block;
     if (o.blockLow) for (const id of ['back', 'gusset']) pieces.find(p => p.id === id).fab = o.blockLow;
     if (o.backBand) {   // a band round the back at the height of the under-bust, from the outside of one cup to the outside of the other
@@ -462,7 +462,7 @@
     ];
     const yG = y.crotch + 7, gs = fnq(q => lcF(q) * 0.96, yK, yG);
     pieces.push({ id: 'gusset', name: 'Gusset lining', chart: tc, grain: 0, nu: 6, nv: 8, layer: -0.4, B: lin([-t0 * 0.96, yK], [t0 * 0.96, yK]), T: lin([-lcF(yG) * 0.96, yG], [lcF(yG) * 0.96, yG]), L: mir(gs), R: gs });
-    const trims = o.oval ? [] : [1, 2].map(i => { const P = shell(0, yB + (yN - yB) * i / 3); return button('ring' + i, 'frontL', [0, P[1], P[2] + 0.5], [0, 0, 1], 1.15, 'tack'); });
+    const trims = o.oval ? [] : [1, 2].map(i => { const P = shell(0, yB + (yN - yB) * i / 3); return { ...button('ring' + i, 'frontL', [0, P[1], P[2] + 0.5], [0, 0, 1], 1.25, 'ring'), colour: '#cfd3d9' }; });
     const openE = ['frontL.open', 'frontR.open'], hemE = ['frontL.legL', 'frontR.legR', 'back.legL', 'back.legR', 'frontL.neck', 'frontR.neck', 'back.neck', 'frontL.armL', 'frontR.armR', 'back.armL', 'back.armR', ...openE];
     const ops = [
       { name: 'Centre front seam below the cut-outs', machine: 'overlock4', seam: 'superimposed', joins: [J('frontL.cf', 'frontR.cf')], bring: ['frontL', 'frontR'], note: 'The two front halves are joined only from the crotch up to the lowest opening. Above that they stay apart.' },

@@ -967,8 +967,9 @@ After the owner's reference photos.
   arms: hung straight down, they go through it.
 - **Dark python foil leggings** (`snakeleggings`): high-waisted, with a wide
   plain waistband, in *snake-pressed foil jersey* (new cloth, with a relief of
-  diamond scales) and the print *dark python, gold edges* (new): saddles that run
-  together on a brown ground, every edge decided scale by scale.
+  irregular scales and belts of large rounded ones under a glossy film) and the
+  print *dark python, gold edges* (new): brown patches on black, with thin bronze
+  lines, triangles and eyes drawn by hand after the photo.
 
 ### Two two-piece sets and a knit dress
 

@@ -332,29 +332,38 @@
     }
     return c;
   }
-  // Python skin: a lattice of small diamond scales. Gives how near a point is to its scale's edge (0 in the middle, 1 on it), a random number for the scale, and the scale's centre.
-  const SNX = 30, SNY = 36;
-  SF.snakeScaleAt = (x, y) => {
-    x -= Math.floor(x); y -= Math.floor(y);
-    const N = SNX, M = SNY, a = x * N + y * M, b = x * N - y * M, ia = Math.floor(a), ib = Math.floor(b), fa = Math.abs(a - ia - 0.5) * 2, fb = Math.abs(b - ib - 0.5) * 2, cx = (ia + ib + 1) / (2 * N), cy = (ia - ib) / (2 * M), w = (v, n) => ((Math.round(v * 2 * n) % (2 * n)) + 2 * n) % (2 * n);
-    return [Math.pow(Math.pow(fa, 3.4) + Math.pow(fb, 3.4), 1 / 3.4), hash2(w(cx, N), w(cy, M), 19), cx, cy];
-  };
-  // The markings: rows of dark saddles of uneven outline that run together here and there, on a mottled brown ground, each one edged with gold
-  // scales. Everything is decided scale by scale, so every edge is stepped along the scales, as on the animal.
-  const fsW = waves(131, 2, 5, 12), fsV = waves(77, 3, 8, 12), SAD = [];
-  for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) { const h = k => hash2(c, r, 211, k); SAD.push({ x: (c + 0.5 * (r & 1) + 0.25 + 0.22 * (h(1) - 0.5)) / 3, y: (r + 0.5 + 0.25 * (h(2) - 0.5)) / 4, a: 0.115 + 0.05 * h(3), b: 0.072 + 0.04 * h(4), t: (h(5) - 0.5) * 1.5, p: h(6) * TAU, q: h(7) * TAU, eye: h(8) > 0.35, n: h(9) }); }
-  function saddles(x, y) {   // [how far inside a saddle (its edge is 0), how far inside the brown middle of one]
-    const w = fsW(x, y), X = x + 0.016 * w[0], Y = y + 0.016 * w[1]; let sum = 0, eye = -1;
-    for (const s of SAD) { const dx = wrapD(X - s.x), dy = wrapD(Y - s.y), u = (dx * Math.cos(s.t) + dy * Math.sin(s.t)) / s.a, v = (-dx * Math.sin(s.t) + dy * Math.cos(s.t)) / s.b, an = Math.atan2(v, u), d = Math.hypot(u, v) * (1 + 0.2 * Math.sin(3 * an + s.p) + 0.13 * Math.sin(5 * an + s.q)); if (d > 2.2) continue; sum += Math.exp(-5 * (d - 1)); if (s.eye) eye = Math.max(eye, 0.52 - d + 0.12 * Math.sin(4 * an + s.q)); }
-    return [Math.log(Math.max(1e-6, sum)) / 5, eye];
-  }
+  // Pressed snake scales: a fine, irregular net, and down the tile a winding belt of large rounded scales. Gives how near a point is to its scale's edge
+  // (0 in the middle, 1 on it), a random number for the scale, and whether it is one of the large ones. It has nothing to do with the print over it.
+  const netAt2 = (x, y, NX, NY, jit, seed) => { const gx = x * NX, gy = y * NY, ix = Math.floor(gx), iy = Math.floor(gy); let d1 = 9, d2 = 9, bi = 0, bj = 0, px = 0, py = 0, qx = 0, qy = 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const j = iy + b, i = ix + a, wi = ((i % NX) + NX) % NX, wj = ((j % NY) + NY) % NY, cx = i + 0.5 + 0.5 * (wj & 1) - 0.25 + jit * (hash2(wi, wj, seed) - 0.5), cy = j + 0.5 + jit * (hash2(wi, wj, seed, 1) - 0.5), dx = gx - cx, dy = gy - cy, d = dx * dx + dy * dy; if (d < d1) { d2 = d1; qx = px; qy = py; d1 = d; bi = wi; bj = wj; px = cx; py = cy; } else if (d < d2) { d2 = d; qx = cx; qy = cy; } } const L = Math.hypot(px - qx, py - qy) || 1; return [Math.max(0, 1 - (d2 - d1) / (L * L)), hash2(bi, bj, seed + 5), px / NX, py / NY, Math.sqrt(d1)]; };
+  SF.snakeScaleAt = (x, y) => { const B = netAt2(x, y, 22, 24, 0.22, 401), m = Math.abs(wrapD(B[2] - 0.36 - 0.05 * Math.sin(TAU * B[3]))); if (m < 0.1 + 0.02 * Math.sin(TAU * 3 * B[3])) return [Math.min(1, Math.pow(Math.pow(B[0], 5) + Math.pow(B[4] / 0.56, 5), 0.2)), B[1], 1]; /* rounded: the corners between three are part of the groove */ const S = netAt2(x, y, 46, 54, 0.5, 433); return [S[0], S[1], 0]; };
+  // The print: a black ground with soft, mottled brown patches, and round them, in the black, lines in bronze: thin and wandering, with small peaks,
+  // swelling here and there into a patch of gold, with a few little triangles and eyes. They are drawn by hand after the photo, in centimetres
+  // on the 24 cm tile: each stroke is a list of [x, y, half its width].
+  const fsW = waves(131, 2, 5, 12), fsV = waves(77, 5, 11, 16), PATCH = [[5.4, 6.4, 2.5, 3.1], [14.2, 4.6, 2.5, 2.1], [20.9, 8.8, 2, 3], [10.4, 12.2, 1.9, 2.3], [3.6, 15.2, 2, 2.1], [17.3, 14.6, 2.2, 2.4], [9.2, 19.4, 2.6, 2.2], [22.6, 15.8, 1.3, 1.7], [2.2, 21.6, 1.9, 1.7], [15, 22, 1.7, 1.5], [22, 2.2, 1.7, 1.5], [9.2, 1.4, 1.5, 1.2], [15.6, 8.2, 1.2, 1.1]];
+  const STROKE = [
+    [[4.8, 1.5, 0.3], [4.9, 2.3, 0.5], [3.7, 3.2, 0.15], [2.6, 4.2, 0.12], [2.2, 6.1, 0.13], [2.5, 7.9, 0.12], [3.3, 9.1, 0.13], [4.5, 10.1, 0.22], [4.9, 10.9, 0.12]], [[4.9, 2.3, 0.5], [6.2, 2.9, 0.15], [7.6, 3.4, 0.15], [8.2, 4.3, 0.25], [8.5, 5.4, 0.14], [9.1, 4.5, 0.2], [9.9, 3.6, 0.55], [10.5, 2.5, 0.28]],
+    [[0.2, 11, 0.24], [1.4, 10.6, 0.42], [3.2, 11, 0.34], [2.6, 12.3, 0.2], [1.8, 13.6, 0.36], [1.1, 13.2, 0.22], [1.2, 12.2, 0.18], [0.2, 11, 0.24]],
+    [[12.1, 6.5, 0.5], [12.5, 8, 0.72], [13.1, 9.2, 0.5], [14.5, 9.9, 0.2], [15.8, 10.5, 0.16], [15.2, 11.9, 0.18], [13.5, 11.3, 0.14], [12.8, 11.5, 0.14], [13.1, 13.1, 0.15], [12.7, 13.9, 0.2], [12.2, 13.1, 0.12]],
+    [[6.5, 13.7, 0.12], [6.8, 15.1, 0.13], [8, 16.3, 0.12], [9.4, 16.5, 0.16], [10, 15.9, 0.32], [10.6, 16.4, 0.16], [12, 16.5, 0.12], [13.3, 15.8, 0.14], [14.1, 14.4, 0.2], [14.3, 13.2, 0.42], [14.7, 12.4, 0.16]],
+    [[18, 3.4, 0.16], [18.6, 2.9, 0.22], [19.2, 3.7, 0.16], [18.9, 4.9, 0.22], [18.2, 4.7, 0.16], [18, 3.4, 0.16]], [[18.5, 5, 0.34], [18.1, 6, 0.46], [18.2, 7.2, 0.22], [17.5, 8.4, 0.13], [17.5, 10, 0.14], [18.3, 11.3, 0.12], [18.9, 12.2, 0.25], [19.6, 12, 0.46], [20.3, 11.9, 0.16], [21.4, 12.4, 0.12]], [[18, 3.4, 0.16], [17, 2.3, 0.26], [16.3, 2.5, 0.36], [15.4, 1.6, 0.13], [14, 1.5, 0.12]],
+    [[23.2, 11.6, 0.44], [22.9, 12.7, 0.3], [22.7, 13.4, 0.36], [21.2, 14.2, 0.13], [20.6, 15.4, 0.14], [20.9, 17, 0.13], [22, 18.1, 0.14], [23.3, 18.6, 0.26], [24.4, 18.1, 0.13], [25.5, 18.7, 0.12]], [[22.7, 13.4, 0.36], [24, 13.2, 0.16], [25, 13.9, 0.13]],
+    [[16.6, 18.6, 0.26], [17.8, 18.2, 0.46], [19.4, 18.6, 0.54], [19.1, 19.8, 0.26], [18.4, 21.3, 0.4], [17.7, 20.9, 0.22], [17.8, 20, 0.18], [16.6, 18.6, 0.26]],
+    [[5.2, 17.2, 0.18], [5.6, 18.4, 0.36], [5.2, 19.6, 0.26], [5.4, 20.9, 0.14], [6.3, 22, 0.12], [7.8, 22.6, 0.2], [8.5, 23.3, 0.46], [9.2, 22.7, 0.24], [11, 22.5, 0.12], [12.2, 21.6, 0.14], [12.6, 20.2, 0.28], [12.4, 19, 0.14], [13.2, 18, 0.12]],
+    [[9.1, 7.2, 0.22], [8.8, 8.4, 0.34], [9.1, 9.5, 0.2], [8.6, 10.6, 0.14]], [[7, 9.8, 0.26], [7.3, 10.9, 0.34], [7.1, 12.1, 0.2], [7.4, 12.9, 0.14]], [[14.9, 18, 0.22], [15.3, 18.8, 0.36], [15, 19.5, 0.2]], [[0.8, 17.4, 0.4], [1.2, 18.4, 0.26], [0.5, 19.2, 0.16], [0.7, 19.9, 0.24]],
+    [[11.8, 0, 0.16], [12.4, -0.6, 0.22], [12.9, 0.3, 0.17], [12.5, 1.2, 0.22], [11.9, 0.9, 0.16], [11.8, 0, 0.16]], [[12.5, 1.2, 0.28], [12.1, 2.2, 0.16], [11.5, 3.1, 0.12], [11.4, 4.6, 0.13], [11.9, 5.6, 0.2]],
+    [[20.2, 20, 0.13], [20, 21.6, 0.17], [20.6, 22.8, 0.36], [21.3, 23.7, 0.18], [22.8, 23.4, 0.12], [23.9, 22.4, 0.17], [24.3, 21.2, 0.32], [24.2, 20, 0.14]], [[20.2, 4.9, 0.13], [21.2, 4.6, 0.24], [21.9, 5.1, 0.5], [22.9, 5.2, 0.2], [23.6, 6.4, 0.13], [23.7, 8, 0.14], [23.2, 9.6, 0.24]], [[16.2, 6.2, 0.28], [15.6, 6, 0.13], [14.4, 7, 0.12]], [[10.5, 2.5, 0.28], [11, 1.2, 0.14], [11.8, 0.9, 0.16]], [[3.2, 11, 0.34], [4.4, 11.6, 0.14], [5.4, 12.8, 0.12], [6.5, 13.7, 0.14]], [[15.8, 10.5, 0.16], [16.6, 11.4, 0.12], [16.2, 12.6, 0.13]], [[1.8, 13.6, 0.36], [1.6, 15, 0.13], [1.1, 16.4, 0.14], [0.8, 17.4, 0.4]], [[13.2, 18, 0.12], [14.1, 17.2, 0.14], [14.9, 18, 0.22], [16.6, 18.6, 0.2]], [[0.7, 19.9, 0.24], [0.3, 21, 0.14], [0.2, 21.8, 0.26], [4, 23.6, 0.12], [4.8, 25.5, 0.3]], [[18.4, 21.3, 0.4], [18.6, 22.6, 0.14], [18, 24, 0.13], [17.4, 25.4, 0.16], [17, 26.3, 0.26]]];
+  let FSG = null;   // the strokes, cut into segments and sorted into a grid of centimetre-and-a-half squares
+  function strokeGrid() { if (FSG) return FSG; const n = 16; FSG = Array.from({ length: n * n }, () => []); for (const st of STROKE) { const P = []; for (let i = 0; i + 1 < st.length; i++) for (let k = 0; k < 6; k++) { const t = k / 6, c = q => { const a = (st[i - 1] || st[i])[q], b = st[i][q], d = st[i + 1][q], e = (st[i + 2] || st[i + 1])[q]; return 0.5 * (2 * b + (d - a) * t + (2 * a - 5 * b + 4 * d - e) * t * t + (3 * b - a - 3 * d + e) * t * t * t); }; P.push([c(0), c(1), Math.max(0.08, c(2))]); } P.push(st[st.length - 1]); for (let i = 0; i + 1 < P.length; i++) { const [a, b] = [P[i], P[i + 1]], r = Math.max(a[2], b[2]) + 0.9; for (let gy = Math.floor((Math.min(a[1], b[1]) - r) / 1.5); gy <= (Math.max(a[1], b[1]) + r) / 1.5; gy++) for (let gx = Math.floor((Math.min(a[0], b[0]) - r) / 1.5); gx <= (Math.max(a[0], b[0]) + r) / 1.5; gx++) { const I = ((gx % n) + n) % n, Jn = ((gy % n) + n) % n; FSG[Jn * n + I].push([...a, ...b]); } } } return FSG; }
   function foilSnakeAt(x, y, g) {
-    const [d, id, cx, cy] = SF.snakeScaleAt(x, y), [f, eye] = saddles(cx, cy), v = fsV(cx, cy), j = id - 0.5, w = 0.1 * smooth(0.35, 1.2, v[0]), near = Math.abs(f), k = 0.55;
-    let edge = false; if (near < 0.3) { const c4 = [[k / SNX, 0], [-k / SNX, 0], [0, k / SNY], [0, -k / SNY]].map(q => saddles(cx + q[0], cy + q[1])[0] > 0); edge = c4.some(q => q) && c4.some(q => !q); }   // a scale that a saddle's edge passes through is gold, so the edge is an unbroken chain of them; here and there it is two or three scales wide
-    const line = smooth(0.8, 0.96, d), brown = mix([58, 36, 23], mix(g, [172, 116, 68], 0.55), clamp(0.5 + 0.34 * v[1] + 0.5 * j, 0, 1)), black = mix([20, 18, 19], [40, 36, 36], id);
-    let c = f > 0 ? (eye + 0.1 * j > 0 ? mix(brown, [112, 70, 40], 0.4) : black) : mix(brown, black, smooth(-0.05, -0.42, f) * 0.35 * (0.5 + id) + (v[0] + j > 0.9 ? 0.6 : 0));
-    const gold = edge || near < w; if (gold) c = mix(mix([186, 136, 76], [242, 206, 144], clamp(id + 0.3 * v[1], 0, 1)), [104, 68, 36], 0.85 * smooth(0.1, -0.7, v[1]));
-    return mix(c, gold ? [44, 28, 14] : f > 0 ? [58, 54, 52] : [18, 13, 11], line * (f > 0 && !gold ? 0.75 : 0.92));
+    const [d, id, big] = SF.snakeScaleAt(x, y), w = fsW(x, y), v = fsV(x, y), X = (x + 0.007 * w[0] + 0.0055 * v[0]) * 24, Y = (y + 0.007 * w[1] + 0.0055 * v[1]) * 24, fold = q => ((Math.floor(q / 1.5) % 16) + 16) % 16, wr = q => q - 24 * Math.round(q / 24);
+    let m = 9; for (const [ax, ay, aw, bx, by, bw] of strokeGrid()[fold(Y) * 16 + fold(X)]) { const px = wr(X - ax), py = wr(Y - ay), ex = bx - ax, ey = by - ay, t = clamp((px * ex + py * ey) / (ex * ex + ey * ey || 1), 0, 1); m = Math.min(m, Math.hypot(px - ex * t, py - ey * t) - lerp(aw, bw, t) * (0.95 + 0.22 * v[1])); }
+    const gold = smooth(0.03, -0.03, m);
+    let pt = 0; for (const [cx, cy, rx, ry] of PATCH) { const dx = wr(X - cx + 0.75 * w[0] + 0.35 * v[0]), dy = wr(Y - cy + 0.75 * w[1] + 0.35 * v[1]); if (Math.abs(dx) > 5 || Math.abs(dy) > 5) continue; const a = Math.atan2(dy, dx), q = Math.hypot(dx / (rx * 1.3), dy / (ry * 1.28)) * (1 + 0.12 * Math.sin(3 * a + cx * 7) + 0.07 * Math.sin(5 * a + cy * 5)); pt = Math.max(pt, smooth(1.12, 0.8, q + 0.26 * (id - 0.5) + 0.06 * v[0])); }
+    pt *= smooth(0.1, 0.55 + 0.25 * v[0], m);   // a margin of black beside every line
+    const mott = clamp(0.5 + 0.26 * w[0] + 0.24 * v[1] + 0.5 * (id - 0.5), 0, 1), black = mix([14, 13, 14], [31, 29, 30], id), brown = mix([46, 29, 18], mix([134, 86, 50], g, 0.1), mott); let c = mix(black, brown, pt * (0.7 + 0.3 * id));
+    c = mix(c, brown, 0.22 * smooth(0.7, 1.5, w[1] + 0.4 * v[0]) * id * (1 - gold));
+    if (gold > 0) c = mix(c, mix([150, 106, 62], [232, 186, 128], clamp(0.2 + 0.65 * id + 0.2 * v[0], 0, 1)), gold);
+    const line = smooth(big ? 0.8 : 0.64, big ? 0.97 : 0.9, d); return mix(c, gold > 0.3 ? [36, 24, 14] : pt > 0.3 ? [15, 10, 8] : [7, 7, 8], line * (gold > 0.3 ? 0.92 : 0.85));
   }
   SF.scaleAt = (x, y) => { const v = y * 16, r = Math.floor(v), u = x * 12 + (r & 1) * 0.5, fx = Math.abs(u - Math.floor(u) - 0.5) * 2, fy = Math.abs(v - r - 0.5) * 2; return Math.pow(Math.pow(fx, 3) + Math.pow(fy, 3), 1 / 3); };
   // Weave or knit structure as a brightness factor at pixel (i, j) of an S × S tile; all periods divide S.
