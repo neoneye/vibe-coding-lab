@@ -99,6 +99,13 @@
     const u = x * N, v = y * N * 0.75, a = u + v - Math.floor(u + v), b = u - v - Math.floor(u - v), w = 0.05 + 0.003 * N;
     return mix(SKIN, g, Math.max(smooth(w, w * 0.5, Math.min(a, 1 - a)), smooth(w, w * 0.5, Math.min(b, 1 - b))));
   }
+  // Shell-stitch rows, 36 to a tile and 18 shells across: which row a point is in, and how far into the shell it is (0 at its
+  // edge, 1 in its middle). The border between two rows waves, half a shell out of step from border to border, so a row is a string of beads.
+  SF.shellAt = (x, y) => {
+    const R = 36, N = 18, v = y * R, u = x * N, b = k => k + 0.36 * Math.cos(TAU * (u + (((k % 2) + 2) % 2) * 0.5)); let k = Math.floor(v); if (v < b(k)) k--; else if (v >= b(k + 1)) k++;
+    const lo = b(k), hi = b(k + 1), t = (v - lo) / Math.max(0.05, hi - lo), c = 0.5 + 0.5 * Math.cos(TAU * (u + ((((k % 2) + 2) % 2) + 1) * 0.5));   // c: 1 in the middle of a bead, 0 where it is pinched
+    return [((k % R) + R) % R, Math.sin(Math.PI * clamp(t, 0, 1)) * (0.25 + 0.75 * c), t, u];
+  };
   function printAt(print, x, y, g) {
     switch (print) {
       case 'dragon': return dragonAt(x, y, g);
@@ -106,6 +113,7 @@
       case 'zebragrey': return mix(g, [26, 26, 30], zebraAt(x, y));
       case 'rainbow': return rainbowAt(x, y, g);
       // heather yarn: fibres of two shades spun together, which shows as short flecks along the courses
+      case 'crochetstripe': { const [k, d, t, u] = SF.shellAt(x, y), C = [[92, 28, 50], [212, 150, 48], g, [160, 137, 124]][k % 4], i = Math.floor(x * 512), j = Math.floor(y * 512), n = hash2(i >> 1, j >> 1, 5), yarn = 0.5 + 0.5 * Math.cos(TAU * (3 * u + (u % 1 < 0.5 ? 1 : -1) * t * 1.2)); return mix(mix(C, [20, 10, 8], 0.34 * (1 - smooth(0, 0.26, d)) + 0.08 * yarn), [245, 235, 220], 0.16 * n * n); }
       case 'melange': { const i = Math.floor(x * 512), j = Math.floor(y * 512), a = hash2(i >> 2, j, 5), b = hash2(i >> 3, j >> 1, 6); return mix(mix(g, [235, 238, 245], 0.34 * a * a), [20, 22, 30], 0.22 * b * b); }
       // open mesh: a lattice of diamond holes; what shows through them is the skin
       case 'mesh': { const N = 20, u = x * N, v = y * 16, r = Math.floor(v), fx = Math.abs((((u + (r & 1) * 0.5) % 1) + 1) % 1 - 0.5), fy = Math.abs(v - r - 0.5); return mix(g, SKIN, smooth(0.5, 0.36, fx * 1.25 + fy)); }
@@ -261,6 +269,8 @@
       case 'crepe': return 0.93 + 0.14 * h(i, j) * h(i >> 1, j >> 1, 2);
       case 'jersey': { const u = i & 7, v = j & 7, a = Math.abs(u - 3.5) / 3.5; return 0.9 + 0.2 * Math.abs(((v / 8 + a * 0.5) % 1) - 0.5); }
       case 'sequin': { const N = 40, r = j * N / S, row = Math.floor(r), c = i * N / S + (row & 1) * 0.5, cx = Math.floor(c), d = Math.hypot(c - cx - 0.5, r - row - 0.5) * 2; return d < 0.94 ? 0.7 + 0.75 * h(cx % N, row, 9) : 0.42; }
+      case 'rib': { const u = (i * 36 / S) % 1; return 0.78 + 0.3 * smooth(0, 0.3, u) * smooth(1, 0.55, u) + 0.04 * (((j * 96 / S + Math.abs(u - 0.4) * 2) % 1) - 0.5); }
+      case 'crochet': return 0.98 + 0.04 * Math.sin(TAU * 64 * j / S) * Math.sin(TAU * 64 * i / S);
       case 'crinkle': return 0.97 + 0.07 * Math.sin(TAU * 32 * i / S) * Math.sin(TAU * 32 * j / S);
       case 'chain': { const fx = Math.abs((i * 48 / S) % 1 - 0.5) * 2, fy = Math.abs((j * 48 / S) % 1 - 0.5) * 2; return 1.12 - 0.5 * smooth(0.6, 1, Math.max(fx, fy)); }
       case 'quilt': { const v = j / S * 5, d = Math.abs(v - Math.floor(v) - 0.5) * 2; return 1.06 - 0.3 * smooth(0.88, 1, d) - 0.06 * d; }

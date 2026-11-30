@@ -1,4 +1,5 @@
   // -------- garment catalogue
+  const KNIT_RIB = { cloth: 'ribknit', print: 'melange', colour: '#9c8577' };   // the taupe rib of the knitted shorts
   SF.GARMENTS = {
     hazmat: { name: 'Hazmat suit', cloth: 'coated', print: 'solid', colour: '#f0c31c', thread: '#d4aa12', stretch: [1, 1], usual: ['coated'], props: 'mask',
       fit: [{ key: 'ease', label: 'Ease', min: 3, max: 9, def: 5.5, step: 0.1, unit: 'cm' }, { key: 'hem', label: 'Leg opening', min: 36, max: 70, def: 50, step: 1, unit: 'cm' }],
@@ -19,6 +20,13 @@
     metalshorts: { name: 'Silver shorts', cloth: 'foil', print: 'solid', colour: '#c9cdd3', thread: '#b4b8bf', stretch: [0.94, 0.97], usual: ['foil', 'satin', 'tricot'],
       fit: [{ key: 'length', label: 'Inside leg of the shorts', min: 2, max: 14, def: 3.5, step: 0.5, unit: 'cm' }, { key: 'cut', label: 'Hem rise at the side', min: 0, max: 6, def: 1, step: 0.5, unit: 'cm' }, { key: 'rise', label: 'Waistband, from the natural waist', min: -8, max: 4, def: 0, step: 0.5, unit: 'cm' }, { key: 'ease', label: 'Ease', min: 0.4, max: 3, def: 0.6, step: 0.1, unit: 'cm' }],
       build: (b, f) => trousers(b, f, { high: true, close: true, bigButton: true }) },
+    // Two pairs of shorts after the owner's reference photos: black wet-look ones with a zip down the front, and striped knitted ones with deep ribbed cuffs.
+    zipshorts: { name: 'Black zip-front shorts', cloth: 'pu', print: 'solid', colour: '#141418', thread: '#1b1b20', stretch: [0.9, 0.95], usual: ['pu', 'gloss', 'vinyl'],
+      fit: [{ key: 'length', label: 'Inside leg of the shorts', min: 2, max: 14, def: 4, step: 0.5, unit: 'cm' }, { key: 'cut', label: 'Hem rise at the side', min: 0, max: 6, def: 1.5, step: 0.5, unit: 'cm' }, { key: 'rise', label: 'Waistband, from the natural waist', min: -8, max: 4, def: -1, step: 0.5, unit: 'cm' }, { key: 'ease', label: 'Ease', min: 0.3, max: 2, def: 0.45, step: 0.05, unit: 'cm' }],
+      build: (b, f) => trousers(b, f, { knit: true, high: true, close: true, bandH: 4, frontZip: true }) },
+    knitshorts: { name: 'Striped knit shorts, ribbed cuffs', cloth: 'crochet', print: 'crochetstripe', colour: '#d07a44', thread: '#6f4f3d', stretch: [0.88, 0.94], usual: ['crochet', 'jersey'],
+      fit: [{ key: 'cuffs', label: 'Cuffs', choices: ['Turned up', 'Down'], min: 0, max: 1, def: 0, step: 1 }, { key: 'length', label: 'Inside leg, above the cuff', min: 2, max: 14, def: 3.5, step: 0.5, unit: 'cm' }, { key: 'cuffH', label: 'Cuff, turned up', min: 4, max: 10, def: 6.5, step: 0.5, unit: 'cm' }, { key: 'rise', label: 'Waistband, from the natural waist', min: -8, max: 4, def: 0, step: 0.5, unit: 'cm' }, { key: 'ease', label: 'Ease', min: 0.4, max: 2, def: 0.7, step: 0.05, unit: 'cm' }],
+      build: (b, f) => trousers(b, f, { knit: true, high: true, close: true, bandH: 8.5, ribBand: true, bandFab: KNIT_RIB, ribCuff: KNIT_RIB, sidePocket: KNIT_RIB }) },
     goldshorts: { name: 'Gold shorts', cloth: 'foil', print: 'solid', colour: '#d9ab3c', thread: '#b88a2a', stretch: [0.94, 0.97], usual: ['foil', 'satin', 'tricot'],
       fit: [{ key: 'length', label: 'Inside leg of the shorts', min: 2, max: 14, def: 3.5, step: 0.5, unit: 'cm' }, { key: 'cut', label: 'Hem rise at the side', min: 0, max: 6, def: 1, step: 0.5, unit: 'cm' }, { key: 'rise', label: 'Waistband, from the natural waist', min: -8, max: 4, def: 0, step: 0.5, unit: 'cm' }, { key: 'ease', label: 'Ease', min: 0.4, max: 3, def: 0.6, step: 0.1, unit: 'cm' }],
       build: (b, f) => trousers(b, f, { high: true, close: true, bigButton: true }) },
