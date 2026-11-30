@@ -308,24 +308,39 @@
       else { col(0.23, 24, 0.05, 0.12, 0.06, 1); col(0.36, 18, 0.036, 0.12, 0.14, 1); col(0.15, 12, 0.018, 0.03, 0.06, 1); } }
     return FLW[kind] = L;
   }
+  // The flowers sorted into a grid, each into every square it reaches, in their own order: a point then looks only at the few near it, not at
+  // all several hundred. (Without this the four prints of the mint shirt took six seconds.)
+  const MG = 40, FLG = {}, mintCell = v => ((Math.floor(v * MG) % MG) + MG) % MG;
+  function mintGrid(kind) {
+    if (FLG[kind]) return FLG[kind]; const G = Array.from({ length: MG * MG }, () => []), tile = kind === 'dense' || kind === 'spray', asp = tile ? 1 : 1.25;
+    for (const f of mintList(kind)) { const R = (f.leaf ? f.r : f.r * 1.05) + 1e-6, rx = Math.floor((f.x - R) * MG), sx = Math.floor((f.x + R) * MG), ry = Math.floor((f.y - R / asp) * MG), sy = Math.floor((f.y + R / asp) * MG);
+      for (let a = ry; a <= sy; a++) for (let b = rx; b <= sx; b++) { if (!tile && (a < 0 || b < 0 || a >= MG || b >= MG)) continue; G[((a % MG) + MG) % MG * MG + ((b % MG) + MG) % MG].push(f); } }
+    return FLG[kind] = G;
+  }
   function mintAt(kind, x, y, g) {
     const tile = kind === 'dense' || kind === 'spray', asp = tile ? 1 : 1.25, X = tile ? x : Math.abs(x - 0.5), Y = y; let c = g;
-    if (kind === 'dense') c = mix(g, [38, 104, 72], 0.4 + 0.2 * Math.sin(TAU * (2 * x + y)) * Math.sin(TAU * (3 * y - x)));
-    if (!tile) {   // the borders: a pair of gold lines with a chain of small leaves between, beside the zip (front) or down the middle (back)
+    // whatever lies under a flower that covers this point completely need not be drawn: start from the topmost such flower
+    const W = tile ? wrapD : v => v, L = mintGrid(kind)[mintCell(Y) * MG + mintCell(X)]; let from = 0;
+    for (let n = L.length - 1; n >= 0; n--) { const f = L[n]; if (f.leaf) continue; const dx = W(X - f.x), dy = W(Y - f.y) * asp, q = f.r * (f.t === 1 ? 0.75 : f.t === 2 ? 0.71 : 0.54); if (dx * dx + dy * dy < q * q) { from = n; break; } }
+    if (from === 0 && kind === 'dense') c = mix(g, [38, 104, 72], 0.4 + 0.2 * Math.sin(TAU * (2 * x + y)) * Math.sin(TAU * (3 * y - x)));
+    if (!tile && from === 0) {   // the borders: a pair of gold lines with a chain of small leaves between, beside the zip (front) or down the middle (back)
       for (const b of kind === 'front' ? [[0.028, 0.068]] : [[0, 0.016], [0.034, 0.05], [0.07, 0.086]]) { const m = (b[0] + b[1]) / 2, w = (b[1] - b[0]) / 2, d = Math.abs(X - m); if (d < w + 0.008) { c = mix(c, [128, 196, 190], smooth(w, w * 0.7, d) * 0.7); c = mix(c, [206, 170, 62], smooth(0.004, 0.0015, Math.abs(d - w))); const v = Y * 34, f = v - Math.floor(v) - 0.5; c = mix(c, Math.floor(v) & 1 ? [214, 104, 60] : [64, 128, 84], smooth(1, 0.7, Math.hypot((X - m) / (w * 0.5), f / 0.3)) * (kind === 'back' ? 1 : 0.5)); } }
       const s = Math.sin(Y * 30), vine = Math.abs(X - (kind === 'front' ? 0.1 : 0.12) - 0.012 * s); c = mix(c, [78, 140, 92], smooth(0.004, 0.0015, vine) * 0.8); const gl = Math.abs(X - 0.3 - 0.05 * Math.sin(Y * 9 + 1)); c = mix(c, [222, 200, 96], smooth(0.006, 0.002, gl) * 0.35);
     }
-    const W = tile ? wrapD : v => v;
-    for (const f of mintList(kind)) {
+    let r = c[0], gr = c[1], b = c[2];
+    // paint (p, q, v), k of it, over what is there; in plain numbers, because a list made for every dab of every pixel is what takes the time
+    for (let n = from; n < L.length; n++) { const f = L[n];
       const dx = W(X - f.x), dy = W(Y - f.y) * asp, R = f.leaf ? f.r : f.r * 1.05; if (dx > R || dx < -R || dy > R || dy < -R) continue;
-      if (f.leaf) { const u = (dx * Math.cos(f.a) + dy * Math.sin(f.a)) / f.r, v = (-dx * Math.sin(f.a) + dy * Math.cos(f.a)) / f.w; if (u < 0 || u > 1) continue; const e = Math.abs(v) / Math.max(0.02, Math.pow(Math.sin(Math.PI * Math.pow(u, 0.8)), 0.8)), k = smooth(1, 0.86, e); if (k <= 0) continue; let lc = mix([52, 112, 58], [128, 174, 78], 0.7 * f.g + 0.3 * (v > 0 ? 1 : 0)); lc = mix(lc, [30, 74, 46], 0.7 * smooth(0.12, 0.03, Math.abs(v)) + 0.6 * smooth(0.7, 0.95, e)); c = mix(c, lc, k); continue; }
-      const d = Math.hypot(dx, dy) / f.r; if (d > 1) continue; const a = Math.atan2(dy, dx) + f.rot, [c0, c1] = FLK[f.t];
-      if (f.t === 1) { const sp = a + 5.5 * d + 0.5 * Math.sin(3 * a), q = 0.5 + 0.5 * Math.sin(2.5 * sp + 9 * d), k = smooth(1, 0.93, d / (0.9 + 0.08 * Math.cos(5 * a))); c = mix(c, mix(mix(c0, c1, 0.75 * q), [244, 150, 120], 0.35 * (1 - q) * d), k); }   // a rose: petals wound in a spiral
-      else { const layers = f.t === 2 ? [[14, 1], [11, 0.78], [8, 0.52]] : [[7, 1], [6, 0.66]]; let on = 0;
-        layers.forEach(([n, s], li) => { const p = (a + li * 0.9) * n / TAU, fr = p - Math.floor(p) - 0.5, w = Math.abs(fr) * 2, tip = s * (f.t === 2 ? 0.88 + 0.12 * Math.cos(TAU * p * 3) : 1 - 0.42 * Math.pow(w, 1.4)), k = smooth(tip, tip * 0.95, d); if (k <= 0) return; const t = d / tip; let pc = mix(c1, c0, smooth(0.1, 0.75, t)); pc = mix(pc, c1, 0.75 * smooth(0.1, 0.02, Math.abs(fr)) * smooth(0.95, 0.4, t) + 0.7 * smooth(0.8, 0.98, w) + 0.55 * smooth(0.9, 1, t)); c = mix(c, pc, k); on = 1; });
-        if (on && d < 0.2) c = mix(c, f.t === 4 ? [240, 214, 120] : [112, 60, 24], smooth(0.2, 0.1, d)); }
+      if (f.leaf) { const ca = f.ca ?? (f.ca = Math.cos(f.a)), sa = f.sa ?? (f.sa = Math.sin(f.a)), u = (dx * ca + dy * sa) / f.r, v = (-dx * sa + dy * ca) / f.w; if (u < 0 || u > 1 || v > 1.1 || v < -1.1) continue; const e = Math.abs(v) / Math.max(0.02, Math.pow(Math.sin(Math.PI * Math.pow(u, 0.8)), 0.8)), k = smooth(1, 0.86, e); if (k <= 0) continue;
+        const t = 0.7 * f.g + 0.3 * (v > 0 ? 1 : 0), d2 = 0.7 * smooth(0.12, 0.03, Math.abs(v)) + 0.6 * smooth(0.7, 0.95, e), l0 = lerp(lerp(52, 128, t), 30, d2), l1 = lerp(lerp(112, 174, t), 74, d2), l2 = lerp(lerp(58, 78, t), 46, d2); r = lerp(r, l0, k); gr = lerp(gr, l1, k); b = lerp(b, l2, k); continue; }
+      const d = Math.sqrt(dx * dx + dy * dy) / f.r; if (d > 1) continue; const a = Math.atan2(dy, dx) + f.rot, c0 = FLK[f.t][0], c1 = FLK[f.t][1];
+      if (f.t === 1) { const sp = a + 5.5 * d + 0.5 * Math.sin(3 * a), q = 0.5 + 0.5 * Math.sin(2.5 * sp + 9 * d), k = smooth(1, 0.93, d / (0.9 + 0.08 * Math.cos(5 * a))), m = 0.35 * (1 - q) * d, z = 0.75 * q; r = lerp(r, lerp(lerp(c0[0], c1[0], z), 244, m), k); gr = lerp(gr, lerp(lerp(c0[1], c1[1], z), 150, m), k); b = lerp(b, lerp(lerp(c0[2], c1[2], z), 120, m), k); }   // a rose: petals wound in a spiral
+      else { const T2 = f.t === 2; let on = 0;
+        for (let li = 0; li < (T2 ? 3 : 2); li++) { const N = T2 ? 14 - 3 * li : 7 - li, sz = T2 ? (li === 0 ? 1 : li === 1 ? 0.78 : 0.52) : li === 0 ? 1 : 0.66; if (d > sz) continue; const p = (a + li * 0.9) * N / TAU, fr = p - Math.floor(p) - 0.5, w = Math.abs(fr) * 2, tip = sz * (T2 ? 0.88 + 0.12 * Math.cos(TAU * p * 3) : 1 - 0.42 * Math.pow(w, 1.4)), k = smooth(tip, tip * 0.95, d); if (k <= 0) continue;
+          const t = d / tip, m = smooth(0.1, 0.75, t), z = 0.75 * smooth(0.1, 0.02, Math.abs(fr)) * smooth(0.95, 0.4, t) + 0.7 * smooth(0.8, 0.98, w) + 0.55 * smooth(0.9, 1, t); r = lerp(r, lerp(lerp(c1[0], c0[0], m), c1[0], z), k); gr = lerp(gr, lerp(lerp(c1[1], c0[1], m), c1[1], z), k); b = lerp(b, lerp(lerp(c1[2], c0[2], m), c1[2], z), k); on = 1; }
+        if (on && d < 0.2) { const k = smooth(0.2, 0.1, d), h = f.t === 4; r = lerp(r, h ? 240 : 112, k); gr = lerp(gr, h ? 214 : 60, k); b = lerp(b, h ? 120 : 24, k); } }
     }
-    return c;
+    return [r, gr, b];
   }
   // The holographic foil of dotted party lycra: a stamp of small mirror facets 4 cm square, repeated edge to edge. The facets lie in nested
   // chevrons; each is tilted its own way, the same in every repeat, so where the cloth faces the light the stamp shows as a column of bright
@@ -450,9 +465,12 @@
   // RGBA tile, row 0 at the top. Grain (warp) runs along y.
   SF.fabricTile = function (clothId, printId, colour, S = 512) {
     const cloth = SF.CLOTHS[clothId] || SF.CLOTHS.poplin, g = SF.hexRgb(colour), out = new Uint8ClampedArray(S * S * 4);
-    const ox = clothId === 'oxford';
+    const ox = clothId === 'oxford', sym = !!(SF.PRINTS[printId] || {}).mirror, row = [];   // mirror: a picture that is the same on both sides of the middle is drawn once
+    // soft: a print with no fine detail is drawn at half the size and spread out; the weave over it is still full size
+    const half = (SF.PRINTS[printId] || {}).soft && S >= 512, M = S >> 1, H = half ? new Float32Array(M * M * 3) : null; if (half) for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) { const c = printAt(printId, (i + 0.25) / M, (j + 0.25) / M, g), k = 3 * (j * M + i); H[k] = c[0]; H[k + 1] = c[1]; H[k + 2] = c[2]; }
+    const halfAt = (i, j) => { const a = i >> 1, b = j >> 1, a1 = (a + 1) % M, b1 = (b + 1) % M, u = (i & 1) * 0.5, v = (j & 1) * 0.5, p = 3 * (b * M + a), q = 3 * (b * M + a1), r = 3 * (b1 * M + a), t = 3 * (b1 * M + a1), f = n => lerp(lerp(H[p + n], H[q + n], u), lerp(H[r + n], H[t + n], u), v); return [f(0), f(1), f(2)]; };
     for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
-      let c = printId === 'solid' ? g : printAt(printId, i / S, j / S, g);
+      let c = printId === 'solid' ? g : sym && i > S / 2 ? row[S - i] : half ? halfAt(i, j) : printAt(printId, i / S, j / S, g); if (sym) row[i] = c;
       let w = weaveAt(cloth.weave, i, j, S);
       if (ox && w > 1) c = mix(c, [250, 250, 250], 0.45);
       if (c.raised) w = lerp(w, 1, c.raised);
