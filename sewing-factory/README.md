@@ -57,7 +57,7 @@ Standard figures derive most of their shape from height, chest, waist and hip. T
    change with the pose.
 4. **Shoes.** Pick what the figure wears on its feet. Shoes are only worn,
    not cut or sewn, and stay on while the clothes are tried.
-5. **Cloth.** Three subtabs. **Categories** and **Type** pick the garment to make; it is drafted
+5. **Cloth.** Three subtabs. **Lab** and **Categories** pick the garment to make; it is drafted
    for the figure and shown on it. **Customize** is the cutting table: the pattern pieces of the chosen garment lie on a cutting table as a
    marker: grain arrows, cutting line, stitch line. Click a piece to give it its
    own cloth, print or colour.
@@ -195,22 +195,22 @@ The page has six steps: **1 Studio**, **2 Model**, **3 Pose**, **4 Shoes**,
 **5 Cloth** and **6 Finished**; it opens on Studio. The header holds only the step buttons. Two pages have subtabs
 at the top of their panel:
 
-- **Cloth**: **Categories**, the garments grouped by what they are (swimsuits,
+- **Cloth**: **Lab**, the garment picker (all the garments, as one list of buttons, with its
+  **Randomize**); **Categories**, the garments grouped by what they are (swimsuits,
   dresses, jackets…) and by what they are made of (denim, sequins, lace, snake and
   crocodile…), as text: a group opens to its garments, a garment of several cloths
-  is in several groups, and the groups of the chosen garment are marked; **Type**,
-  the garment picker (all the garments, as one list of buttons); and **Customize**, the cutting table with the garment's fit sliders
+  is in several groups, and the groups of the chosen garment are marked; and **Customize**, the cutting table with the garment's fit sliders
   and its fabric.
 - **Finished**: **Finished**, the garment on the figure, and **Sew**, the
   sewing line with its machine close-ups.
 
-Type has a **Randomize** button that picks another garment, and a
+Lab has a **Randomize** button that picks another garment, and a
 **Temperature** slider that sets how far the pick strays from the usual. At 0
 it is the garment as designed. At 1 every fit slider lands anywhere in its
 range and every piece gets its own random fabric. In between, each slider moves
 that share of the way to a random value, options, cloth, print and thread are
 re-drawn with that probability, and the colour is mixed that far towards a
-random one. The temperature is remembered. On Type the
+random one. The temperature is remembered. On Lab the
 left and right arrow keys step to the previous and the next garment in the
 list, wrapping round at the ends; on Categories they step through the group the
 garment was picked from. Customize's fit
@@ -224,7 +224,7 @@ print that has its own ground colour, such as zebra, keeps it).
 panel; **Esc** (or F again) brings them back.
 
 Switching tabs keeps the camera. The tabs that show the figure (Model, Pose,
-Shoes, Type, Finished) share one view, so an orbit or zoom set on one carries
+Shoes, Lab, Finished) share one view, so an orbit or zoom set on one carries
 over to the others. The cutting table (Customize) has its own view and comes
 back to where it was left, unless the garment changed. The sewing line (Sew)
 turns to face each seam as before.
@@ -244,7 +244,7 @@ and the pose presets move the figure to the new pose over about 1.3 seconds
 instead of jumping to it. The figure and the garment are rebuilt for every
 in-between pose (about 30 to 50 ms a step for most garments, about 130 ms for
 the swimwear), so the transition is timed by the clock and shows fewer steps on
-a slow machine. Touching a pose slider stops it. Shoes has the shoe picker. On Pose, Shoes and Type the
+a slow machine. Touching a pose slider stops it. Shoes has the shoe picker. On Pose, Shoes and Lab the
 chosen garment is shown on the figure.
 
 ## The garment on the Model page
@@ -1231,7 +1231,7 @@ them into one self-contained page when it builds the site. The parts, in the ord
 | `parts/shared-08d-shorts.js` | suede shorts with zip pockets, high-waisted faux-leather shorts, mesh-panel brief |
 | `parts/shared-08e-ladder.js` | folds at ankles and wrists, two ladder-back catsuits, silver leggings |
 | `parts/shared-08f-sets.js` | lace edging, white rib set, silver high-neck set, knit dress |
-| `parts/shared-09a-garments.js` | the garment catalogue: every entry of the Type list, with its fit sliders |
+| `parts/shared-09a-garments.js` | the garment catalogue: every entry of the Lab list, with its fit sliders |
 | `parts/shared-09b-cloths.js` | cloths and the list of prints |
 | `parts/shared-09c-categories.js` | product and texture groups, and the cloths of each garment; after a change of cloths the test says what the table should hold |
 | `parts/shared-10-prints-cloth.js` | how prints, weaves and embossed leathers are drawn |

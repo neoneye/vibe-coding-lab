@@ -179,7 +179,7 @@ function select(id) {
   [...$('pieceList').children].forEach(li => (li.className = id && li.firstChild.textContent === garment.byId[id].name ? 'on' : ''));
   uiFabric();
 }
-// The camera is kept when switching tabs. Tabs fall into three views: the figure (Model, Pose, Shoes, Type, Finished),
+// The camera is kept when switching tabs. Tabs fall into three views: the figure (Model, Pose, Shoes, Lab, Finished),
 // the cutting table (Customize) and the sewing line (Sew). Within a view the camera is left alone; each view
 // remembers where it was left and comes back to it. The table view is forgotten when the garment changes, since its
 // pieces are then laid out differently, and the sewing line always turns to face the seam being sewn.
@@ -218,7 +218,7 @@ function initUI() {
   $('exJson').onclick = () => saveText(`sewing-factory-${S.garment}.json`, docJSON(docModel()), 'application/json');
   $('exPrint').onclick = () => { const w = window.open(URL.createObjectURL(new Blob([docFile(true)], { type: 'text/html' })), '_blank'); if (!w) saveText(`sewing-factory-${S.garment}.html`, docFile(false), 'text/html'); };
   const anyOf = a => a[Math.floor(Math.random() * a.length)];
-  // On Cloth → Type the left and right arrow keys step to the previous and the next garment in the list, wrapping round at the ends.
+  // On Cloth → Lab the left and right arrow keys step to the previous and the next garment in the list, wrapping round at the ends.
   // On Categories they step through the group the garment was picked from.
   window.addEventListener('keydown', e => {
     if (S.stage !== 4 || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName || '')) return;
@@ -242,7 +242,7 @@ function initUI() {
     return { cloth: anyOf(Object.keys(SF.CLOTHS).filter(id => id !== not)), print, colour: SF.PRINTS[print].ground || '#' + c.getHexString(THREE.SRGBColorSpace) }; };
   // A fabric for every piece (zips keep their own look). alike: the left and the right piece of a pair share one.
   const eachPiece = (g, alike, fab) => { S.over = {}; const of = {}; for (const p of g.pieces) if (p.spec.kind !== 'zip') { const k = alike ? p.id.replace(/[LR](?=\d*$)/, '') : p.id; S.over[p.id] = of[k] = of[k] || fab(p); } };
-  // Type: another garment, never the one already chosen. The temperature T sets how far it strays from the usual:
+  // Lab: another garment, never the one already chosen. The temperature T sets how far it strays from the usual:
   // at 0 it is the garment as designed; at 1 every fit slider lands anywhere in its range and every piece gets its own
   // random fabric. In between, each slider moves a share T of the way to a random value, each either-or option and
   // each part of the fabric (cloth, print, thread) is re-drawn with probability T, and the colour is mixed T of the
