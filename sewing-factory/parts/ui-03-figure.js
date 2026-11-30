@@ -240,6 +240,53 @@ function buildHair(H, o) {   // H: the hair settings; o: { hr, hy, hs, pos, quat
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
   return { cap: capMesh, locks: new THREE.Mesh(g, hairMat()) };
 }
+// The two hands' fingers, thumb last: where each starts in the hand's frame (wrist at the origin, fingers along +y, the palm
+// facing +x, the thumb towards +z), its splay, its lean, the lengths of its three bones, its thickness (for the natural hand
+// one at each joint) and how far each joint is curled. A positive splay leans a finger towards the thumb, a negative one
+// towards the little finger. Both hands are drawn from this, and so are the bones the x-ray shows inside them.
+const HAND_D = PI / 180, deg = a => a.map(v => v * HAND_D), HAND_FINGERS = {
+  jointed: [[[0.1, 9.55, 2.95], 5, 0, [3.5, 2.3, 1.9], 0.86, [10, 16, 9]], [[0.1, 9.85, 1.0], 1, 0, [3.9, 2.6, 2.0], 0.9, [12, 18, 10]], [[0.1, 9.6, -0.95], -3, 0, [3.6, 2.4, 1.95], 0.84, [15, 22, 12]], [[0.1, 8.9, -2.8], -8, 0, [2.8, 1.8, 1.7], 0.72, [18, 26, 14]], [[0.5, 1.5, 2.2], 46, 10, [4.9, 3.1, 2.6], 1.1, [0, 12, 16]]],
+  natural: [[[0.05, 8.9, 2.9], 5, 0, [4.0, 2.4, 1.8], [0.94, 0.8, 0.7, 0.55], [10, 16, 9]], [[0, 9.2, 0.98], 1, 0, [4.4, 2.7, 1.95], [0.96, 0.83, 0.72, 0.56], [12, 18, 10]], [[0, 8.9, -0.95], -3, 0, [4.1, 2.5, 1.9], [0.92, 0.78, 0.68, 0.53], [15, 22, 12]], [[0.1, 8.1, -2.75], -8, 0, [3.3, 1.9, 1.6], [0.82, 0.68, 0.6, 0.46], [18, 26, 14]], [[0.55, 2.2, 1.7], 43, 10, [4.6, 3.1, 2.4], [1.35, 1.05, 0.95, 0.62], [0, 12, 16]]],
+};
+// The natural hand's bend at t cm along a finger: the curl of each joint is spread over some of the length on both sides.
+const fingerDir = (lean, lens, bends) => t => { let a = lean, j = 0; for (let i = 0; i < lens.length; i++) { a += bends[i] * smooth(j - 0.9, j + 0.9, t); j += lens[i]; } return a; };
+// The joints of one finger: its base and the far end of each bone, in the hand's frame.
+function fingerJoints(kind, n) {
+  const [base, yaw0, lean0, lens, , bends0] = HAND_FINGERS[kind][n], yaw = yaw0 * HAND_D, lean = lean0 * HAND_D, bends = deg(bends0), step = (p, a, L) => [p[0] + Math.sin(a) * L, p[1] + Math.cos(a) * Math.cos(yaw) * L, p[2] + Math.cos(a) * Math.sin(yaw) * L], dir = fingerDir(lean, lens, bends), out = [base]; let p = base, t = 0, a = lean;
+  lens.forEach((L, i) => { if (kind === 'natural') for (let k = 0; k < 12; k++) { p = step(p, dir(t + L / 12 * (k + 0.5)), L / 12); } else { a += bends[i]; p = step(p, a, L); } t += L; out.push(p); });
+  return out;
+}
+// Where a hand sits: its wrist, its axes and its scale (both hands are drawn 19.15 cm from the wrist to the tip of the middle
+// finger, held flat). The arm's side axis points away from the body on both arms, so the palm is turned to face it; the right
+// hand is the left one mirrored.
+function handPlace(b, sgn) {
+  const hp = b.armPoint(sgn, 0, b.armLen + 0.045 * b.M.height, 0), f = b.armFrame(sgn, b.armLen), kh = b.handLen / 19.15, yA = new THREE.Vector3(hp[0] - f.c[0], hp[1] - f.c[1], hp[2] - f.c[2]).normalize(), xA = new THREE.Vector3(...f.A.u).negate(), zA = new THREE.Vector3().crossVectors(xA, yA);
+  return { kh, put: o => { o.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xA, yA, zA)); o.position.set(...f.c); o.scale.set(kh, kh, kh * sgn); return o; } };
+}
+// What the x-ray shows inside a hand: wrist bones, the five bones of the palm, and the finger bones between their joints.
+// kind: 'natural' or 'jointed', or 'ellipsoid', whose hand has no fingers; the bones then lie straight and close together, inside it.
+// robot: thick shells with a ball at each joint and a solid palm, in place of bones.
+function handBones(kind, mat, robot) {
+  const G = new THREE.Group(), add = (geo, p, s) => { const m = new THREE.Mesh(geo, mat); m.userData.keepGeo = true; m.position.set(...p); m.scale.set(...s); G.add(m); return m; }, knob = (p, r) => add(SPHERE, p, [r, r, r]);
+  const bone = (a, c, ra, rc, gap) => {   // a shaft between two joints, thickened at both ends
+    const A = new THREE.Vector3(...a), C = new THREE.Vector3(...c), d = C.clone().sub(A), L = d.length(); d.normalize(); const P = A.clone().addScaledVector(d, gap), len = L - 2 * gap, m = add(HAND_SEG, P.toArray(), [(ra + rc) / 2, len, (ra + rc) / 2]); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d);
+    if (!robot) { knob(P.toArray(), ra * 1.25); knob(P.clone().addScaledVector(d, len).toArray(), rc * 1.2); }
+  };
+  if (!HAND_SEG) HAND_SEG = new THREE.CylinderGeometry(0.9, 1, 1, 16, 1).translate(0, 0.5, 0);
+  const flat = kind === 'ellipsoid', k = flat ? 'jointed' : kind, sq = p => flat ? [0, p[1] * 0.83, p[2] * 0.55] : p;
+  if (robot) add(SPHERE, sq([0.1, 5.2, 0.05]), [0.8, 4.1, flat ? 1.5 : 2.9]);
+  else for (const [yy, zs] of [[0.35, [-1.25, -0.42, 0.42, 1.25]], [1.45, [-1.2, -0.4, 0.4, 1.2]]]) for (const z of zs) add(SPHERE, sq([0, yy, z]), [0.52, 0.58, flat ? 0.3 : 0.5]);
+  for (let n = 0; n < 5; n++) {
+    let J = fingerJoints(k, n); const spec = HAND_FINGERS[k][n], thin = i => Math.min(Array.isArray(spec[4]) ? spec[4][i] : spec[4] * Math.pow(0.9, i), 1);
+    if (flat) { const [, , , lens] = spec; J = [J[0]]; lens.forEach(L => { const p = J[J.length - 1], a = n === 4 ? 0.5 : 0; J.push([0, p[1] + L * Math.cos(a), p[2] + L * Math.sin(a) * 0.4 - (n < 4 ? Math.sign(p[2]) * 0.35 : 0)]); }); }
+    J = J.map(sq);
+    const last = J.length - 1, tip = J[last - 1].map((c, i) => lerp(c, J[last][i], robot ? 0.86 : 0.82)); J[last] = tip;   // the flesh goes on past the last bone
+    if (n < 4 && !robot) bone(sq([0, 2.0, [0.95, 0.35, -0.35, -0.95][n]]), J[0].map((c, i) => c + (i === 1 ? -0.1 : 0)), 0.36, 0.42, 0.12);
+    for (let i = 0; i < last; i++) { const r = robot ? thin(i) * 0.72 : Math.min(0.4, thin(i + 1) * 0.5); bone(J[i], J[i + 1], r, r * 0.88, robot ? thin(i) * 0.5 : 0.1); if (robot) knob(J[i], thin(i) * 0.78); }
+    if (robot) knob(J[last], thin(last) * 0.6);
+  }
+  return G;
+}
 // A hand with the bones of a real one: a palm, four fingers of three joints and a thumb of three, a little curled as a
 // resting hand is. It is built in its own frame (wrist at the origin, fingers along +y, the palm facing +x, the thumb
 // towards +z) 19.15 cm long, and scaled and placed by the caller. It is drawn as an artist's wooden
@@ -269,17 +316,12 @@ function handGroup(wristR, oval) {
       if (i === lens.length - 1) { const tip = new THREE.Mesh(SPHERE, skin); tip.userData.keepGeo = true; tip.scale.set(rr * 0.9, rr * 1.25, rr * 0.9); nx.add(tip); tip.position.y = -rr * 0.5; }
     });
   };
-  const D = PI / 180;
-  // A positive first angle leans a bone towards the thumb's side of the hand (+z), a negative one towards the little finger's.
-  // fingers: where each starts on the palm, its splay, its three bones, its thickness, and how far each joint is curled
-  chain([0.1, 9.55, 2.95], 5 * D, 0, [3.5, 2.3, 1.9], 0.86, [10 * D, 16 * D, 9 * D]);     // index
-  chain([0.1, 9.85, 1.0], 1 * D, 0, [3.9, 2.6, 2.0], 0.9, [12 * D, 18 * D, 10 * D]);       // middle
-  chain([0.1, 9.6, -0.95], -3 * D, 0, [3.6, 2.4, 1.95], 0.84, [15 * D, 22 * D, 12 * D]);     // ring
-  chain([0.1, 8.9, -2.8], -8 * D, 0, [2.8, 1.8, 1.7], 0.72, [18 * D, 26 * D, 14 * D]);       // little
+  const of = n => { const [base, yaw, lean, lens, r, bends] = HAND_FINGERS.jointed[n]; chain(base, yaw * HAND_D, lean * HAND_D, lens, r, deg(bends)); };
+  for (let n = 0; n < 4; n++) of(n);
   // thumb: its first bone starts inside the heel of the hand, near the wrist, and comes out through the side of the palm; the
   // ball of the thumb is a mound over it, so the thumb grows out of the hand and does not hang under it from a ball
   add(SPHERE, 1.2, 2.7, 1.55, 0.55, 3.3, 2.15).rotation.x = 0.5;
-  chain([0.5, 1.5, 2.2], 46 * D, 10 * D, [4.9, 3.1, 2.6], 1.1, [0, 12 * D, 16 * D]);
+  of(4);
   return G;
 }
 // The natural hand: one continuous surface, not bones pushed together. The bones are round cones in the same frame as
@@ -288,22 +330,17 @@ function handGroup(wristR, oval) {
 let HAND_SMOOTH = null; const HAND_CUFF = 16, HAND_R0 = 3;   // HAND_R0: the forearm's radius at the top of the kept copy
 const handArmA = y => lerp(HAND_R0, 2.1, smooth(-16, 0.3, y)), handArmB = y => lerp(HAND_R0, 2.7, smooth(-16, 0.3, y));   // its half thickness and half width on down to the wrist
 function smoothHandBase() {
-  const D = PI / 180, smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
+  const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
   // distance to a round cone from a to b, radii ra to rb (the radius is taken at the nearest point of the bone)
   const cone = (a, b, ra, rb) => { const [ax, ay, az] = a, dx = b[0] - ax, dy = b[1] - ay, dz = b[2] - az, dd = dx * dx + dy * dy + dz * dz; return (x, y, z) => { const px = x - ax, py = y - ay, pz = z - az; let t = (px * dx + py * dy + pz * dz) / dd; t = t < 0 ? 0 : t > 1 ? 1 : t; const ex = px - dx * t, ey = py - dy * t, ez = pz - dz * t; return Math.sqrt(ex * ex + ey * ey + ez * ez) - (ra + (rb - ra) * t); }; };
   // a finger is one bent line of short cones: the curl of each joint is spread over some of the length on both sides, so nothing swells or creases at a joint
   const finger = (base, yaw, lean, lens, rs, bends) => {
-    const ends = lens.map((L, i) => lens.slice(0, i + 1).reduce((s, v) => s + v, 0)), T = ends[lens.length - 1], N = 22, rad = SF.pchip([0, 1.8, ...ends], [rs[0] * 0.6, rs[0] * 0.93, ...rs.slice(1)]) /* thinner where it starts inside the palm, or the knuckles swell */, dir = t => lean + bends.reduce((s, b, i) => { const j = i ? ends[i - 1] : 0; return s + b * smooth(j - 0.9, j + 0.9, t); }, 0), out = [], mid = [0, 0, 0]; let p = base;
+    const ends = lens.map((L, i) => lens.slice(0, i + 1).reduce((s, v) => s + v, 0)), T = ends[lens.length - 1], N = 22, rad = SF.pchip([0, 1.8, ...ends], [rs[0] * 0.6, rs[0] * 0.93, ...rs.slice(1)]) /* thinner where it starts inside the palm, or the knuckles swell */, dir = fingerDir(lean, lens, bends), out = [], mid = [0, 0, 0]; let p = base;
     for (let i = 0; i < N; i++) { const a = dir(T * (i + 0.5) / N), L = T / N, q = [p[0] + Math.sin(a) * L, p[1] + Math.cos(a) * Math.cos(yaw) * L, p[2] + Math.cos(a) * Math.sin(yaw) * L]; out.push(cone(p, q, rad(L * i), rad(L * (i + 1)))); p = q; if (i === N >> 1) for (let k = 0; k < 3; k++) mid[k] = q[k]; }
     const far = T / 2 + T / N + rs[0];   // no point of the finger is further than this from its middle, so most of the hand can be passed over
     return (x, y, z) => { const gap = Math.sqrt((x - mid[0]) ** 2 + (y - mid[1]) ** 2 + (z - mid[2]) ** 2) - far; if (gap > 2) return gap; let d = 1e9; for (const c of out) { const e = c(x, y, z); if (e < d) d = e; } return d; };
   };
-  const F = [   // index, middle, ring, little: base, splay, lean, bones, thickness at each joint, curl
-    finger([0.05, 8.9, 2.9], 5 * D, 0, [4.0, 2.4, 1.8], [0.94, 0.8, 0.7, 0.55], [10 * D, 16 * D, 9 * D]),
-    finger([0, 9.2, 0.98], 1 * D, 0, [4.4, 2.7, 1.95], [0.96, 0.83, 0.72, 0.56], [12 * D, 18 * D, 10 * D]),
-    finger([0, 8.9, -0.95], -3 * D, 0, [4.1, 2.5, 1.9], [0.92, 0.78, 0.68, 0.53], [15 * D, 22 * D, 12 * D]),
-    finger([0.1, 8.1, -2.75], -8 * D, 0, [3.3, 1.9, 1.6], [0.82, 0.68, 0.6, 0.46], [18 * D, 26 * D, 14 * D]),
-    finger([0.55, 2.2, 1.7], 43 * D, 10 * D, [4.6, 3.1, 2.4], [1.35, 1.05, 0.95, 0.62], [0, 12 * D, 16 * D])];
+  const F = HAND_FINGERS.natural.map(([base, yaw, lean, lens, rs, bends]) => finger(base, yaw * HAND_D, lean * HAND_D, lens, rs, deg(bends)));
   const palm = [cone([0, 1.6, 0.95], [0, 8.6, 2.8], 1.2, 0.95), cone([0, 1.6, 0.35], [0, 9.0, 0.95], 1.2, 0.97), cone([0, 1.6, -0.35], [0, 8.7, -0.95], 1.2, 0.93), cone([0.05, 1.6, -0.95], [0.1, 8.0, -2.65], 1.2, 0.84),
     cone([0.35, 2.4, 1.5], [0.6, 4.6, 2.6], 1.1, 1.05) /* ball of the thumb */, cone([0.35, 2.8, -1.5], [0.25, 5.2, -2.1], 0.95, 0.8) /* heel of the hand */];
   // the forearm and wrist: round at the top, narrowing and flattening to the wrist's oval over the whole of the lower forearm, as an arm does
