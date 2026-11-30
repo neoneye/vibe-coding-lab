@@ -137,6 +137,17 @@
       assert(edge <= 2.5 * mid + 14 * S * 3, `${pr}: edge ${edge} vs interior ${mid}`);
     }
   });
+  SewTests.add('categories: every garment is in a product group, every texture in a texture group, and the table of fabrics is right', () => {
+    const all = Object.keys(SF.GARMENTS), listed = new Set(SF.PRODUCTS.flatMap(g => g.ids)), cl = new Set(SF.TEXTURES.flatMap(t => t.cloths)), pr = new Set(SF.TEXTURES.flatMap(t => t.prints));
+    for (const id of all) assert(listed.has(id), `${id} is in no product group`);
+    for (const id of listed) assert(SF.GARMENTS[id], `product group names an unknown garment, ${id}`);
+    for (const c of Object.keys(SF.CLOTHS)) assert(cl.has(c), `cloth ${c} is in no texture group`); for (const c of cl) assert(SF.CLOTHS[c], `unknown cloth ${c}`);
+    for (const p of Object.keys(SF.PRINTS)) assert(p === 'solid' || pr.has(p), `print ${p} is in no texture group`); for (const p of pr) assert(SF.PRINTS[p], `unknown print ${p}`);
+    const b = SF.makeBody({ ...SF.FORMS.w });
+    for (const [i, id] of SewTests.garments().entries()) { if (!SewTests.mine(i)) continue;
+      const G = SF.GARMENTS[id], g = SF.buildGarment(id, b, {}), has = [...new Set(g.pieces.filter(p => p.spec.kind !== 'zip').map(p => { const f = { cloth: G.cloth, print: G.print, ...(p.spec.fab || {}) }; return f.cloth + '/' + f.print; }))].sort().join(' ');
+      assert(has === SF.fabricsOf(id).map(f => f.join('/')).sort().join(' '), `${id}: FABRICS in shared-09c-categories.js should say '${has}'`); }
+  });
   SewTests.add('fabric: every cloth has a weave, and swim tricot is the stretchy one', () => {
     for (const [id, c] of Object.entries(SF.CLOTHS)) { const t = SF.fabricTile(id, 'solid', '#808080', 32); assert(t.length === 32 * 32 * 4 && t[3] === 255, id); assert(c.name && c.note && c.thread, id); }
     assert(SF.CLOTHS.tricot.stretch > 40 && SF.CLOTHS.denim.stretch === 0);

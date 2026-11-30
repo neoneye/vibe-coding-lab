@@ -57,7 +57,7 @@ Standard figures derive most of their shape from height, chest, waist and hip. T
    change with the pose.
 4. **Shoes.** Pick what the figure wears on its feet. Shoes are only worn,
    not cut or sewn, and stay on while the clothes are tried.
-5. **Cloth.** Two subtabs. **Type** picks the garment to make; it is drafted
+5. **Cloth.** Three subtabs. **Categories** and **Type** pick the garment to make; it is drafted
    for the figure and shown on it. **Customize** is the cutting table: the pattern pieces of the chosen garment lie on a cutting table as a
    marker: grain arrows, cutting line, stitch line. Click a piece to give it its
    own cloth, print or colour.
@@ -195,8 +195,11 @@ The page has six steps: **1 Studio**, **2 Model**, **3 Pose**, **4 Shoes**,
 **5 Cloth** and **6 Finished**; it opens on Studio. The header holds only the step buttons. Two pages have subtabs
 at the top of their panel:
 
-- **Cloth**: **Type**, the garment picker (all the garments, as one list of
-  buttons), and **Customize**, the cutting table with the garment's fit sliders
+- **Cloth**: **Categories**, the garments grouped by what they are (swimsuits,
+  dresses, jackets…) and by what they are made of (denim, sequins, lace, snake and
+  crocodile…), as text: a group opens to its garments, a garment of several cloths
+  is in several groups, and the groups of the chosen garment are marked; **Type**,
+  the garment picker (all the garments, as one list of buttons); and **Customize**, the cutting table with the garment's fit sliders
   and its fabric.
 - **Finished**: **Finished**, the garment on the figure, and **Sew**, the
   sewing line with its machine close-ups.
@@ -209,7 +212,8 @@ that share of the way to a random value, options, cloth, print and thread are
 re-drawn with that probability, and the colour is mixed that far towards a
 random one. The temperature is remembered. On Type the
 left and right arrow keys step to the previous and the next garment in the
-list, wrapping round at the ends. Customize's fit
+list, wrapping round at the ends; on Categories they step through the group the
+garment was picked from. Customize's fit
 card has **Randomize** and **Reset** for the garment's fit sliders and options
 (zip position and the like). Its fabric card has two more:
 **Randomize** picks one cloth, print and colour for the whole garment, and
@@ -1192,6 +1196,7 @@ them into one self-contained page when it builds the site. The parts, in the ord
 | `parts/shared-08f-sets.js` | lace edging, white rib set, silver high-neck set, knit dress |
 | `parts/shared-09a-garments.js` | the garment catalogue: every entry of the Type list, with its fit sliders |
 | `parts/shared-09b-cloths.js` | cloths and the list of prints |
+| `parts/shared-09c-categories.js` | product and texture groups, and the cloths of each garment; after a change of cloths the test says what the table should hold |
 | `parts/shared-10-prints-cloth.js` | how prints, weaves and embossed leathers are drawn |
 | `parts/shared-11-machines.js` | sewing machines, stitch geometry, seam types |
 | `parts/shared-12-tests.js` | the tests `node test.mjs` runs |
@@ -1229,7 +1234,7 @@ sliders, every garment at default and extreme sizes, the seam walk (joined edges
 must match in flat length), the marker, stitch thread paths and tile wrap.
 
 URL parameters for screenshots: `?still` renders one settled frame, `&bare`
-hides the panel, `&stage=1..6` (1 Studio, 2 Model, 3 Pose, 4 Shoes, 5 Cloth, 6 Finished; `&tab=customize` opens Cloth's Customize subtab and `&tab=sew` Finished's Sew subtab, `&tab=export` its Export subtab), `&g=jeans|shorts|jeanshorts|hotshorts|metalshorts|goldshorts|rainbowshorts|bikeshorts|leggings|scrunchleggings|meshleggings|shinyleggings|snakeleggings|zebraleggings|flarepants|leatherjacket|snakejacket|pufferjacket|puffercoat|chaindress|leathershorts|rashsuit|cutoutsuit|catsuitred|catsuitbeige|goldsuit|hazmat|bluedress|golddress|longdress|racersuit|halterbody|tailoredsuit|sequinsuit|hololeggings|zipbody|sidedress|glossdress|goldslip|pinkslip|harlequindress|chainskirt|leatherskirt|pinkskirt|dotskirt|silverskirt|tutu|skaterred|cutdress|keyholemini|drapehalter|wingcorset|bomber|satinshirt|tennisskirt|tubetop|vesttop|snapshirt|croptop|stripebikini|blueshorts|halterdress|metalsuit|bluebikini|whitebottom|holosuit|chainsuit|redmonokini|pinkvinyl|thedress|fishnets|lacestockings|snakesuit|lasersuit|catswim|goldlace|olivering|blackcutouts|leopardblock|tricolor|blackshoulder|crosshalter|ladderhalter|brownhalter|sheervbody|crossdress|pinkgloss|bronzebody|flowerromper|redunitard|yokeunitard|goldkeyhole|sportromper|vestswim|seamtee|meshtop|coatvinyl|coatbutton|coatgoth|coatdouble|raincoat|prisonorange|convictstripe|tickstripesuit|stripedress|crewnavy|crewgrey|uniformbelt|uniformcoat|cargopants|widesweats|plungedress|sequindress|zipkeyhole|openback|meshzip|oilracer|pythongold|zipgold|zipsilver|crosslace|meshinset|sequinbody|redfoilbody|lacehalter|pinkromper|colorbands|hourglass|sequinchains|plaidromper|neonholo|cherrysuit|ringduo|nightsnake|bluewrap|shirt|dress|swimsuit|bikini`,
+hides the panel, `&stage=1..6` (1 Studio, 2 Model, 3 Pose, 4 Shoes, 5 Cloth, 6 Finished; `&tab=categories` opens Cloth's Categories subtab, `&tab=customize` its Customize subtab and `&tab=sew` Finished's Sew subtab, `&tab=export` its Export subtab), `&g=jeans|shorts|jeanshorts|hotshorts|metalshorts|goldshorts|rainbowshorts|bikeshorts|leggings|scrunchleggings|meshleggings|shinyleggings|snakeleggings|zebraleggings|flarepants|leatherjacket|snakejacket|pufferjacket|puffercoat|chaindress|leathershorts|rashsuit|cutoutsuit|catsuitred|catsuitbeige|goldsuit|hazmat|bluedress|golddress|longdress|racersuit|halterbody|tailoredsuit|sequinsuit|hololeggings|zipbody|sidedress|glossdress|goldslip|pinkslip|harlequindress|chainskirt|leatherskirt|pinkskirt|dotskirt|silverskirt|tutu|skaterred|cutdress|keyholemini|drapehalter|wingcorset|bomber|satinshirt|tennisskirt|tubetop|vesttop|snapshirt|croptop|stripebikini|blueshorts|halterdress|metalsuit|bluebikini|whitebottom|holosuit|chainsuit|redmonokini|pinkvinyl|thedress|fishnets|lacestockings|snakesuit|lasersuit|catswim|goldlace|olivering|blackcutouts|leopardblock|tricolor|blackshoulder|crosshalter|ladderhalter|brownhalter|sheervbody|crossdress|pinkgloss|bronzebody|flowerromper|redunitard|yokeunitard|goldkeyhole|sportromper|vestswim|seamtee|meshtop|coatvinyl|coatbutton|coatgoth|coatdouble|raincoat|prisonorange|convictstripe|tickstripesuit|stripedress|crewnavy|crewgrey|uniformbelt|uniformcoat|cargopants|widesweats|plungedress|sequindress|zipkeyhole|openback|meshzip|oilracer|pythongold|zipgold|zipsilver|crosslace|meshinset|sequinbody|redfoilbody|lacehalter|pinkromper|colorbands|hourglass|sequinchains|plaidromper|neonholo|cherrysuit|ringduo|nightsnake|bluewrap|shirt|dress|swimsuit|bikini`,
 `&form=w|m|wl|ml`, `&xray`, `&mode=stand`, `&op=N&t=0..1` (operation and progress), `&cyc=6.55` (machine
 cycle), `&az=&el=&zoom=&ty=` (camera), `&cloth=&print=&colour=RRGGBB`, `&sel=`
 (selected piece). `window.__sf` exposes the state and a `tick/render` pair.
