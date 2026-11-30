@@ -867,7 +867,7 @@ platform boots (or barefoot). They are not
 part of the factory line: nothing is cut or sewn, and they stay on at every
 stage, so garments can be tried with them. Each shoe sets the heel height the
 foot is posed at and the thickness under it, and the figure stands that much
-taller. The dress form has no feet and wears none. `&shoe=flipflops|heels|boots|otk|hazmat|yellowboots|rainboots|tabi|patrolboots|derby|engineer|pointed|chunky`. The pointed ankle boots are chocolate brown, with a zip up the inside, a long pointed toe and a slim silver heel. The engineer boots are pull-on, with a straight mid-calf shaft, a stitched welt on a lug sole, a buckled strap over the instep and a small one at the top, and a curb chain hung from the instep strap round the back of the heel.
+taller. The dress form has no feet and wears none. `&shoe=flipflops|heels|boots|otk|hazmat|yellowboots|rainboots|tabi|patrolboots|derby|engineer|pointed|wedge|chunky`. The brown wedge boots (`wedge`) are tall chestnut pull-on boots whose leather goes on down to the floor over a closed wedge; a piece of pale wood shows through a window on each side under the arch, which makes the wedge look like a high heel, with small nails round the window and along the bottom edge, a seam down each side, and a strip down the back with a white stitch at the top. The pointed ankle boots are chocolate brown, with a zip up the inside, a long pointed toe and a slim silver heel. The engineer boots are pull-on, with a straight mid-calf shaft, a stitched welt on a lug sole, a buckled strap over the instep and a small one at the top, and a curb chain hung from the instep strap round the back of the heel.
 
 ## The shoulders
 
