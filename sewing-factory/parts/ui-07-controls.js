@@ -225,6 +225,8 @@ function initUI() {
   // Customize: a random cloth, print and colour. About half the time the print is plain, so the cloth itself shows.
   const anyFab = not => { const print = Math.random() < 0.45 ? 'solid' : anyOf(Object.keys(SF.PRINTS).filter(p => p !== 'solid' && !SF.PRINTS[p].place)), c = new THREE.Color().setHSL(Math.random(), 0.35 + 0.5 * Math.random(), 0.3 + 0.4 * Math.random(), THREE.SRGBColorSpace);
     return { cloth: anyOf(Object.keys(SF.CLOTHS).filter(id => id !== not)), print, colour: SF.PRINTS[print].ground || '#' + c.getHexString(THREE.SRGBColorSpace) }; };
+  // A fabric for every piece (zips keep their own look). alike: the left and the right piece of a pair share one.
+  const eachPiece = (g, alike, fab) => { S.over = {}; const of = {}; for (const p of g.pieces) if (p.spec.kind !== 'zip') { const k = alike ? p.id.replace(/[LR](?=\d*$)/, '') : p.id; S.over[p.id] = of[k] = of[k] || fab(p); } };
   // Type: another garment, never the one already chosen. The temperature T sets how far it strays from the usual:
   // at 0 it is the garment as designed; at 1 every fit slider lands anywhere in its range and every piece gets its own
   // random fabric. In between, each slider moves a share T of the way to a random value, each either-or option and
@@ -238,7 +240,7 @@ function initUI() {
     if (T > 0) {
       for (const d of G.fit) S.fit[d.key] = d.choices ? (hit() ? Math.floor(Math.random() * d.choices.length) : d.def) : +(Math.round(lerp(d.def, d.min + Math.random() * (d.max - d.min), T) / d.step) * d.step).toFixed(3);
       S.fabric = blend(S.fabric, anyFab()); if (hit()) S.thread = Math.random() < 0.5 ? S.fabric.colour : anyFab().colour;
-      try { const g = SF.buildGarment(id, body, S.fit); if (Math.random() < T * T) for (const p of g.pieces) if (p.spec.kind !== 'zip') S.over[p.id] = blend({ ...S.fabric, ...(p.spec.fab || {}) }, anyFab()); }
+      try { const g = SF.buildGarment(id, body, S.fit); if (Math.random() < T * T) eachPiece(g, Math.random() < 0.5, p => blend({ ...S.fabric, ...(p.spec.fab || {}) }, anyFab())); }
       catch (e) { S.fit = SF.defaultFit(id); }   // a fit the garment cannot be drafted with: keep the fabrics, use its usual fit
     }
     const b = $('garments').querySelector(`[data-g="${id}"]`); if (b) b.scrollIntoView({ block: 'nearest' });
@@ -246,7 +248,8 @@ function initUI() {
   // one fabric for the whole garment
   $('rndFab').onclick = () => { if (S.sel) select(null); setFab(anyFab(S.fabric.cloth)); };
   // a different fabric for every piece (zips keep their own look)
-  $('rndEach').onclick = () => { if (S.sel) select(null); S.over = {}; for (const p of garment.pieces) if (p.spec.kind !== 'zip') S.over[p.id] = anyFab(); retexture(); };
+  $('rndEach').onclick = () => { if (S.sel) select(null); eachPiece(garment, false, anyFab); retexture(); };
+  $('rndPair').onclick = () => { if (S.sel) select(null); eachPiece(garment, true, anyFab); retexture(); };
   $('cloth').onchange = e => setFab({ cloth: e.target.value });
   $('colour').oninput = e => setFab({ colour: e.target.value });
   const th = e => { S.thread = e.target.value; retexture(); }; $('thread').oninput = th;

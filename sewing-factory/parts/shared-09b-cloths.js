@@ -103,6 +103,7 @@
     fishnet2: { name: 'Fishnet, medium' },
     fishnet3: { name: 'Fishnet, small' },
     fishnet4: { name: 'Fishnet, micro' },
+    fishnet5: { name: 'Fine mesh' },
     guipure: { name: 'Guipure flowers' },
     edgelace: { name: 'Edging lace' },
     picot: { name: 'Picot loops' },

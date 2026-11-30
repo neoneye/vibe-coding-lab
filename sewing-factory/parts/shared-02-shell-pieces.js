@@ -174,7 +174,7 @@
       const c = pq(i / nu, j / nv), k = j * W + i; par[2 * k] = c[0]; par[2 * k + 1] = c[1];
       qa = Math.min(qa, c[1]); qb = Math.max(qb, c[1]);
     }
-    const pc = spec.grain, NQ = 64, ytab = [0], fF = ch.f0 || ch.f;   // unroll the surface at rest
+    const pc = spec.grain, NQ = 64, ytab = [0], fF = ch.flat || ch.f0 || ch.f;   // unroll the surface at rest
     for (let k = 1; k <= NQ; k++) ytab.push(ytab[k - 1] + dist(fF(pc, lerp(qa, qb, (k - 1) / NQ)), fF(pc, lerp(qa, qb, k / NQ))));
     const Yof = q => { if (ch.yq) return q; const f = frac(q, qa, qb) * NQ, k = Math.min(NQ - 1, Math.floor(f)); return lerp(ytab[k], ytab[k + 1], f - k); };
     const hand = ch.orient * (ch.flipY ? -1 : 1);
@@ -187,6 +187,9 @@
       let Y = Yof(q) * (ch.flipY ? -1 : 1) * stretch[1];
       if (spec.rot) { const t = X; X = Y; Y = -t; }
       flat[2 * k] = X; flat[2 * k + 1] = Y;
+    }
+    if (spec.straight) {   // a ribbon or tape laid on in a curve: it is cut straight, as wide as it is and as long as the line it follows
+      let Y = 0; for (let j = 0; j <= nv; j++) { const m = n => { const o = (j - n) * W + (nu >> 1); return (ch.f0 || ch.f)(par[2 * o], par[2 * o + 1]); }; if (j) Y += dist(m(0), m(1)) * stretch[1]; for (let i = 0; i <= nu; i++) { flat[2 * (j * W + i)] = (i / nu - 0.5) * spec.straight; flat[2 * (j * W + i) + 1] = Y; } }
     }
     if (spec.weld) {
       const dep = spec.weld.depth || 0.45;

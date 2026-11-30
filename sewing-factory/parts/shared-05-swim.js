@@ -136,8 +136,11 @@
       const u = (t - tD) / (1 - tD);
       return [x, yc - D - 0.4 * Math.sin(PI * u / 2), lerp(bodyZ(x, yc - D, back) + sg, zmid, u)];
     };
+    // For the pattern the crotch strip is level from side to side. Worn, it is pushed in and out by the thighs; measured
+    // along that, it came out three times as wide as it is, with a spike on each side.
+    const flat = (th, yy) => { if (yy >= yc) return shell(th, yy); const E = hugAt(th, yc); return [E[0] * (1 - 0.3 * smooth(0, tD, clamp((yc - yy) / SWIM_U, 0, 1))), yy, E[2]]; };
     // worn, it follows the legs' stance as the body under it does; the pattern is unrolled from the resting shape
-    return { shell, chart: { f: (th, q) => { const P = shell(th, q); return body.poseLeg(P[0] >= 0 ? 1 : -1, P); }, f0: shell, orient: 1, yq: true } };
+    return { shell, chart: { flat, f: (th, q) => { const P = shell(th, q); return body.poseLeg(P[0] >= 0 ? 1 : -1, P); }, f0: shell, orient: 1, yq: true } };
   };
   // Lower edge of a swimsuit or bikini bottom: the leg opening from the crotch strip out to the side seam.
   function legCurve(body, shell, yK, yLeg, expo, round = false) {   // round: the opening passes level over the hip, so front and back meet there in one curve and not in a peak
@@ -402,14 +405,31 @@
       pieces.push({ id: 'collar', name: 'Stand collar', chart: torsoChart(SF.makeShell(body, { ease: 0.7, loose: 0 })), grain: zf ? PI : 0, nu: 36, nv: 3, layer: 1, rot: true, ...(o.collarFab ? { fab: o.collarFab } : {}), B: lin([c0, yc0], [c1, yc0]), T: lin([c0, yc1], [c1, yc1]), L: lin([c0, yc0], [c0, yc1]), R: lin([c1, yc0], [c1, yc1]) });
       ops.splice(5, 0, { name: 'Attach the stand collar', machine: 'cover', seam: 'hem', bring: ['collar'], stitch: [{ e: 'collar.b', in: 0.4, rows: 2 }, { e: 'collar.t', in: 0.4 }], note: 'A folded band sewn round the neckline and coverstitched down. The zip runs up through it.' });
     }
-    if (o.vRibbon && fit.ribbon > 0.2) {   // a shiny ribbon down each side of the sheer V. The V is printed on the flat front, so its edge is found there (the print's own line, SF.sheerVHalf) and carried back to the body row by row
-      const f0 = tc.f0 || tc.f, w = fit.ribbon, W = SF.buildPiece(pieces[0]).w, NQ = 120, cum = [0]; for (let k = 1; k <= NQ; k++) cum.push(cum[k - 1] + dist(f0(0, lerp(yK, yT, (k - 1) / NQ)), f0(0, lerp(yK, yT, k / NQ))));
-      const line = off => { const tab = cum.map((c, k) => { const q = lerp(yK, yT, k / NQ), want = SF.sheerVHalf(1 - c / cum[NQ]) * W + off, lim = H * 0.98; let X = 0, p = 0, P = f0(0, q); while (p < lim) { const N = f0(p + 0.01, q), d = dist(P, N); if (X + d >= want) return p + 0.01 * (want - X) / d; X += d; P = N; p += 0.01; } return lim; });
-        return q => { const x = frac(q, yK, yT) * NQ, i = Math.min(NQ - 1, Math.floor(x)); return Math.min(lerp(tab[i], tab[i + 1], x - i), lcF(q) * 0.94); }; };
-      const pI = line(0.7), pO = line(0.7 + w), topAt = p => { let lo = yK, hi = yT; for (let i = 0; i < 26; i++) { const m = (lo + hi) / 2; if (m < ynF(p(m))) lo = m; else hi = m; } return lo; }, qI = topAt(pI), qO = topAt(pO), fab = { cloth: 'shinyribbon', print: 'solid', colour: '#2a2a30' };
-      for (const sgn of [1, -1]) { const a = sgn > 0 ? pI : q => -pO(q), b = sgn > 0 ? pO : q => -pI(q), ta = sgn > 0 ? qI : qO, tb = sgn > 0 ? qO : qI;
-        pieces.push({ id: sgn > 0 ? 'ribbonL' : 'ribbonR', name: `Ribbon, ${sgn > 0 ? 'left' : 'right'}`, chart: tc, grain: (a(y.waist) + b(y.waist)) / 2, nu: 4, nv: 100, layer: 0.6, fab, B: lin([a(yK), yK], [b(yK), yK]), T: fnp(a(ta), b(tb), ynF), L: fnq(a, yK, ta), R: fnq(b, yK, tb) }); }
-      ops.splice(1, 0, { name: 'Sew on the ribbons', machine: 'cover', seam: 'hem', bring: ['front', 'ribbonL', 'ribbonR'], stitch: ['ribbonL.l', 'ribbonL.r', 'ribbonR.l', 'ribbonR.r'].map(e => ({ e, in: 0.1 })), note: 'A shiny elastic ribbon is laid beside the mesh from the neck to the crotch and sewn down along both edges with a stitch that stretches. It goes on while the front is still flat, so the crotch seam and the neck elastic catch its ends.' });
+    if (o.vPanel) {   // the front is cut as three pieces: a V of a second cloth from the neck to the crotch, and a side front on each side of it
+      const f0 = tc.flat, NQ = 120, lcap = (q, c) => lcF(q) * lerp(0.45 * c, 0.94, smooth(y.crotch - 4, y.crotch + 2, q)) /* under the crotch, where the thighs press the strip narrow, everything keeps to the middle */, half = q => lerp(fit.vEnd / 2, fit.vTop / 2, frac(q, yK, yT - fit.neck));   // half the V's width, measured on the body
+      const line = (off, c) => { const tab = []; for (let k = 0; k <= NQ; k++) { const q = lerp(yK, yT, k / NQ), want = half(q) + off; let X = 0, p = 0, P = f0(0, q), hit = H * 0.98; while (p < H * 0.98) { const N = f0(p + 0.01, q), d = dist(P, N); if (X + d >= want) { hit = p + 0.01 * (want - X) / d; break; } X += d; P = N; p += 0.01; } tab.push(hit); }
+        return q => { const x = frac(q, yK, yT) * NQ, n = Math.min(NQ - 1, Math.floor(x)); return Math.min(lerp(tab[n], tab[n + 1], x - n), lcap(q, c)); }; };
+      const topAt = p => { let lo = yK, hi = yT; for (let n = 0; n < 26; n++) { const m = (lo + hi) / 2; if (m < ynF(p(m))) lo = m; else hi = m; } return lo; };
+      const V = line(0, 0.4), qV = topAt(V), P = fnq(V, yK, qV), F = pieces[0], SL = { ...F.segs }, strip = d => Object.fromEntries(Object.entries(SL).filter(([k]) => k.endsWith(d) && !/^(crotch|neck)$/.test(k)));
+      pieces.splice(0, 1,
+        { ...F, id: 'frontR', name: 'Side front, right', nu: 22, T: fnp(-H, -V(qV), ynF), B: lin([-t0, yK], [-V(yK), yK]), R: mir(P), segs: { ...strip('R'), v: ['R', 0, 1], crotch: ['B', 0, 1], neck: ['T', 0, 1] } },
+        { ...F, ...(o.vPanel.fab ? { fab: o.vPanel.fab } : {}), id: 'frontV', name: 'Centre front V', nu: 20, T: fnp(-V(qV), V(qV), ynF), B: lin([-V(yK), yK], [V(yK), yK]), L: mir(P), R: P, segs: { vR: ['L', 0, 1], vL: ['R', 0, 1], crotch: ['B', 0, 1], neck: ['T', 0, 1] } },
+        { ...F, id: 'frontL', name: 'Side front, left', nu: 22, T: fnp(V(qV), H, ynF), B: lin([V(yK), yK], [t0, yK]), L: P, segs: { ...strip('L'), v: ['L', 0, 1], crotch: ['B', 0, 1], neck: ['T', 0, 1] } });
+      // every operation on the front now works on the parts of it
+      const part = sg => /[LR]$/.test(sg) ? ['front' + sg.slice(-1)] : ['frontR', 'frontV', 'frontL'], side = e => e.flatMap(([id, sg]) => id === 'front' ? part(sg).map(n => [n, sg]) : [[id, sg]]);
+      for (const q of ops) {
+        if (q.bring) q.bring = q.bring.flatMap(id => id === 'front' ? ['frontR', 'frontV', 'frontL'] : [id]);
+        if (q.joins) q.joins = q.joins.map(n => ({ ...n, a: side(n.a), b: side(n.b) }));
+        if (q.stitch) q.stitch = q.stitch.flatMap(t => t.e && t.e.startsWith('front.') ? part(t.e.slice(6)).map(n => ({ ...t, e: n + t.e.slice(5) })) : [t]);
+      }
+      const add = [{ name: 'Set in the V', machine: 'overlock4', seam: 'superimposed', joins: [J('frontR.v', 'frontV.vR'), J('frontL.v', 'frontV.vL')], bring: ['frontV', 'frontR', 'frontL'], note: 'The V is cut from a second cloth and joined to the two side fronts in two long seams from the neck down to the crotch, while everything is still flat. The seam allowances are turned away from the V, so they do not show through it.' }];
+      if (fit.ribbon > 0.2) {   // a shiny ribbon down each side of the V
+        const w = fit.ribbon, pI = line(0.7, 0.55), pO = line(0.7 + w, 1), qI = topAt(pI), qO = topAt(pO), fab = { cloth: 'shinyribbon', print: 'solid', colour: '#2a2a30' };
+        for (const sgn of [1, -1]) { const a = sgn > 0 ? pI : q => -pO(q), b = sgn > 0 ? pO : q => -pI(q), ta = sgn > 0 ? qI : qO, tb = sgn > 0 ? qO : qI;
+          pieces.push({ id: sgn > 0 ? 'ribbonL' : 'ribbonR', name: `Ribbon, ${sgn > 0 ? 'left' : 'right'}`, chart: tc, grain: (a(y.waist) + b(y.waist)) / 2, nu: 4, nv: 100, layer: 0.6, fab, straight: w, B: lin([a(yK), yK], [b(yK), yK]), T: fnp(a(ta), b(tb), ynF), L: fnq(a, yK, ta), R: fnq(b, yK, tb) }); }
+        add.push({ name: 'Sew on the ribbons', machine: 'cover', seam: 'hem', bring: ['frontL', 'frontR', 'ribbonL', 'ribbonR'], stitch: ['ribbonL.l', 'ribbonL.r', 'ribbonR.l', 'ribbonR.r'].map(e => ({ e, in: 0.1 })), note: 'A shiny elastic ribbon is laid beside each seam of the V, from the neck to the crotch, and sewn down along both edges with a stitch that stretches. It goes on while the front is still flat, so the crotch seam and the neck elastic catch its ends.' });
+      }
+      ops.unshift(...add);
     }
     if (o.swags) {   // lengths of chain hung in swags across one side of the front
       const ids = [], tk = [];
@@ -429,7 +449,7 @@
       ops.push({ name: 'Bartack the shoulder strap', machine: 'bartack', seam: 'bartack', bring: ['strapL'], tacks: [['strapL', 0.5, 0.03], ['strapL', 0.5, 0.97]], note: 'On the bare side the top edge slants from the neckline straight down to the underarm, front and back, and is elasticated like the neckline it is part of. A thin strap, a narrow tube of the cloth with elastic inside, runs from the front edge over the shoulder to the back edge; a bartack holds each end.' });
     }
     if (o.sleeveless) {   // no sleeves: drop their seams, and finish the armholes like the other edges
-      const sl = p => /^sleeve/.test(p[0]), arm = ['front.armL', 'front.armR', 'back.armL', 'back.armR'], keep = ops.filter(q => q.name !== 'Set in the sleeves');
+      const sl = p => /^sleeve/.test(p[0]), arm = [...(o.vPanel ? ['frontL.armL', 'frontR.armR'] : ['front.armL', 'front.armR']), 'back.armL', 'back.armR'], keep = ops.filter(q => q.name !== 'Set in the sleeves');
       for (const q of keep) {
         if (q.joins) q.joins = q.joins.filter(j => !j.a.concat(j.b).some(sl));
         if (q.stitch) q.stitch = q.stitch.filter(t => !/^sleeve/.test(t.e || ''));

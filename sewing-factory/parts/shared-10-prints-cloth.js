@@ -125,7 +125,7 @@
   }
   // an open net of diamonds, N across a tile and a little taller than wide; what shows in the holes is the skin
   function netAt(x, y, g, N) {
-    const u = x * N, v = y * N * 0.75, a = u + v - Math.floor(u + v), b = u - v - Math.floor(u - v), w = 0.05 + 0.003 * N;
+    const u = x * N, v = y * N * 0.75, a = u + v - Math.floor(u + v), b = u - v - Math.floor(u - v), w = 0.05 + 0.003 * Math.min(N, 72);
     return mix(SKIN, g, Math.max(smooth(w, w * 0.5, Math.min(a, 1 - a)), smooth(w, w * 0.5, Math.min(b, 1 - b))));
   }
   // Shell-stitch rows, 36 to a tile and 18 shells across: which row a point is in, and how far into the shell it is (0 at its
@@ -152,7 +152,7 @@
       case 'dots': return mix(g, lum(g) > 0.6 ? [30, 34, 60] : [248, 246, 240], dotsAt(x, y));
       case 'harlequin': { const u = x * 3, v = y * 2, d = Math.abs(u - Math.floor(u) - 0.5) + Math.abs(v - Math.floor(v) - 0.5); return d < 0.5 ? g : [34, 30, 28]; }   // diamonds of the ground colour on black
       case 'pastel': { const C = [[246, 170, 190], [250, 200, 160], [250, 236, 160], [200, 232, 170], [170, 226, 200], [166, 204, 240], [190, 184, 238], [226, 180, 226]], t = x * 16, f = t - Math.floor(t), i = ((Math.floor(t) % 8) + 8) % 8; return mix(C[i], [252, 250, 246], smooth(0.36, 0.5, Math.abs(f - 0.5))); }   // eight pastel stripes with a fine white line between; 16 per tile, so the tile wraps
-      case 'fishnet1': case 'fishnet2': case 'fishnet3': case 'fishnet4': { return netAt(x, y, g, [8, 16, 32, 64][+print.slice(-1) - 1]); }
+      case 'fishnet1': case 'fishnet2': case 'fishnet3': case 'fishnet4': case 'fishnet5': { return netAt(x, y, g, [8, 16, 32, 64, 96][+print.slice(-1) - 1]); }
       case 'edgelace': { const u = x * 48, v = y * 48, r = Math.floor(v), fx = u + (r & 1) * 0.5 - Math.floor(u + (r & 1) * 0.5) - 0.5, fy = v - r - 0.5; return mix(mix(g, [255, 255, 255], 0.14 * smooth(0.1, 0.3, Math.abs(fy))), [70, 20, 50], 0.22 * smooth(0.22, 0.12, Math.hypot(fx, fy))); }   // a close ground with rows of tiny eyelets
       case 'picot': {   // a narrow elastic with loops along its edge: rows of small rings on a close net
         const u = x * 40, v = y * 40, fx = u - Math.floor(u) - 0.5, fy = v - Math.floor(v) - 0.5, d = Math.hypot(fx, fy);
@@ -256,7 +256,7 @@
         const X = Math.abs(x - 0.5), sw = X * 3.4 + (y - 0.42) * 2.1 + 0.25 * Math.sin(y * 7), f = sw - Math.floor(sw), band = y > 0.34 && y < 0.93 && X > 0.07 ? smooth(0.42, 0.5, f) * smooth(0.88, 0.8, f) : 0;
         const dot = ((Math.floor(x * 90) + Math.floor(y * 130)) & 1) ? 0.5 : 0.3; return mix(g, mix(SKIN, g, dot), band); }
       case 'ladder': { const u = x * 4, fx = Math.abs(u - Math.floor(u) - 0.5), v = y * 26, fy = v - Math.floor(v); return fx < 0.035 && fy < 0.62 ? SKIN : fx < 0.06 ? mix(g, [0, 0, 0], 0.12) : g; }   // lines of small slots, like the rungs of a ladder; the skin shows through
-      case 'sheerv': { const X = Math.abs(x - 0.5), w = SF.sheerVHalf(y); return mix(mix(SKIN, g, 0.4 + 0.07 * Math.sin(TAU * x * 128) * Math.sin(TAU * y * 170)), g, smooth(w - 0.0015, w + 0.0015, X)); }   // one picture for a whole front: a V of sheer mesh from the neck to a point at the crotch
+      case 'sheerv': { const X = Math.abs(x - 0.5), w = 0.005 + 0.132 * Math.max(0, 1 - y * 1.1); return mix(mix(SKIN, g, 0.4 + 0.07 * Math.sin(TAU * x * 128) * Math.sin(TAU * y * 170)), g, smooth(w - 0.0015, w + 0.0015, X)); }   // one picture for a whole front: a V of sheer mesh from the neck to a point at the crotch
       case 'vestsuit': {   // one picture for a whole front: a waistcoat with buttons, open at the top over a white shirt and a dark tie
         const X = x - 0.5, AX = Math.abs(X), open = y < 0.34 && AX < 0.17 * (1 - y / 0.34) + 0.004;
         if (open) return AX < 0.022 + 0.012 * Math.sin(y * 9) ? [26, 26, 32] : [247, 247, 245];
@@ -335,7 +335,6 @@
   // Pressed snake scales: a fine, irregular net, and down the tile a winding belt of large rounded scales. Gives how near a point is to its scale's edge
   // (0 in the middle, 1 on it), a random number for the scale, and whether it is one of the large ones. It has nothing to do with the print over it.
   const netAt2 = (x, y, NX, NY, jit, seed) => { const gx = x * NX, gy = y * NY, ix = Math.floor(gx), iy = Math.floor(gy); let d1 = 9, d2 = 9, bi = 0, bj = 0, px = 0, py = 0, qx = 0, qy = 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const j = iy + b, i = ix + a, wi = ((i % NX) + NX) % NX, wj = ((j % NY) + NY) % NY, cx = i + 0.5 + 0.5 * (wj & 1) - 0.25 + jit * (hash2(wi, wj, seed) - 0.5), cy = j + 0.5 + jit * (hash2(wi, wj, seed, 1) - 0.5), dx = gx - cx, dy = gy - cy, d = dx * dx + dy * dy; if (d < d1) { d2 = d1; qx = px; qy = py; d1 = d; bi = wi; bj = wj; px = cx; py = cy; } else if (d < d2) { d2 = d; qx = cx; qy = cy; } } const L = Math.hypot(px - qx, py - qy) || 1; return [Math.max(0, 1 - (d2 - d1) / (L * L)), hash2(bi, bj, seed + 5), px / NX, py / NY, Math.sqrt(d1)]; };
-  SF.sheerVHalf = y => 0.005 + 0.132 * Math.max(0, 1 - y * 1.1);   // half the width of the sheer V at height y (0 at the top of the front, 1 at the crotch), as a share of the front's width; the garment's ribbons follow it too
   SF.snakeScaleAt = (x, y) => { const B = netAt2(x, y, 22, 24, 0.22, 401), m = Math.abs(wrapD(B[2] - 0.36 - 0.05 * Math.sin(TAU * B[3]))); if (m < 0.1 + 0.02 * Math.sin(TAU * 3 * B[3])) return [Math.min(1, Math.pow(Math.pow(B[0], 5) + Math.pow(B[4] / 0.56, 5), 0.2)), B[1], 1]; /* rounded: the corners between three are part of the groove */ const S = netAt2(x, y, 46, 54, 0.5, 433); return [S[0], S[1], 0]; };
   // The print: a black ground with soft, mottled brown patches, and round them, in the black, lines in bronze: thin and wandering, with small peaks,
   // swelling here and there into a patch of gold, with a few little triangles and eyes. They are drawn by hand after the photo, in centimetres

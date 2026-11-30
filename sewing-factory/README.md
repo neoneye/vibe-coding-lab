@@ -213,7 +213,7 @@ list, wrapping round at the ends. Customize's fit
 card has **Randomize** and **Reset** for the garment's fit sliders and options
 (zip position and the like). Its fabric card has two more:
 **Randomize** picks one cloth, print and colour for the whole garment, and
-**Randomize each piece** picks a different one for every piece (about half the time the print is plain, so the cloth itself shows; a
+**Randomize, sides alike** gives every piece its own but lets the left and the right one of a pair share it, and **Randomize each piece** picks a different one for every piece (about half the time the print is plain, so the cloth itself shows; a
 print that has its own ground colour, such as zebra, keeps it).
 
 **F** fills the screen with the 3D view alone, without the header and the
@@ -645,11 +645,12 @@ The rest are options on existing builders:
 
 - **Black bodysuit with a sheer V** (long-sleeve swimsuit without its sleeves;
   `cutIn`: the armhole runs straight up, well inside the arm, to a short shoulder
-  seam, and its edges are elasticated and coverstitched): the sheer panel is a placement print, half see-through, and runs to a point at
-  the crotch; the gusset lining is cut short so that it does not show in it.
-  A shiny black elastic ribbon (*Ribbon width*, 0 for none) is sewn down each side
-  of the V, 7 mm outside the mesh. The V is printed on the flat front, so its edge
-  (`SF.sheerVHalf`) is found there and carried back to the body row by row.
+  seam, and its edges are elasticated and coverstitched). The front is cut as three
+  pieces (`vPanel`): a centre V of fine mesh from the neck to the crotch (its width
+  at both ends is a fit setting) and a side front on each side of it, so each can
+  have its own cloth. A shiny black elastic ribbon (*Ribbon width*, 0 for none),
+  cut straight, is sewn down each side of the V, 7 mm outside its seam. The gusset
+  lining is cut short so that it does not show through the mesh.
 - **Black cross-halter dress** (plunge halter dress): each bodice half crosses
   over the chest to the other side of the neck, leaving an opening below the
   crossing.
