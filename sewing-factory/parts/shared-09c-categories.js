@@ -9,7 +9,7 @@
     ['Rompers and unitards', 'flowerromper pinkromper sportromper plaidromper redunitard yokeunitard'],
     ['Catsuits and jumpsuits', 'catsuitred catsuitbeige goldsuit ladderjersey ladderwet sequinsuit tailoredsuit crewnavy prisonorange hazmat'],
     ['Lingerie and corsets', 'wingcorset lacehalter lacebralette heartset meshbrief redfoilbody sequinbody fishnets lacestockings'],
-    ['Tops', 'croptop tubetop vesttop holotop seamtee meshtee meshtop greytee wraptee crosstop cablehalter gatherhalter bandhalter ladderhalter brownhalter lacebralette wingcorset'],
+    ['Tops', 'croptop tubetop vesttop holotop seamtee meshtee meshtop greytee cardigan wraptee crosstop cablehalter gatherhalter bandhalter ladderhalter brownhalter lacebralette wingcorset'],
     ['Shirts', 'shirt satinshirt snapshirt goldleopard patrol'],
     ['Dresses', 'dress bluedress golddress goldslip pinkslip glossdress sidedress longdress halterdress crossdress plungedress drapehalter keyholemini cutdress skaterred pinkvinyl sequindress chaindress harlequindress knitdress thedress stripedress uniformbelt uniformcoat'],
     ['Skirts', 'tennisskirt dotskirt leatherskirt pinkskirt silverskirt holoskirt chainskirt tutu'],
@@ -68,6 +68,7 @@
     sheervbody: 'jersey/solid net/fishnet5 shinyribbon/solid', flowerromper: 'sequinrows/embroidery satinlycra/solid', yokeunitard: 'tricot/solid tricot/yokeblock', vestswim: 'tricot/vestsuit tricot/solid',
     meshtee: 'holomesh/solid jersey/solid tricot/solid', denimhearts: 'stretchdenim/solid jersey/solid', meshtop: 'tulle/solid tricot/solid', raincoat: 'clearpvc/solid pu/solid',
     crewgrey: 'chino/solid jersey/solid', uniformbelt: 'chino/solid pu/solid', crocsuit: 'nappa/solid croc/solid', redmonokini: 'foil/solid chainmail/solid',
+    cardigan: 'finerib/solid ribknit/solid',
     thedress: 'thedress/tiers thedress/lace',
   };
   SF.fabricsOf = id => (FABRICS[id] || `${SF.GARMENTS[id].cloth}/${SF.GARMENTS[id].print}`).split(' ').map(s => s.split('/'));

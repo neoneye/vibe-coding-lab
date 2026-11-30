@@ -5,17 +5,9 @@
   // square corner at the top; and the skin of the armpit below it stays as it is with bare arms.
   function captee(body, fit) {
     const y = body.y, H = PI / 2, base = SF.makeShell(body, { ease: fit.ease, loose: 0, soft: true }), { shell, chart: tc } = liftShoulder(body, { shell: base, chart: torsoChart(base) }, 0.2);
-    const yHem = Math.max(y.crotch + 3, y.waist - fit.length), yN = y.neck + 0.2, w = fit.band;
-    const inner = ringNeck(body, shell, 0.6, yN, fit.neck, 0.8), ring = ringNeck(body, shell, 0.6 + w, yN, fit.neck + w * 1.05, 0.8 + w * 0.8), yT = ring.qS, NR = 170;
-    // the armhole: big enough for a sleeve round the arm, for a thick arm lower and further in
-    let yU = y.armpit - 1.6, share = 0.84, cut = null; const V = SF.vec, A1 = body.rest.arms[1];
-    for (let n = 0; n < 12; n++) {
-      cut = cutArm(body, shell, share, yU, yHem, yT, NR, 9, true); const t = V.dot(V.sub(shell(H, yU), A1.S), A1.d), need = TAU * (body.armR(clamp(t, 0, body.armLen)) + 0.5); let L = 0;
-      for (const F of [q => H - cut.F(q), q => H + cut.B(q)]) { let p = null; for (let i = 0; i <= 60; i++) { const q = lerp(yU, cut.qc, i / 60), P = shell(i === 60 ? H : F(q), q); if (p) L += dist(P, p); p = P; } }
-      if (L > 1.12 * need) break; yU -= 0.6; if (n > 3) share -= 0.025;
-    }
-    const qc = cut.qc;
-    const xs = shell(H, qc)[0];
+    const yHem = Math.max(y.crotch + 3, y.waist - fit.length), yN = y.neck + 0.2, w = fit.band, nk = Math.max(0.6, fit.ease + 0.1);
+    const inner = ringNeck(body, shell, nk, yN, fit.neck, 0.8), ring = ringNeck(body, shell, nk + w, yN, fit.neck + w * 1.05, 0.8 + w * 0.8), yT = ring.qS, NR = 170;
+    const { cut, qc, yU, xs } = closeArmhole(body, shell, yHem, yT, NR);
     const fill = (F, back) => tankFill(shell, q => H - F(q), ring.at, yHem, yT, yU, back), sideF = fnq(q => H - cut.F(q), yHem, yT), sideB = fnq(q => H + cut.B(q), yHem, yT);
     const fr = (a, b) => [frac(a, yHem, yT), frac(b, yHem, yT)], sg = (a, b) => ({ ['side' + a]: ['L', ...fr(yHem, yU)], ['arm' + a]: ['L', ...fr(yU, qc)], ['sh' + a]: ['L', ...fr(qc, yT)], ['side' + b]: ['R', ...fr(yHem, yU)], ['arm' + b]: ['R', ...fr(yU, qc)], ['sh' + b]: ['R', ...fr(qc, yT)], hem: ['B', 0, 1], neck: ['T', 0, 1] });
     const K = { chart: tc, nu: 64, nv: NR, trueInset: 'square', unrollFrom: 0.5, push: clearBody(body, SF.shoulderField(body), xs, yU) };
@@ -36,6 +28,17 @@
       { name: 'Hem the shirt and the sleeves', machine: 'cover', seam: 'hem', stitch: [{ e: 'front.hem', in: 1.6, rows: 2 }, { e: 'back.hem', in: 1.6, rows: 2 }, { e: 'capL.wrist', in: 1.2, rows: 2 }, { e: 'capR.wrist', in: 1.2, rows: 2 }], note: 'A single turned hem held by a coverstitch: two rows outside, a looper thread over the raw edge inside.' },
     ];
     return { pieces, trims: [], ops };
+  }
+
+  // The armhole for such a sleeve: big enough to go round the arm, for a thick arm lower and further in. xs: how far out it lies.
+  function closeArmhole(body, shell, yHem, yT, NR) {
+    const y = body.y, H = PI / 2, V = SF.vec, A1 = body.rest.arms[1]; let yU = y.armpit - 1.6, share = 0.84, cut = null;
+    for (let n = 0; n < 12; n++) {
+      cut = cutArm(body, shell, share, yU, yHem, yT, NR, 9, true); const t = V.dot(V.sub(shell(H, yU), A1.S), A1.d), need = TAU * (body.armR(clamp(t, 0, body.armLen)) + 0.5); let L = 0;
+      for (const F of [q => H - cut.F(q), q => H + cut.B(q)]) { let p = null; for (let i = 0; i <= 60; i++) { const q = lerp(yU, cut.qc, i / 60), P = shell(i === 60 ? H : F(q), q); if (p) L += dist(P, p); p = P; } }
+      if (L > 1.12 * need) break; yU -= 0.6; if (n > 3) share -= 0.025;
+    }
+    return { cut, qc: cut.qc, yU, xs: shell(H, cut.qc)[0] };
   }
 
   // Moves P out of the skin of the shoulder, `off` outside it, along the skin's own way out. In the armpit, where arm and side
@@ -68,7 +71,7 @@
   // The sleeve. Across it runs the angle round the arm (0 on top), along it t, the distance down the arm. Worn, each line down it
   // goes from the armhole's edge to the hem, turning about a middle line from the armhole's centre to the arm's, and is moved
   // out until it clears the skin.
-  function capSleeve(body, fit, { shell, cut, yU, qc, xs, sgn }) {
+  function capSleeve(body, fit, { shell, cut, yU, qc, xs, sgn, long, off = 0.55 }) {   // long: the sleeve goes on down the arm, to this far along it, as a tube; off: its room
     const H = PI / 2, s = sgn > 0 ? 'L' : 'R', V = SF.vec, NH = 90;
     // the armhole's edge, front and back, from the underarm to the top, divided by its length
     const half = F => { const pts = [], L = [0]; for (let i = 0; i <= NH; i++) { const u = i / NH, q = lerp(yU, qc, u); pts.push(shell(sgn * F(q), q)); if (i) L.push(L[i - 1] + dist(pts[i], pts[i - 1])); } return { pts, L }; };
@@ -79,11 +82,11 @@
     const A0 = body.rest.arms[sgn], tU = V.dot(V.sub(shell(sgn * H, yU), A0.S), A0.d) + 0.6, r = t => body.armR(clamp(t, 0, body.armLen)) + 0.8, len = h => { let L = 0, p = null; for (let i = 0; i <= 64; i++) { const a = lerp(-PI, PI, i / 64), P = [r(tU) * 1.04 * a, -h * (1 + Math.cos(a)) / 2]; if (p) L += Math.hypot(P[0] - p[0], P[1] - p[1]); p = P; } return L; };
     let lo = 2, hi = 34; for (let i = 0; i < 26; i++) { const m = (lo + hi) / 2; if (len(m) < holeL * 1.02) lo = m; else hi = m; }
     const F0 = SF.shoulderField({ ...body, arms: body.rest.arms }); let tOut = 0; for (let t = 0; t < 0.45 * body.armLen; t += 0.5) if (F0.torso([0, 1, 2].map(i => A0.S[i] + A0.d[i] * t + A0.u[i] * F0.rArm(sgn, t))).d < 0.3) tOut = t + 2.5;   // on a broad chest the arm only comes out of it a good way down, and the sleeve has to reach further than that
-    const h = (lo + hi) / 2, tEnd = a => clamp(Math.max(tOut > 3 ? tOut : 0, tU) + fit.sleeve - (tOut > 3 ? 0 : Math.min(fit.rise, h + fit.sleeve - 4)) * (1 + Math.cos(a)) / 2, 2, body.armLen - 1), cap = a => tU - h * (1 + Math.cos(a)) / 2;
+    const h = (lo + hi) / 2, tEnd = a => long ? Math.max(tOut, tU) + 3 : clamp(Math.max(tOut > 3 ? tOut : 0, tU) + fit.sleeve - (tOut > 3 ? 0 : Math.min(fit.rise, h + fit.sleeve - 4)) * (1 + Math.cos(a)) / 2, 2, body.armLen - 1), cap = a => tU - h * (1 + Math.cos(a)) / 2;
     const surf = (B, lift) => {
       const F = SF.shoulderField(B), A = B.arms[sgn], Hs = new Map(), holeAt = a => { let P = Hs.get(a); if (!P) Hs.set(a, P = lift(hole(a))); return P; };
       let C1 = [0, 0, 0]; for (let i = 0; i < 48; i++) { const Q = holeAt(lerp(-PI, PI, (i + 0.5) / 48)); C1 = C1.map((x, c) => x + Q[c] / 48); }
-      const at = (a, t) => [0, 1, 2].map(i => A.S[i] + A.d[i] * t), C0 = at(0, tEnd(H)), hemAt = a => { const c = Math.cos(a), n = Math.sin(a), t = tEnd(a), M = at(a, t); return M.map((x, i) => x + (A.u[i] * c + A.w[i] * n) * (F.rArm(sgn, t) + 0.55)); };
+      const at = (a, t) => [0, 1, 2].map(i => A.S[i] + A.d[i] * t), C0 = at(0, tEnd(H)), hemAt = a => { const c = Math.cos(a), n = Math.sin(a), t = tEnd(a), M = at(a, t); return M.map((x, i) => x + (A.u[i] * c + A.w[i] * n) * (F.rArm(sgn, t) + off)); };
       const memo = new Map();
       return (a, t) => {
         const k = a + '|' + t; if (memo.has(k)) return memo.get(k);
@@ -94,14 +97,14 @@
         memo.set(k, P); return P;
       };
     };
-    const rest = { ...body, arms: body.rest.arms }, way = B => { const lift = SF.shoulderPush(B, () => false), clear = clearBody(B, SF.shoulderField(B), xs, yU); return P => lift(clear(P)); }, f = surf(body, way(body)), f0 = surf(rest, way(rest));
-    const flat = (a, t) => body.rest.point(sgn, a, t, r(tU) * 1.04);
+    const rest = { ...body, arms: body.rest.arms }, way = B => { const lift = SF.shoulderPush(B, () => false), clear = clearBody(B, SF.shoulderField(B), xs, yU); return P => lift(clear(P)); }, g = surf(body, way(body)), g0 = surf(rest, way(rest)), tM = tEnd(PI), tube = t => Math.max(F0.rArm(sgn, t), body.armR(clamp(t, 0, body.armLen))) + off + (long ? long.flare : 0) * smooth(long ? long.end - 12 : 0, long ? long.end : 1, t), f = (a, t) => long && t > tM ? body.armPoint(sgn, a, t, tube(t)) : g(a, t), f0 = (a, t) => long && t > tM ? body.rest.point(sgn, a, t, tube(t)) : g0(a, t), tLast = long ? () => long.end : tEnd;
+    const flat = (a, t) => body.rest.point(sgn, a, t, t <= tU || !long ? r(tU) * 1.04 : lerp(r(tU) * 1.04, tube(t), smooth(tU, tM + 2, t)));
     // An arm held far forward comes out through the front, ahead of the seam. A lining of the same cloth lies on the skin
     // there, round the arm under the sleeve, to just above the hem.
     const F = SF.shoulderField(body), A = body.arms[sgn], vC = 0.26, liner = (u, v) => {
       const a = (sgn > 0 ? u : 1 - u) * TAU, al = a > PI ? a - TAU : a, t = v <= vC ? 0 : Math.max(1, tEnd(al) - 0.9) * (v - vC) / (1 - vC), ps = v < vC ? H * v / vC : H, c = Math.cos(al), n = Math.sin(al), w = [0, 1, 2].map(i => A.u[i] * c + A.w[i] * n), r0 = F.rArm(sgn, t, Math.abs(n));
       const P = [0, 1, 2].map(i => A.S[i] + A.d[i] * t + (w[i] * Math.sin(ps) - A.d[i] * Math.cos(ps)) * (r0 + 0.16)); return F.torso(P).d < -1.6 ? P : clearOf(F, sgn, P, 0.16, false);
     };
-    return { id: 'cap' + s, liner: [[liner, 56, 34, true]], name: `Sleeve, ${sgn > 0 ? 'left' : 'right'}`, chart: { orient: sgn, face: -sgn, flipY: true, yq: true, f, f0, flat }, grain: 0, nu: 64, nv: 30, trueInset: true, push: P => P, B: fnp(-PI, PI, tEnd), T: fnp(-PI, PI, cap), L: lin([-PI, tEnd(PI)], [-PI, tU]), R: lin([PI, tEnd(PI)], [PI, tU]), segs: { cap: ['T', 0, 1], underA: ['L', 0, 1], underB: ['R', 0, 1], wrist: ['B', 0, 1] } };
+    return { id: 'cap' + s, liner: [[liner, 56, 34, true]], name: `Sleeve, ${sgn > 0 ? 'left' : 'right'}`, chart: { orient: sgn, face: -sgn, flipY: true, yq: true, f, f0, flat }, grain: 0, nu: 64, nv: long ? 110 : 30, trueInset: true, push: P => P, B: fnp(-PI, PI, tLast), T: fnp(-PI, PI, cap), L: lin([-PI, tLast(PI)], [-PI, tU]), R: lin([PI, tLast(PI)], [PI, tU]), segs: { cap: ['T', 0, 1], underA: ['L', 0, 1], underB: ['R', 0, 1], wrist: ['B', 0, 1] } };
   }
 
