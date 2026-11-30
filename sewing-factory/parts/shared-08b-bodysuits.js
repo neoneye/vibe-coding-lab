@@ -3,6 +3,7 @@
 
   // The angle from the middle (front or back) at which the surface is x out, at height q. Like angX, for either side.
   const angOut = (shell, q, x, back) => { const H = PI / 2; if (shell(H, q)[0] <= x) return H; let lo = 0, hi = H; for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (shell(back ? PI - m : m, q)[0] < x) lo = m; else hi = m; } return (lo + hi) / 2; };
+  SF.angOut = angOut;
 
   // Panels that come in left and right, or that lie on the back, are all drafted the same way: in "a", the angle away
   // from the centre line, with an inner edge (nearer the centre) and an outer one. place() lays such a draft on the

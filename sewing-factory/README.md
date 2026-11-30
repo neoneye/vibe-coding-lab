@@ -643,8 +643,9 @@ nape):
 
 The rest are options on existing builders:
 
-- **Black bodysuit with a sheer V** (long-sleeve swimsuit, sleeves cut short):
-  the sheer panel is a placement print, half see-through, and runs to a point at
+- **Black bodysuit with a sheer V** (long-sleeve swimsuit without its sleeves;
+  `cutIn`: the armhole runs straight up, well inside the arm, to a short shoulder
+  seam, and its edges are elasticated and coverstitched): the sheer panel is a placement print, half see-through, and runs to a point at
   the crotch; the gusset lining is cut short so that it does not show in it.
   A shiny black elastic ribbon (*Ribbon width*, 0 for none) is sewn down each side
   of the V, 7 mm outside the mesh. The V is printed on the flat front, so its edge
