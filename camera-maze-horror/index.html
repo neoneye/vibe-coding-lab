@@ -117,7 +117,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     <div class="btns" style="margin-top:6px">
       <button id="btnCentre" title="The pose you are in now becomes the neutral one (C)">Centre</button>
       <button id="btnPause" title="Head control off and on (P)">Pause</button>
-      <button id="btnFull" title="Full screen (F)">Full screen</button>
+      <button id="btnFull" title="Full screen (F), leave with Esc">Full screen</button>
     </div>
     <h2>Maze</h2>
     <div class="row wide"><span>Place</span><select id="optTheme"><option value="hedge">Hedge garden</option><option value="stone">Stone cellar</option><option value="grid">Wireframe</option></select></div>
@@ -160,6 +160,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
       <kbd>M</kbd><span>minimap</span>
       <kbd>H</kbd><span>hide this panel</span>
       <kbd>F</kbd><span>full screen</span>
+      <kbd>Esc</kbd><span>leave full screen</span>
     </div>
     <p class="note">A screen does not turn with your head as a headset does, so small head movements are amplified and a held turn goes on turning. Head rotation and distance come from MediaPipe's face landmarker, smoothed with a One Euro filter.</p>
   </aside>
@@ -1824,9 +1825,11 @@ function flash(a, b) { flashMsg = [a, b]; flashUntil = performance.now() + 2600;
 // ---- Keyboard, mouse, touch ----
 const down = new Set(), keyMap = { w: 'f', arrowup: 'f', s: 'b', arrowdown: 'b', a: 'l', d: 'r', arrowleft: 'tl', arrowright: 'tr' };
 addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { leaveFullScreen(); return; }
   if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'checkbox') return;
   const k = e.key.toLowerCase();
   if (keyMap[k]) { down.add(keyMap[k]); e.preventDefault(); return; }
+  if (k === 'f' && !e.repeat) { fullScreen(); return; }   // on the first card too
   if (e.repeat || mode === 'none') return;
   if (k === 'c') startCentre();
   else if (k === 'p') togglePause();
@@ -1834,7 +1837,6 @@ addEventListener('keydown', (e) => {
   else if (k === 'm') { opt.minimap = !opt.minimap; save(); refresh(); apply(); }
   else if (k === 'l') setLens(!opt.fisheye);
   else if (k === 'h') togglePanel();
-  else if (k === 'f') fullScreen();
 });
 addEventListener('keyup', (e) => { const k = keyMap[e.key.toLowerCase()]; if (k) down.delete(k); });
 addEventListener('blur', () => down.clear());
@@ -1853,7 +1855,10 @@ $('btnWalk').addEventListener('contextmenu', (e) => e.preventDefault());
 function setLens(on) { opt.fisheye = on; save(); refresh(); apply(); }
 function togglePause() { paused = !paused; apply(); }
 function togglePanel() { $('panel').classList.toggle('off'); }
-function fullScreen() { if (document.fullscreenElement) document.exitFullscreen(); else $('app').requestFullscreen?.().catch(() => {}); }
+const fullElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+function leaveFullScreen() { if (fullElement()) Promise.resolve((document.exitFullscreen || document.webkitExitFullscreen).call(document)).catch(() => {}); }
+function fullScreen() { const a = $('app'); if (fullElement()) leaveFullScreen(); else Promise.resolve((a.requestFullscreen || a.webkitRequestFullscreen)?.call(a)).catch(() => {}); }
+for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { $('btnFull').classList.toggle('active', !!fullElement()); });
 function refresh() { refreshers.forEach((f) => f()); }
 function apply() {
   for (const b of document.querySelectorAll('[data-mode]')) b.classList.toggle('active', b.dataset.mode === mode);
@@ -1873,7 +1878,9 @@ $('optTheme').onchange = () => { opt.theme = $('optTheme').value; save(); build(
 $('optLens').onchange = () => setLens($('optLens').value === 'fisheye');
 $('optSize').onchange = () => { opt.size = +$('optSize').value; save(); newMaze(seed); };
 $('btnDefaults').onclick = () => { const { theme, size } = opt; const { monsters } = opt; Object.assign(opt, BASE, { theme, size }); save(); refresh(); apply(); if (opt.monsters !== monsters) newMaze(seed); };
-// Keep the arrow keys for walking after a button or checkbox was clicked.
+// Keep the keys for the game after a button, checkbox or menu was used.
+$('panel').addEventListener('change', (e) => { if (e.target.tagName === 'SELECT') e.target.blur(); });
+$('panel').addEventListener('pointerup', (e) => { if (e.target.type === 'range') e.target.blur(); });
 $('panel').addEventListener('click', (e) => { if (e.target.closest('button, input[type=checkbox]')) document.activeElement?.blur(); });
 
 // ---- Footsteps ----
