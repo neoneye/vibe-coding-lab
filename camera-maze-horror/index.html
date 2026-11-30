@@ -60,7 +60,9 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
 @media (pointer: coarse) { #btnWalk.show { display: block; } }
 #intro { position: absolute; inset: 0; display: grid; place-items: center; padding: 18px; overflow: auto; background: rgba(8, 10, 6, .38); cursor: default; }
 #card { width: min(520px, 100%); background: var(--panel); border-radius: 16px; padding: 24px 28px 22px; }
-#card h1 { font-size: 26px; margin-bottom: 4px; }
+#card { position: relative; }
+#card h1 { font-size: 26px; margin-bottom: 4px; padding-right: 110px; }
+#btnMusic { position: absolute; right: 24px; top: 22px; padding: 5px 10px; font-size: 13px; }
 #card > p { margin: 0 0 14px; color: var(--dim); }
 #card dl { display: grid; grid-template-columns: auto 1fr; gap: 7px 16px; margin: 0 0 18px; }
 #card dt { font-weight: 650; color: var(--accent); }
@@ -92,6 +94,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     <div id="intro">
       <div id="card">
         <h1>Camera Maze Horror</h1>
+        <button id="btnMusic" title="Music in the menu, on or off">Music: on</button>
         <p>Escape from a maze with your head. Sit in front of the camera as you normally do.</p>
         <dl>
           <dt>Look</dt><dd>Turn or nod your head a little. The view moves about twice as far.</dd>
@@ -117,6 +120,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     <div class="btns" style="margin-top:6px">
       <button id="btnCentre" title="The pose you are in now becomes the neutral one (C)">Centre</button>
       <button id="btnPause" title="Head control off and on (P)">Pause</button>
+      <button id="btnMenu" title="Back to the menu; the game starts over">Menu</button>
       <button id="btnFull" title="Full screen (F), leave with Esc">Full screen</button>
     </div>
     <h2>Maze</h2>
@@ -740,7 +744,7 @@ const stage = $('stage'), video = $('video');
 
 // ---- Settings ----
 const KEY = 'camera-maze-horror.v1';
-const BASE = { ...DEFAULTS, fov: 75, fisheye: true, feFov: 150, curve: 50, circle: false, smooth: 45, hud: true, video: true, minimap: false, monsters: true, photos: true, monSpeed: 100 * MON_SPEED, comfort: true, sound: true, theme: 'hedge', size: 8 };
+const BASE = { ...DEFAULTS, fov: 75, fisheye: true, feFov: 150, curve: 50, circle: false, smooth: 45, hud: true, video: true, minimap: false, monsters: true, photos: true, music: true, monSpeed: 100 * MON_SPEED, comfort: true, sound: true, theme: 'hedge', size: 8 };
 const opt = { ...BASE };
 try {
   const o = JSON.parse(localStorage.getItem(KEY) || '{}');
@@ -1775,7 +1779,7 @@ function loadModel() {
 function stopCamera() { camToken++; if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; video.pause(); video.srcObject = null; }
 function resetHead() { raw = null; rawT = -9; neutral = null; gather = null; target = null; face = null; headOn = false; filter = new HeadFilter(); Object.assign(head, REST); rig.side = 0; rig.pitch = rig.roll = 0; rig.bodyYaw = rig.yaw; rig.off = 0; rig.latch = 0; rig.head.y = MazeCore.EYE; }
 async function setMode(next) {
-  $('intro').hidden = true; $('panel').classList.remove('off');
+  $('intro').hidden = true; menuMusic(); $('panel').classList.remove('off');
   if (innerWidth < 900) $('panel').classList.add('off');
   stopCamera(); resetHead(); mode = next; paused = false; rig.mousePitch = 0; setStatus('');
   if (next === 'demo') restart();
@@ -1882,6 +1886,28 @@ $('btnDefaults').onclick = () => { const { theme, size } = opt; const { monsters
 $('panel').addEventListener('change', (e) => { if (e.target.tagName === 'SELECT') e.target.blur(); });
 $('panel').addEventListener('pointerup', (e) => { if (e.target.type === 'range') e.target.blur(); });
 $('panel').addEventListener('click', (e) => { if (e.target.closest('button, input[type=checkbox]')) document.activeElement?.blur(); });
+
+// ---- Menu ----
+function openMenu() {
+  stopCamera(); resetHead(); mode = 'none'; paused = false; down.clear(); rig.mousePitch = 0; setStatus(''); newMaze(seed);
+  $('intro').hidden = false; $('panel').classList.add('off'); apply(); menuMusic();
+}
+$('btnMenu').onclick = openMenu;
+// Music plays in the menu and nowhere else. A bare audio element, so that it also works from a file. Browsers keep it
+// silent until the first click or key press.
+const music = new Audio('music.mp3'), MUSIC_VOL = 0.6;
+music.loop = true; music.preload = 'auto'; music.volume = MUSIC_VOL;
+let fade = 0;
+const inMenu = () => !$('intro').hidden;
+function menuMusic() {
+  clearInterval(fade); $('btnMusic').textContent = opt.music ? 'Music: on' : 'Music: off'; $('btnMusic').classList.toggle('active', opt.music);
+  if (inMenu() && opt.music && !document.hidden) { music.volume = MUSIC_VOL; music.play().then(() => { if (!inMenu() || !opt.music) menuMusic(); }, () => {}); }
+  else if (!music.paused) fade = setInterval(() => { const v = music.volume - 0.06; if (v > 0 && inMenu() === false) music.volume = v; else { clearInterval(fade); music.pause(); } }, 40);
+}
+$('btnMusic').onclick = () => { opt.music = music.paused && opt.music ? true : !opt.music; save(); menuMusic(); };
+const wakeMusic = (e) => { if (inMenu() && opt.music && music.paused && !e.target.closest?.('#card button')) menuMusic(); };   // not when the click starts the game
+addEventListener('pointerdown', wakeMusic); addEventListener('keydown', wakeMusic);
+document.addEventListener('visibilitychange', () => { if (document.hidden) music.pause(); else menuMusic(); });
 
 // ---- Footsteps ----
 let audio = null, stepAt = 0;
@@ -2114,8 +2140,8 @@ function frame(now) {
   const dt = clamp((now - last) / 1000, 0, 0.1); last = now;
   step(dt, now); messages(now); draw(dt, now); updateSounds();
 }
-refresh(); apply(); newMaze(seed);
-window.__maze = { MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, walled: () => walled, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+refresh(); apply(); newMaze(seed); menuMusic();
+window.__maze = { MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
 if (params.has('demo')) setMode('demo'); else if (params.has('keys')) setMode('keys');
 for (let i = 0; i < (+params.get('pump') || 0) * 60; i++) step(1 / 60, performance.now());
 renderer.setAnimationLoop(frame);
