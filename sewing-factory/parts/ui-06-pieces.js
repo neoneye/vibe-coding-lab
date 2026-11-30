@@ -33,13 +33,13 @@ function fabTex(f) {
   texCache.set(k, t); if (texCache.size > 40) { const first = texCache.keys().next().value; texCache.get(first).dispose(); texCache.delete(first); }
   return t;
 }
-let zipTex = null, zipTexB = null;
-function zipTexture(black) {   // black: a black zip with black plastic teeth, instead of a metal one
-  if (black ? zipTexB : zipTex) return black ? zipTexB : zipTex;
-  const c = document.createElement('canvas'); c.width = 64; c.height = 32; const g = c.getContext('2d');
-  g.fillStyle = black ? '#0d0d0f' : '#22252b'; g.fillRect(0, 0, 64, 32); g.fillStyle = black ? '#3a3a40' : '#b9b3a2';
+const zipTexs = {}, ZIPS = { metal: ['#22252b', '#b9b3a2'], black: ['#0d0d0f', '#3a3a40'], gold: ['#cfb48c', '#e8c35a'] };   // the tape and the teeth: black is a black zip with plastic teeth, gold brass teeth on beige tape
+function zipTexture(style) {
+  const k = ZIPS[style] ? style : 'metal'; if (zipTexs[k]) return zipTexs[k];
+  const c = document.createElement('canvas'); c.width = 64; c.height = 32; const g = c.getContext('2d'), black = k === 'black';
+  g.fillStyle = ZIPS[k][0]; g.fillRect(0, 0, 64, 32); g.fillStyle = ZIPS[k][1];
   for (let i = 0; i < 4; i++) { g.fillRect(black ? 18 : 24, i * 8 + 1, black ? 16 : 10, 3); g.fillRect(30, i * 8 + 5, black ? 16 : 10, 3); }
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO; if (black) zipTexB = t; else zipTex = t; return t;
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO; return zipTexs[k] = t;
 }
 const fabOf = id => S.over[id] || (garment && garment.byId[id] && garment.byId[id].spec.fab ? { ...S.fabric, ...garment.byId[id].spec.fab } : S.fabric);   // a piece may come with its own print (the mesh panels)
 
@@ -76,7 +76,7 @@ function buildPieces() {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(idx);
     const f = fabOf(p.id), cl = SF.CLOTHS[f.cloth];
-    const mat = zip ? new THREE.MeshStandardMaterial({ ...(p.spec.hidden ? { color: '#121215' } : { map: zipTexture(p.spec.black) }), roughness: 0.6, metalness: 0.2, side: THREE.DoubleSide })
+    const mat = zip ? new THREE.MeshStandardMaterial({ ...(p.spec.hidden ? { color: p.spec.zipColour || '#121215' } : { map: zipTexture(p.spec.zipStyle || (p.spec.black ? 'black' : 'metal')) }), roughness: 0.6, metalness: 0.2, side: THREE.DoubleSide })
       : new THREE.MeshPhysicalMaterial({ iridescence: cl.irid || 0, iridescenceIOR: cl.metal ? 1.6 : 2.3, iridescenceThicknessRange: cl.metal ? [240, 520] : [250, 620], iridescenceThicknessMap: cl.irid && (!cl.metal || cl.flat) ? iridMap() : null, map: fabTex(f), roughness: cl.rough, metalness: cl.metal || 0, envMap: clothEnv(cl), envMapIntensity: 1.3, normalMap: clothRelief(cl), normalScale: FOIL_N, side: THREE.DoubleSide });
     if (!zip) photoCloth(mat, cl);
     const mesh = new THREE.Mesh(g, mat); mesh.userData.piece = p.id; cloth.add(mesh);

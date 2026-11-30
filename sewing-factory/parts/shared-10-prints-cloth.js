@@ -305,6 +305,7 @@
       case 'plain': return ((i ^ j) & 1 ? 1.035 : 0.965) * ((j & 3) === 0 ? 0.97 : 1);
       case 'basket': return (((i >> 1) ^ (j >> 1)) & 1) ? 1.22 : 0.9;
       case 'slub': return ((i ^ j) & 1 ? 1.05 : 0.95) * (0.93 + 0.12 * h(i >> 6, j, 1)) * (0.95 + 0.1 * h(i, j >> 6, 2));
+      case 'suede': { const x = i / S, y = j / S; return 0.95 + 0.05 * Math.sin(TAU * (2 * x + y) + 2.2 * Math.sin(TAU * (x - 2 * y))) * Math.sin(TAU * (3 * y - x) + 1.5 * Math.sin(TAU * 2 * x)) + 0.1 * (h(i, j) - 0.5) + 0.07 * (h(i >> 1, j >> 2, 1) - 0.5); }   // cloudy where the nap has been stroked, on a fine grain
       case 'brushed': return 0.94 + 0.12 * h(i, j) * (0.6 + 0.4 * h(i >> 2, j >> 2, 1));
       case 'satin': return 0.97 + 0.06 * h(i >> 4, j, 1) + (((i * 3 + j) % 8) === 0 ? -0.04 : 0);
       case 'crepe': return 0.93 + 0.14 * h(i, j) * h(i >> 1, j >> 1, 2);
