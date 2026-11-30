@@ -32,7 +32,8 @@
   });
   SewTests.add('pose: moving the arms and feet never changes a cut piece', () => {
     const F = SF.FORMS.w, a = SF.makeBody(F), b = SF.makeBody({ ...F, armOut: 86, armFwd: 40, elbow: 90, stance: 100 });
-    for (const id of Object.keys(SF.GARMENTS)) {
+    for (const [i, id] of SewTests.garments().entries()) {
+      if (!SewTests.mine(i)) continue;
       const ga = SF.buildGarment(id, a, {}), gb = SF.buildGarment(id, b, {});
       for (const p of ga.pieces) { const q = gb.byId[p.id]; assertNear(q.w, p.w, 0.05, `${id} ${p.id} width`); assertNear(q.h, p.h, 0.05, `${id} ${p.id} height`); assertNear(q.area, p.area, 0.5 + p.area * 0.002, `${id} ${p.id} area`); }
     }
@@ -41,7 +42,7 @@
     assertNear(2 * (k1[0] - k0[0]), F.inseam, 0.5, 'feet one inside-leg length further apart at 100 %');
     assertNear(Math.hypot(k1[0] - piv[0], k1[1] - piv[1]), Math.hypot(k0[0] - piv[0], k0[1] - piv[1]), 1e-6, 'the leg keeps its length');
     assert(b.hipDrop > 5 && a.hipDrop === 0, 'the hips come down');
-  });
+  }, true);
   SewTests.add('body: the arm tapes at its measurement from the shoulder point, and the arm span is about the height', () => {
     for (const [id, F] of Object.entries(SF.FORMS)) {
       const b = SF.makeBody({ ...F, armOut: 0, armFwd: 0, elbow: 0 }), w = b.armFrame(1, b.armLen).c, s = [F.shoulder / 2, b.y.shoulder];
@@ -83,7 +84,7 @@
   // with sixty-odd garments, rebuilding the set for each test took most of the suite's time.
   let _all = null;
   const each = fn => {
-    if (!_all) { _all = []; for (const [label, M] of extremes()) { const b = SF.makeBody(M); for (const id of Object.keys(SF.GARMENTS)) { let g = null, err = null; try { g = SF.buildGarment(id, b, {}); } catch (e) { err = e; } _all.push([g, `${id} on ${label}`, err]); } } }
+    if (!_all) { _all = []; const ids = SewTests.garments(); for (const [fi, [label, M]] of extremes().entries()) { const b = SF.makeBody(M); for (const [gi, id] of ids.entries()) { if (!SewTests.mine(fi * ids.length + gi)) continue; let g = null, err = null; try { g = SF.buildGarment(id, b, {}); } catch (e) { err = e; } _all.push([g, `${id} on ${label}`, err]); } } }
     for (const [g, label, err] of _all) { if (err) throw new Error(`${label}: ${err.message}`); fn(g, label); }
   };
   SewTests.add('garments: pieces are finite with positive area, at default and extreme sizes', () => each((g, label) => {
@@ -95,19 +96,19 @@
       assert(p.area > 1, `${label} ${p.id} area ${p.area}`);
       assert(p.w < 260 && p.h < 260, `${label} ${p.id} size ${p.w}×${p.h}`);
     }
-  }));
+  }), true);
   SewTests.add('garments: every piece and trim is used by an operation; every operation has a known machine', () => each((g, label) => {
     const used = new Set(g.ops.flatMap(o => o.used));
     for (const p of g.pieces) assert(used.has(p.id), `${label}: piece ${p.id} is never sewn`);
     for (const t of g.trims) assert(used.has(t.id), `${label}: trim ${t.id} is never attached`);
     for (const o of g.ops) { assert(o.machine === null || SF.MACHINES[o.machine], `${label}: ${o.name}`); assert(o.note && o.name, label + ' text'); assert(SF.SEAMS[o.seam], `${label}: seam ${o.seam}`); }
-  }));
+  }), true);
   SewTests.add('garments: seam walk — joined edges have matching flat lengths', () => each((g, label) => {
     for (const o of g.ops) for (const j of o.joins || []) {
       const [a, b] = SF.seamWalk(g, j), tol = j.tol ?? 0.07;
       assert(Math.abs(a - b) <= tol * Math.max(a, b) + 0.6, `${label}: ${o.name}: ${a.toFixed(1)} vs ${b.toFixed(1)} cm`);
     }
-  }));
+  }), true);
   SewTests.add('garments: widths follow the body (jeans waistband ≈ low-waist girth, swimsuit is cut smaller than the body)', () => {
     const b = SF.makeBody(SF.FORMS.w), j = SF.buildGarment('jeans', b, {}), s = SF.buildGarment('swimsuit', b, {});
     const band = j.byId.band, g = b.girth(b.y.waist - 3);
@@ -123,7 +124,7 @@
     const m = SF.makeMarker(g.pieces);
     assert(m.efficiency > 0.04 && m.efficiency < 1, `${label} efficiency ${m.efficiency}`);
     for (const p of g.pieces) if (m.place[p.id]) assert(m.place[p.id].across + p.w / 2 <= m.width + 1e-6, `${label} ${p.id} off the cloth`);
-  }));
+  }), true);
   SewTests.add('fabric: every print tile wraps left-right and top-bottom', () => {
     const S = 128;
     for (const pr of Object.keys(SF.PRINTS)) {
@@ -158,9 +159,9 @@
     }
   });
   SewTests.add('audit: every check has a verdict, a collar is drafted to its neckline, seams are trued, and no garment is held', () => {
-    const r = SF.auditSweep();
+    const ids = SewTests.garments(), r = SF.auditSweep(undefined, undefined, ids, i => SewTests.mine(i)); let want = 0; for (let i = 0; i < ids.length * Object.keys(SF.FORMS).length; i++) if (SewTests.mine(i)) want++;
     if (r.broken.length) throw new Error(r.broken.slice(0, 3).join('; '));
-    if (r.builds !== Object.keys(SF.GARMENTS).length * Object.keys(SF.FORMS).length) throw new Error('not every garment was audited');
+    if (r.builds !== want) throw new Error('not every garment was audited');
     // 30 of 488 were held when the sweep was first run (2026-11-28); truing the seams brought it to none.
     if (r.held.length) throw new Error(`${r.held.length} garments are on hold: ${r.held.join(', ')}`);
     if (r.counts.fault) throw new Error(`${r.counts.fault} faults`);
@@ -170,7 +171,7 @@
     // an unverified check is never a pass: a garment with one cannot be ready
     const j = SF.buildGarment('crossdress', SF.makeBody({ ...SF.FORMS.w }), {}), A = SF.audit(j, () => ({}));
     if (A.counts.unverified && A.status === 'ready') throw new Error('an unverified check was counted as a pass');
-  });
+  }, true);
   SewTests.add('audit: garments broken on purpose are caught (a seam that does not match, a collar too long, a hem nobody sews)', () => {
     const body = SF.makeBody({ ...SF.FORMS.w }), cloth = () => SF.CLOTHS.poplin || {}, fresh = id => SF.buildGarment(id, body, {});
     const ok = SF.audit(fresh('zebraleggings'), cloth); if (ok.status !== 'ready' || ok.coverage.open.length) throw new Error(`the leggings should be ready as drafted, not ${ok.status}`);

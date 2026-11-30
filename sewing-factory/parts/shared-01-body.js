@@ -1,12 +1,22 @@
 // ============================================================ test harness
 const SewTests = {
   cases: [],
-  add(name, fn) { this.cases.push([name, fn]); },
+  // test.mjs runs the suite in several processes at once. Each is one share, { k, n }: the k-th of n. A test that walks many
+  // garments is added with split = true; every share runs it on its own garments, chosen by mine(). The other tests are dealt
+  // out, one share each. only: a list of garments, to try just those.
+  share: { k: 0, n: 1 }, only: null,
+  mine(i) { return i % this.share.n === this.share.k; },
+  garments() { return Object.keys(SF.GARMENTS).filter(id => !this.only || this.only.includes(id)); },
+  add(name, fn, split = false) { this.cases.push([name, fn, split]); },
+  // runs this share's tests; returns [name, split, error or null, milliseconds] for each
+  results() {
+    return this.cases.map(([name, fn, split], i) => { if (!split && !this.mine(i)) return null; const t = Date.now(); let err = null; try { fn(); } catch (e) { err = e.message || String(e); } return [name, split, err, Date.now() - t]; }).filter(Boolean);
+  },
   run() {
     let pass = 0, fail = 0;
-    for (const [name, fn] of this.cases) {
-      try { fn(); pass++; console.log('ok   ' + name); }
-      catch (e) { fail++; console.log('FAIL ' + name + ': ' + e.message); }
+    for (const [name, , err] of this.results()) {
+      if (err === null) { pass++; console.log('ok   ' + name); }
+      else { fail++; console.log('FAIL ' + name + ': ' + err); }
     }
     console.log(`${pass} passed, ${fail} failed`);
     return fail === 0;
@@ -224,7 +234,9 @@ const SF = {};
     const fa = SF.pchip(ys, keys.map(k => k[1])), fdf = SF.pchip(ys, keys.map(k => k[2])), fdb = SF.pchip(ys, keys.map(k => k[3]));
     // Section at height yy. Over the last few centimetres the depth closes to a keel at the crotch line:
     // the underside of the pelvis, which the crotch seam and the swimsuit gusset pass over.
-    const sect = (yy, full, soft) => {
+    // The same height is asked for again and again, so the last few are kept; nobody may change what it returns.
+    const SECT = [0, 1, 2, 3].map(() => ({ q: NaN, S: null })), sect = (yy, full, soft) => { const c = SECT[(full ? 1 : 0) + (soft ? 2 : 0)]; if (c.q !== yy) { c.S = Object.freeze(sectAt(yy, full, soft)); c.q = yy; } return c.S; };
+    const sectAt = (yy, full, soft) => {
       const yc = Math.max(yy, y.crotch), S = { a: fa(yc), df: fdf(yc), db: fdb(yc) };
       // the shoulder tip is rounded over, not a corner: the width leaves the shoulder point gently before sloping to the neck
       if (yc > y.shoulder) { const u = clamp((yc - y.shoulder) / (y.neck - y.shoulder), 0, 1), sh = keys[6][1]; S.a = neckR + (sh - neckR) * Math.pow(1 - u, 0.8); }   // a straight slope from the shoulder tip up to the neck, which rises steeply out of it (a slow start here made a flat table round the neck)
@@ -262,7 +274,9 @@ const SF = {};
     const frz = SF.pchip(lys, [lA[1], lA2[1], lC[1], lK[1], lT[1], legTop.rz]);
     const fxi = SF.pchip(lys, [0.19 * c0[1], 0.19 * c0[1], 0.08 * c0[1], 0.085 * c0[1], Math.max(0.3, 0.8 * gapH), gapH]);
     const legGirth = yy => PI * (frx(yy) + frz(yy));
-    const legSect = yy => {
+    let legQ = NaN, legS = null;
+    const legSect = yy => { if (yy !== legQ) { legS = Object.freeze(legSectAt(yy)); legQ = yy; } return legS; };   // kept, like sect
+    const legSectAt = yy => {
       const yc = Math.min(yy, y.crotch), t = clamp(yc / y.crotch, 0, 1);
       const rx = frx(yc);
       return { cx: fxi(yc) + rx, rx, rz: frz(yc), cz: lerp(-1, legTop.cz, t) };
@@ -344,12 +358,29 @@ const SF = {};
       const b = blendB(p, s);
       return [lerp(L[0], T[0], b), q, lerp(L[2], T[2], b)];
     };
+    // Only the sideways position of lower(1, p, q), for many p at one height: the search in legSurf needs nothing else.
+    // Everything that does not change with p is worked out once. Must give exactly what lower gives.
+    const lowerX = q => {
+      const qc = Math.min(q, y.crotch), S = legSect(qc), up = q > y.crotch, s = (q - y.crotch) / CAPH, F = up ? sect(q, true) : null, u6 = smooth(0, 0.6, q - y.crotch);
+      const even = q >= y.crotch + CAPH, wTh = smooth(y.crotch, y.crotch + CAPH, q), sh = shiftIn(qc), s0 = s * s * (3 - 2 * s), s1 = 1 - Math.pow(1 - s, 2.4);
+      return p => {
+        const pe = up ? lerp(p, clamp(p, pStar, 1 - pStar), u6) : p, cs = Math.cos(TAU * pe);
+        if (even && up) return F.a * spow(Math.sin(p * PI), E);
+        const d = S.cx - S.rx * cs - sh * smooth(0, 0.45, cs) + 0.5 - 0; let lx = 0 + (d <= 0 ? 0 : d * d / (d + 0.5)); if (!up) return lx;
+        lx *= lerp(1, smooth(pStar, pStar + 0.07, Math.min(pe, 1 - pe)), u6);
+        const th = lerp(PI * clamp((p - pStar) / (1 - 2 * pStar), 0, 1), p * PI, wTh), Tx = F.a * spow(Math.sin(th), E), b = lerp(s0, s1, smooth(-0.3, 0.7, Math.cos(TAU * p)));
+        return lerp(lx, Tx, b);
+      };
+    };
     // Depth of that surface (front or back) at sideways position x, at rest: what swimwear has to lie on.
     // null where there is no body at that x (between the thighs, or beyond the hip).
     const legSurf = (x, yy, back) => {
-      const ax = Math.max(0.35, Math.abs(x)); let lo = back ? 1 : 0, hi = 0.5;   // on the centre line itself: just outside the strip where the two sides lie together, so the front (or back) end of the crotch
-      if (ax >= lower(1, 0.5, yy)[0] || ax < lower(1, lo, yy)[0]) return null;
-      for (let i = 0; i < 14; i++) { const m = (lo + hi) / 2; if (lower(1, m, yy)[0] < ax) lo = m; else hi = m; }
+      const ax = Math.max(0.35, Math.abs(x)), X = lowerX(yy); let lo = back ? 1 : 0, hi = 0.5;   // on the centre line itself: just outside the strip where the two sides lie together, so the front (or back) end of the crotch
+      if (ax >= X(0.5) || ax < X(lo)) return null;
+      if (yy >= y.crotch + CAPH) {   // the ring is the whole hip section here: X is a sine raised to a power, so the search can go by the angle
+        const pa = Math.asin(Math.pow(ax / sect(yy, true).a, 1 / E)) / PI;
+        for (let i = 0; i < 14; i++) { const m = (lo + hi) / 2; if (back ? m > 1 - pa : m < pa) lo = m; else hi = m; }
+      } else for (let i = 0; i < 14; i++) { const m = (lo + hi) / 2; if (X(m) < ax) lo = m; else hi = m; }
       return lower(1, (lo + hi) / 2, yy)[2];
     };
     const leg = (sgn, psi, yy) => poseLeg(sgn, lower(sgn, psi, yy));

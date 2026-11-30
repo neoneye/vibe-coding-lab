@@ -682,10 +682,10 @@
   SF.VERDICTS = ['pass', 'ease', 'warning', 'unverified', 'fault'];
   // Every garment on every standard figure, in its own cloth, through the audit. Returns how many came out ready, to
   // review and on hold, and which ones are held. The tests keep the number held from growing.
-  SF.auditSweep = function (forms = Object.keys(SF.FORMS), fitOf = () => ({})) {
+  SF.auditSweep = function (forms = Object.keys(SF.FORMS), fitOf = () => ({}), ids = Object.keys(SF.GARMENTS), mine = () => true) {
     const out = { ready: 0, review: 0, hold: 0, builds: 0, checks: 0, edges: 0, open: [], counts: Object.fromEntries(SF.VERDICTS.map(v => [v, 0])), held: [], broken: [] };
-    for (const form of forms) { const body = SF.makeBody({ ...(SF.FORMS[form].M || SF.FORMS[form]) });
-      for (const id of Object.keys(SF.GARMENTS)) { let g; try { g = SF.buildGarment(id, body, fitOf(id, form)); } catch (e) { out.broken.push(`${id} on ${form}: ${e.message}`); continue; }
+    for (const [fi, form] of forms.entries()) { const body = SF.makeBody({ ...(SF.FORMS[form].M || SF.FORMS[form]) });
+      for (const [gi, id] of ids.entries()) { if (!mine(fi * ids.length + gi)) continue; let g; try { g = SF.buildGarment(id, body, fitOf(id, form)); } catch (e) { out.broken.push(`${id} on ${form}: ${e.message}`); continue; }
         const own = SF.GARMENTS[id].cloth, A = SF.audit(g, pid => SF.CLOTHS[(g.byId[pid] && g.byId[pid].spec.fab && g.byId[pid].spec.fab.cloth) || own] || {});
         out.builds++; out[A.status]++; out.checks += A.total; for (const v of SF.VERDICTS) out.counts[v] += A.counts[v];
         for (const c of A.checks) if (!SF.VERDICTS.includes(c.verdict)) out.broken.push(`${id} on ${form}: a check without a verdict`);

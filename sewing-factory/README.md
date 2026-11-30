@@ -1139,7 +1139,9 @@ refuse such a part.
 
 ## Tests and review hooks
 
-`node test.mjs` joins the parts and runs the checks embedded in the page: tape girths against the
+`node test.mjs` joins the parts and runs the checks embedded in the page, on up to
+eight cores at once (about a minute; `--garments=jeans,bikini` tries only those
+garments in a few seconds, `--serial` runs everything in one process): tape girths against the
 sliders, every garment at default and extreme sizes, the seam walk (joined edges
 must match in flat length), the marker, stitch thread paths and tile wrap.
 
