@@ -2,15 +2,16 @@
   // collar and a zip down the front or the back. Skin-tight from neck to ankle.
   function catsuit(body, fit, o = {}) {
     const GOLD = { cloth: 'foil', print: 'solid', colour: '#d9ab3c' }, gold = [];   // o.gold: gold panels and giant shoulder pieces on top
-    // o.sleeveless: round armholes and no sleeves; o.noCollar; o.neckF, o.neckK, o.neckB: how deep the front and back necklines are; o.front, o.back: fabrics of the bodice pieces
-    const y = body.y, H = PI / 2, yW = y.waist, { shell, chart: tc } = swimChart(body, !!o.sleeveless);
+    // o.sleeveless: round armholes and no sleeves; o.noCollar; o.neckF, o.neckK, o.neckB: how deep the front and back necklines are; o.neckOut: an oval neckline, this much wider than the neck; o.cutIn (with neckOut): armholes cut in, this share of the shoulder is left, o.corner: how high their round corner is; o.front, o.back: fabrics of the bodice pieces
+    const y = body.y, H = PI / 2, yW = y.waist, SC = swimChart(body, !!o.sleeveless), { shell, chart: tc } = o.cutIn ? liftShoulder(body, SC, 0.25) : SC;
     const low = trousers(body, { length: fit.length, rise: 2.5, ease: 0.4 }, { knit: true, high: true, close: true, long: true });   // rise 2.5 puts the top edge exactly on the waist
     const pieces = low.pieces.filter(p => p.id !== 'band'), lowOps = low.ops.filter(q => !/waistband/.test(q.name));
-    const yU = y.armpit - 3.5, yS = y.shoulder + (o.sleeveless ? 0.1 : 0.6), yT = y.neck + 0.2, sc = o.sleeveless ? roundScoop(0.44, yU, yS) : sleeveScoop(body, shell, 0.4, yU, yS), ynF = neckFn(yT, o.neckF ?? 1.4, o.neckK ?? 1.5), ynB = neckFn(yT, o.neckB ?? 1.0, 2);
-    const fr = (a, b) => [frac(a, yW, yT), frac(b, yW, yT)], sg = (a, b) => ({ ['side' + a]: ['L', ...fr(yW, yU)], ['arm' + a]: ['L', ...fr(yU, yS)], ['sh' + a]: ['L', ...fr(yS, yT)], ['side' + b]: ['R', ...fr(yW, yU)], ['arm' + b]: ['R', ...fr(yU, yS)], ['sh' + b]: ['R', ...fr(yS, yT)], waist: ['B', 0, 1], neck: ['T', 0, 1] });
-    const sideF = fnq(q => H - sc(q), yW, yT), sideB = fnq(q => H + sc(q), yW, yT), rows = o.sleeveless ? 26 : armRows(frac(yS, yW, yT), 56, 72);
-    pieces.push({ id: 'front', name: 'Bodice front', chart: tc, grain: 0, nu: 22, nv: rows, ...(o.front ? { fab: o.front, place: true } : {}), B: lin([-H, yW], [H, yW]), T: fnp(-H, H, ynF), L: mir(sideF), R: sideF, segs: sg('R', 'L') });
-    pieces.push({ id: 'back', name: 'Bodice back', chart: tc, grain: PI, nu: 22, nv: rows, ...(o.back ? { fab: o.back, place: true } : {}), B: lin([H, yW], [3 * H, yW]), T: fnp(H, 3 * H, ynB), L: sideB, R: mir(sideB, PI), segs: sg('L', 'R') });
+    const yU = y.armpit - 3.5, yS = y.shoulder + (o.sleeveless ? 0.1 : 0.6), yN = y.neck + 0.2, ring = o.neckOut !== undefined ? ringNeck(body, shell, o.neckOut, yN, o.neckF, o.neckB) : null, yT = ring ? ring.qS : yN, sc = o.sleeveless ? roundScoop(0.44, yU, yS) : sleeveScoop(body, shell, 0.4, yU, yS), ynF = ring ? ring.at : neckFn(yT, o.neckF ?? 1.4, o.neckK ?? 1.5), ynB = ring ? ring.at : neckFn(yT, o.neckB ?? 1.0, 2);
+    const cut = o.cutIn ? cutArm(body, shell, o.cutIn, yU, yW, yT, 140, o.corner, true) : null, yA = cut ? cut.qc : yS, scF = cut ? cut.F : sc, scB = cut ? cut.B : sc, fill = (F, back) => tankFill(shell, q => H - F(q), ring.at, yW, yT, yU, back);
+    const fr = (a, b) => [frac(a, yW, yT), frac(b, yW, yT)], sg = (a, b) => ({ ['side' + a]: ['L', ...fr(yW, yU)], ['arm' + a]: ['L', ...fr(yU, yA)], ['sh' + a]: ['L', ...fr(yA, yT)], ['side' + b]: ['R', ...fr(yW, yU)], ['arm' + b]: ['R', ...fr(yU, yA)], ['sh' + b]: ['R', ...fr(yA, yT)], waist: ['B', 0, 1], neck: ['T', 0, 1] });
+    const sideF = fnq(q => H - scF(q), yW, yT), sideB = fnq(q => H + scB(q), yW, yT), rows = cut ? cut.NR : o.sleeveless ? 26 : armRows(frac(yS, yW, yT), 56, 72);
+    pieces.push({ id: 'front', name: 'Bodice front', chart: tc, grain: 0, nu: cut ? 64 : 22, nv: rows, ...(cut ? { trueInset: 'square', unrollFrom: 0.5, fill: fill(scF, false) } : {}), ...(o.front ? { fab: o.front, place: true } : {}), B: lin([-H, yW], [H, yW]), T: fnp(-H, H, ynF), L: mir(sideF), R: sideF, segs: sg('R', 'L') });
+    pieces.push({ id: 'back', name: 'Bodice back', chart: tc, grain: PI, nu: cut ? 64 : 22, nv: rows, ...(cut ? { trueInset: 'square', unrollFrom: 0.5, fill: fill(scB, true) } : {}), ...(o.back ? { fab: o.back, place: true } : {}), B: lin([H, yW], [3 * H, yW]), T: fnp(H, 3 * H, ynB), L: sideB, R: mir(sideB, PI), segs: sg('L', 'R') });
     if (!o.sleeveless) for (const sgn of [1, -1]) {
       const s = sgn > 0 ? 'L' : 'R', A0 = body.rest.arms[sgn], tOf = P => SF.vec.dot(SF.vec.sub(P, A0.S), A0.d);
       const tU = tOf(shell(sgn * H, yU)) + 1.5, tTop = Math.min(-0.5, tOf(shell(sgn * H, yS))), tEnd = clamp(fit.sleeve, tU + 4, body.armLen - 1);

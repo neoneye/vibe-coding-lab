@@ -257,7 +257,7 @@
         for (const by of [0.42, 0.52, 0.62]) if (Math.hypot(X, (y - by) * 1.5) < 0.016) return [247, 247, 245];
         if (y > 0.36 && AX < 0.004) return mix(g, [0, 0, 0], 0.3);
         return g; }
-      case 'yokeblock': { const AX = Math.abs(x - 0.5); return y < 0.4 - 0.1 * Math.cos(AX * 6.2) ? [226, 190, 52] : AX > 0.4 ? [245, 245, 242] : g; }   // one picture for a whole bodice piece: a yellow yoke across the top and a white stripe down each side
+      case 'yokeblock': { const AX = Math.abs(x - 0.5); return y < 0.45 - 0.11 * Math.cos(AX * 6.2) ? [226, 190, 52] : AX > 0.4 ? [245, 245, 242] : g; }   // one picture for a whole bodice piece: a yellow yoke across the top and a white stripe down each side
       case 'tiers': { const v = y * 16, f = v - Math.floor(v); return mix(mix(g, [0, 0, 0], 0.34 * smooth(0.16, 0, f)), [255, 255, 255], 0.1 * smooth(0.5, 1, f)); }   // overlapping strips: a shadow under each fold, a little light on its edge; 16 per tile, so the tile wraps
       case 'lace': { const u = x * 12, v = y * 12, r = Math.floor(v), fx = u + (r & 1) * 0.5 - Math.floor(u + (r & 1) * 0.5) - 0.5, fy = v - r - 0.5, d = Math.hypot(fx, fy), pet = Math.abs(Math.cos(3 * Math.atan2(fy, fx))); return mix(g, [255, 255, 255], 0.2 * smooth(0.2, 0.08, Math.abs(d - 0.3 - 0.1 * pet)) + 0.1 * smooth(0.1, 0.02, d)); }   // a net of scalloped rings with a dot in each, a little lighter than the ground
       case 'eyelet': { const u = x * 16, v = y * 16, r = Math.floor(v), fx = u + (r & 1) * 0.5, d = Math.hypot(fx - Math.floor(fx) - 0.5, v - r - 0.5); return d < 0.3 ? SKIN : mix(g, [255, 255, 255], 0.5 * smooth(0.44, 0.31, d)); }   // punched holes (the skin shows through), each ringed with stitching

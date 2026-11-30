@@ -343,23 +343,55 @@
   }
 
   // Long-sleeved swimsuit: the swimsuit's lower half, a high neck with shoulder seams, and set-in sleeves.
+  // Necklines and armholes seen head-on, for suits that have no sleeves; shared by the swimsuits and the unitard.
+  // liftShoulder: on top of the shoulder the cloth lies level, where an ease measured outwards leaves no room over the skin;
+  // it is lifted there (not along a zip at the back).
+  function liftShoulder(body, SC, lift = 0.5) { const y = body.y, up = (P, th) => [P[0], P[1] + lift * smooth(y.armpit + 6, y.shoulder, P[1]) * (Math.cos(th) > 0 ? 1 : smooth(2, 7, Math.abs(P[0]))), P[2]]; return { shell: (th, q) => up(SC.shell(th, q), th), chart: { ...SC.chart, f: (th, q) => up(SC.chart.f(th, q), th) } }; }
+  // ringNeck: the neck opening is half an oval in front and half an oval behind, seen head-on, both as wide as the neck and
+  // a little more (out); they meet on the shoulder, where they run straight back. dF, dB: how far below yN the middles lie.
+  // (A height for every angle, as other suits have it, runs out wide over the collarbones and comes to a point on the shoulder.)
+  function ringNeck(body, shell, out, yN, dF, dB) {
+    const y = body.y, H = PI / 2, a = body.sect(y.neck).a + out, find = f => { let lo = y.shoulder - 8, hi = yN + 3; for (let k = 0; k < 34; k++) { const m = (lo + hi) / 2; if (f(m) > 0) lo = m; else hi = m; } return (lo + hi) / 2; };
+    const qS = find(m => shell(H, m)[0] - a), yS = shell(H, qS)[1], DF = yS - shell(0, yN - dF)[1], DB = Math.max(0.15, yS - shell(PI, yN - dB)[1]);
+    const at = th => find(m => { const P = shell(th, m); return Math.pow(Math.abs(P[0]) / a, 2.3) + Math.pow(Math.max(0, yS - P[1]) / (Math.cos(th) > 0 ? DF : DB), 2.3) - 1; }), tab = []; for (let k = 0; k <= 180; k++) tab.push(at(PI * k / 180));
+    return { qS, at: th => { let u = Math.abs(((th + PI) % TAU + TAU) % TAU - PI) / PI * 180; const k = Math.min(179, Math.floor(u)); return lerp(tab[k], tab[k + 1], u - k); } };
+  }
+  // cutArm: the armhole is cut in from the side seam at yU in a round corner, at least `corner` high, and then runs straight up,
+  // seen from the front, to the top of the shoulder well inside the arm; there front and back are joined in a short seam.
+  // Front and back edges differ. share: how much of the shoulder's width is left; y0, yT: the piece's foot and top.
+  function cutArm(body, shell, share, yU, y0, yT, NR = 220, corner = 8, meet = false) {   /* on top the surface lies so flat that rows of even height are far apart across it; so there are many, and the armhole ends on one */
+    const y = body.y, H = PI / 2, xs0 = Math.min(body.sect(y.shoulder).a * share, shell(H, yU + 4)[0] - 0.4); let lo = y.armpit, hi = yT - 0.6; for (let k = 0; k < 28; k++) { const m = (lo + hi) / 2; if (shell(H, m)[0] > xs0) lo = m; else hi = m; }
+    const qc = y0 + Math.ceil(frac((lo + hi) / 2, y0, yT) * NR) / NR * (yT - y0), xs = meet ? shell(H, qc)[0] : xs0 /* meet: the edge runs up exactly to the end of the shoulder seam */, hR = Math.min(qc - yU - 3, corner + 1.1 * Math.max(0, shell(H, yU)[0] - xs - 3)) /* a wide chest gets a taller corner */, xAt = (q, back) => { const u = clamp((q - yU) / hR, 0, 1), k = Math.sqrt(1 - (1 - u) * (1 - u)); return lerp(H, SF.angOut(shell, q, xs, back), k); };
+    const edge = back => q => q <= yU || q >= qc - 1e-6 ? 0 : H - xAt(q, back);
+    return { qc, NR, F: edge(false), B: edge(true) };
+  }
+  // calmEdge: at its top such an armhole turns out to the shoulder at once. The inside of the piece opens out gradually over the
+  // last stretch, from vA up, instead; following the edge, it would fold over on itself beside a deep neckline.
+  const calmEdge = (f, vA) => { const a = f(vA)[0], b = f(1)[0]; return v => [v <= vA ? f(v)[0] : lerp(a, b, (v - vA) / (1 - vA)), f(v)[1]]; };
+  // tankFill: where that leaves only a narrow strap between a ring neck and a cut armhole, the grid (u, v) → [angle, height] of
+  // the piece. Above the armhole's foot the columns are spaced by how far out they lie, seen from the front, as both edges are
+  // drawn; spaced by angle, which leaps where the armhole turns onto the shoulder, they would fold or bulge over the edge.
+  // edge(q): the angle from the middle to the side edge.
+  function tankFill(shell, edge, at, y0, yT, qA, back) {
+    const H = PI / 2, sh = (a, q) => shell(back ? PI - a : a, q)[0], xN = sh(H, yT), memo = new Map(), fan = s => 1 - (1 - s) ** 2.5 * (1 + 0.93 * s);
+    const top = s => { let d = memo.get(s); if (d === undefined) { const X = xN * fan(s); let lo = 0, hi = H; for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (sh(m, at(back ? PI - m : m)) < X) lo = m; else hi = m; } memo.set(s, d = yT - at(back ? PI - lo : lo)); } return d; };   // how far the neck lies below the shoulder seam's inner end
+    return (u, v) => {
+      const s = Math.abs(2 * u - 1), g = Math.sign(2 * u - 1), q0 = lerp(y0, yT, v), E = edge(q0); let a = E, q = q0;
+      if (s < 1 - 1e-9) {
+        q -= v ** 3 * top(s); a = s * E;   // the rows stay level until they come near the neck
+        const w = smooth(qA - 4, lerp(qA, yT, 0.45), q0), m = clamp((q0 - qA) / (yT - qA), 0, 1) ** 2, xE = sh(E, q0), xI = lerp(xE, xN, m);   // the columns lean in towards the neck and spread out along its curve, all but the outermost, which keep to the armhole
+        if (w > 0) a = lerp(a, SF.angOut(shell, q, xI * lerp(s, fan(s), m) + s ** 10 * (xE - xI), back), w);
+      }
+      return [(back ? PI : 0) + g * a, q];
+    };
+  }
   function rashsuit(body, fit, o = {}) {   // o.plain: sleeves in the body colour; o.collar: a stand collar
-    const y = body.y, H = PI / 2, SC = swimChart(body, !!o.sleeveless || !!o.one), up = (P, th) => [P[0], P[1] + 0.5 * smooth(y.armpit + 6, y.shoulder, P[1]) * (Math.cos(th) > 0 ? 1 : smooth(2, 7, Math.abs(P[0]))) /* not along the zip at the back */, P[2]], { shell, chart: tc } = o.cutIn ? { shell: (th, q) => up(SC.shell(th, q), th), chart: { ...SC.chart, f: (th, q) => up(SC.chart.f(th, q), th) } } : SC /* o.cutIn: on top of the shoulder the cloth lies level, where an ease measured outwards leaves no room over the skin; it is lifted there */;   // with sleeves: the fuller shoulder envelope, so the sleeve head clears the arm (o.one: the close one, or the single sleeve's shoulder stands up in a hump beside the bare neck)
+    const y = body.y, H = PI / 2, SC = swimChart(body, !!o.sleeveless || !!o.one), { shell, chart: tc } = o.cutIn ? liftShoulder(body, SC) : SC;   // with sleeves: the fuller shoulder envelope, so the sleeve head clears the arm (o.one: the close one, or the single sleeve's shoulder stands up in a hump beside the bare neck)
     const yK = y.crotch - SWIM_U, yLeg = y.hip + fit.leg, yU = y.armpit - 3.5, yS = y.shoulder + (o.sleeveless ? 0.1 : 0.6), yN = y.neck + 0.2,
-      // o.neckOut: the neck opening is half an oval in front and half an oval behind, seen head-on, both as wide as the neck and
-      // a little more; they meet on the shoulder, where they run straight back. (A height for every angle, as the other suits
-      // have it, runs out wide over the collarbones and comes to a point on the shoulder.)
-      ring = o.neckOut !== undefined ? (() => { const a = body.sect(y.neck).a + o.neckOut, find = f => { let lo = y.shoulder - 8, hi = yN + 3; for (let k = 0; k < 34; k++) { const m = (lo + hi) / 2; if (f(m) > 0) lo = m; else hi = m; } return (lo + hi) / 2; };
-        const qS = find(m => shell(H, m)[0] - a), yS = shell(H, qS)[1], DF = yS - shell(0, yN - fit.neck)[1], DB = Math.max(0.15, yS - shell(PI, yN - (o.collar ? 0.3 : 1.6))[1]);
-        const at = th => find(m => { const P = shell(th, m); return Math.pow(Math.abs(P[0]) / a, 2.3) + Math.pow(Math.max(0, yS - P[1]) / (Math.cos(th) > 0 ? DF : DB), 2.3) - 1; }), tab = []; for (let k = 0; k <= 180; k++) tab.push(at(PI * k / 180));
-        return { qS, at: th => { let u = Math.abs(((th + PI) % TAU + TAU) % TAU - PI) / PI * 180; const k = Math.min(179, Math.floor(u)); return lerp(tab[k], tab[k + 1], u - k); } }; })() : null,
+      // o.neckOut: an oval neck opening, seen head-on; o.cutIn: the armhole is cut in, and this share of the shoulder is left
+      ring = o.neckOut !== undefined ? ringNeck(body, shell, o.neckOut, yN, fit.neck, o.collar ? 0.3 : 1.6) : null,
       yT = ring ? ring.qS : yN, sc = o.sleeveless ? roundScoop(0.44, yU, yS) : sleeveScoop(body, shell, 0.4, yU, yS);   /* sleeveless: the opening ends at the shoulder tip; higher up the body narrows and pinches it to a point */
-    // o.cutIn: the armhole is cut in from the side seam in a round corner and then runs straight up, seen from the front, to
-    // the top of the shoulder well inside the arm; there front and back are joined in a short seam. Front and back edges differ.
-    const cut = o.cutIn ? (() => { const NR = 220 /* on top the surface lies so flat that rows of even height are far apart across it; so there are many, and the armhole ends on one */, xs = Math.min(body.sect(y.shoulder).a * o.cutIn, shell(H, yU + 4)[0] - 0.4); let lo = y.armpit, hi = yT - 0.6; for (let k = 0; k < 28; k++) { const m = (lo + hi) / 2; if (shell(H, m)[0] > xs) lo = m; else hi = m; }
-      const qc = yK + Math.ceil(frac((lo + hi) / 2, yK, yT) * NR) / NR * (yT - yK), hR = Math.min(qc - yU - 3, 8 + 1.1 * Math.max(0, shell(H, yU)[0] - xs - 3)) /* a wide chest gets a taller corner */, xAt = (q, back) => { const u = clamp((q - yU) / hR, 0, 1), k = Math.sqrt(1 - (1 - u) * (1 - u)); return lerp(H, SF.angOut(shell, q, xs, back), k); };
-      const edge = back => q => q <= yU || q >= qc - 1e-6 ? 0 : H - xAt(q, back);
-      return { qc, NR, F: edge(false), B: edge(true) }; })() : null, yA = cut ? cut.qc : yS, scF = cut ? cut.F : sc, scB = cut ? cut.B : sc;
+    const cut = o.cutIn ? cutArm(body, shell, o.cutIn, yU, yK, yT) : null, yA = cut ? cut.qc : yS, scF = cut ? cut.F : sc, scB = cut ? cut.B : sc;
     const lcF = legCurve(body, shell, y.crotch, yLeg, o.legF || 2.3, !!o.legRound), lcB = legCurve(body, shell, y.crotch, yLeg, 0.85, !!o.legRound), nF1 = ring ? ring.at : neckFn(yT, fit.neck, 1.5), nB1 = ring ? ring.at : neckFn(yT, 1.6, 2);
     // o.one: on the sleeve's side the shoulder seam is short. It ends at yTR, part of the way from the shoulder tip
     // to the neck, and both the front and the back neck edge run to that point.
@@ -382,9 +414,7 @@
     const fq = top => (a, b) => [frac(a, yK, top), frac(b, yK, top)], topOf = n => n === 'R' ? yTR : o.one ? yUL : yT;   // each side edge runs up to its own top
     const sg = (a, b, topR) => { const tp = n => n === 'R' && topR !== undefined ? topR : topOf(n), fa = fq(tp(a)), fb = fq(tp(b)); return { ['leg' + a]: ['L', ...fa(yK, yLeg)], ['side' + a]: ['L', ...fa(yLeg, yU)], ['arm' + a]: ['L', ...fa(yU, yA)], ['sh' + a]: ['L', ...fa(yA, tp(a))], ['leg' + b]: ['R', ...fb(yK, yLeg)], ['side' + b]: ['R', ...fb(yLeg, yU)], ['arm' + b]: ['R', ...fb(yU, yA)], ['sh' + b]: ['R', ...fb(yA, tp(b))], crotch: ['B', 0, 1], neck: ['T', 0, 1] }; };
     const along = (pf, top) => fnq(pf, yK, top), sideF = along(q => lcF(q) - scF(q), yT), sideB = along(q => PI - (lcB(q) - scB(q)), yT), sideFR = along(q => lcF(q) - scF(q), yTR), sideBR = along(q => PI - (lcB(q) - scB(q)), yTR), sideFL = o.one ? fnq(q => lcF(q), yK, yUL) : sideF, sideBL = o.one ? fnq(q => PI - lcB(q), yK, yUL) : sideB;
-    // o.cutIn: at its top the armhole turns out to the shoulder at once. The inside of the piece opens out gradually over the
-    // last stretch instead; following the edge, it would fold over on itself beside a deep neckline.
-    const calm = f => { const vA = frac(cut ? cut.qc - 7 : lerp(yU, yS, 0.35), yK, yT), a = f(vA)[0], b = f(1)[0]; return v => [v <= vA ? f(v)[0] : lerp(a, b, (v - vA) / (1 - vA)), f(v)[1]]; };
+    const calm = f => calmEdge(f, frac(cut ? cut.qc - 7 : lerp(yU, yS, 0.35), yK, yT));
     const rows = cut ? cut.NR : o.sleeveless ? (o.legRound ? 120 : 40) : o.legRound ? armRows(frac(yS, yK, yT), 112, 128) : ring ? armRows(frac(yS, yK, yT), 132, 150) : armRows(frac(yS, yK, yT), 76, 92);
     const pieces = [
       { id: 'front', name: 'Front', chart: tc, grain: 0, nu: cut ? 36 : ring ? 44 : 20, nv: rows, ...(ring ? { trueInset: true } : {}), ...(o.front ? { fab: o.front, place: true } : {}), B: lin([-t0, yK], [t0, yK]), T: fnp(-H, H, ynF), L: mir(sideFR), R: sideFL, ...(ring ? { Ls: calm(mir(sideFR)), Rs: calm(sideFL) } : {}), segs: sg('R', 'L') },

@@ -189,6 +189,17 @@
       if (spec.rot) { const t = X; X = Y; Y = -t; }
       flat[2 * k] = X; flat[2 * k + 1] = Y;
     }
+    if (spec.unrollFrom) {   // from this row up the piece is laid flat by the lengths it really has, along the grid and across its squares: unrolled along level lines, a strap that lies across the top of the shoulder comes out hooked
+      const j0 = Math.round(spec.unrollFrom * nv), R = []; for (let k = 0; k < N; k++) R.push((ch.f0 || ch.f)(par[2 * k], par[2 * k + 1]));
+      const con = []; for (let j = j0 + 1; j <= nv; j++) for (let i = 0; i <= nu; i++) { const k = j * W + i; for (const [di, dj] of [[1, 0], [0, -1], [1, -1], [-1, -1]]) if (i + di <= nu && i + di >= 0) con.push([k, k + dj * W + di, dist(R[k], R[k + dj * W + di])]); }
+      for (let k = 0; k < N; k++) { flat[2 * k] /= stretch[0]; flat[2 * k + 1] /= stretch[1]; }
+      const sx = Math.sign(flat[2 * (j0 * W + nu)] * R[j0 * W + nu][0]) || 1;   // a first try: sideways as seen from the front, and up by the length that goes up and over
+      for (let j = j0 + 1; j <= nv; j++) for (let i = 0; i <= nu; i++) { const k = j * W + i, A = R[k - W], B = R[k]; flat[2 * k] = flat[2 * (k - W)] + sx * (B[0] - A[0]); flat[2 * k + 1] = flat[2 * (k - W) + 1] + Math.hypot(B[1] - A[1], B[2] - A[2]) * (B[1] < A[1] ? -1 : 1); }
+      const nc = con.length, A = Int32Array.from(con, c => 2 * c[0]), B = Int32Array.from(con, c => 2 * c[1]), L = Float64Array.from(con, c => c[2]), below = 2 * (j0 + 1) * W, F = Float64Array.from(flat);
+      for (let it = 0; it < 240; it++) for (let n = 0; n < nc; n++) { const c = it & 1 ? nc - 1 - n : n, a = A[c], b = B[c], dx = F[b] - F[a], dy = F[b + 1] - F[a + 1], d = Math.sqrt(dx * dx + dy * dy) || 1e-9, held = b < below, f = (d - L[c]) / d * (held ? 1 : 0.5); F[a] += f * dx; F[a + 1] += f * dy; if (!held) { F[b] -= f * dx; F[b + 1] -= f * dy; } }
+      flat.set(F);
+      for (let k = 0; k < N; k++) { flat[2 * k] *= stretch[0]; flat[2 * k + 1] *= stretch[1]; }
+    }
     if (spec.straightU) {   // the same for a band whose length runs across the piece
       const m = spec.straightAt !== undefined ? Math.round(spec.straightAt * nv) : nv >> 1, P = i => (ch.f0 || ch.f)(par[2 * (m * W + i)], par[2 * (m * W + i) + 1]); let X = 0; for (let i = 0; i <= nu; i++) { if (i) X += dist(P(i - 1), P(i)) * stretch[0]; for (let j = 0; j <= nv; j++) { flat[2 * (j * W + i)] = X; flat[2 * (j * W + i) + 1] = j / nv * spec.straightU; } }
     }
@@ -273,6 +284,16 @@
       const d = inset ? clamp(inset / Math.max(1, across !== !!spec.rot ? (piece.worn || piece).w : (piece.worn || piece).h), 0, 0.45) : 0, out = [];
       for (let k = 0; k <= steps; k++) {
         const s = lerp(s0, s1, k / steps);
+        if (inset && spec.trueInset === 'square') {   // straight away from the edge, over the worn piece: for a piece whose rows run off from the edge at a slant
+          const e = t => { const c = clamp(t, Math.min(s0, s1), Math.max(s0, s1)); return side === 'L' ? [0, c] : side === 'R' ? [1, c] : side === 'B' ? [c, 0] : [c, 1]; }, h = 0.5 / (across ? nv : nu), P = piece.at(...e(s)), T = norm(sub(piece.at(...e(s + 2 * h)), piece.at(...e(s - 2 * h)))), k2 = 1 / (across ? nu : nv);
+          const I = piece.at(...(side === 'L' ? [k2, s] : side === 'R' ? [1 - k2, s] : side === 'B' ? [s, k2] : [s, 1 - k2])), D = sub(I, P), t = dot(D, T), n = norm([D[0] - t * T[0], D[1] - t * T[1], D[2] - t * T[2]]), G = [P[0] + n[0] * inset, P[1] + n[1] * inset, P[2] + n[2] * inset];
+          let c = e(s); for (let it = 0; it < 14; it++) {   // where on the piece that point is
+            const u0 = Math.max(0, c[0] - 0.4 / nu), u1 = Math.min(1, c[0] + 0.4 / nu), v0 = Math.max(0, c[1] - 0.4 / nv), v1 = Math.min(1, c[1] + 0.4 / nv), A = sub(piece.at(u1, c[1]), piece.at(u0, c[1])), B = sub(piece.at(c[0], v1), piece.at(c[0], v0)), R = sub(G, piece.at(...c));
+            const aa = dot(A, A), bb = dot(B, B), ab = dot(A, B), ar = dot(A, R), br = dot(B, R), det = aa * bb - ab * ab; if (det < 1e-12) break;
+            c = [clamp(c[0] + 0.8 * (ar * bb - br * ab) / det * (u1 - u0), 0, 1), clamp(c[1] + 0.8 * (br * aa - ar * ab) / det * (v1 - v0), 0, 1)];
+          }
+          out.push(c); continue;
+        }
         if (inset && spec.trueInset) {   // measured on the worn piece, for a piece whose rows lie much further apart in one place than in another
           const at = x => side === 'L' ? [x, s] : side === 'R' ? [1 - x, s] : side === 'B' ? [s, x] : [s, 1 - x]; let x = 0, L = 0, P = piece.at(...at(0)); const st = 0.5 / (across ? nu : nv);
           while (x < 0.45) { const Q = piece.at(...at(x + st)), l = dist(P, Q); if (L + l >= inset) { x += st * (inset - L) / l; break; } L += l; x += st; P = Q; }
