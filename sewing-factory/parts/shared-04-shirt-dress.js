@@ -260,7 +260,8 @@
     const H = PI / 2, out = [];
     const onBack = (x, q) => { const ax = Math.abs(x), sx = x < 0 ? -1 : 1; if (shell(H, q)[0] <= ax) return shell(sx * H, q); let lo = 0, hi = H; for (let k = 0; k < 22; k++) { const m = (lo + hi) / 2; if (shell(PI - m, q)[0] < ax) lo = m; else hi = m; } return shell(sx * (PI - (lo + hi) / 2), q); };
     const nrm = (x, q) => { const P = onBack(x, q), n = cross(sub(onBack(x + 0.4, q), P), sub(onBack(x, q - 0.4), P)), l = len(n); let v = l < 1e-4 ? [0, 1, -0.4] : n; if (v[1] * 0.5 - v[2] < 0) v = [-v[0], -v[1], -v[2]]; return norm(v); };
-    for (let i = 1; i <= 16; i++) { const u = i / 16, x = lerp(E[0], Tx, u), q = lerp(E[1], yE, u), P = onBack(x, q), n = nrm(x, q); out.push([P[0] + n[0] * d, P[1] + n[1] * d, P[2] + n[2] * d]); }
+    // close together at the top, where the shoulder is nearly level and a small step down is a long one back: straight across it the strap went through the body
+    for (let i = 1; i <= 30; i++) { const u = Math.pow(i / 30, 2.2), x = lerp(E[0], Tx, u), q = lerp(E[1], yE, u), P = onBack(x, q), n = nrm(x, q); out.push([P[0] + n[0] * d, P[1] + n[1] * d, P[2] + n[2] * d]); }
     return out;
   }
 
@@ -272,10 +273,11 @@
       // anchor on the back edge, lying on the body. (Stepping it in the chart's angle made it turn along the shoulder.)
       // the crest of the shoulder at the strap's distance from the middle: the strap passes over it, not through it
       const xs = Math.abs(P0[n0][0]); let qlo = P0[n0][1] - 2, qhi = y.neck + 1; for (let k = 0; k < 22; k++) { const m = (qlo + qhi) / 2; if (shell(H, m)[0] > xs) qlo = m; else qhi = m; }
-      const C = shell(sgn * H, qlo), keep = P0.slice(0, Math.max(1, n0 - 1)).filter(p => p[1] < C[1] - 0.6); keep.push([C[0], C[1] - 0.1, C[2] + 1.3], [C[0], C[1] + 0.4, C[2]]);
+      const C = shell(sgn * H, qlo), keep = P0.slice(0, Math.max(1, n0 - 1)).filter(p => p[1] < C[1] - 0.6); keep.push([C[0], C[1] + 0.25, C[2] + 1.3], [C[0], C[1] + 0.5, C[2]]);
       const E = [C[0], C[1], C[2]], so = S.out, Tx = shell(sgn * (PI - mT), yE)[0];
       keep.push(...crestToBack(shell, E, Tx, yE, 0.55 + extra));
-      return ({ ...S, nv: 44, path: keep, out: c => { if (c[2] < E[2] - 0.2) { const b = Math.min(1, (E[1] - c[1]) / 6); return norm([c[0] * b * 0.3, 1 - b, -1 - b]); } return so(c); } });   /* behind the shoulder top the strap faces up and back */
+      for (let n = 0; n < 4; n++) for (let i = 1; i + 1 < keep.length; i++) if (dist(keep[i], C) < 6) { const a = keep[i - 1], b = keep[i + 1], t = dist(a, keep[i]) / ((dist(a, keep[i]) + dist(keep[i], b)) || 1), m = lerp3(a, b, t), q = lerp3(keep[i], m, 0.5); keep[i] = [q[0], Math.max(q[1], keep[i][1]), q[2]]; }   // no kink where the front part, the crest and the back part meet; never lower than it was
+      return ({ ...S, nv: 90, path: keep, out: c => { const b = clamp((E[1] - c[1]) / 6, 0, 1), k = smooth(E[2] + 2.5, E[2] - 2, c[2]); if (k <= 0) return so(c); const B = norm([c[0] * b * 0.3, 1 - b, -1 - b]); return k >= 1 ? B : norm(lerp3(norm(so(c)), B, k)); } });   /* behind the shoulder top the strap faces up and back, and it turns to that on its way over */
   }
 
   // Slip dress: a close mini dress on thin straps. Front and back are one piece each from hem to top; the back is

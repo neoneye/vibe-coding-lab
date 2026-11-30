@@ -51,7 +51,7 @@
         const path = haltPath(body, shell, sgn, (tI + tO) / 2, yA), N = path[path.length - 1], zN = N[2];
         path.push([N[0] + sgn * 2.6, N[1] + 1.4, zN - 1.1], [N[0] + sgn * 5.2, N[1] + 0.6, zN - 1.3], [N[0] + sgn * 2.8, N[1] - 0.7, zN - 1.3], [N[0] + sgn * 0.5, N[1] - 0.3, zN - 1.5], [N[0] + sgn * 1.6, N[1] - 4, zN - 1.1], [N[0] + sgn * 2.4, N[1] - 8, zN - 0.6]);
         pieces.push({ id: 'strap' + sd, name: `Neck tie, ${side}`, ribbon: true, width: 1, nv: 60, small: true, ...(o.lace || o.trim ? { fab: o.lace || o.trim } : {}), path, out: P => P[2] < zN - 0.9 ? [0, 0, -1] : [P[0], 0, P[2]] });
-      } else pieces.push({ ...strapOver(body, shell, ST, sgn, 'strap' + sd, `Shoulder strap, ${side}`, o.chainStraps ? 0.7 : 1, 0.6, yBk - 0.6), ...(o.chainStraps ? { fab: CH } : o.trim ? { fab: o.trim } : {}) });
+      } else pieces.push({ ...strapOver(body, shell, ST, sgn, 'strap' + sd, `Shoulder strap, ${side}`, o.chainStraps ? 0.7 : 1, 0.6, yBk - 2.2 * Math.pow(Math.cos(0.6), 2) - 0.9 /* on the brief, whose top edge dips towards the middle */), ...(o.chainStraps ? { fab: CH } : o.trim ? { fab: o.trim } : {}) });
       if (!o.belt && !hS) {
         const path = []; for (let i = 0; i <= 8; i++) { const P = shell(sgn * lerp(wHip - 0.04, H + 0.12, i / 8), lerp(yLeg + 0.3, yBk - 0.8, i / 8)), n = outOf(P); path.push([P[0] + n[0] * 0.4, P[1], P[2] + n[2] * 0.4]); }
         pieces.push({ id: 'chain' + sd, name: o.side ? `Hip tie, ${side}` : `Hip chain, ${side}`, ribbon: true, width: o.side ? o.sideW || 1 : 0.7, nv: 16, small: true, fab: o.side ? (o.blockLow || o.side) : CH, path });
@@ -272,9 +272,9 @@
       for (let i = 1; i <= 3; i++) path.push(lift(onX(sx * lerp(xA, xA + 0.6, i / 4), lerp(yTb, qs, i / 4), false)));
       { const S = shell(sx * H, qs); path.push([S[0], S[1] + 0.5, S[2]]); }
       const yS = yE - 0.3, xS = shell(H, yS)[0];
-      for (let i = 1; i <= 14; i++) { const t = i / 14; path.push(lift(onX(lerp(sx * (xA + 0.6), -sx * xS, t), lerp(qs - 1.2, yS, t), true))); }
+      for (let i = 1; i <= 34; i++) { const t = Math.pow(i / 34, 2.2) /* close together over the top of the shoulder, or the strap cuts through it */, q = lerp(qs, yS, t), L = lift(onX(lerp(sx * (xA + 0.6), -sx * xS, t), q, true)); path.push([L[0], L[1] + 0.5 * (1 - smooth(0, 5, qs - q)), L[2]]); }
       path.push(lift(shell(sgn * aS, yE + 0.2)));
-      pieces.push({ id: 'strap' + sd, name: `Cross-back strap, ${side}`, ribbon: true, width: 1.6, nv: 80, small: true, path }); ids.push('strap' + sd); tacks.push(['strap' + sd, 0.5, 0.02], ['strap' + sd, 0.5, 0.98]);
+      pieces.push({ id: 'strap' + sd, name: `Cross-back strap, ${side}`, ribbon: true, width: 1.6, nv: 120, small: true, path, out: c => { const b = smooth(6, 0, qs - c[1]); return norm([c[0] * (1 - b), b * 8, c[2]]); } }); ids.push('strap' + sd); tacks.push(['strap' + sd, 0.5, 0.02], ['strap' + sd, 0.5, 0.98]);
     }
     ops.push({ name: 'Elasticate and hem the crossing halves', machine: 'cover', seam: 'hem', bring: ['bodL', 'bodR'], stitch: ['bodL', 'bodR'].flatMap(id => ['l', 'r', 'b'].map(e => ({ e: id + '.' + e, in: 0.5, rows: 2 }))), note: 'Each half is finished on its own: narrow elastic round its three edges, turned under and coverstitched. The two are not sewn to each other anywhere; they simply cross, one lying over the other.' });
     ops.push({ name: 'Attach the straps and join top to bottom', machine: 'bartack', seam: 'bartack', bring: ids, tacks, note: 'Each half narrows into a strap. It goes over the far shoulder, comes straight back across the bare back and is bartacked to its own half\'s outer corner, so the straps cross twice, once on the chest and once on the back. The bottom has no straps of its own: its sides are cut to rise in two narrow points, and each point is bartacked to the same corner of the top, so the suit is one piece and the belly and the small of the back are bare.' });
