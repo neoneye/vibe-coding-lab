@@ -242,11 +242,10 @@ function buildHair(H, o) {   // H: the hair settings; o: { hr, hy, hs, pos, quat
 }
 // A hand with the bones of a real one: a palm, four fingers of three joints and a thumb of three, a little curled as a
 // resting hand is. It is built in its own frame (wrist at the origin, fingers along +y, the palm facing +x, the thumb
-// towards +z) for a figure 168 cm tall, and scaled and placed by the caller. `joints` draws it as an artist's wooden
-// hand does: each bone a separate piece with a ball between it and the next, and a ball at the wrist. Without it the
-// bones run into each other and no joint shows.
+// towards +z) 19.15 cm long, and scaled and placed by the caller. It is drawn as an artist's wooden
+// hand is: each bone a separate piece with a ball between it and the next, and a ball at the wrist. The natural hand is smoothHand.
 let HAND_PALM = null, HAND_SEG = null;
-function handGroup(joints, wristR) {
+function handGroup(wristR) {
   const G = new THREE.Group(), add = (geo, sx, sy, sz, x, y, z) => { const m = new THREE.Mesh(geo, skin); m.userData.keepGeo = true; m.scale.set(sx, sy, sz); m.position.set(x, y, z); G.add(m); return m; };
   if (!HAND_PALM) HAND_PALM = gridGeo(28, 26, (u, v) => {   // the palm: flat, wider at the knuckles than at the wrist, thicker at the heel of the thumb
     /* counted round this way, the palm's faces look outwards; the other way they looked in, and from the back of the hand one saw into it */
@@ -256,7 +255,7 @@ function handGroup(joints, wristR) {
   }, true);
   if (!HAND_SEG) HAND_SEG = new THREE.CylinderGeometry(0.9, 1, 1, 16, 1).translate(0, 0.5, 0);   // one bone: unit long from its base, a little narrower at the far end
   add(HAND_PALM, 1, 1, 1, 0, 0, 0);
-  add(SPHERE, wristR * (joints ? 1.0 : 0.98), wristR * (joints ? 0.9 : 1.3), wristR * (joints ? 1.0 : 0.98), 0, joints ? -0.2 : 0.3, 0);   // the wrist
+  add(SPHERE, wristR, wristR * 0.9, wristR, 0, -0.2, 0);   // the wrist
   // a chain of bones from a base point: each turns towards the palm by its own angle (about the hand's z axis)
   const chain = (base, yaw, lean, lens, r, bends) => {
     const P = new THREE.Group(); P.position.set(...base); P.rotation.set(0, 0, 0); P.rotateX(yaw); P.rotateZ(-lean); G.add(P); let at = P, rr = r;
@@ -264,11 +263,10 @@ function handGroup(joints, wristR) {
       const J = new THREE.Group(); J.rotation.z = -bends[i]; at.add(J);
       const ball = (rad) => { const m = new THREE.Mesh(SPHERE, skin); m.userData.keepGeo = true; m.scale.setScalar(rad); J.add(m); };
       const seg = new THREE.Mesh(HAND_SEG, skin); seg.userData.keepGeo = true;
-      if (joints) { ball(rr * 1.0); seg.scale.set(rr * 0.9, L - rr * 1.25, rr * 0.9); seg.position.y = rr * 0.72; }   // a ball, then the bone, standing clear of the next ball
-      else { ball(rr * 1.02); seg.scale.set(rr, L, rr); }
+      ball(rr); seg.scale.set(rr * 0.9, L - rr * 1.25, rr * 0.9); seg.position.y = rr * 0.72;   // a ball, then the bone, standing clear of the next ball
       J.add(seg);
       const nx = new THREE.Group(); nx.position.y = L; J.add(nx); at = nx; rr *= 0.9;
-      if (i === lens.length - 1) { const tip = new THREE.Mesh(SPHERE, skin); tip.userData.keepGeo = true; tip.scale.set(rr * (joints ? 0.9 : 1), rr * 1.25, rr * (joints ? 0.9 : 1)); nx.add(tip); if (joints) tip.position.y = -rr * 0.5; }
+      if (i === lens.length - 1) { const tip = new THREE.Mesh(SPHERE, skin); tip.userData.keepGeo = true; tip.scale.set(rr * 0.9, rr * 1.25, rr * 0.9); nx.add(tip); tip.position.y = -rr * 0.5; }
     });
   };
   const D = PI / 180;
@@ -283,6 +281,90 @@ function handGroup(joints, wristR) {
   add(SPHERE, 1.2, 2.7, 1.55, 0.55, 3.3, 2.15).rotation.x = 0.5;
   chain([0.5, 1.5, 2.2], 46 * D, 10 * D, [4.9, 3.1, 2.6], 1.1, [0, 12 * D, 16 * D]);
   return G;
+}
+// The natural hand: one continuous surface, not bones pushed together. The bones are round cones in the same frame as
+// handGroup; they are melted into each other (a smooth minimum of their distances) and the surface is read off a grid
+// (surface nets), once. The forearm's last HAND_CUFF cm are part of it, so there is no seam at the wrist either.
+let HAND_SMOOTH = null; const HAND_CUFF = 6, HAND_R0 = 3;   // HAND_R0: the wrist's radius in the kept copy
+function smoothHandBase() {
+  const D = PI / 180, smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
+  // distance to a round cone from a to b, radii ra to rb (the radius is taken at the nearest point of the bone)
+  const cone = (a, b, ra, rb) => { const [ax, ay, az] = a, dx = b[0] - ax, dy = b[1] - ay, dz = b[2] - az, dd = dx * dx + dy * dy + dz * dz; return (x, y, z) => { const px = x - ax, py = y - ay, pz = z - az; let t = (px * dx + py * dy + pz * dz) / dd; t = t < 0 ? 0 : t > 1 ? 1 : t; const ex = px - dx * t, ey = py - dy * t, ez = pz - dz * t; return Math.sqrt(ex * ex + ey * ey + ez * ez) - (ra + (rb - ra) * t); }; };
+  // a finger is one bent line of short cones: the curl of each joint is spread over some of the length on both sides, so nothing swells or creases at a joint
+  const finger = (base, yaw, lean, lens, rs, bends) => {
+    const ends = lens.map((L, i) => lens.slice(0, i + 1).reduce((s, v) => s + v, 0)), T = ends[lens.length - 1], N = 22, rad = SF.pchip([0, 1.8, ...ends], [rs[0] * 0.6, rs[0] * 0.93, ...rs.slice(1)]) /* thinner where it starts inside the palm, or the knuckles swell */, dir = t => lean + bends.reduce((s, b, i) => { const j = i ? ends[i - 1] : 0; return s + b * smooth(j - 0.9, j + 0.9, t); }, 0), out = [], mid = [0, 0, 0]; let p = base;
+    for (let i = 0; i < N; i++) { const a = dir(T * (i + 0.5) / N), L = T / N, q = [p[0] + Math.sin(a) * L, p[1] + Math.cos(a) * Math.cos(yaw) * L, p[2] + Math.cos(a) * Math.sin(yaw) * L]; out.push(cone(p, q, rad(L * i), rad(L * (i + 1)))); p = q; if (i === N >> 1) for (let k = 0; k < 3; k++) mid[k] = q[k]; }
+    const far = T / 2 + T / N + rs[0];   // no point of the finger is further than this from its middle, so most of the hand can be passed over
+    return (x, y, z) => { const gap = Math.sqrt((x - mid[0]) ** 2 + (y - mid[1]) ** 2 + (z - mid[2]) ** 2) - far; if (gap > 2) return gap; let d = 1e9; for (const c of out) { const e = c(x, y, z); if (e < d) d = e; } return d; };
+  };
+  const F = [   // index, middle, ring, little: base, splay, lean, bones, thickness at each joint, curl
+    finger([0.05, 8.9, 2.9], 5 * D, 0, [4.0, 2.4, 1.8], [0.94, 0.8, 0.7, 0.55], [10 * D, 16 * D, 9 * D]),
+    finger([0, 9.2, 0.98], 1 * D, 0, [4.4, 2.7, 1.95], [0.96, 0.83, 0.72, 0.56], [12 * D, 18 * D, 10 * D]),
+    finger([0, 8.9, -0.95], -3 * D, 0, [4.1, 2.5, 1.9], [0.92, 0.78, 0.68, 0.53], [15 * D, 22 * D, 12 * D]),
+    finger([0.1, 8.1, -2.75], -8 * D, 0, [3.3, 1.9, 1.6], [0.82, 0.68, 0.6, 0.46], [18 * D, 26 * D, 14 * D]),
+    finger([0.55, 2.2, 1.7], 43 * D, 10 * D, [4.6, 3.1, 2.4], [1.35, 1.05, 0.95, 0.62], [0, 12 * D, 16 * D])];
+  const palm = [cone([0, 1.6, 0.95], [0, 8.6, 2.8], 1.2, 0.95), cone([0, 1.6, 0.35], [0, 9.0, 0.95], 1.2, 0.97), cone([0, 1.6, -0.35], [0, 8.7, -0.95], 1.2, 0.93), cone([0.05, 1.6, -0.95], [0.1, 8.0, -2.65], 1.2, 0.84),
+    cone([0.35, 2.4, 1.5], [0.6, 4.6, 2.6], 1.1, 1.05) /* ball of the thumb */, cone([0.35, 2.8, -1.5], [0.25, 5.2, -2.1], 0.95, 0.8) /* heel of the hand */];
+  // the wrist: round as the forearm is, then flattening to an oval as it runs into the palm
+  const wrist = (x, y, z) => { const in_ = smooth(-0.5, 7.5, y), a = lerp(lerp(HAND_R0, 1.45, smooth(-5, 2.5, y)), 0.2, in_), b = lerp(lerp(HAND_R0, 2.4, smooth(-5, 2.5, y)), 0.3, in_); return Math.max((Math.sqrt(x * x / (a * a) + z * z / (b * b)) - 1) * Math.min(a, b), y - 7); };   // and thinning out inside the palm, so it has no end to show
+  const f = (x, y, z) => {
+    let d = palm[0](x, y, z); for (let i = 1; i < palm.length; i++) d = smin(d, palm[i](x, y, z), 1.0);
+    d = smin(d, wrist(x, y, z), 1.6);
+    let g = 1e9; for (let i = 0; i < 4; i++) g = Math.min(g, F[i](x, y, z));
+    return smin(smin(d, g, 0.9), F[4](x, y, z), 1.4);
+  };
+  // the grid, in blocks: a block whose middle is further from the surface than its own half diagonal is left out
+  const h = 0.2, B = 5, lo = [-4, -HAND_CUFF - 1, -5.2], n = [13, 29, 17].map(v => v * B), [nx, ny, nz] = n, at = (i, j, k) => i + (nx + 1) * (j + (ny + 1) * k);
+  const V = new Float32Array((nx + 1) * (ny + 1) * (nz + 1)).fill(9), done = new Uint8Array(V.length), vid = new Int32Array(V.length).fill(-1), idx = [], cells = []; let pos = [], nor = [];
+  for (let K = 0; K < nz; K += B) for (let J = 0; J < ny; J += B) for (let I = 0; I < nx; I += B) {
+    const c = f(lo[0] + (I + B / 2) * h, lo[1] + (J + B / 2) * h, lo[2] + (K + B / 2) * h); if (Math.abs(c) > B * h * 0.87 + 0.5) { if (c < 0) for (let k = K; k <= K + B; k++) for (let j = J; j <= J + B; j++) for (let i = I; i <= I + B; i++) if (!done[at(i, j, k)]) V[at(i, j, k)] = -9; continue; }
+    for (let k = K; k <= K + B; k++) for (let j = J; j <= J + B; j++) for (let i = I; i <= I + B; i++) { const o = at(i, j, k); if (!done[o]) { done[o] = 1; V[o] = f(lo[0] + i * h, lo[1] + j * h, lo[2] + k * h); } }
+    cells.push([I, J, K]);
+  }
+  const C8 = [0, 1, 2, 3, 4, 5, 6, 7].map(q => [q & 1, (q >> 1) & 1, q >> 2]), E12 = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+  const each = fn => { for (const [I, J, K] of cells) for (let k = K; k < K + B; k++) for (let j = J; j < J + B; j++) for (let i = I; i < I + B; i++) fn(i, j, k); };
+  each((i, j, k) => {
+    const v = C8.map(c => V[at(i + c[0], j + c[1], k + c[2])]); let m = 0; for (let q = 0; q < 8; q++) if (v[q] < 0) m++;
+    if (m === 0 || m === 8) return;
+    let s = [0, 0, 0], cnt = 0; for (const [a, b] of E12) if ((v[a] < 0) !== (v[b] < 0)) { const t = v[a] / (v[a] - v[b]); for (let q = 0; q < 3; q++) s[q] += lerp(C8[a][q], C8[b][q], t); cnt++; }
+    let p = [lo[0] + (i + s[0] / cnt) * h, lo[1] + (j + s[1] / cnt) * h, lo[2] + (k + s[2] / cnt) * h];
+    { const e = 0.02, d = f(...p), G = [f(p[0] + e, p[1], p[2]) - d, f(p[0], p[1] + e, p[2]) - d, f(p[0], p[1], p[2] + e) - d], l = Math.hypot(...G) || 1; p = p.map((x, q) => x - G[q] / l * clamp(d, -h / 2, h / 2)); }   // onto the surface itself
+    { const e = 0.05, G = [f(p[0] + e, p[1], p[2]) - f(p[0] - e, p[1], p[2]), f(p[0], p[1] + e, p[2]) - f(p[0], p[1] - e, p[2]), f(p[0], p[1], p[2] + e) - f(p[0], p[1], p[2] - e)], l = Math.hypot(...G) || 1; nor.push(...G.map(v => v / l)); }   // shaded by the form itself, not by the triangles
+    vid[at(i, j, k)] = pos.length / 3; pos.push(...p);
+  });
+  each((i, j, k) => {
+    const a = V[at(i, j, k)] < 0;
+    for (let ax = 0; ax < 3; ax++) {
+      const d = [0, 0, 0]; d[ax] = 1; if (a === (V[at(i + d[0], j + d[1], k + d[2])] < 0)) continue;
+      const u = [0, 0, 0], w = [0, 0, 0]; u[(ax + 1) % 3] = 1; w[(ax + 2) % 3] = 1; if (i < u[0] + w[0] || j < u[1] + w[1] || k < u[2] + w[2]) continue;
+      const q = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([r, t]) => vid[at(i - u[0] * r - w[0] * t, j - u[1] * r - w[1] * t, k - u[2] * r - w[2] * t)]); if (q.some(x => x < 0)) continue;
+      idx.push(...(a ? [q[0], q[1], q[2], q[0], q[2], q[3]] : [q[0], q[2], q[1], q[0], q[3], q[2]]));
+    }
+  });
+  // the last unevenness is ironed out: each point moves to the middle of its neighbours, then a little more than back again so nothing
+  // shrinks; the shading is averaged the same way
+  const nb = Array.from({ length: pos.length / 3 }, () => new Set()); for (let o = 0; o < idx.length; o += 3) for (let q = 0; q < 3; q++) { nb[idx[o + q]].add(idx[o + (q + 1) % 3]); nb[idx[o + (q + 1) % 3]].add(idx[o + q]); }
+  nb.forEach((set, v) => { nb[v] = [...set]; });
+  const iron = (A, w) => { const B2 = A.slice(); nb.forEach((set, v) => { if (!set.length) return; for (let q = 0; q < 3; q++) { let m = 0; for (const u of set) m += A[3 * u + q]; B2[3 * v + q] = lerp(A[3 * v + q], m / set.length, w); } }); return B2; };
+  for (let it = 0; it < 6; it++) pos = iron(iron(pos, 0.6), -0.63);
+  for (let it = 0; it < 6; it++) nor = iron(nor, 0.6);
+  for (let o = 0; o < pos.length; o += 3) {   // the forearm part: exactly round, and cut off level at the top
+    const y = pos[o + 1], w = 1 - smooth(-5.2, -4.2, y), r = Math.hypot(pos[o], pos[o + 2]) || 1, s = lerp(1, HAND_R0 / r, w), R = [pos[o] / r, 0, pos[o + 2] / r]; pos[o] *= s; pos[o + 2] *= s; for (let q = 0; q < 3; q++) nor[o + q] = lerp(nor[o + q], R[q], w);
+  }
+  const keep = []; for (let o = 0; o < idx.length; o += 3) { if (idx.slice(o, o + 3).some(v => pos[3 * v + 1] > -HAND_CUFF)) keep.push(idx[o], idx[o + 1], idx[o + 2]); }
+  for (let o = 1; o < pos.length; o += 3) if (pos[o] < -HAND_CUFF) pos[o] = -HAND_CUFF;
+  return { pos, nor, idx: keep };
+}
+// the kept copy fitted to a figure's forearm: rOf(y) is the arm's radius at y in the hand's frame (y < 0 is up the arm)
+function smoothHand(rOf) {
+  const { pos, nor, idx } = HAND_SMOOTH || (HAND_SMOOTH = smoothHandBase()), p = Float32Array.from(pos), q = Float32Array.from(nor), g = new THREE.BufferGeometry();
+  const fit = y => lerp(rOf(Math.min(y, 0)) / HAND_R0, 1, smooth(-1, 5, y));
+  for (let o = 0; o < p.length; o += 3) {   // the normals follow the stretch
+    const x = p[o], y = p[o + 1], z = p[o + 2], s = fit(y), ds = (fit(y + 0.05) - fit(y - 0.05)) / 0.1; p[o] = x * s; p[o + 2] = z * s;
+    const n = [nor[o] / s, nor[o + 1] - ds / s * (x * nor[o] + z * nor[o + 2]), nor[o + 2] / s], l = Math.hypot(...n) || 1; for (let k = 0; k < 3; k++) q[o + k] = n[k] / l;
+  }
+  g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.BufferAttribute(q, 3)); g.setIndex(idx);
+  return new THREE.Mesh(g, skin);
 }
 function ball(mat, sx, sy, sz, x, y, z) { const m = new THREE.Mesh(SPHERE, mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.userData.keepGeo = true; return m; }
 

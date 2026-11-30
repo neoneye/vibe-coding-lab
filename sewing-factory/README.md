@@ -36,7 +36,7 @@ Standard figures derive most of their shape from height, chest, waist and hip. T
    fullness, ear size and angle, and how far the head blends into the neck. A Hands card draws the hands three ways:
    ellipsoids (plain mitts), ball joints (a palm, four fingers and a thumb, each
    bone a separate piece with a ball at every joint, like an artist's wooden hand)
-   or natural (the same bones run together, with no joint showing); `&hands=jointed`
+   or natural (one smooth surface from the forearm to the fingertips); `&hands=jointed`
    or `&hands=natural` in a link. A Hair card gives the figure hair
    or leaves it hairless: four styles after reference photos (two-tone long,
    black curls, brown waves), two colours used as one colour, split at the parting,
