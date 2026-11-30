@@ -1,6 +1,7 @@
 // -------- state
+const MERGED = { coatgoth: 'coatvinyl' };   // garments that are now a setting of another one, so old links and saved settings still find it
 const S = {
-  stage: (n => n === 6 ? (Q.get('tab') === 'sew' ? 6 : Q.get('tab') === 'export' ? 8 : 7) : n === 5 ? (Q.get('tab') === 'customize' ? 5 : 4) : [2, 3, 4].includes(n) ? n - 1 : 9)(+Q.get('stage')), /* The link's &stage= counts the six pages: 1 Studio, 2 Model, 3 Pose, 4 Shoes, 5 Cloth, 6 Finished. Inside, the stages keep their own numbers: Studio 9, Model 1, Pose 2, Shoes 3; Cloth has Type (4) and Customize (5); Finished has the finished view (7), Sew (6) and Export (8). */ form: ({ w3: 'wl', m3: 'ml', ag: 'w', ab: 'm' })[Q.get('form')] || (SF.FORMS[Q.get('form')] ? Q.get('form') : 'w'), mode: Q.get('mode') === 'stand' ? 'stand' : 'figure', xray: Q.has('xray'), xrayKind: Q.get('xray') === 'robot' ? 'robot' : 'bones', shoe: Q.get('shoe') || 'none', headTurn: +(Q.get('headTurn') || 0), headNod: +(Q.get('headNod') || 0), M: null, garment: Q.get('g') || 'jeans', fit: {}, fabric: null, over: {}, thread: '#c98a2b',
+  stage: (n => n === 6 ? (Q.get('tab') === 'sew' ? 6 : Q.get('tab') === 'export' ? 8 : 7) : n === 5 ? (Q.get('tab') === 'customize' ? 5 : 4) : [2, 3, 4].includes(n) ? n - 1 : 9)(+Q.get('stage')), /* The link's &stage= counts the six pages: 1 Studio, 2 Model, 3 Pose, 4 Shoes, 5 Cloth, 6 Finished. Inside, the stages keep their own numbers: Studio 9, Model 1, Pose 2, Shoes 3; Cloth has Type (4) and Customize (5); Finished has the finished view (7), Sew (6) and Export (8). */ form: ({ w3: 'wl', m3: 'ml', ag: 'w', ab: 'm' })[Q.get('form')] || (SF.FORMS[Q.get('form')] ? Q.get('form') : 'w'), mode: Q.get('mode') === 'stand' ? 'stand' : 'figure', xray: Q.has('xray'), xrayKind: Q.get('xray') === 'robot' ? 'robot' : 'bones', shoe: Q.get('shoe') || 'none', headTurn: +(Q.get('headTurn') || 0), headNod: +(Q.get('headNod') || 0), M: null, garment: SF.GARMENTS[MERGED[Q.get('g')] || Q.get('g')] ? MERGED[Q.get('g')] || Q.get('g') : 'jeans', fit: {}, fabric: null, over: {}, thread: '#c98a2b',
   dress: Q.get('dress') !== '0', animPose: false, temp: 0.5, sel: null, op: +(Q.get('op') || 0), opT: +(Q.get('t') || 0), playing: false, lineSpeed: 1, turn: false, wait: 0,
 };
 S.M = { ...SF.FORMS[S.form] };
@@ -30,7 +31,7 @@ if (!STILL) try {
     S.hair = h;
   }
   if (o && typeof o.temp === 'number' && o.temp >= 0 && o.temp <= 1) S.temp = o.temp;
-  if (o && !Q.has('g') && SF.GARMENTS[o.garment]) S.garment = o.garment;
+  if (o && !Q.has('g') && SF.GARMENTS[MERGED[o.garment] || o.garment]) S.garment = MERGED[o.garment] || o.garment;
   if (o && !Q.has('form') && SF.FORMS[o.form]) {
     S.form = o.form; S.M = { ...SF.FORMS[o.form] };
     for (const d of M_DEFS()) if (o.M && ok(o.M[d.key], d.min, d.max)) S.M[d.key] = o.M[d.key];
