@@ -31,6 +31,7 @@
     crackfoil: { name: 'Crackled foil jersey', kind: 'knit', weave: 'crackfoil', weight: 200, stretch: 60, rough: 0.27, metal: 0.82, flat: true, thread: '#55575c', note: 'A dark stretch jersey with a silver foil that covers it only in specks: the film is transferred from a patterned roller, or breaks up as the cloth is stretched for the first time. Where light falls full on it the specks run together into one bright patch; elsewhere the dark ground shows.' },
     champfoil: { name: 'Pearl-foil lycra', kind: 'knit', weave: 'foil', weight: 200, stretch: 75, rough: 0.34, metal: 0.55, irid: 0.35, flat: true, thread: '#cfc8bd', note: 'Swim tricot with a print of tiny pearlescent foil dots. The dots are pale gold seen square on and turn bluish at a slant, so the same suit is champagne in the light and lilac-grey in the shade.' },
     filmlycra: { name: 'Thin-film lycra', kind: 'knit', weave: 'tricot', weight: 200, stretch: 75, rough: 0.3, metal: 0.5, irid: 0.55, flat: true, thread: '#1c1a22', note: 'Swim tricot with a transparent metal film over a dark print. The film is only a few hundred nanometres thick, so, like oil on water, it reflects one colour face on and another at a slant; the print under it shows between the highlights.' },
+    sequinrows: { name: 'Sequin mesh, in rows', kind: 'knit', weave: 'sequinrows', weight: 260, stretch: 25, rough: 0.3, metal: 0.42, gloss: 1, relief: 'sequinrows', thread: '#d39384', note: 'A stretch mesh with small sequins sewn on in close upright rows, each overlapping the one below, and a narrow strip of bare mesh between the rows. Sequins in the seam allowance are removed before sewing.' },
     sequin: { name: 'Sequin mesh', kind: 'knit', weave: 'sequin', weight: 300, stretch: 20, rough: 0.24, metal: 0.85, relief: 'sequin', thread: '#444444', note: 'A stretch mesh with small flat discs sewn on in overlapping rows. Each disc lies at its own slight angle, so they catch the light one at a time. Sequins in the seam allowance are removed before sewing.' },
     chainmail: { name: 'Metal mesh', kind: 'woven', weave: 'chain', weight: 900, stretch: 0, rough: 0.28, metal: 0.9, relief: 'chain', thread: '#aeb2b9', note: 'Thousands of small metal plates, each held to its neighbours by four rings. It drapes like heavy cloth but is not sewn through: panels are joined by opening rings with pliers, and cut with snips. The machine steps shown here are where a cloth lining and the straps are sewn.' },
     coated: { name: 'Coated barrier cloth', kind: 'woven', weave: 'plain', weight: 240, stretch: 0, rough: 0.5, gloss: 1, thread: '#d4aa12', note: 'A woven or spun-bonded base laminated with a chemical-resistant film (PVC, or polyethylene on lighter suits). It does not breathe at all, which is why such suits are worn for minutes, not hours.' },
@@ -111,6 +112,7 @@
     lace: { name: 'Lace' },
     pastel: { name: 'Pastel rainbow stripes' },
     gingham: { name: 'Gingham' },
+    embroidery: { name: 'Embroidered flowers' },
     floral: { name: 'Floral' },
     camo: { name: 'Camouflage', ground: '#6b7046' },
   };

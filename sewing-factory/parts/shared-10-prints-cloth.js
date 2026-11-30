@@ -271,6 +271,7 @@
       case 'stripes': { const k = smooth(0.04, 0.07, Math.abs(wrapD(x * 16)) ); return mix(lum(g) > 0.6 ? [70, 100, 160] : [240, 238, 230], g, k); }
       case 'gingham': { const a = (x * 12 + 0.25) % 1 < 0.5 ? 1 : 0, b = (y * 12 + 0.25) % 1 < 0.5 ? 1 : 0; return mix([250, 250, 246], g, (a + b) / 2 * 0.92 + 0.04); }
       case 'floral': return floralAt(x, y, g);
+      case 'embroidery': return embroideryAt(x, y, g);
       case 'camo': return camoAt(x, y, g);
     }
     return g;
@@ -332,6 +333,28 @@
     }
     return c;
   }
+  // Embroidery scattered on a cloth, 24 cm to the tile: red poppies each with a small cream flower and a spray of berries, loose
+  // cream flowers stitched in gold, and pairs of curved teal leaves like a swallow's wings. Drawn in satin stitch. The colour carries
+  // `raised`: how far the stitching covers the cloth, so that the cloth's own texture does not show through it.
+  const EMB = (() => { const L = [];
+    const leaf = (x, y, a, r, w, bend) => L.push({ k: 'leaf', x, y, a, r, w, bend }), pair = (x, y, a, r) => { leaf(x, y, a, r, r * 0.19, -0.3); leaf(x, y, a + 2.1, r * 0.82, r * 0.17, 0.3); L.push({ k: 'stem', x, y, a: a + 4.2, r: r * 0.6 }); };
+    const daisy = (x, y, r, s) => L.push({ k: 'daisy', x, y, r, s }), poppy = (x, y, r, a) => { leaf(x + 0.6 * r * Math.cos(a), y + 0.6 * r * Math.sin(a), a - 0.5, r * 1.0, r * 0.26, 0.25); leaf(x + 0.6 * r * Math.cos(a), y + 0.6 * r * Math.sin(a), a + 0.5, r * 0.9, r * 0.24, -0.25); for (let i = 0; i < 4; i++) L.push({ k: 'berry', x: x + r * (1.1 + 0.14 * (i & 1)) * Math.cos(a + 2.2 + 0.2 * i), y: y + r * (1.1 + 0.14 * (i & 1)) * Math.sin(a + 2.2 + 0.2 * i), r: 0.26 }); L.push({ k: 'poppy', x, y, r, a }); daisy(x + 0.62 * r * Math.cos(a + 2.5), y + 0.62 * r * Math.sin(a + 2.5), r * 0.5, 1); };
+    poppy(5.2, 6, 2.5, -1.3); poppy(17.4, 16.6, 2.7, -2); daisy(14.6, 4.2, 1.9, 0); daisy(4.2, 18.6, 1.6, 0); daisy(22.2, 10.4, 1.1, 1);
+    pair(11.2, 8.6, 0.4, 2.6); pair(20.4, 3, 2.5, 2.4); pair(1.2, 12.6, -0.7, 2.4); pair(9.6, 15.6, 2.1, 2.3); pair(12.4, 21.4, -0.2, 2.5); pair(22.6, 21.2, 1.4, 2.2); pair(17.2, 9.8, -2.2, 1.9);
+    return L; })();
+  function embroideryAt(x, y, g) {
+    const X = x * 24, Y = y * 24, wr = d => d - 24 * Math.round(d / 24); let c = g, m = 0; const put = (k, col, sh) => { if (k <= 0) return; c = mix(c, mix(col, [0, 0, 0], sh), k); m = Math.max(m, k); };
+    for (const e of EMB) { const dx = wr(X - e.x), dy = wr(Y - e.y), R = e.r * 1.35 + 0.2; if (Math.abs(dx) > R || Math.abs(dy) > R) continue; const th = (u, n) => 0.1 * (0.5 + 0.5 * Math.sin(TAU * u * n));
+      if (e.k === 'leaf') { const u = (dx * Math.cos(e.a) + dy * Math.sin(e.a)) / e.r; if (u < 0 || u > 1) continue; const v = (-dx * Math.sin(e.a) + dy * Math.cos(e.a)) - e.bend * e.r * Math.sin(Math.PI * u) * 0.8, w = e.w * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.75)), 0.8), q = v / Math.max(0.02, w), top = q * Math.sign(e.bend) > -0.1; put(smooth(1, 0.82, Math.abs(q)), top ? mix([58, 168, 186], [120, 206, 214], smooth(0.2, 0.9, Math.abs(q))) : mix([16, 66, 88], [28, 98, 122], u), th(u * e.r + 0.6 * Math.abs(v), 7) * 1.6); }
+      else if (e.k === 'stem') { const u = (dx * Math.cos(e.a) + dy * Math.sin(e.a)) / e.r, v = -dx * Math.sin(e.a) + dy * Math.cos(e.a) - 0.12 * Math.sin(Math.PI * u); if (u > 0 && u < 1) put(smooth(0.12, 0.06, Math.abs(v)), [36, 70, 84], 0); }
+      else if (e.k === 'berry') put(smooth(e.r, e.r * 0.7, Math.hypot(dx, dy)), [206, 44, 46], th(dx, 8));
+      else { const d = Math.hypot(dx, dy) / e.r, an = Math.atan2(dy, dx) + (e.a || 0);
+        if (e.k === 'poppy') { const n = 5, p = an * n / TAU + 0.06 * Math.sin(4 * d), fr = Math.abs(p - Math.floor(p) - 0.5) * 2, tip = 1 - 0.26 * Math.pow(fr, 2.5) + 0.05 * Math.sin(17 * an) + 0.03 * Math.sin(29 * an + 2); put(smooth(tip, tip - 0.06, d), mix(mix([226, 48, 44], [246, 92, 76], smooth(0.45, 0.95, d)), [158, 18, 28], 0.75 * smooth(0.6, 1, fr) * smooth(1.2, 0.6, d) + 0.55 * smooth(0.34, 0.1, d)), th(an, 34) * 1.4); if (d < 0.16) put(smooth(0.16, 0.1, d), [60, 22, 26], 0); }
+        else { const n = 7, p = an * n / TAU, fr = Math.abs(p - Math.floor(p) - 0.5) * 2, tip = 1 - 0.45 * Math.pow(fr, 2), k = smooth(tip, tip - 0.08, d); put(k * (e.s ? 1 : 0.94), mix(mix([246, 234, 206], [226, 200, 150], 0.7 * smooth(0.6, 1, fr)), [190, 140, 66], e.s ? 0.3 * smooth(0.5, 0.2, d) : 0.75 * smooth(0.62, 0.2, d + 0.12 * Math.sin(an * 21))), th(d * e.r, 6)); if (d < 0.26) put(smooth(0.26, 0.18, d), [196, 142, 52], th(an, 8)); }
+      }
+    }
+    c = c.slice(0, 3); c.raised = m; return c;
+  }
   // Pressed snake scales: a fine, irregular net, and down the tile a winding belt of large rounded scales. Gives how near a point is to its scale's edge
   // (0 in the middle, 1 on it), a random number for the scale, and whether it is one of the large ones. It has nothing to do with the print over it.
   const netAt2 = (x, y, NX, NY, jit, seed) => { const gx = x * NX, gy = y * NY, ix = Math.floor(gx), iy = Math.floor(gy); let d1 = 9, d2 = 9, bi = 0, bj = 0, px = 0, py = 0, qx = 0, qy = 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const j = iy + b, i = ix + a, wi = ((i % NX) + NX) % NX, wj = ((j % NY) + NY) % NY, cx = i + 0.5 + 0.5 * (wj & 1) - 0.25 + jit * (hash2(wi, wj, seed) - 0.5), cy = j + 0.5 + jit * (hash2(wi, wj, seed, 1) - 0.5), dx = gx - cx, dy = gy - cy, d = dx * dx + dy * dy; if (d < d1) { d2 = d1; qx = px; qy = py; d1 = d; bi = wi; bj = wj; px = cx; py = cy; } else if (d < d2) { d2 = d; qx = cx; qy = cy; } } const L = Math.hypot(px - qx, py - qy) || 1; return [Math.max(0, 1 - (d2 - d1) / (L * L)), hash2(bi, bj, seed + 5), px / NX, py / NY, Math.sqrt(d1)]; };
@@ -381,6 +404,7 @@
       case 'crepe': return 0.93 + 0.14 * h(i, j) * h(i >> 1, j >> 1, 2);
       case 'jersey': { const u = i & 7, v = j & 7, a = Math.abs(u - 3.5) / 3.5; return 0.9 + 0.2 * Math.abs(((v / 8 + a * 0.5) % 1) - 0.5); }
       case 'sequin': { const N = 40, r = j * N / S, row = Math.floor(r), c = i * N / S + (row & 1) * 0.5, cx = Math.floor(c), d = Math.hypot(c - cx - 0.5, r - row - 0.5) * 2; return d < 0.94 ? 0.7 + 0.75 * h(cx % N, row, 9) : 0.42; }
+      case 'sequinrows': { const N = 40, u = i * N / S, cx = Math.floor(u), fx = u - cx - 0.5, v = j * 64 / S + (cx & 1) * 0.5, r = Math.floor(v) % 64, fy = v - Math.floor(v), on = smooth(1.04, 0.86, Math.hypot(fx / 0.47, (fy - 0.5) / 0.6)), p = h(cx, r, 9); return lerp(0.64, 0.84 + 0.42 * p * p, on); }   // upright rows of small overlapping discs, bare mesh between
       case 'rib': { const u = (i * 36 / S) % 1; return 0.78 + 0.3 * smooth(0, 0.3, u) * smooth(1, 0.55, u) + 0.04 * (((j * 96 / S + Math.abs(u - 0.4) * 2) % 1) - 0.5); }
       case 'finerib': { const u = (i * 96 / S) % 1; return 0.93 + 0.1 * Math.sin(Math.PI * u); }
       case 'stockinette': { const u = i * 30 / S, f = u - Math.floor(u), v = j * 40 / S + Math.abs(f - 0.5) * 1.5; return 0.84 + 0.14 * Math.pow(Math.abs(Math.sin(TAU * f)), 0.6) + 0.1 * Math.cos(TAU * v); }   /* columns of Vs */
@@ -412,6 +436,7 @@
       let c = printId === 'solid' ? g : printAt(printId, i / S, j / S, g);
       let w = weaveAt(cloth.weave, i, j, S);
       if (ox && w > 1) c = mix(c, [250, 250, 250], 0.45);
+      if (c.raised) w = lerp(w, 1, c.raised);
       const k = 4 * (j * S + i);
       const a = c.length > 3 ? clamp(c[3], 0, 1) : 1;
       if (a < 1) c = a > 0.02 ? [(c[0] - (1 - a) * SKIN[0]) / a, (c[1] - (1 - a) * SKIN[1]) / a, (c[2] - (1 - a) * SKIN[2]) / a] : g;   // the cloth's own colour at a hole's edge, with the stand-in for skin taken out again

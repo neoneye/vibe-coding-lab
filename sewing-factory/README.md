@@ -665,8 +665,12 @@ The rest are options on existing builders:
   scoop, in holographic lycra with a new print, *Shimmer dots, snake*: tiny
   foil dots in gold, cream, brown and red whose mix follows a large, soft
   snake marking).
-- **Floral sequin romper** (catsuit with short legs, no collar and a deep
-  neck): the choker and the belt are left out.
+- **Floral sequin romper** (`sequinromper`, on the catsuit with short legs): the
+  opening at the front runs straight down from a choker and curves in to a point,
+  drawn as it is seen head-on; the bodice front is two halves joined below it. The
+  edges of the opening and the wrists are bound in satin. New cloth *sequin mesh, in
+  rows* and new print *embroidered flowers*: poppies, cream flowers and swallow-tailed
+  teal leaves in satin stitch, which cover the cloth's own texture. The belt is left out.
 - **Red vinyl unitard** and **navy and yellow swim unitard** (catsuit without
   sleeves or collar, legs to mid-thigh): the second has a yellow yoke as a
   placement print; its white side stripes barely show.

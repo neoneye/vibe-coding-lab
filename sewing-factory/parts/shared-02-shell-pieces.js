@@ -189,6 +189,9 @@
       if (spec.rot) { const t = X; X = Y; Y = -t; }
       flat[2 * k] = X; flat[2 * k + 1] = Y;
     }
+    if (spec.straightU) {   // the same for a band whose length runs across the piece
+      const m = nv >> 1, P = i => (ch.f0 || ch.f)(par[2 * (m * W + i)], par[2 * (m * W + i) + 1]); let X = 0; for (let i = 0; i <= nu; i++) { if (i) X += dist(P(i - 1), P(i)) * stretch[0]; for (let j = 0; j <= nv; j++) { flat[2 * (j * W + i)] = X; flat[2 * (j * W + i) + 1] = j / nv * spec.straightU; } }
+    }
     if (spec.straight) {   // a ribbon or tape laid on in a curve: it is cut straight, as wide as it is and as long as the line it follows
       let Y = 0; for (let j = 0; j <= nv; j++) { const m = n => { const o = (j - n) * W + (nu >> 1); return (ch.f0 || ch.f)(par[2 * o], par[2 * o + 1]); }; if (j) Y += dist(m(0), m(1)) * stretch[1]; for (let i = 0; i <= nu; i++) { flat[2 * (j * W + i)] = (i / nu - 0.5) * spec.straight; flat[2 * (j * W + i) + 1] = Y; } }
     }
