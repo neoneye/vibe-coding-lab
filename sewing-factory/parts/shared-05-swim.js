@@ -370,7 +370,7 @@
       { id: 'front', name: 'Front', chart: tc, grain: 0, nu: 20, nv: rows, ...(o.front ? { fab: o.front, place: true } : {}), B: lin([-t0, yK], [t0, yK]), T: fnp(-H, H, ynF), L: mir(sideFR), R: sideFL, segs: sg('R', 'L') },
       { id: 'back', name: 'Back', chart: tc, grain: PI, nu: 20, nv: rows, ...(o.back ? { fab: o.back, place: true } : {}), B: lin([PI - t0, yK], [PI + t0, yK]), T: fnp(H, 3 * H, ynB), L: sideBL, R: mir(sideBR, PI), segs: sg('L', 'R') },
     ];
-    const yG = y.crotch + 7, gs = fnq(q => lcF(q) * 0.96, yK, yG);
+    const yG = o.shortGusset ? lerp(yK, y.crotch, 0.35) : y.crotch + 7 /* o.shortGusset: only under the crotch, so it does not black out a sheer panel that runs all the way down */, gs = fnq(q => lcF(q) * 0.96, yK, yG);
     pieces.push({ id: 'gusset', name: 'Gusset lining', chart: tc, grain: 0, nu: 6, nv: 8, layer: -0.4, B: lin([-t0 * 0.96, yK], [t0 * 0.96, yK]), T: lin([-lcF(yG) * 0.96, yG], [lcF(yG) * 0.96, yG]), L: mir(gs), R: gs });
     if (!o.sleeveless) for (const sgn of [1, -1]) {
       const s = sgn > 0 ? 'L' : 'R', A0 = body.rest.arms[sgn], tOf = P => SF.vec.dot(SF.vec.sub(P, A0.S), A0.d);

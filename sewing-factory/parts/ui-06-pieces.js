@@ -7,9 +7,13 @@ function fabKey(f) { return `${f.cloth}|${f.print}|${f.colour}`; }
 const SUN_DIR = sun.position.clone().normalize();
 function photoCloth(mat, cl) {
   mat.userData.uPhoto = { value: cl.photo ? 1 : 0 };
+  mat.userData.uDuo = { value: new THREE.Color(cl.duo || '#000') }; mat.userData.uDuoK = { value: cl.duo ? 1 : 0 };   // duo: the colour the cloth turns where it is seen at a slant
   mat.onBeforeCompile = sh => {
+    sh.uniforms.uDuo = mat.userData.uDuo; sh.uniforms.uDuoK = mat.userData.uDuoK;
     sh.uniforms.uPhoto = mat.userData.uPhoto; sh.uniforms.uSun = { value: SUN_DIR };
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uPhoto;\nuniform vec3 uSun;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uPhoto;\nuniform vec3 uSun;\nuniform vec3 uDuo;\nuniform float uDuoK;')
+      .replace('#include <lights_physical_fragment>', `if (uDuoK > 0.5) { float dk = abs(dot(normal, normalize(vViewPosition))); diffuseColor.rgb = mix(uDuo, diffuseColor.rgb, smoothstep(0.62, 0.985, dk)); }
+#include <lights_physical_fragment>`)
       .replace('#include <map_fragment>', `#include <map_fragment>
       if (uPhoto > 0.5) {
         vec3 pn = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0);
@@ -33,7 +37,7 @@ function fabTex(f) {
   texCache.set(k, t); if (texCache.size > 40) { const first = texCache.keys().next().value; texCache.get(first).dispose(); texCache.delete(first); }
   return t;
 }
-const zipTexs = {}, ZIPS = { metal: ['#22252b', '#b9b3a2'], black: ['#0d0d0f', '#3a3a40'], gold: ['#cfb48c', '#e8c35a'] };   // the tape and the teeth: black is a black zip with plastic teeth, gold brass teeth on beige tape
+const zipTexs = {}, ZIPS = { metal: ['#22252b', '#b9b3a2'], black: ['#0d0d0f', '#3a3a40'], gold: ['#cfb48c', '#e8c35a'], white: ['#e4e7ec', '#b9bec6'], teal: ['#5b55c4', '#8fb6d8'] };   // the tape and the teeth: black is a black zip with plastic teeth, gold brass teeth on beige tape
 function zipTexture(style) {
   const k = ZIPS[style] ? style : 'metal'; if (zipTexs[k]) return zipTexs[k];
   const c = document.createElement('canvas'); c.width = 64; c.height = 32; const g = c.getContext('2d'), black = k === 'black';
@@ -349,7 +353,7 @@ function rebuild() {
 }
 function retexture() {
   if (sockMat && garment && garment.byId.legL) { const was = !!(sockMat.map && sockMat.map.userData.open); sockMat.map = fabTex(fabOf('legL')); sockOpen(); if (was !== sockMat.map.userData.open) needBody = true; }   // a change between solid and open cloth changes how the foot is built
-  for (const o of objs) if (o.p.spec.kind !== 'zip') { const f = fabOf(o.p.id); o.mesh.material.map = fabTex(f); o.mesh.material.roughness = SF.CLOTHS[f.cloth].rough; if (o.mesh.material.userData.uPhoto) o.mesh.material.userData.uPhoto.value = SF.CLOTHS[f.cloth].photo ? 1 : 0; o.mesh.material.metalness = SF.CLOTHS[f.cloth].metal || 0; o.mesh.material.iridescence = SF.CLOTHS[f.cloth].irid || 0; o.mesh.material.iridescenceThicknessMap = SF.CLOTHS[f.cloth].irid && (!SF.CLOTHS[f.cloth].metal || SF.CLOTHS[f.cloth].flat) ? iridMap() : null; o.mesh.material.iridescenceIOR = SF.CLOTHS[f.cloth].metal ? 1.6 : 2.3; o.mesh.material.envMap = clothEnv(SF.CLOTHS[f.cloth]); o.mesh.material.normalMap = clothRelief(SF.CLOTHS[f.cloth]); clothGlow(o.mesh.material, SF.CLOTHS[f.cloth]); o.mesh.material.needsUpdate = true; }
+  for (const o of objs) if (o.p.spec.kind !== 'zip') { const f = fabOf(o.p.id); o.mesh.material.map = fabTex(f); o.mesh.material.roughness = SF.CLOTHS[f.cloth].rough; if (o.mesh.material.userData.uPhoto) { o.mesh.material.userData.uPhoto.value = SF.CLOTHS[f.cloth].photo ? 1 : 0; o.mesh.material.userData.uDuo.value.set(SF.CLOTHS[f.cloth].duo || '#000'); o.mesh.material.userData.uDuoK.value = SF.CLOTHS[f.cloth].duo ? 1 : 0; } o.mesh.material.metalness = SF.CLOTHS[f.cloth].metal || 0; o.mesh.material.iridescence = SF.CLOTHS[f.cloth].irid || 0; o.mesh.material.iridescenceThicknessMap = SF.CLOTHS[f.cloth].irid && (!SF.CLOTHS[f.cloth].metal || SF.CLOTHS[f.cloth].flat) ? iridMap() : null; o.mesh.material.iridescenceIOR = SF.CLOTHS[f.cloth].metal ? 1.6 : 2.3; o.mesh.material.envMap = clothEnv(SF.CLOTHS[f.cloth]); o.mesh.material.normalMap = clothRelief(SF.CLOTHS[f.cloth]); clothGlow(o.mesh.material, SF.CLOTHS[f.cloth]); o.mesh.material.needsUpdate = true; }
   for (const m of lineMats) m.color.set(m.userData.own || S.thread);
   for (const o of trimObjs) for (const [k, id] of o.mesh.userData.knots || []) k.material.color.set(fabOf(id).colour);
   syncMachine(); uiFabric();

@@ -51,6 +51,9 @@
     tulle: { name: 'Stretch mesh (sheer)', kind: 'knit', weave: 'tricot', weight: 80, stretch: 100, rough: 0.8, sheer: 0.5, thread: '#888888', note: 'A fine warp-knitted net of nylon and elastane, so thin that it is half see-through: the skin and whatever is worn under it show.' },
     softtulle: { name: 'Soft tulle', kind: 'knit', weave: 'softtulle', weight: 40, stretch: 20, rough: 0.9, sheer: 0.86, layered: true, glow: 0.16, thread: '#b9808a', note: 'A very fine warp-knitted net of nylon with six-sided holes too small to see. One layer is half see-through; gathered into many it looks solid, and pale along every edge where only one is left. It weighs next to nothing, holds a fold, and does not fray.' },
     snakefoil: { name: 'Snake-pressed foil jersey', kind: 'knit', weave: 'finescales', weight: 260, stretch: 45, rough: 0.24, metal: 0.4, gloss: 1, relief: 'finescales', thread: '#1c1714', note: 'A dark stretch jersey printed with a snake pattern, covered with a clear glossy film and pressed between rollers that leave a relief of fine scales. Every scale catches the light a little differently. The film cannot be ironed, and needle holes stay.' },
+    rainbowfoil: { name: 'Crinkled holographic foil', kind: 'knit', weave: 'foil', weight: 230, stretch: 30, rough: 0.23, metal: 0.8, irid: 1, flat: true, relief: 'foil', thread: '#e6e8ec', note: 'A silver film embossed with lines too fine to see, bonded to a firm backing. The lines split light into its colours, and every crease turns the film a little, so it breaks up into patches of pink, yellow, green and blue. It creases for good, and every needle hole stays.' },
+    duofoil: { name: 'Two-colour foil taffeta', kind: 'woven', weave: 'foil', weight: 110, stretch: 0, rough: 0.29, metal: 0.78, flat: true, duo: '#4a1a9e', thread: '#4b6fd0', note: 'A thin taffeta with a metallic film whose colour depends on the angle: turned towards the eye it is one colour, and at a slant another (here violet). The film is built like the wing of a beetle, from layers thin enough to interfere with light.' },
+    silksatin: { name: 'Glossy satin', kind: 'woven', weave: 'satin', weight: 120, stretch: 8, rough: 0.3, gloss: 1, thread: '#8fc49d', note: 'A close satin of fine, bright filament with a little elastane: its long floats all lie one way and throw back light like a still pool, in broad soft streaks.' },
     tricot: { name: 'Swim tricot', kind: 'knit', weave: 'tricot', weight: 190, stretch: 80, rough: 0.45, thread: '#888888', note: 'Warp-knitted nylon with about 20 % elastane (spandex, Lycra): stretches both ways and snaps back.' },
   };
   SF.PRINTS = {
@@ -84,7 +87,11 @@
     pinksnake: { name: 'Snake skin' },
     oilbloom: { name: 'Oil-film bloom' },
     python: { name: 'Python' },
-    foilsnake: { name: 'Dark snake, gold chains', ground: '#2a211c' },
+    foilsnake: { name: 'Dark python, gold edges', ground: '#2a211c' },
+    mintfront: { name: 'Flower borders, shirt front (placement print)', place: true },
+    mintback: { name: 'Flower borders, shirt back (placement print)', place: true },
+    mintdense: { name: 'Dense painted flowers' },
+    mintspray: { name: 'Painted flower sprays' },
     shimmersnake: { name: 'Shimmer dots, snake' },
     bandstripe: { name: 'Broad bands, across' },
     tickstripe: { name: 'Ticking stripes, lengthwise' },

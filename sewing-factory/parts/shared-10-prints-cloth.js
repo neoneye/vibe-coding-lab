@@ -171,6 +171,10 @@
         return mix(netAt(x, y, g, 32), g, Math.min(1, petal * vein + 0.9 * leaf)); }
       case 'bandstripe': { const v = y * 6 + 0.5, f = v - Math.floor(v); return (Math.floor(v) & 1) ? mix([232, 228, 216], [0, 0, 0], 0.05 * smooth(0.9, 1, f)) : g; }   // woven bands as wide as a hand, the cloth's colour and unbleached white turn about
       case 'tickstripe': { const u = x * 12 + 0.5, k = Math.floor(u) % 3, f = u - Math.floor(u); return k === 0 ? g : k === 1 ? [226, 224, 214] : (f < 0.3 ? g : [226, 224, 214]); }   // a broad stripe, a white one, then a narrow stripe: mattress ticking
+      case 'mintfront': return mintAt('front', x, y, g);
+      case 'mintback': return mintAt('back', x, y, g);
+      case 'mintdense': return mintAt('dense', x, y, g);
+      case 'mintspray': return mintAt('spray', x, y, g);
       case 'foilsnake': return foilSnakeAt(x, y, g);
       case 'python': return pythonAt(x + 0.004, y + 0.005, g);
       case 'oilbloom': return oilAt(x, y, g);
@@ -252,7 +256,7 @@
         const X = Math.abs(x - 0.5), sw = X * 3.4 + (y - 0.42) * 2.1 + 0.25 * Math.sin(y * 7), f = sw - Math.floor(sw), band = y > 0.34 && y < 0.93 && X > 0.07 ? smooth(0.42, 0.5, f) * smooth(0.88, 0.8, f) : 0;
         const dot = ((Math.floor(x * 90) + Math.floor(y * 130)) & 1) ? 0.5 : 0.3; return mix(g, mix(SKIN, g, dot), band); }
       case 'ladder': { const u = x * 4, fx = Math.abs(u - Math.floor(u) - 0.5), v = y * 26, fy = v - Math.floor(v); return fx < 0.035 && fy < 0.62 ? SKIN : fx < 0.06 ? mix(g, [0, 0, 0], 0.12) : g; }   // lines of small slots, like the rungs of a ladder; the skin shows through
-      case 'sheerv': { const X = Math.abs(x - 0.5), w = 0.012 + 0.125 * Math.max(0, 1 - y * 1.04); if (X > w) return g; const dot = ((Math.floor(x * 110) + Math.floor(y * 150)) & 1) ? 0.42 : 0.2; return mix(SKIN, g, dot); }   // one picture for a whole front: a V of sheer mesh from the neck to a point at the crotch
+      case 'sheerv': { const X = Math.abs(x - 0.5), w = 0.005 + 0.132 * Math.max(0, 1 - y * 1.1); return mix(mix(SKIN, g, 0.4 + 0.07 * Math.sin(TAU * x * 128) * Math.sin(TAU * y * 170)), g, smooth(w - 0.0015, w + 0.0015, X)); }   // one picture for a whole front: a V of sheer mesh from the neck to a point at the crotch
       case 'vestsuit': {   // one picture for a whole front: a waistcoat with buttons, open at the top over a white shirt and a dark tie
         const X = x - 0.5, AX = Math.abs(X), open = y < 0.34 && AX < 0.17 * (1 - y / 0.34) + 0.004;
         if (open) return AX < 0.022 + 0.012 * Math.sin(y * 9) ? [26, 26, 32] : [247, 247, 245];
@@ -297,19 +301,60 @@
     const fx = Math.abs((xx - r.b[i]) / (r.b[i + 1] - r.b[i]) - 0.5) * 2, fy = Math.abs((yy - r.y0) / r.h - 0.5) * 2, pw = lerp(2.6, 7, r.big);
     return [Math.pow(Math.pow(fx, pw) + Math.pow(fy, pw), 1 / pw), hash2(k, i, 75), r.big];
   };
-  // Fine snake scales: a lattice of six-sided cells in offset rows. Gives how near a point is to its cell's edge (0 in the middle, 1 on the edge) and which cell it is in.
-  SF.fineScaleAt = (x, y, NX = 30, NY = 36) => { const v = y * NY, r0 = Math.floor(v); let best = 9, sec = 9, bc = 0, br = 0; for (let dr = -1; dr <= 1; dr++) { const r = r0 + dr, off = (r & 1) * 0.5, c0 = Math.floor(x * NX - off); for (let dc = -1; dc <= 1; dc++) { const c = c0 + dc, d = Math.hypot(x * NX - c - 0.5 - off, (v - r - 0.5) * 0.92); if (d < best) { sec = best; best = d; bc = c; br = r; } else if (d < sec) sec = d; } } return [1 - clamp((sec - best) / 0.8, 0, 1), ((bc % NX) + NX) % NX, ((br % NY) + NY) % NY, (bc + 0.5 + (br & 1) * 0.5) / NX, (br + 0.5) / NY]; };
-  // Dark snake foil: scales in near-black, with rounded brown patches, and chains of small gold scales that wander round and
-  // between the patches and here and there close up into a solid gold spot.
-  const fsW = waves(131, 1.5, 4.2, 12), fsV = waves(77, 2, 5.5, 10);
+  // Painted flowers: lilies, roses and carnations with leaves, each petal shaded and outlined in a darker tone. A picture is a
+  // list of them, drawn in order. Tiles ('dense', 'spray') wrap; 'front' and 'back' are one picture for a whole piece, the same on both sides of the middle.
+  const FLW = {}, FLK = [[[247, 205, 70], [214, 120, 28]], [[206, 58, 44], [126, 22, 28]], [[226, 178, 158], [140, 88, 84]], [[240, 186, 62], [178, 70, 30]], [[122, 182, 196], [58, 110, 140]]];
+  function mintList(kind) {
+    if (FLW[kind]) return FLW[kind]; const L = [], h = (i, k) => hash2(i, k, 307 + kind.length), put = (x, y, r, t, i) => { const n = 2 + Math.floor(h(i, 5) * 3); for (let k = 0; k < n; k++) L.push({ leaf: 1, x, y, a: h(i, 6) * TAU + k * TAU / n + 0.7 * h(i, 7 + k), r: r * (1.5 + 0.5 * h(i, 11 + k)), w: r * 0.36, g: h(i, 15 + k) }); L.push({ x, y, r, t, rot: h(i, 8) * TAU, i }); };
+    if (kind === 'dense' || kind === 'spray') { const N = kind === 'dense' ? 6 : 3; let i = 0; for (let a = 0; a < N; a++) for (let b = 0; b < N; b++, i++) { const r = kind === 'dense' ? 0.062 + 0.03 * h(i, 1) : 0.045 + 0.026 * h(i, 1); put((a + 0.5 * (b & 1) + 0.3 + 0.35 * h(i, 2)) / N, (b + 0.3 + 0.35 * h(i, 3)) / N, r, Math.floor(h(i, 4) * (kind === 'dense' ? 5 : 4)), i); if (kind === 'spray') for (let k = 0; k < 2; k++) put((a + 0.5 * (b & 1) + 0.3 + 0.35 * h(i, 2)) / N + 0.07 * Math.cos(i + 2.4 * k), (b + 0.3 + 0.35 * h(i, 3)) / N + 0.07 * Math.sin(i + 2.4 * k), r * 0.6, Math.floor(h(i, 20 + k) * 4), 100 + i * 2 + k); } }
+    else { // x runs from the middle (0) to the side (0.5), in shares of the piece's width; y from the top
+      let i = 0; const col = (x0, n, r, jx, y0, y1) => { for (let k = 0; k < n; k++, i++) put(x0 + jx * (h(i, 2) - 0.5), lerp(y0, y1, (k + 0.5 + 0.4 * (h(i, 3) - 0.5)) / n), r * (0.75 + 0.5 * h(i, 1)), Math.floor(h(i, 4) * 4), i); };
+      if (kind === 'front') { col(0.37, 26, 0.046, 0.16, 0.16, 1); col(0.24, 7, 0.036, 0.1, 0.28, 0.98); col(0.165, 7, 0.032, 0.05, 0.1, 0.98); col(0.3, 7, 0.042, 0.2, 0.06, 0.24); col(0.048, 18, 0.013, 0.014, 0.1, 1); }
+      else { col(0.23, 24, 0.05, 0.12, 0.06, 1); col(0.36, 18, 0.036, 0.12, 0.14, 1); col(0.15, 12, 0.018, 0.03, 0.06, 1); } }
+    return FLW[kind] = L;
+  }
+  function mintAt(kind, x, y, g) {
+    const tile = kind === 'dense' || kind === 'spray', asp = tile ? 1 : 1.25, X = tile ? x : Math.abs(x - 0.5), Y = y; let c = g;
+    if (kind === 'dense') c = mix(g, [38, 104, 72], 0.4 + 0.2 * Math.sin(TAU * (2 * x + y)) * Math.sin(TAU * (3 * y - x)));
+    if (!tile) {   // the borders: a pair of gold lines with a chain of small leaves between, beside the zip (front) or down the middle (back)
+      for (const b of kind === 'front' ? [[0.028, 0.068]] : [[0, 0.016], [0.034, 0.05], [0.07, 0.086]]) { const m = (b[0] + b[1]) / 2, w = (b[1] - b[0]) / 2, d = Math.abs(X - m); if (d < w + 0.008) { c = mix(c, [128, 196, 190], smooth(w, w * 0.7, d) * 0.7); c = mix(c, [206, 170, 62], smooth(0.004, 0.0015, Math.abs(d - w))); const v = Y * 34, f = v - Math.floor(v) - 0.5; c = mix(c, Math.floor(v) & 1 ? [214, 104, 60] : [64, 128, 84], smooth(1, 0.7, Math.hypot((X - m) / (w * 0.5), f / 0.3)) * (kind === 'back' ? 1 : 0.5)); } }
+      const s = Math.sin(Y * 30), vine = Math.abs(X - (kind === 'front' ? 0.1 : 0.12) - 0.012 * s); c = mix(c, [78, 140, 92], smooth(0.004, 0.0015, vine) * 0.8); const gl = Math.abs(X - 0.3 - 0.05 * Math.sin(Y * 9 + 1)); c = mix(c, [222, 200, 96], smooth(0.006, 0.002, gl) * 0.35);
+    }
+    const W = tile ? wrapD : v => v;
+    for (const f of mintList(kind)) {
+      const dx = W(X - f.x), dy = W(Y - f.y) * asp, R = f.leaf ? f.r : f.r * 1.05; if (dx > R || dx < -R || dy > R || dy < -R) continue;
+      if (f.leaf) { const u = (dx * Math.cos(f.a) + dy * Math.sin(f.a)) / f.r, v = (-dx * Math.sin(f.a) + dy * Math.cos(f.a)) / f.w; if (u < 0 || u > 1) continue; const e = Math.abs(v) / Math.max(0.02, Math.pow(Math.sin(Math.PI * Math.pow(u, 0.8)), 0.8)), k = smooth(1, 0.86, e); if (k <= 0) continue; let lc = mix([52, 112, 58], [128, 174, 78], 0.7 * f.g + 0.3 * (v > 0 ? 1 : 0)); lc = mix(lc, [30, 74, 46], 0.7 * smooth(0.12, 0.03, Math.abs(v)) + 0.6 * smooth(0.7, 0.95, e)); c = mix(c, lc, k); continue; }
+      const d = Math.hypot(dx, dy) / f.r; if (d > 1) continue; const a = Math.atan2(dy, dx) + f.rot, [c0, c1] = FLK[f.t];
+      if (f.t === 1) { const sp = a + 5.5 * d + 0.5 * Math.sin(3 * a), q = 0.5 + 0.5 * Math.sin(2.5 * sp + 9 * d), k = smooth(1, 0.93, d / (0.9 + 0.08 * Math.cos(5 * a))); c = mix(c, mix(mix(c0, c1, 0.75 * q), [244, 150, 120], 0.35 * (1 - q) * d), k); }   // a rose: petals wound in a spiral
+      else { const layers = f.t === 2 ? [[14, 1], [11, 0.78], [8, 0.52]] : [[7, 1], [6, 0.66]]; let on = 0;
+        layers.forEach(([n, s], li) => { const p = (a + li * 0.9) * n / TAU, fr = p - Math.floor(p) - 0.5, w = Math.abs(fr) * 2, tip = s * (f.t === 2 ? 0.88 + 0.12 * Math.cos(TAU * p * 3) : 1 - 0.42 * Math.pow(w, 1.4)), k = smooth(tip, tip * 0.95, d); if (k <= 0) return; const t = d / tip; let pc = mix(c1, c0, smooth(0.1, 0.75, t)); pc = mix(pc, c1, 0.75 * smooth(0.1, 0.02, Math.abs(fr)) * smooth(0.95, 0.4, t) + 0.7 * smooth(0.8, 0.98, w) + 0.55 * smooth(0.9, 1, t)); c = mix(c, pc, k); on = 1; });
+        if (on && d < 0.2) c = mix(c, f.t === 4 ? [240, 214, 120] : [112, 60, 24], smooth(0.2, 0.1, d)); }
+    }
+    return c;
+  }
+  // Python skin: a lattice of small diamond scales. Gives how near a point is to its scale's edge (0 in the middle, 1 on it), a random number for the scale, and the scale's centre.
+  const SNX = 30, SNY = 36;
+  SF.snakeScaleAt = (x, y) => {
+    x -= Math.floor(x); y -= Math.floor(y);
+    const N = SNX, M = SNY, a = x * N + y * M, b = x * N - y * M, ia = Math.floor(a), ib = Math.floor(b), fa = Math.abs(a - ia - 0.5) * 2, fb = Math.abs(b - ib - 0.5) * 2, cx = (ia + ib + 1) / (2 * N), cy = (ia - ib) / (2 * M), w = (v, n) => ((Math.round(v * 2 * n) % (2 * n)) + 2 * n) % (2 * n);
+    return [Math.pow(Math.pow(fa, 3.4) + Math.pow(fb, 3.4), 1 / 3.4), hash2(w(cx, N), w(cy, M), 19), cx, cy];
+  };
+  // The markings: rows of dark saddles of uneven outline that run together here and there, on a mottled brown ground, each one edged with gold
+  // scales. Everything is decided scale by scale, so every edge is stepped along the scales, as on the animal.
+  const fsW = waves(131, 2, 5, 12), fsV = waves(77, 3, 8, 12), SAD = [];
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) { const h = k => hash2(c, r, 211, k); SAD.push({ x: (c + 0.5 * (r & 1) + 0.25 + 0.22 * (h(1) - 0.5)) / 3, y: (r + 0.5 + 0.25 * (h(2) - 0.5)) / 4, a: 0.115 + 0.05 * h(3), b: 0.072 + 0.04 * h(4), t: (h(5) - 0.5) * 1.5, p: h(6) * TAU, q: h(7) * TAU, eye: h(8) > 0.35, n: h(9) }); }
+  function saddles(x, y) {   // [how far inside a saddle (its edge is 0), how far inside the brown middle of one]
+    const w = fsW(x, y), X = x + 0.016 * w[0], Y = y + 0.016 * w[1]; let sum = 0, eye = -1;
+    for (const s of SAD) { const dx = wrapD(X - s.x), dy = wrapD(Y - s.y), u = (dx * Math.cos(s.t) + dy * Math.sin(s.t)) / s.a, v = (-dx * Math.sin(s.t) + dy * Math.cos(s.t)) / s.b, an = Math.atan2(v, u), d = Math.hypot(u, v) * (1 + 0.2 * Math.sin(3 * an + s.p) + 0.13 * Math.sin(5 * an + s.q)); if (d > 2.2) continue; sum += Math.exp(-5 * (d - 1)); if (s.eye) eye = Math.max(eye, 0.52 - d + 0.12 * Math.sin(4 * an + s.q)); }
+    return [Math.log(Math.max(1e-6, sum)) / 5, eye];
+  }
   function foilSnakeAt(x, y, g) {
-    const [d, i, j, cx, cy] = SF.fineScaleAt(x, y), id = hash2(i, j, 17), w = fsW(cx, cy), v = fsV(cx, cy), f = w[0] + 0.35 * v[0] + 0.14 * (id - 0.5), patch = smooth(0.05, 0.32, f), deep = smooth(0.5, 1.15, f);
-    const line = smooth(0.62, 0.95, d); let c = mix([26, 22, 21], [58, 48, 40], 0.5 * id);
-    c = mix(c, mix(g, [136, 88, 50], 0.25 + 0.4 * id), patch * (0.86 - 0.45 * deep)); c = mix(c, [10, 8, 8], line * 0.85);
-    // the chains: a finer lattice of beads, gold where a contour of the same field runs through it
-    const W = fsW(x, y), V = fsV(x, y), F = W[0] + 0.35 * V[0], G = W[1] + 0.4 * V[1], wide = 0.05 + 0.16 * smooth(0.5, 1.2, V[1]) , near = Math.min(Math.abs(F - 0.14), Math.abs(G - 0.55) * 1.2, Math.abs(F + 1.0) * 1.1);
-    const [bd, bi, bj] = SF.fineScaleAt(x, y, 78, 90), k = hash2(bi, bj, 23), gold = smooth(wide * 1.15, wide * 0.8, near + 0.02 * (k - 0.5));
-    return mix(c, mix([206, 160, 92], [244, 214, 156], k), gold * (1 - 0.9 * smooth(0.6, 0.95, bd)) * (0.75 + 0.25 * k));
+    const [d, id, cx, cy] = SF.snakeScaleAt(x, y), [f, eye] = saddles(cx, cy), v = fsV(cx, cy), j = id - 0.5, w = 0.1 * smooth(0.35, 1.2, v[0]), near = Math.abs(f), k = 0.55;
+    let edge = false; if (near < 0.3) { const c4 = [[k / SNX, 0], [-k / SNX, 0], [0, k / SNY], [0, -k / SNY]].map(q => saddles(cx + q[0], cy + q[1])[0] > 0); edge = c4.some(q => q) && c4.some(q => !q); }   // a scale that a saddle's edge passes through is gold, so the edge is an unbroken chain of them; here and there it is two or three scales wide
+    const line = smooth(0.8, 0.96, d), brown = mix([58, 36, 23], mix(g, [172, 116, 68], 0.55), clamp(0.5 + 0.34 * v[1] + 0.5 * j, 0, 1)), black = mix([20, 18, 19], [40, 36, 36], id);
+    let c = f > 0 ? (eye + 0.1 * j > 0 ? mix(brown, [112, 70, 40], 0.4) : black) : mix(brown, black, smooth(-0.05, -0.42, f) * 0.35 * (0.5 + id) + (v[0] + j > 0.9 ? 0.6 : 0));
+    const gold = edge || near < w; if (gold) c = mix(mix([186, 136, 76], [242, 206, 144], clamp(id + 0.3 * v[1], 0, 1)), [104, 68, 36], 0.85 * smooth(0.1, -0.7, v[1]));
+    return mix(c, gold ? [44, 28, 14] : f > 0 ? [58, 54, 52] : [18, 13, 11], line * (f > 0 && !gold ? 0.75 : 0.92));
   }
   SF.scaleAt = (x, y) => { const v = y * 16, r = Math.floor(v), u = x * 12 + (r & 1) * 0.5, fx = Math.abs(u - Math.floor(u) - 0.5) * 2, fy = Math.abs(v - r - 0.5) * 2; return Math.pow(Math.pow(fx, 3) + Math.pow(fy, 3), 1 / 3); };
   // Weave or knit structure as a brightness factor at pixel (i, j) of an S × S tile; all periods divide S.

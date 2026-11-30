@@ -161,12 +161,12 @@
     if (spec.ribbon) return buildRibbon(spec);
     const nu = spec.nu || 14, nv = spec.nv || 22, W = nu + 1, N = W * (nv + 1), ch = spec.chart;
     const P00 = spec.B(0), P10 = spec.B(1), P01 = spec.T(0), P11 = spec.T(1);
-    const pq = (u, v) => {
+    const pq = spec.fill || ((u, v) => {   // spec.fill: a piece whose outline is too bent for the patch below gives its own (u, v) → [p, q]
       const l = spec.L(v), r = spec.R(v), b = spec.B(u), t = spec.T(u), o = [];
       for (let k = 0; k < 2; k++) o[k] = (1 - u) * l[k] + u * r[k] + (1 - v) * b[k] + v * t[k]
         - ((1 - u) * (1 - v) * P00[k] + u * (1 - v) * P10[k] + (1 - u) * v * P01[k] + u * v * P11[k]);
       return o;
-    };
+    });
     const pos = new Float32Array(N * 3), flat = new Float32Array(N * 2), par = new Float32Array(N * 2);
     // length along the grain line, tabulated over the piece's q range
     let qa = Infinity, qb = -Infinity;

@@ -295,7 +295,7 @@ seams, elastic waistband, coverstitched hems).
 | Mesh leggings | swim tricot, grey | an open-mesh strip set into the outside of each leg, from the waistband to the ankle; the leg is cut away under it, so the skin shows through |
 | Shiny leggings | glossy tricot, coral | the V waistband, seams in a pale contrast thread |
 | Zebra leggings | swim tricot, grey zebra | plain waistband |
-| Dark snake foil leggings | snake-pressed foil jersey | a wide plain waistband, 10 cm |
+| Dark python foil leggings | snake-pressed foil jersey | a wide plain waistband, 10 cm |
 
 **Flared pants** are the same knit block worn lower on the hips: tight to the
 knee, then flaring to the hem (a Flare slider), in a paisley-stripe jersey with
@@ -644,7 +644,8 @@ nape):
 The rest are options on existing builders:
 
 - **Black bodysuit with a sheer V** (long-sleeve swimsuit, sleeves cut short):
-  the sheer panel is a placement print, not real see-through mesh.
+  the sheer panel is a placement print, half see-through, and runs to a point at
+  the crotch; the gusset lining is cut short so that it does not show in it.
 - **Black cross-halter dress** (plunge halter dress): each bodice half crosses
   over the chest to the other side of the neck, leaving an opening below the
   crossing.
@@ -921,6 +922,28 @@ Where gathers end in a seam the folds are drawn only on the panel, not on the
 tie that takes them up. The fronts of the wide-band halter and the bralette are
 drafted in two halves; that seam is not in the photos and is not drawn.
 
+### Corset with wings, two red dresses, a bomber and a satin shirt
+
+After the owner's reference photos.
+
+- **Holographic corset with wings** (`wingcorset`): ten boned panels, a zip in
+  front and lacing down an open back, in *crinkled holographic foil* (new
+  cloth). Two wired wings stand out from each hip and two rise from each
+  shoulder. The hip wings do not know about the arms.
+- **Red vinyl halter skater dress** (`skaterred`): two gathered halves that part
+  into a V, a smooth midriff, and a flared skirt from a dropped waist; the back
+  is bare.
+- **Red one-shoulder cut-out dress** (`cutdress`): cut away over the belly, the
+  left side and the back, so top and skirt meet only at the right side; an
+  opening over the chest with a band and a slide, and a string round the waist.
+- **Teal-violet cropped bomber** (`bomber`): a stand collar, a zip, and shirred
+  elastic at the hem and wrists, in *two-colour foil taffeta* (new cloth, teal
+  seen square on and violet at a slant).
+- **Mint satin shirt, painted flowers** (`satinshirt`): *glossy satin* (new),
+  printed to shape front and back, with sheer sleeves and a dense flower print
+  on collar and cuffs. The flowers are drawn in code, after the photos' lilies,
+  roses and carnations.
+
 ### Tulle skirt and snake leggings
 
 After the owner's reference photos.
@@ -931,9 +954,10 @@ After the owner's reference photos.
   and frill is a straight strip, gathered on to the edge above it. Sliders for
   the length, and for how far the skirt stands out. It does not know about the
   arms: hung straight down, they go through it.
-- **Dark snake foil leggings** (`snakeleggings`): high-waisted, with a wide
+- **Dark python foil leggings** (`snakeleggings`): high-waisted, with a wide
   plain waistband, in *snake-pressed foil jersey* (new cloth, with a relief of
-  fine scales) and the print *dark snake, gold chains* (new).
+  diamond scales) and the print *dark python, gold edges* (new): saddles that run
+  together on a brown ground, every edge decided scale by scale.
 
 ### Two two-piece sets and a knit dress
 
@@ -1178,7 +1202,7 @@ sliders, every garment at default and extreme sizes, the seam walk (joined edges
 must match in flat length), the marker, stitch thread paths and tile wrap.
 
 URL parameters for screenshots: `?still` renders one settled frame, `&bare`
-hides the panel, `&stage=1..6` (1 Studio, 2 Model, 3 Pose, 4 Shoes, 5 Cloth, 6 Finished; `&tab=customize` opens Cloth's Customize subtab and `&tab=sew` Finished's Sew subtab, `&tab=export` its Export subtab), `&g=jeans|shorts|jeanshorts|hotshorts|metalshorts|goldshorts|rainbowshorts|bikeshorts|leggings|scrunchleggings|meshleggings|shinyleggings|snakeleggings|zebraleggings|flarepants|leatherjacket|snakejacket|pufferjacket|puffercoat|chaindress|leathershorts|rashsuit|cutoutsuit|catsuitred|catsuitbeige|goldsuit|hazmat|bluedress|golddress|longdress|racersuit|halterbody|tailoredsuit|sequinsuit|hololeggings|zipbody|sidedress|glossdress|goldslip|pinkslip|harlequindress|chainskirt|leatherskirt|pinkskirt|dotskirt|silverskirt|tutu|tennisskirt|tubetop|vesttop|snapshirt|croptop|stripebikini|blueshorts|halterdress|metalsuit|bluebikini|whitebottom|holosuit|chainsuit|redmonokini|pinkvinyl|thedress|fishnets|lacestockings|snakesuit|lasersuit|catswim|goldlace|olivering|blackcutouts|leopardblock|tricolor|blackshoulder|crosshalter|ladderhalter|brownhalter|sheervbody|crossdress|pinkgloss|bronzebody|flowerromper|redunitard|yokeunitard|goldkeyhole|sportromper|vestswim|seamtee|meshtop|coatvinyl|coatbutton|coatgoth|coatdouble|raincoat|prisonorange|convictstripe|tickstripesuit|stripedress|crewnavy|crewgrey|uniformbelt|uniformcoat|cargopants|widesweats|plungedress|sequindress|zipkeyhole|openback|meshzip|oilracer|pythongold|zipgold|zipsilver|crosslace|meshinset|sequinbody|redfoilbody|lacehalter|pinkromper|colorbands|hourglass|sequinchains|plaidromper|neonholo|cherrysuit|ringduo|nightsnake|bluewrap|shirt|dress|swimsuit|bikini`,
+hides the panel, `&stage=1..6` (1 Studio, 2 Model, 3 Pose, 4 Shoes, 5 Cloth, 6 Finished; `&tab=customize` opens Cloth's Customize subtab and `&tab=sew` Finished's Sew subtab, `&tab=export` its Export subtab), `&g=jeans|shorts|jeanshorts|hotshorts|metalshorts|goldshorts|rainbowshorts|bikeshorts|leggings|scrunchleggings|meshleggings|shinyleggings|snakeleggings|zebraleggings|flarepants|leatherjacket|snakejacket|pufferjacket|puffercoat|chaindress|leathershorts|rashsuit|cutoutsuit|catsuitred|catsuitbeige|goldsuit|hazmat|bluedress|golddress|longdress|racersuit|halterbody|tailoredsuit|sequinsuit|hololeggings|zipbody|sidedress|glossdress|goldslip|pinkslip|harlequindress|chainskirt|leatherskirt|pinkskirt|dotskirt|silverskirt|tutu|skaterred|cutdress|wingcorset|bomber|satinshirt|tennisskirt|tubetop|vesttop|snapshirt|croptop|stripebikini|blueshorts|halterdress|metalsuit|bluebikini|whitebottom|holosuit|chainsuit|redmonokini|pinkvinyl|thedress|fishnets|lacestockings|snakesuit|lasersuit|catswim|goldlace|olivering|blackcutouts|leopardblock|tricolor|blackshoulder|crosshalter|ladderhalter|brownhalter|sheervbody|crossdress|pinkgloss|bronzebody|flowerromper|redunitard|yokeunitard|goldkeyhole|sportromper|vestswim|seamtee|meshtop|coatvinyl|coatbutton|coatgoth|coatdouble|raincoat|prisonorange|convictstripe|tickstripesuit|stripedress|crewnavy|crewgrey|uniformbelt|uniformcoat|cargopants|widesweats|plungedress|sequindress|zipkeyhole|openback|meshzip|oilracer|pythongold|zipgold|zipsilver|crosslace|meshinset|sequinbody|redfoilbody|lacehalter|pinkromper|colorbands|hourglass|sequinchains|plaidromper|neonholo|cherrysuit|ringduo|nightsnake|bluewrap|shirt|dress|swimsuit|bikini`,
 `&form=w|m|wl|ml`, `&xray`, `&mode=stand`, `&op=N&t=0..1` (operation and progress), `&cyc=6.55` (machine
 cycle), `&az=&el=&zoom=&ty=` (camera), `&cloth=&print=&colour=RRGGBB`, `&sel=`
 (selected piece). `window.__sf` exposes the state and a `tick/render` pair.
