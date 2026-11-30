@@ -2,12 +2,13 @@
   // Returns fn(θ, y) → [x, y, z], valid from the floor to just above the neck base.
   SF.makeShell = function (body, o = {}) {
     const ease = o.ease ?? 1, loose = o.loose ?? 0, hangTop = o.hangTop ?? body.y.armpit, flare = o.flare ?? 0, flareTop = o.flareTop ?? body.y.waist, full = !!o.full, soft = !!o.soft;   // soft: on the figure's own rounded shoulders (sleeveless garments, whose straps must lie on them)
+    const close = full && loose > 0 && loose < 0.6;
     const NT = 96, DY = 0.5, y1 = body.y.neck + 3, NY = Math.ceil(y1 / DY) + 2, yLow = body.y.crotch - body.CAP;
     const off = yLow - Math.floor(yLow / DY) * DY;   // the rows are aligned to the crotch line, so the keel is a row of its own whatever the inside leg
     const px = new Float32Array(NT * NY), pz = new Float32Array(NT * NY);
     for (let i = 0; i < NT; i++) {
       const th = -PI + TAU * i / NT;
-      let run = 0, dx = Math.sin(th), dz = Math.cos(th);
+      let run = 0, last = 0, dx = Math.sin(th), dz = Math.cos(th);
       for (let j = NY - 1; j >= 0; j--) {
         const yy = off + j * DY;
         let base = 0;
@@ -18,7 +19,9 @@
           base = e + ease * Math.min(1, e / 1.5);   // where the body closes to nothing (the keel under the crotch) the ease does too, or it would hold front and back apart
         }
         let g = base;
-        if (yy <= hangTop) { run = Math.max(run, base); g = yy >= yLow - 1e-9 ? lerp(base, run, loose) : loose > 0 ? run : 0; }   // below the torso a hanging shell just keeps falling
+        // Below the torso a hanging shell just keeps falling. A close one (loose < 1) lets go of the body little by little from
+        // the hips down and falls on from what it has at the crotch; going over to the hips' full width there made a ledge.
+        if (yy <= hangTop) { run = Math.max(run, base); if (yy >= yLow - 1e-9) last = g = lerp(base, run, close ? lerp(loose, 0.6, smooth(body.y.hip, yLow, yy)) : loose); else g = close ? last : loose > 0 ? run : 0; }
         g += flare * Math.max(0, flareTop - yy);
         px[j * NT + i] = dx * g; pz[j * NT + i] = dz * g;
       }
