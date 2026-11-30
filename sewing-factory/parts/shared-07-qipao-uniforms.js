@@ -224,39 +224,45 @@
   // centre back and a contrast panel down each side), with a contrast band at the neck.
   function longdress(body, fit) {
     const y = body.y, H = PI / 2, yHem = Math.max(y.ankle + 4, y.waist - fit.length), shell = SF.makeShell(body, { ease: fit.ease, loose: 0.12, hangTop: y.waist, full: true, soft: true }), tc = torsoChart(shell);
-    const DARK = { colour: '#17171a' }, a = 0.98, sw = 3.4, yC = y.armpit + 0.5, yLow = y.armpit - 3.5;
-    // The centre panels narrow in a round curve from the top of the side panel to a corner near the neck; a black
-    // band lies along that edge and carries on over the shoulder as the strap, so the armhole is a rounded opening.
-    const ST = strapTop(body, shell, yC, { at: 0.85, x: 0.44, w: sw }), yA = ST.yA, ease = q => q <= yC ? 0 : Math.pow(Math.sin(PI / 2 * clamp((q - yC) / (yA - yC), 0, 1)), 1);
-    const cF = q => a - (a - ST.tF) * ease(q), cB = q => a - (a - ST.tB) * ease(q);
-    // Above the strap's corner the panel goes on up under the strap to the top of the shoulder, and from there front and back
-    // are joined up to the neck. (The neck edge alone, falling from the neck band to the corner, left the shoulder bare inside the strap.)
-    const xs = body.sect(y.shoulder).a * 0.44, yN = y.neck - 0.5, wideH = q => shell(H, q)[0]; let qc = yA; { let lo = yA, hi = yN - 0.2; for (let i = 0; i < 28; i++) { const m = (lo + hi) / 2; if (wideH(m) > xs) lo = m; else hi = m; } qc = (lo + hi) / 2; }
-    const under = (c, t, back) => q => { if (q <= yA) return c(q); if (q >= qc) return H; return Math.min(H, Math.max(t, angOut(shell, q, xs + (sw / 2) * (1 - smooth(yA, Math.min(qc, yA + 1.6), q)), back))); }, gF = under(cF, ST.tF, false), gB = under(cB, ST.tB, true), eF = fnq(gF, yHem, yN), eB = fnq(q => PI - gB(q), yHem, yN);
+    const DARK = { colour: '#17171a' }, a = 0.98, sw = 3, yC = y.armpit + 0.5, yLow = y.armpit - 3.5;
+    // The armhole is cut in from the top of the side panel, in one round curve, up to the top of the shoulder close by the neck;
+    // there front and back are joined in a short seam. A black band of one width lies along the whole of it, the underarm too.
+    const yN = y.neck - 0.5, wideH = q => shell(H, q)[0], xF = shell(a, yC)[0], xB = shell(PI - a, yC)[0], xs = Math.min(body.sect(y.neck).a + sw + 1.1, body.sect(y.shoulder).a * 0.62, xF - 1, xB - 1); let qc = yC + 4; { let lo = yC + 4, hi = yN - 0.2; for (let i = 0; i < 28; i++) { const m = (lo + hi) / 2; if (wideH(m) > xs) lo = m; else hi = m; } qc = (lo + hi) / 2; }
+    const armE = (x0, back) => q => { if (q <= yC) return a; if (q >= qc) return H; const t = (q - yC) / (qc - yC); return angOut(shell, q, lerp(x0, xs, 1 - Math.pow(1 - t, 2.1)), back); }, gF = armE(xF, false), gB = armE(xB, true), eF = fnq(gF, yHem, yN), eB = fnq(q => PI - gB(q), yHem, yN);
     const NV = armRows(frac(qc, yHem, yN), 110, 126);
     const fr = (p, q) => [frac(p, yHem, yN), frac(q, yHem, yN)], sg = (l, r) => ({ ['panel' + l]: ['L', ...fr(yHem, yC)], ['arm' + l]: ['L', ...fr(yC, qc)], ['sh' + l]: ['L', ...fr(qc, yN)], ['panel' + r]: ['R', ...fr(yHem, yC)], ['arm' + r]: ['R', ...fr(yC, qc)], ['sh' + r]: ['R', ...fr(qc, yN)], hem: ['B', 0, 1], neck: ['T', 0, 1] });
     const pieces = [
       { id: 'front', name: 'Centre front', chart: tc, grain: 0, nu: 34, nv: NV, B: lin([-a, yHem], [a, yHem]), T: lin([-H, yN], [H, yN]), L: mir(eF), R: eF, segs: sg('R', 'L') },
       { id: 'back', name: 'Centre back', chart: tc, grain: PI, nu: 34, nv: NV, B: lin([PI - a, yHem], [PI + a, yHem]), T: lin([H, yN], [3 * H, yN]), L: eB, R: mir(eB, PI), segs: sg('L', 'R') },
     ];
+    // The band: its edges are the armhole's own outline and the line sw further out, measured square to it on the body.
+    const f0 = tc.f0 || tc.f, armRing = (sgn, sd) => {
+      const raw = []; for (let k = 0; k <= 40; k++) { const th = lerp(H, a, k / 40); raw.push([th, yC - (yC - yLow) * Math.sin(PI * (th - a) / (PI - 2 * a))]); }
+      for (let k = 1; k <= 120; k++) { const q = lerp(yC, qc, 1 - Math.pow(1 - k / 120, 2)); raw.push([gF(q), q]); }
+      for (let k = 119; k >= 0; k--) { const q = lerp(yC, qc, 1 - Math.pow(1 - k / 120, 2)); raw.push([PI - gB(q), q]); }
+      for (let k = 1; k <= 40; k++) { const th = lerp(PI - a, H, k / 40); raw.push([th, yC - (yC - yLow) * Math.sin(PI * (th - a) / (PI - 2 * a))]); }
+      const even = (pts, n) => { const L = [0]; for (let i = 1; i < pts.length; i++) L.push(L[i - 1] + dist(f0(...pts[i - 1]), f0(...pts[i]))); const out = []; let i = 0; for (let k = 0; k < n; k++) { const t = L[L.length - 1] * k / n; while (L[i + 1] < t) i++; const u = (t - L[i]) / (L[i + 1] - L[i] || 1); out.push([lerp(pts[i][0], pts[i + 1][0], u), lerp(pts[i][1], pts[i + 1][1], u)]); } return out; };
+      const N = 160, soft = (c, n) => { for (let k = 0; k < n; k++) c = c.map((p, i) => { const b = c[(i + N - 1) % N], d = c[(i + 1) % N]; return [p[0] / 2 + (b[0] + d[0]) / 4, p[1] / 2 + (b[1] + d[1]) / 4]; }); return c; };
+      const loop = soft(even(raw, N), 6), step = (c, d, m) => { const e = 1e-3; return c.map((p, i) => { const b = c[(i + N - 1) % N], n = c[(i + 1) % N], t1 = n[0] - b[0], t2 = n[1] - b[1], A0 = f0(p[0] - e, p[1]), A1 = f0(p[0] + e, p[1]), B0 = f0(p[0], p[1] - e * 10), B1 = f0(p[0], p[1] + e * 10), A = [0, 1, 2].map(x => (A1[x] - A0[x]) / (2 * e)), B = [0, 1, 2].map(x => (B1[x] - B0[x]) / (20 * e)), E = dot(A, A), F = dot(A, B), G = dot(B, B), l = Math.sqrt(Math.max(1e-6, (E * G - F * F) * (E * t1 * t1 + 2 * F * t1 * t2 + G * t2 * t2))); return [p[0] - (F * t1 + G * t2) / l * d / m, p[1] + (E * t1 + F * t2) / l * d / m]; }); };
+      const off = d => { let c = loop; const m = Math.max(1, Math.ceil(Math.abs(d) / 0.5)); for (let k = 0; k < m; k++) c = soft(step(c, d, m), 2); return c; };
+      const at = c => v => { const x = (clamp(v, 0, 1) * N), i = Math.floor(x) % N, n = (i + 1) % N, u = x - Math.floor(x); return [sgn * lerp(c[i][0], c[n][0], u), lerp(c[i][1], c[n][1], u)]; };
+      const hole = at(off(-0.12)), outer = at(off(sw)), L = sgn > 0 ? outer : hole, R = sgn > 0 ? hole : outer;
+      return { id: 'band' + sd, name: `Armhole band, ${sgn > 0 ? 'left' : 'right'}`, chart: tc, grain: sgn * H, nu: 4, nv: N, layer: 0.6, fab: DARK, full: { seg: 'edge', times: 0.97, w: sw }, B: lin(L(0), R(0)), T: lin(L(1), R(1)), L, R, segs: { edge: [sgn > 0 ? 'R' : 'L', 0, 1], sewn: [sgn > 0 ? 'L' : 'R', 0, 1] } };
+    };
     for (const sgn of [1, -1]) { const sd = sgn > 0 ? 'L' : 'R', t0 = sgn > 0 ? a : -(PI - a), t1 = sgn > 0 ? PI - a : -a;
       const slitH = Math.min(fit.slit ?? 0, (y.hip - 6) - yHem), slitW = 0.2, slit = th => yHem + Math.max(0, slitH) * Math.pow(Math.max(0, 1 - Math.abs(th - (t0 + t1) / 2) / slitW), 0.8);   /* a tall narrow slit up the middle of the side panel */
       const top = th => yC - (yC - yLow) * Math.sin(PI * clamp((th - t0) / (t1 - t0), 0, 1));   /* the underarm dips in a U */
       pieces.push({ id: 'side' + sd, name: `Side panel, ${sgn > 0 ? 'left' : 'right'}`, chart: tc, grain: sgn * H, nu: 32, nv: 50, fab: DARK, B: slitH > 0.5 ? fnp(t0, t1, slit) : lin([t0, yHem], [t1, yHem]), T: fnp(t0, t1, top), L: lin([t0, yHem], [t0, yC]), R: lin([t1, yHem], [t1, yC]), segs: { [sgn > 0 ? 'f' : 'b']: ['L', 0, 1], [sgn > 0 ? 'b' : 'f']: ['R', 0, 1], hem: ['B', 0, 1], top: ['T', 0, 1] } });
-      // armhole band + strap: one black band up the front edge, over the shoulder and down the back edge
-      const S = ST.strap(sgn, 'band' + sd, `Armhole band and strap, ${sgn > 0 ? 'left' : 'right'}`, sw), so = S.out, lower = (back) => { const pts = [];
-        for (let q = yC - 1; q < yA - 1.7; q += 0.7) { const th0 = back ? cB(q) : cF(q), P0 = shell(sgn * (back ? PI - th0 : th0), q), th = th0 - (sw / 2) / Math.hypot(P0[0], P0[2]), P = shell(sgn * (back ? PI - th : th), q), n = outOf(P); pts.push([P[0] + n[0] * 0.45, P[1], P[2] + n[2] * 0.45]); }
-        return pts; };
-      const out = c => { const w = smooth(yA - 5, yA - 0.5, c[1]), r = outOf(c), o = so(c); return norm([lerp(r[0], o[0], w), lerp(r[1], o[1], w), lerp(r[2], o[2], w)]); };
-      pieces.push({ ...S, fab: DARK, nv: 60, layer: 1, out, path: [...lower(false), ...S.path, ...lower(true).reverse()] });
+      pieces.push(armRing(sgn, sd));
     }
-    pieces.push({ id: 'neckBand', name: 'Neck band', chart: torsoChart(SF.makeShell(body, { ease: fit.ease + 0.2, loose: 0, soft: true })), grain: PI, nu: 36, nv: 2, layer: 1, rot: true, fab: DARK, B: lin([0, y.neck - 0.9], [TAU, y.neck - 0.9]), T: lin([0, y.neck + 0.7], [TAU, y.neck + 0.7]), L: lin([0, y.neck - 0.9], [0, y.neck + 0.7]), R: lin([TAU, y.neck - 0.9], [TAU, y.neck + 0.7]) });
+    pieces.push({ id: 'neckBand', name: 'Neck band', chart: torsoChart(SF.makeShell(body, { ease: fit.ease + 0.2, loose: 0, soft: true })), grain: 0, nu: 48, nv: 3, layer: 1, rot: true, fab: DARK, B: lin([-PI, y.neck - 0.9], [PI, y.neck - 0.9]), T: lin([-PI, y.neck + 0.7], [PI, y.neck + 0.7]), L: lin([-PI, y.neck - 0.9], [-PI, y.neck + 0.7]), R: lin([PI, y.neck - 0.9], [PI, y.neck + 0.7]) });
     const ops = [
-      { name: 'Join the side panels to the centre front', machine: 'overlock4', seam: 'superimposed', joins: [J('front.panelL', 'sideL.f'), J('front.panelR', 'sideR.f')], bring: ['front', 'sideL', 'sideR'], note: 'Colour blocking is done in the cutting room: the side panels are simply cut from a second roll. Here the two colours are joined in long lengthwise seams, which also shape the dress in at the waist.' },
-      { name: 'Join the side panels to the centre back', machine: 'overlock4', seam: 'superimposed', joins: [J('back.panelL', 'sideL.b'), J('back.panelR', 'sideR.b')], note: 'The same seam on the other edge of each side panel closes the dress into a tube.' },
-      { name: 'Shoulder seams', machine: 'overlock4', seam: 'superimposed', joins: [J('front.shL', 'back.shL', 0.3), J('front.shR', 'back.shR', 0.3)], note: 'Two short seams from the neck to the straps. The straps cover the rest of the shoulder edge.' },
+      { name: 'Join the side panels to the centre front', machine: 'overlock4', seam: 'superimposed', joins: [J('sideL.f', 'front.panelL'), J('sideR.f', 'front.panelR')], bring: ['front', 'sideL', 'sideR'], note: 'Colour blocking is done in the cutting room: the side panels are simply cut from a second roll. Here the two colours are joined in long lengthwise seams, which also shape the dress in at the waist.' },
+      { name: 'Join the side panels to the centre back', machine: 'overlock4', seam: 'superimposed', joins: [J('sideL.b', 'back.panelL'), J('sideR.b', 'back.panelR')], note: 'The same seam on the other edge of each side panel closes the dress into a tube.' },
+      { name: 'Shoulder seams', machine: 'overlock4', seam: 'superimposed', joins: [J('front.shL', 'back.shL', 0.3), J('front.shR', 'back.shR', 0.3)], note: 'Two short seams on top of the shoulders, from the neck to the armholes.' },
       { name: 'Attach the neck band', machine: 'cover', seam: 'hem', stitch: [{ e: 'neckBand.b', in: 0.3, rows: 2 }], note: 'A folded band of the contrast cloth, cut a little shorter than the neckline and stretched on so it lies flat.' },
-      { name: 'Bind the armholes and form the straps', machine: 'cover', seam: 'hem', bring: ['bandL', 'bandR'], stitch: ['front.armL', 'front.armR', 'back.armL', 'back.armR', 'sideL.top', 'sideR.top'].map(e => ({ e, in: 0.5, rows: 2 })), tacks: [['bandL', 0.5, 0.02], ['bandL', 0.5, 0.98], ['bandR', 0.5, 0.02], ['bandR', 0.5, 0.98]], note: 'A band of the contrast cloth is coverstitched along each armhole edge of the centre front, carries on free over the shoulder as the strap, and comes down the edge of the centre back. Its ends meet the side panel under the arm.' },
+      { name: 'Close the armhole bands', machine: 'overlock4', seam: 'superimposed', lay: true, joins: [J('bandL.b', 'bandL.t'), J('bandR.b', 'bandR.t')], note: 'Each band is a strip of the contrast cloth, joined into a ring; the join goes under the arm.' },
+      { name: 'Attach the armhole bands', machine: 'cover', seam: 'hem', bring: ['bandL', 'bandR'], joins: ['L', 'R'].map(d => J(`band${d}.edge`, `front.arm${d}+back.arm${d}+side${d}.top`, 0.8)), stitch: ['bandL.edge', 'bandR.edge', 'bandL.sewn', 'bandR.sewn'].map(e => ({ e, in: 0.3 })), note: 'One band of the contrast cloth, the same width all the way, is stretched on round each armhole: up the front, over the shoulder by the neck, down the back and under the arm, where it runs into the side panel.' },
       { name: 'Hem', machine: 'cover', seam: 'hem', stitch: ['front.hem', 'back.hem', 'sideL.hem', 'sideR.hem'].map(e => ({ e, in: 1.5, rows: 2 })), note: 'A coverstitched hem, which stretches with the knit. It runs up and round each side slit, so the slit edges are turned and stitched in the same pass.' },
     ];
     return { pieces, trims: [], ops };
