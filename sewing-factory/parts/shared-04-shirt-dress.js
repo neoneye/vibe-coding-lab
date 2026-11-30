@@ -58,13 +58,13 @@
       id: 'yoke', name: 'Yoke', chart: tc, grain: PI, nu: 20, nv: 12, B: lin([H + sc(yY), yY], [3 * H - sc(yY), yY]), T: fnp(H, 3 * H, ynB), L: sideY, R: mir(sideY, PI), rot: !pf,   // a shirt yoke is cut across the grain; a quilted one keeps its channels level
       segs: { armholeL: ['L', ...fy(yY, yS)], shoulderL: ['L', ...fy(yS, yT)], armholeR: ['R', ...fy(yY, yS)], shoulderR: ['R', ...fy(yS, yT)], bottom: ['B', 0, 1], neck: ['T', 0, 1] },
     });
-    const long = jk || fit.sleeve >= body.M.arm - 9, cuffH = 6;   /* a jacket has cuffs at any sleeve length: its sewing steps always include them */
+    const long = jk || fit.sleeve >= body.armLen - 9, cuffH = 6;   /* a jacket has cuffs at any sleeve length: its sewing steps always include them */
     for (const sgn of [1, -1]) {
       const s = sgn > 0 ? 'L' : 'R', side = sgn > 0 ? 'left' : 'right', A = body.arms[sgn];
       const A0 = body.rest.arms[sgn], tOf = P => SF.vec.dot(SF.vec.sub(P, A0.S), A0.d);
       const tU = tOf(shell(sgn * H, yU)) + 1.5, tTop = Math.min(-0.5, tOf(shell(sgn * H, yS)));
-      const tEnd = long ? body.M.arm - cuffH + 1 : Math.max(tU + 4, fit.sleeve);
-      const rg0 = t => body.armR(clamp(t, 0, body.M.arm)) + lerp(1.7, long ? 1.5 : 1.9, clamp(t / tEnd, 0, 1)), rg = fitSleeve(body, shell, sc, yU, yS, sgn, rg0, tTop, tU);
+      const tEnd = long ? body.armLen - cuffH + 1 : Math.max(tU + 4, fit.sleeve);
+      const rg0 = t => body.armR(clamp(t, 0, body.armLen)) + lerp(1.7, long ? 1.5 : 1.9, clamp(t / tEnd, 0, 1)), rg = fitSleeve(body, shell, sc, yU, yS, sgn, rg0, tTop, tU);
       const ac = armChart(body, rg, sgn), cap = th => lerp(tTop, tU, (1 - Math.cos(th)) / 2);
       const hole = u => { const a = lerp(-PI, PI, u), q = lerp(yU, yS, (1 + Math.cos(a)) / 2); const P = shell(sgn * (H - 1.22 * sc(q) * Math.sign(Math.sin(a))), q), o = outOf(P); return [P[0] - o[0] * 0.12, P[1], P[2] - o[2] * 0.12]; };
       pieces.push({
@@ -72,7 +72,7 @@
         segs: { cap: ['T', 0, 1], underA: ['L', 0, 1], underB: ['R', 0, 1], wrist: ['B', 0, 1] }, weld: { fn: hole, fill: (u, k) => { const a = lerp(-PI, PI, u), q = lerp(yU, yS, (1 + Math.cos(a)) / 2); return shell(sgn * (H - k * sc(q) * Math.sign(Math.sin(a))), q); } /* the garment's surface inside the armhole: k = 1 is the armhole edge, 0 its middle line */, depth: long ? 0.4 : 0.8 },
       });
       if (long) {
-        const rcW = Math.max(body.armR(body.M.arm - 2) + 1.5, rg(tEnd) * TAU / (TAU + 0.5) * 0.975) /* long enough for the sleeve end it is sewn to: on an arm that tapers steeply to the wrist the sleeve end is much the larger, more than can be eased in */, rc = t => rcW, cc = armChart(body, rc, sgn), t0 = tEnd - 0.4, t1 = tEnd + cuffH - 0.4, a0 = -PI * 0.5, a1 = a0 + TAU + 0.5;
+        const rcW = Math.max(body.armR(body.armLen - 2) + 1.5, rg(tEnd) * TAU / (TAU + 0.5) * 0.975) /* long enough for the sleeve end it is sewn to: on an arm that tapers steeply to the wrist the sleeve end is much the larger, more than can be eased in */, rc = t => rcW, cc = armChart(body, rc, sgn), t0 = tEnd - 0.4, t1 = tEnd + cuffH - 0.4, a0 = -PI * 0.5, a1 = a0 + TAU + 0.5;
         pieces.push({ id: 'cuff' + s, name: `Cuff, ${side}`, chart: cc, grain: a0 + PI, nu: 22, nv: 3, layer: 1, rot: true, B: lin([a0, t1], [a1, t1]), T: lin([a0, t0], [a1, t0]), L: lin([a0, t1], [a0, t0]), R: lin([a1, t1], [a1, t0]) });
         const P = cc.f(a1 - 0.25, (t0 + t1) / 2), n = norm(SF.vec.sub(P, body.armPoint(sgn, 0, (t0 + t1) / 2, 0)));
         trims.push(button('cbtn' + s, 'cuff' + s, [P[0] + n[0] * 0.5, P[1] + n[1] * 0.5, P[2] + n[2] * 0.5], n, 0.55, jk ? 'tack' : un ? 'dark' : 'sewn'));

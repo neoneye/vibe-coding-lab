@@ -136,7 +136,7 @@ function buildRobot(b, head, hr, hy, footAt = {}) {
   const egg = ball(robotMat, hr * 0.74, hr * 0.92, hr * 0.8, 0, hy, 0.4); egg.userData.bone = true; head.add(egg);   // the head, in the head's own group so it turns and nods
   for (const sgn of [1, -1]) {
     // arm: shoulder ball, upper arm, elbow ball with its pin, forearm, wrist ball, hand
-    const A = b.M.arm, tE = 0.5 * A, c = t => b.armFrame(sgn, t).c, seg = (t0, t1, k) => add(gridGeo(14, 14, (u, v) => { const t = lerp(t0, t1, v), e = Math.sqrt(Math.max(0, 1 - Math.pow(2 * v - 1, 8))); return b.armPoint(sgn, (sgn > 0 ? u : 1 - u) * TAU, t, b.armR(clamp(t, 0, A)) * k * e); }, true));
+    const A = b.armLen, tE = 0.5 * A, c = t => b.armFrame(sgn, t).c, seg = (t0, t1, k) => add(gridGeo(14, 14, (u, v) => { const t = lerp(t0, t1, v), e = Math.sqrt(Math.max(0, 1 - Math.pow(2 * v - 1, 8))); return b.armPoint(sgn, (sgn > 0 ? u : 1 - u) * TAU, t, b.armR(clamp(t, 0, A)) * k * e); }, true));
     knob(c(0.5), b.armR(0) * 0.86); seg(3, tE - 2.6, 0.74); knob(c(tE), b.armR(tE) * 0.8); pin(c(tE), b.armR(tE) * 1.75, 0.38);
     seg(tE + 2.6, A - 2.2, 0.72); knob(c(A), b.armR(A) * 0.78);
     const hc = c(A + 5.5), hb = ball(robotMat, 1.5, 4.8, 3.1, hc[0], hc[1], hc[2]), F = b.armFrame(sgn, A + 5.5); hb.lookAt(hc[0] + F.w[0], hc[1] + F.w[1], hc[2] + F.w[2]); hb.rotateX(PI / 2 - Math.acos(clamp(F.d[1], -1, 1)) * 0); G.add(hb);
@@ -209,7 +209,7 @@ function buildSkeleton(b, head, hr, hy, footAt = {}) {
     tube([st, [sgn * AS[0] * sgn * 0.5, st[1] + 1.4, st[2] + 0.8], [AS[0] * 0.9, AS[1] + 3.6, AS[2] - 0.4]], 0.6);          // collarbone
     const sc = [[AS[0] * 0.96, AS[1] + 3.4, AS[2] - 1.6], [sgn * F(y.shoulder).a * 0.3, y.shoulder - 1, -F(y.shoulder).db * 0.82], [sgn * F(y.armpit).a * 0.5, y.armpit - 7, -F(y.armpit - 7).db * 0.86]];
     const sg = new THREE.BufferGeometry().setFromPoints(sc.map(V)); sg.setIndex([0, 1, 2]); sg.computeVertexNormals(); G.add(new THREE.Mesh(sg, boneMat)); tube([sc[0], sc[1]], 0.5, 6);   // shoulder blade and its spine
-    const ac = t => b.armFrame(sgn, t).c, off = (t, du, dw) => { const f = b.armFrame(sgn, t); return [0, 1, 2].map(i => f.c[i] + f.A.u[i] * du + f.w[i] * dw); }, la = b.M.arm, tE = la * 0.5;
+    const ac = t => b.armFrame(sgn, t).c, off = (t, du, dw) => { const f = b.armFrame(sgn, t); return [0, 1, 2].map(i => f.c[i] + f.A.u[i] * du + f.w[i] * dw); }, la = b.armLen, tE = la * 0.5;
     knob(ac(0), 2.1); tube([0.5, 0.25 * la, tE - 1.5].map(ac), 1, 20); knob(ac(tE), 1.7, 1.5, 1.5);
     tube([off(tE + 1, 0.9, 0), off(lerp(tE, la, 0.5), 0.9, 0.2), off(la - 0.5, 1.1, 0)], 0.55, 20); tube([off(tE - 1, -0.8, -0.3), off(lerp(tE, la, 0.5), -0.8, 0), off(la - 0.5, -0.8, 0)], 0.5, 20);   // radius and ulna
     knob(ac(la + 0.9), 1.9, 1.1, 1.3);
@@ -270,13 +270,13 @@ function buildFigure() {
         const T = loop(al, lerp(0.84, 0.3, q)), A = b.armPoint(sgn, al, t, b.armR(Math.max(0, t)) * (1 + 0.24 * Math.exp(-Math.pow((t - 2) / 6, 2))));
         return [lerp(T[0], A[0], w), lerp(T[1], A[1], w), lerp(T[2], A[2], w)];
       }, true), skin));
-      figure.add(new THREE.Mesh(gridGeo(18, 24, (u, v) => b.armPoint(sgn, sgn > 0 ? TAU * u : -TAU * u, lerp(tJ, b.M.arm, v)), true), skin));
-      const hp = b.armPoint(sgn, 0, b.M.arm + 0.045 * H, 0), hf = b.armFrame(sgn, b.M.arm), hx = new THREE.Vector3(...hf.A.u), hy2 = new THREE.Vector3(...hf.d).negate();
+      figure.add(new THREE.Mesh(gridGeo(18, 24, (u, v) => b.armPoint(sgn, sgn > 0 ? TAU * u : -TAU * u, lerp(tJ, b.armLen, v)), true), skin));
+      const hp = b.armPoint(sgn, 0, b.armLen + 0.045 * H, 0), hf = b.armFrame(sgn, b.armLen), hx = new THREE.Vector3(...hf.A.u), hy2 = new THREE.Vector3(...hf.d).negate();
       if (S.hands === 'ellipsoid') { const hand = ball(skin, 2.2, 0.052 * H, 3.6, hp[0], hp[1], hp[2]); hand.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(hx, hy2, new THREE.Vector3().crossVectors(hx, hy2))); figure.add(hand); }
       else {   // a hand with fingers: wrist at the end of the arm, fingers on along it, the palm towards the body and the thumb forward
         // the arm's side axis points away from the body on both arms, so the palm is turned to face it; the right hand is the left one mirrored
-        const kh = H / 168 * 1.08 * (b.M.handK || 1) /* handK: hands larger or smaller than the height alone gives */, yA = new THREE.Vector3(hp[0] - hf.c[0], hp[1] - hf.c[1], hp[2] - hf.c[2]).normalize(), xA = hx.clone().negate(), zA = new THREE.Vector3().crossVectors(xA, yA);
-        const hand = handGroup(S.hands === 'jointed', b.armR(b.M.arm) / kh); hand.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xA, yA, zA)); hand.position.set(...hf.c); hand.scale.set(kh, kh, kh * sgn); figure.add(hand);
+        const kh = b.handLen / 19.15 /* handGroup is drawn 19.15 cm from the wrist to the tip of the middle finger, held flat */, yA = new THREE.Vector3(hp[0] - hf.c[0], hp[1] - hf.c[1], hp[2] - hf.c[2]).normalize(), xA = hx.clone().negate(), zA = new THREE.Vector3().crossVectors(xA, yA);
+        const hand = handGroup(S.hands === 'jointed', b.armR(b.armLen) / kh); hand.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xA, yA, zA)); hand.position.set(...hf.c); hand.scale.set(kh, kh, kh * sgn); figure.add(hand);
       }
     }
     const hr = (H - y.chin) / 2, hy = hr * 0.98 + 1.5, head = new THREE.Group(); head.position.set(0, y.chin - 1.5, 0.3);   // pivots at the top of the neck

@@ -91,11 +91,11 @@ function buildPieces() {
       const sgn = p.id.endsWith('L') ? 1 : -1, b = body, tEnd = p.spec.B(0)[1], tUa = p.spec.T(0)[1], tW = tUa + (p.spec.weld.depth || 0.45) * (tEnd - tUa),
         // It reaches a little past the part of the sleeve that is eased across to the armhole (up to 40 % of a jacket's
         // sleeve): with the arm swung and bent, that part can cut inside the arm as far down as the elbow.
-        t1 = Math.min(Math.max(0.36 * b.M.arm, tW + 4), tEnd - 1.5) /* never past the end of a short sleeve */, liner = new THREE.Group();
+        t1 = Math.min(Math.max(0.36 * b.armLen, tW + 4), tEnd - 1.5) /* never past the end of a short sleeve */, liner = new THREE.Group();
       // over the shoulder: the skin's own surface there (it swells past the arm's plain radius over the deltoid), a little proud of it
       if (shoulderSurf[sgn]) liner.add(new THREE.Mesh(gridGeo(28, 22, (u, v) => { const P = shoulderSurf[sgn](sgn > 0 ? TAU * u : -TAU * u, v), c = b.armFrame(sgn, lerp(-3.5, 13, v)).c, d = [P[0] - c[0], P[1] - c[1], P[2] - c[2]], l = Math.hypot(d[0], d[1], d[2]) || 1; return [P[0] + d[0] / l * 0.32, P[1] + d[1] / l * 0.32, P[2] + d[2] / l * 0.32]; }, true), mat));
       // and on down the upper arm
-      if (t1 > 12.5) liner.add(new THREE.Mesh(gridGeo(24, 16, (u, v) => { const t = lerp(12.5, t1, v); return b.armPoint(sgn, (sgn > 0 ? u : 1 - u) * TAU, t, b.armR(Math.min(b.M.arm, Math.max(0, t))) + 0.34); }, true), mat));
+      if (t1 > 12.5) liner.add(new THREE.Mesh(gridGeo(24, 16, (u, v) => { const t = lerp(12.5, t1, v); return b.armPoint(sgn, (sgn > 0 ? u : 1 - u) * TAU, t, b.armR(Math.min(b.armLen, Math.max(0, t))) + 0.34); }, true), mat));
       const ball = new THREE.Mesh(new THREE.SphereGeometry(b.armR(0) + 0.2, 24, 16), mat); ball.position.set(...b.armFrame(sgn, 0).c); liner.add(ball);
       // and the armhole itself is closed with a patch of the same cloth, lying just under the bodice's own surface.
       // Without it the shoulder showed as a sliver between the bodice edge and the sleeve when the arm moved.
@@ -285,7 +285,7 @@ function drawLabels() {
     if (S.mode !== 'stand') {
     w.set(0, M.height + 6, 0); putLabel(n++, `Height ${M.height} cm`, w);
     w.set(0, b.y.crotch / 2, 0).applyMatrix4(turnG.matrixWorld); putLabel(n++, `Inside leg ${Math.round(b.y.crotch)} cm`, w);
-    const hp = b.armPoint(1, 0, M.arm / 2, b.armR(M.arm / 2) + 7); w.set(...hp).applyMatrix4(turnG.matrixWorld); putLabel(n++, `Arm ${M.arm} cm`, w);
+    const hp = b.armPoint(1, 0, b.armLen / 2, b.armR(b.armLen / 2) + 7); w.set(...hp).applyMatrix4(turnG.matrixWorld); putLabel(n++, `Arm ${M.arm} cm`, w);
     }
     w.set(-M.shoulder / 2 - 16, b.y.shoulder + 5, 0).applyMatrix4(turnG.matrixWorld); putLabel(n++, `Shoulders ${M.shoulder} cm`, w);
   } else if (S.stage === 5) {

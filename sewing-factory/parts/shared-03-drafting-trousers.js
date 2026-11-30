@@ -12,7 +12,7 @@
     let hole = 0; for (const back of [false, true]) { let pr = null; for (let i = 0; i <= 20; i++) { const q = lerp(yU, yS, i / 20), X = back ? arcAt(q, PI, H + sc(q)) : arcAt(q, 0, H - sc(q)); if (pr) hole += Math.hypot(X - pr[0], q - pr[1]); pr = [X, q]; } } return hole; };
   const headLen = (r, tTop, tU) => { let L = 0, pr = null; for (let i = 0; i <= 64; i++) { const a = lerp(-PI, PI, i / 64), t = lerp(tTop, tU, (1 - Math.cos(a)) / 2), X = r(t) * a; if (pr) L += Math.hypot(X - pr[0], t - pr[1]); pr = [X, t]; } return L; };
   const fitSleeve = (body, shell, sc, yU, yS, sgn, rg, tTop, tU, ease = 0.985) => {   /* these quick lengths read the head a few per cent short of the drafted pattern, so aiming just under gives about 2 % of ease */
-    const hole = holeLen(shell, sc, yU, yS, sgn), fitted = d => t => Math.max(body.armR(clamp(t, 0, body.M.arm)) + 0.3, rg(t) - d * (1 - smooth(tU + 2, tU + 14, t)));
+    const hole = holeLen(shell, sc, yU, yS, sgn), fitted = d => t => Math.max(body.armR(clamp(t, 0, body.armLen)) + 0.3, rg(t) - d * (1 - smooth(tU + 2, tU + 14, t)));
     if (headLen(rg, tTop, tU) <= hole * ease) return rg;
     let lo = 0, hi = 6; for (let i = 0; i < 22; i++) { const m = (lo + hi) / 2; if (headLen(fitted(m), tTop, tU) > hole * ease) lo = m; else hi = m; }
     return fitted((lo + hi) / 2);
@@ -21,7 +21,7 @@
   // has room for the arm (0.8 cm all round). A fuller arm needs a bigger armhole; a fixed one left nothing for the sleeve to fit.
   const sleeveScoop = (body, shell, W, yU, yS, most = 0.27) => {   /* most: how much wider than W it may become */
     const H = PI / 2, A0 = body.rest.arms[1], tOf = P => SF.vec.dot(SF.vec.sub(P, A0.S), A0.d), tU = tOf(shell(H, yU)) + 1.5, tTop = Math.min(-0.5, tOf(shell(H, yS)));
-    const need = headLen(t => body.armR(clamp(t, 0, body.M.arm)) + 0.8, tTop, tU) / 0.985, len = w => holeLen(shell, scoop(w, yU, yS), yU, yS, 1);
+    const need = headLen(t => body.armR(clamp(t, 0, body.armLen)) + 0.8, tTop, tU) / 0.985, len = w => holeLen(shell, scoop(w, yU, yS), yU, yS, 1);
     if (len(W) >= need) return scoop(W, yU, yS);
     let lo = W, hi = W + most; for (let i = 0; i < 16; i++) { const m = (lo + hi) / 2; if (len(m) < need) lo = m; else hi = m; }
     return scoop(hi, yU, yS);

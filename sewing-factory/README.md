@@ -15,7 +15,7 @@ The Model page has a second row of figures, **After a person's measurements**, u
 |---|---|---|
 | Arnold Schwarzenegger | height 188, chest 145, waist 86, seat 102, neck 50, upper arm 56, forearm 45, wrist 19, thigh 72, knee 43, calf 51, ankle 25, shoulders 60, back length 47, waist to knee 58, knee to ankle 46, inside leg 87, arm 66 | where the elbow sits, hand and foot sizes |
 | Jeff Dabe | height 175, forearm 49 round | everything else: a standard man of that height, with large hands by eye |
-| Robert Wadlow | height 272, feet 47 long, arm span 288 (the arm length is worked out from it) | chest, waist, hips, shoulders and inside leg, scaled up from a standard man; hands follow the height |
+| Robert Wadlow | height 272, feet 47 long, arm span 288 (the arm length is worked out from it), hands 32 long | chest, waist, hips, shoulders and inside leg, scaled up from a standard man |
 | Marilyn Monroe | height 166, bust 89, waist 56, hips 89 (the dressmaker's figures as commonly quoted; unverified) | shoulders, arm, inside leg, shape of the bust |
 | Maci Currin | height 208, legs 135 and 134 long (measured to the hip) | inside leg 116, the longest the figure allows at that height; girths, shoulders and arm |
 | Naomi Campbell | height 178, bust 86, waist 64, hips 91 (agency card) | shoulders, arm, inside leg |
@@ -268,7 +268,9 @@ Two choices pick the starting figure: Woman or Man, and Medium or Large
 The bust/chest, waist and hip girths are rows of the EN 13402-3 body-dimension
 tables as printed on Wikipedia (women: bust 92 / waist 76 / hip 100 and
 140 / 124 / 142; men: chest 100 / waist 88 and 138 / 126), the heights are
-EN 13402 design heights, and the men's arm length is its height association. The
+EN 13402 design heights. Arm length runs straight from the shoulder point (the top of the shoulder)
+to the wrist; the standard's men's figures (65 and 67) are taped over a bent elbow, so the men here
+have 62 and 64.5, which gives an arm span a little over the height, as people have. The
 men's table has no hip column, so the men's hips, like every shoulder width,
 inside leg and shape slider, are this page's own proportions. The ASTM tables
 (D5585, D6240, D6960) are paywalled and were not used. Other figures are reached with the sliders.

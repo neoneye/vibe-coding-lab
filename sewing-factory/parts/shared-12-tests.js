@@ -36,11 +36,19 @@
       const ga = SF.buildGarment(id, a, {}), gb = SF.buildGarment(id, b, {});
       for (const p of ga.pieces) { const q = gb.byId[p.id]; assertNear(q.w, p.w, 0.05, `${id} ${p.id} width`); assertNear(q.h, p.h, 0.05, `${id} ${p.id} height`); assertNear(q.area, p.area, 0.5 + p.area * 0.002, `${id} ${p.id} area`); }
     }
-    const h0 = a.armPoint(1, 0, F.arm), h1 = b.armPoint(1, 0, F.arm);
+    const h0 = a.armPoint(1, 0, a.armLen), h1 = b.armPoint(1, 0, b.armLen);
     assert(h1[1] > h0[1] + 20 && h1[2] > h0[2] + 10, 'the hand goes up and forwards'); const S0 = a.legSect(a.y.ankle), k0 = [S0.cx, a.y.ankle, S0.cz], k1 = b.poseLeg(1, k0), piv = [a.pivX, a.y.crotch + 8];
     assertNear(2 * (k1[0] - k0[0]), F.inseam, 0.5, 'feet one inside-leg length further apart at 100 %');
     assertNear(Math.hypot(k1[0] - piv[0], k1[1] - piv[1]), Math.hypot(k0[0] - piv[0], k0[1] - piv[1]), 1e-6, 'the leg keeps its length');
     assert(b.hipDrop > 5 && a.hipDrop === 0, 'the hips come down');
+  });
+  SewTests.add('body: the arm tapes at its measurement from the shoulder point, and the arm span is about the height', () => {
+    for (const [id, F] of Object.entries(SF.FORMS)) {
+      const b = SF.makeBody({ ...F, armOut: 0, armFwd: 0, elbow: 0 }), w = b.armFrame(1, b.armLen).c, s = [F.shoulder / 2, b.y.shoulder];
+      assertNear(s[1] - w[1], F.arm, 0.01, `${id}: shoulder point to wrist, arm hanging`);
+      const t = SF.makeBody({ ...F, armOut: 90, armFwd: 0, elbow: 0 }), span = 2 * (t.armFrame(1, t.armLen).c[0] + t.handLen) / F.height;
+      const hi = F.handK > 1.5 ? 1.2 : 1.08; assert(span > 0.96 && span < hi, `${id}: arm span ${span.toFixed(3)} of the height`);
+    }
   });
   SewTests.add('body: buttocks and leg girths follow their parameters, and the hip girth is kept', () => {
     const F = SF.FORMS.w, a = SF.makeBody(F), b = SF.makeBody({ ...F, seat: 6, thigh: 130, calf: 80 });

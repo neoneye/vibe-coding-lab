@@ -51,7 +51,7 @@ const SF = {};
     { key: 'hip', label: 'Hip', min: 80, max: 165, step: 1 },
     { key: 'shoulder', label: 'Shoulder width', min: 32, max: 70, step: 0.5 },
     { key: 'inseam', label: 'Inside leg', min: 64, max: 150, step: 1 },
-    { key: 'arm', label: 'Arm length', min: 50, max: 90, step: 0.5 },
+    { key: 'arm', label: 'Arm length', min: 50, max: 95, step: 0.5 },
   ];
   // Shape of the bust; the bust girth itself is the "Chest / bust" measurement above.
   SF.BUST = [
@@ -116,28 +116,28 @@ const SF = {};
   SF.POSES = { Relaxed: { armOut: 17, armFwd: 3, elbow: 0, stance: 0 }, 'Arms down': { armOut: 5, armFwd: 3, elbow: 0, stance: 0 }, 'T-pose': { armOut: 86, armFwd: 0, elbow: 0, stance: 25 }, 'Arms forward': { armOut: 12, armFwd: 55, elbow: 25, stance: 12 }, 'Elbows bent': { armOut: 22, armFwd: 0, elbow: 85, stance: 20 } };
   // Presets. Bust/chest, waist and hip girths of the four figures are rows of the EN 13402-3
   // body-dimension tables (women: drop −16 cm; men: drop −12 cm, which has no hip column, so the men's hip is ours),
-  // heights are EN 13402 design heights, and the men's arm length is its height association. Shoulder width, inside
+  // heights are EN 13402 design heights, and arm lengths are straight, shoulder point to wrist (the standard's, for men 65 and 67, are taped over a bent elbow). Shoulder width, inside
   // leg and the shape sliders are this page's own proportions.
   const shape = (o = {}) => ({ bust: 0, bustDist: 18, bustHeight: 0, bustSpread: 100, bustLow: 5, bustHigh: 6.5, underRatio: 92, seat: 2, seatLow: 6, gap: 8, thigh: 100, knee: 100, calf: 100, ankle: 100, head: 100, ...o });
   SF.FORMS = {
     w: { name: 'Woman M', sex: 'Woman', size: 'Medium', std: 'EN 13402: bust 92', height: 168, chest: 92, waist: 76, hip: 100, shoulder: 38.5, inseam: 78, arm: 58, ...shape({ bust: 3.6, bustDist: 17.5, underRatio: 85, seat: 2.6 }) },
-    m: { name: 'Man M', sex: 'Man', size: 'Medium', std: 'EN 13402: chest 100', height: 176, chest: 100, waist: 88, hip: 102, shoulder: 45, inseam: 81, arm: 65, ...shape({ bustDist: 20, underRatio: 95, seat: 1.8 }) },
+    m: { name: 'Man M', sex: 'Man', size: 'Medium', std: 'EN 13402: chest 100', height: 176, chest: 100, waist: 88, hip: 102, shoulder: 45, inseam: 81, arm: 62, ...shape({ bustDist: 20, underRatio: 95, seat: 1.8 }) },
     wl: { name: 'Woman 3XL', sex: 'Woman', size: 'Large', std: 'EN 13402: bust 140', height: 168, chest: 140, waist: 124, hip: 142, shoulder: 43, inseam: 76, arm: 59, ...shape({ bust: 5.5, bustDist: 22, bustSpread: 125, bustLow: 7.5, underRatio: 90, seat: 3.6, seatLow: 7.5 }) },
     // Figures after well-known people, from published measurements (in cm). `std` says where each set comes from and how much of it is
     // published; what is not published is filled in from the standard figure of that height and marked as such there and in the README.
     arnold: { name: 'Arnold Schwarzenegger', sex: 'Man', size: 'Arnold Schwarzenegger', person: true, std: 'competition-era measurements: height 188, chest 145, waist 86, upper arm 56, thigh 72, calf 51; the rest as supplied', height: 188, chest: 145, waist: 86, hip: 102, shoulder: 60, inseam: 87, arm: 66,
       ...shape({ bustDist: 26, underRatio: 80, seat: 2.2, head: 102 }), backLen: 47, waistKnee: 58, kneeAnkle: 46, neckG: 50, upperArmG: 56, forearmG: 45, wristG: 19, thighG: 72, kneeG: 43, calfG: 51, ankleG: 25, kChest: 0.6, kWaist: 0.8, kHip: 0.75 },
-    dabe: { name: 'Jeff Dabe', sex: 'Man', size: 'Jeff Dabe', person: true, std: 'published: height 175, forearm 49 round; hands and the rest of the figure are estimates', height: 175, chest: 106, waist: 94, hip: 103, shoulder: 46.5, inseam: 80, arm: 64,
-      ...shape({ bustDist: 20, underRatio: 95, seat: 1.8 }), upperArmG: 40, forearmG: 49, wristG: 27, handK: 1.45 },
-    wadlow: { name: 'Robert Wadlow', sex: 'Man', size: 'Robert Wadlow', person: true, std: 'the tallest man ever measured: height 272, feet 47 long, arm span 288 (arm length worked out from it); girths, inside leg and shoulders are estimates scaled from a standard figure', height: 272, chest: 150, waist: 132, hip: 153, shoulder: 67, inseam: 145, arm: 82,
-      ...shape({ bustDist: 26, underRatio: 95, seat: 1.8, head: 85 }), footLen: 47 },
+    dabe: { name: 'Jeff Dabe', sex: 'Man', size: 'Jeff Dabe', person: true, std: 'published: height 175, forearm 49 round; hands and the rest of the figure are estimates', height: 175, chest: 106, waist: 94, hip: 103, shoulder: 46.5, inseam: 80, arm: 61.5,
+      ...shape({ bustDist: 20, underRatio: 95, seat: 1.8 }), upperArmG: 40, forearmG: 49, wristG: 27, handK: 1.62 },
+    wadlow: { name: 'Robert Wadlow', sex: 'Man', size: 'Robert Wadlow', person: true, std: 'the tallest man ever measured: height 272, feet 47 long, arm span 288 (arm length worked out from it), hands 32 long; girths, inside leg and shoulders are estimates scaled from a standard figure', height: 272, chest: 150, waist: 132, hip: 153, shoulder: 67, inseam: 145, arm: 94.5,
+      ...shape({ bustDist: 26, underRatio: 95, seat: 1.8, head: 85 }), footLen: 47, handK: 1.1 },
     monroe: { name: 'Marilyn Monroe', sex: 'Woman', size: 'Marilyn Monroe', person: true, std: 'dressmaker\u2019s figures as commonly quoted (unverified): height 166, bust 89, waist 56, hips 89; the rest are estimates', height: 166, chest: 89, waist: 56, hip: 89, shoulder: 37, inseam: 76, arm: 57,
       ...shape({ bust: 4.6, bustDist: 17.5, underRatio: 85, seat: 3 }) },
     currin: { name: 'Maci Currin', sex: 'Woman', size: 'Maci Currin', person: true, std: 'as supplied: height 208, legs 135 and 134 long, measured to the hip; the inside leg here is 116, the longest this figure allows for the height, and girths, shoulders and arm are estimates', height: 208, chest: 94, waist: 74, hip: 102, shoulder: 43, inseam: 116, arm: 70,
       ...shape({ bust: 3, bustDist: 18, underRatio: 86, seat: 2.4, head: 88 }) },
     campbell: { name: 'Naomi Campbell', sex: 'Woman', size: 'Naomi Campbell', person: true, std: 'agency card: height 178, bust 86, waist 64, hips 91; the rest are estimates', height: 178, chest: 86, waist: 64, hip: 91, shoulder: 39, inseam: 86, arm: 61,
       ...shape({ bust: 2.8, bustDist: 17, underRatio: 86, seat: 2.4, thigh: 94, calf: 94 }) },
-    ml: { name: 'Man 3XL', sex: 'Man', size: 'Large', std: 'EN 13402: chest 138', height: 184, chest: 138, waist: 126, hip: 134, shoulder: 52, inseam: 82, arm: 67, ...shape({ bustDist: 24, underRatio: 96, seat: 2.4 }) },
+    ml: { name: 'Man 3XL', sex: 'Man', size: 'Large', std: 'EN 13402: chest 138', height: 184, chest: 138, waist: 126, hip: 134, shoulder: 52, inseam: 82, arm: 64.5, ...shape({ bustDist: 24, underRatio: 96, seat: 2.4 }) },
   };
   // Stylised long-legged figures kept for the tests only (not offered in the page).
   SF.EXTREMES = {
@@ -356,16 +356,19 @@ const SF = {};
 
     // -------- arms: th = 0 is the outside of the arm, ±π the underarm, positive th is the front.
     // Pose: armOut swings the arm away from the body, armFwd swings it forwards, elbow bends the forearm forwards.
+    // The tape for `arm` starts at the shoulder point, on top of the shoulder; the joint the arm turns about is armDrop below it,
+    // so from the joint to the wrist it is armLen. t runs along armLen. (Running it over the whole of `arm` made every arm 5 cm too long.)
+    const armDrop = M.chest * 0.052 + 0.5, armLen = M.arm - armDrop, handLen = 0.108 * M.height * (M.handK || 1);   // handLen: wrist to fingertip, hand flat
     /* arm girths in cm (upperArmG at the biceps, forearmG at its fullest, wristG), where given */
     const armR = M.upperArmG || M.forearmG || M.wristG
-      ? (() => { const uR = (M.upperArmG || M.chest * 0.052 * TAU) / TAU, fR = (M.forearmG || M.chest * 0.043 * TAU) / TAU, wR = (M.wristG || M.chest * 0.031 * TAU) / TAU; return SF.pchip([0, 0.27 * M.arm, 0.5 * M.arm, 0.63 * M.arm, M.arm], [Math.min(uR, M.chest * 0.055), uR, 0.5 * (uR + fR) * 0.84, fR, wR]); })()
-      : SF.pchip([0, 0.5 * M.arm, M.arm], [M.chest * 0.052, M.chest * 0.043, M.chest * 0.031]);
+      ? (() => { const uR = (M.upperArmG || M.chest * 0.052 * TAU) / TAU, fR = (M.forearmG || M.chest * 0.043 * TAU) / TAU, wR = (M.wristG || M.chest * 0.031 * TAU) / TAU; return SF.pchip([0, 0.27 * armLen, 0.5 * armLen, 0.63 * armLen, armLen], [Math.min(uR, M.chest * 0.055), uR, 0.5 * (uR + fR) * 0.84, fR, wR]); })()
+      : SF.pchip([0, 0.5 * armLen, armLen], [M.chest * 0.052, M.chest * 0.043, M.chest * 0.031]);
     const P0 = Object.fromEntries(SF.POSE.map(d => [d.key, d.def]));
     const makeArms = pose => {
-      const tE = 0.5 * M.arm;
+      const tE = 0.5 * armLen;
       const arm = sgn => {
         const pv = k => (sgn < 0 && pose[k + 'R'] !== undefined ? pose[k + 'R'] : pose[k]) * PI / 180, a = pv('armOut'), f = pv('armFwd'), be = pv('elbow');   // the right arm may have its own values
-        const r0 = M.chest * 0.052, S = [sgn * (M.shoulder / 2 - r0 - 0.1), y.shoulder - r0 - 0.5, -0.2];   // the joint stays inside the shoulder whatever the arm's girth
+        const r0 = M.chest * 0.052, S = [sgn * (M.shoulder / 2 - r0 - 0.1), y.shoulder - armDrop, -0.2];   // the joint stays inside the shoulder whatever the arm's girth
         const d = [sgn * Math.sin(a), -Math.cos(a) * Math.cos(f), Math.cos(a) * Math.sin(f)];
         const u = [sgn * Math.cos(a), Math.sin(a) * Math.cos(f), -Math.sin(a) * Math.sin(f)];
         const w = [-sgn * (u[1] * d[2] - u[2] * d[1]), -sgn * (u[2] * d[0] - u[0] * d[2]), -sgn * (u[0] * d[1] - u[1] * d[0])];
@@ -379,7 +382,7 @@ const SF = {};
         return { A, c: [0, 1, 2].map(i => A.S[i] + A.d[i] * t1 + A.d2[i] * t2), d: A.d.map((v, i) => v * cb + A.w[i] * sb), w: A.w.map((v, i) => v * cb - A.d[i] * sb) };
       };
       const point = (sgn, th, t, r) => {
-        const F = frame(sgn, t), rr = r === undefined ? armR(clamp(t, 0, M.arm)) : r, c = Math.cos(th) * rr, s = Math.sin(th) * rr;
+        const F = frame(sgn, t), rr = r === undefined ? armR(clamp(t, 0, armLen)) : r, c = Math.cos(th) * rr, s = Math.sin(th) * rr;
         return [F.c[0] + F.A.u[0] * c + F.w[0] * s, F.c[1] + F.A.u[1] * c + F.w[1] * s, F.c[2] + F.A.u[2] * c + F.w[2] * s];
       };
       return { arms, frame, point };
@@ -387,7 +390,7 @@ const SF = {};
     const posed = makeArms({ ...P0, ...Object.fromEntries(SF.POSE.map(d => [d.key, M[d.key] ?? d.def])), ...Object.fromEntries(SF.POSE_R.filter(d => M[d.key] !== undefined).map(d => [d.key, M[d.key]])) });
     const arms = posed.arms, armPoint = posed.point, armFrame = posed.frame;
     const rest = makeArms(P0);   // patterns are drafted from the resting pose, so a pose never changes a cut piece
-    return { M, y, neckR, bustTh, CAP, CAPH, gapH, pivX, shiftIn, ringX, thOf, blendB, pEff, lower, sect, torso, girth, bump, legSect, leg, legSurf, hipBack, backOutline, frontOutline, legGirth, seat, legBack, seatY, yPiv, yMidThigh: ymid, poseLeg, legSwing: sgn => (sgn < 0 ? stR : stL), hipDrop, arms, armR, armPoint, armFrame, rest };
+    return { M, y, neckR, bustTh, CAP, CAPH, gapH, pivX, shiftIn, ringX, thOf, blendB, pEff, lower, sect, torso, girth, bump, legSect, leg, legSurf, hipBack, backOutline, frontOutline, legGirth, seat, legBack, seatY, yPiv, yMidThigh: ymid, poseLeg, legSwing: sgn => (sgn < 0 ? stR : stL), hipDrop, arms, armLen, handLen, armR, armPoint, armFrame, rest };
   };
 })();
 // ============================================================ part 2: garment surfaces, pattern pieces, operations
