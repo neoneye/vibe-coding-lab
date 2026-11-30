@@ -667,7 +667,8 @@ The rest are options on existing builders:
   snake marking).
 - **Floral sequin romper** (`sequinromper`, on the catsuit with short legs): the
   opening at the front runs straight down from a choker and curves in to a point,
-  drawn as it is seen head-on; the bodice front is two halves joined below it. The
+  drawn as it is seen head-on; the bodice front is two halves joined below it.
+  A zip runs up the back between its two halves, from the waist to the top of the choker. The
   edges of the opening and the wrists are bound in satin. New cloth *sequin mesh, in
   rows* and new print *embroidered flowers*: poppies, cream flowers and swallow-tailed
   teal leaves in satin stitch, which cover the cloth's own texture. The belt is left out.

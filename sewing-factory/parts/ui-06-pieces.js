@@ -37,7 +37,7 @@ function fabTex(f) {
   texCache.set(k, t); if (texCache.size > 40) { const first = texCache.keys().next().value; texCache.get(first).dispose(); texCache.delete(first); }
   return t;
 }
-const zipTexs = {}, ZIPS = { metal: ['#22252b', '#b9b3a2'], black: ['#0d0d0f', '#3a3a40'], gold: ['#cfb48c', '#e8c35a'], white: ['#e4e7ec', '#b9bec6'], teal: ['#5b55c4', '#8fb6d8'] };   // the tape and the teeth: black is a black zip with plastic teeth, gold brass teeth on beige tape
+const zipTexs = {}, ZIPS = { metal: ['#22252b', '#b9b3a2'], black: ['#0d0d0f', '#3a3a40'], gold: ['#cfb48c', '#e8c35a'], white: ['#e4e7ec', '#b9bec6'], teal: ['#5b55c4', '#8fb6d8'], rose: ['#cf9384', '#e6c493'] };   // the tape and the teeth: black is a black zip with plastic teeth, gold brass teeth on beige tape
 function zipTexture(style) {
   const k = ZIPS[style] ? style : 'metal'; if (zipTexs[k]) return zipTexs[k];
   const c = document.createElement('canvas'); c.width = 64; c.height = 32; const g = c.getContext('2d'), black = k === 'black';
@@ -117,7 +117,7 @@ function buildPieces() {
     if (ring || t.style === 'tack') { m.material.envMap = metalEnv(); m.material.envMapIntensity = ring ? 1.5 : 1.1; if (ring) m.material.roughness = 0.24; }   // polished metal has to have something to reflect
     if (wings) for (const sg of [1, -1]) { const w = new THREE.Mesh(new THREE.BoxGeometry(t.r * 0.95, 0.12, t.r * 0.2), m.material); w.position.set(sg * t.r * 0.62, 0, -t.r * 0.1); w.rotation.y = sg * 0.22; m.add(w); }   /* 'wings': a small bar with a swept wing each side; 'dark': a black sewn button */   /* 'ring': an open metal ring, not a solid disc */
     if (t.style === 'ball') { m.geometry.dispose(); m.geometry = new THREE.SphereGeometry(t.r, 24, 16); m.material = new THREE.MeshStandardMaterial({ color: t.colour || '#a9abb2', roughness: 0.22, metalness: 0.95, envMap: metalEnv(), envMapIntensity: 1.2 }); }   /* 'ball': a polished metal ball */
-    if (t.style === 'pull') { m.geometry.dispose(); m.geometry = new THREE.BoxGeometry(t.r, 0.34, t.r * 1.5); m.material = new THREE.MeshStandardMaterial({ color: t.colour || '#cfc7b2', roughness: 0.35, metalness: 0.6, envMap: metalEnv(), envMapIntensity: 1.1 }); const tab = new THREE.Mesh(new THREE.BoxGeometry(t.r * 0.95, 0.12, t.r * 2.4), m.material); tab.position.set(0, 0.2, t.r * 1.9); tab.rotation.x = 0.06; m.add(tab); }   /* 'pull': a zip slider with its tab hanging down */
+    if (t.style === 'pull') { m.geometry.dispose(); m.geometry = new THREE.BoxGeometry(t.r, 0.34, t.r * 1.5); m.material = new THREE.MeshStandardMaterial({ color: t.colour || '#cfc7b2', roughness: 0.35, metalness: 0.6, envMap: metalEnv(), envMapIntensity: 1.1 }); const tab = new THREE.Mesh(new THREE.BoxGeometry(t.r * 0.95, 0.12, t.r * 2.4), m.material); const hang = t.n[2] < -0.5 ? -1 : 1; /* on the back the trim is turned the other way up */ tab.position.set(0, 0.2, hang * t.r * 1.9); tab.rotation.x = hang * 0.06; m.add(tab); }   /* 'pull': a zip slider with its tab hanging down */
     if (ring) {   // each lace ends in a loop round the ring's rim, so it can be seen to hold on to it
       m.userData.knots = [];
       for (const sg of [1, -1]) { const id = 'bridge' + (sg > 0 ? 'L' : 'R'); if (!garment.byId[id]) continue;
