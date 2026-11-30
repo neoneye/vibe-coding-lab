@@ -329,7 +329,7 @@ let needBody = true, needGarment = true;
 function tuckIn() {
   if (!bootTuck[1] && !bootTuck[-1]) return;
   for (const p of garment.pieces) { if (!(p.spec.chart && p.spec.chart.f0)) continue;
-    const fn = bootTuck[p.pos[0] < 0 ? -1 : 1], yMax = Math.max(body.y.knee + 14, body.y.knee * 1.3); if (!fn) continue;
+    const fn = bootTuck[p.pos[0] < 0 ? -1 : 1], yMax = Math.max(body.y.knee + 14, body.y.knee * 1.3, (fn && fn.top || 0) + 2); if (!fn) continue;
     for (let k = 0; k < p.pos.length; k += 3) if (p.pos[k + 1] < yMax) { const Q = fn([p.pos[k], p.pos[k + 1], p.pos[k + 2]]); p.pos[k] = Q[0]; p.pos[k + 1] = Q[1]; p.pos[k + 2] = Q[2]; } }
   for (const t of garment.trims) { const fn = bootTuck[t.pos[0] < 0 ? -1 : 1]; if (fn && t.pos[1] < body.y.knee) t.pos = fn(t.pos); }
 }

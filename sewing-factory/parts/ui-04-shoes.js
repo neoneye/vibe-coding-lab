@@ -239,6 +239,19 @@ function footParts(b, sgn, heel, shoe, cover = Infinity, legs = null) {   // cov
         const yy = lerp(yB, yS, v), Pp = b.leg(sgn, sgn > 0 ? u : 1 - u, yy), S2 = b.legSect(yy), C = b.poseLeg(sgn, [sgn * S2.cx, yy, S2.cz]), dx = Pp[0] - C[0], dz = Pp[2] - C[2], dl = Math.hypot(dx, dz) || 1, off = e + 0.25 + topFlare * smooth(0.75, 1, v) - tk * (1 - smooth(0, tuck, v)) + pipeAt(sgn > 0 ? u : 1 - u, yy, dl) + (shoe.throat ? shoe.throat * k * Math.pow(Math.max(0, (dx * f[0] + dz * f[2]) / dl), 2) * Math.pow(smooth(hA + 7, hA - 3, yy), 1.6) : 0);   /* shoe.throat: low down, the front of the shaft comes forward this far, so it runs into the top of the foot in a curve, not at a corner */   /* the bottom of the shaft narrows into the foot of the boot, so the two meet in a soft crease, not a rim */
         return [Pp[0] + dx / dl * off, Pp[1], Pp[2] + dz / dl * off];
       }, true), shoe.upMat);
+      // Close-fitting legs go inside the boot, all of them: within the shaft every part of the cloth, its stitching too, is held
+      // closer to the leg than the leather is; just above the rim it is let out again. (Loose legs hang over the boot, which then
+      // stops inside the hem. The wedge boots have a tuck of their own, below.)
+      if (!shoe.wedge && legs && !legs.loose && !legs.sock && legs.hem < yS) {
+        const V3 = SF.vec, NA = 72, rows = []; for (let y = Math.min(legs.hem, hA) - 3; y <= yS + 10; y += 0.5) { const S2 = b.legSect(y), C = b.poseLeg(sgn, [sgn * S2.cx, y, S2.cz]), r = new Float32Array(NA), q = []; for (let i = 0; i < NA; i++) { const Q = b.leg(sgn, i / NA, y); q.push([(Math.atan2(Q[0] - C[0], Q[2] - C[2]) / TAU + 1) % 1 * NA, V3.dist(Q, C)]); } q.sort((m, n) => m[0] - n[0]);
+          for (let i = 0; i < NA; i++) { let n = q.findIndex(v => v[0] >= i); if (n < 0) n = 0; const B = q[n], A = q[(n + NA - 1) % NA], sp = (B[0] - A[0] + NA) % NA || 1; r[i] = lerp(A[1], B[1], clamp(((i - A[0] + NA) % NA) / sp, 0, 1)); } rows.push({ y, C, r }); }
+        const reach = 3.5, rim = Math.min(0.3, 0.55 * e);
+        tuckLegs = Q => { let n = 0, bd = 1e9; for (let i = 0; i < rows.length; i++) { const d = V3.dist(rows[i].C, Q); if (d < bd) { bd = d; n = i; } } if (n === rows.length - 1) return Q;
+          const A = rows[n], T = V3.norm(V3.sub(rows[Math.min(rows.length - 1, n + 1)].C, rows[Math.max(0, n - 1)].C)), h = V3.dot(V3.sub(Q, A.C), T), yy = A.y + h, w = 1 - smooth(yS - 0.2, yS + reach, yy); if (w <= 0) return Q;
+          const O = [0, 1, 2].map(i => A.C[i] + T[i] * h), dv = V3.sub(Q, O), r = V3.len(dv) || 1e-6, an = (Math.atan2(dv[0], dv[2]) / TAU + 1) % 1 * NA, i0 = Math.floor(an) % NA, rho = lerp(A.r[i0], A.r[(i0 + 1) % NA], an - Math.floor(an)) + lerp(-0.3, rim, smooth(yS - 5, yS - 0.6, yy)); if (r <= rho) return Q;
+          return [0, 1, 2].map(i => O[i] + dv[i] / r * lerp(r, rho, w)); };
+        tuckLegs.top = yS + reach;
+      }
       // what lies on the shaft: a zip up the inside of the leg, elastic gores at both sides, a pull tab at the back
       const y0 = yB, on = (uu, yy, lift) => { const v = (yy - y0) / (yS - y0), Pp = b.leg(sgn, uu, yy), S2 = b.legSect(yy), C = b.poseLeg(sgn, [sgn * S2.cx, yy, S2.cz]), dx = Pp[0] - C[0], dz = Pp[2] - C[2], dl = Math.hypot(dx, dz) || 1, off = e + 0.25 + topFlare * smooth(0.75, 1, clamp(v, 0, 1)) - tk * (1 - smooth(0, tuck, clamp(v, 0, 1))) + pipeAt(uu, yy, dl) + lift; return [Pp[0] + dx / dl * off, Pp[1], Pp[2] + dz / dl * off]; };
       const uOf = fn => { let bu = 0, bv = -Infinity; for (let i = 0; i < 72; i++) { const v = fn(b.leg(sgn, i / 72, (hA + yS) / 2)); if (v > bv) { bv = v; bu = i / 72; } } return bu; };
