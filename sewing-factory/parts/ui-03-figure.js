@@ -245,7 +245,7 @@ function buildHair(H, o) {   // H: the hair settings; o: { hr, hy, hs, pos, quat
 // towards +z) 19.15 cm long, and scaled and placed by the caller. It is drawn as an artist's wooden
 // hand is: each bone a separate piece with a ball between it and the next, and a ball at the wrist. The natural hand is smoothHand.
 let HAND_PALM = null, HAND_SEG = null;
-function handGroup(wristR) {
+function handGroup(wristR, oval) {
   const G = new THREE.Group(), add = (geo, sx, sy, sz, x, y, z) => { const m = new THREE.Mesh(geo, skin); m.userData.keepGeo = true; m.scale.set(sx, sy, sz); m.position.set(x, y, z); G.add(m); return m; };
   if (!HAND_PALM) HAND_PALM = gridGeo(28, 26, (u, v) => {   // the palm: flat, wider at the knuckles than at the wrist, thicker at the heel of the thumb
     /* counted round this way, the palm's faces look outwards; the other way they looked in, and from the back of the hand one saw into it */
@@ -255,7 +255,7 @@ function handGroup(wristR) {
   }, true);
   if (!HAND_SEG) HAND_SEG = new THREE.CylinderGeometry(0.9, 1, 1, 16, 1).translate(0, 0.5, 0);   // one bone: unit long from its base, a little narrower at the far end
   add(HAND_PALM, 1, 1, 1, 0, 0, 0);
-  add(SPHERE, wristR, wristR * 0.9, wristR, 0, -0.2, 0);   // the wrist
+  add(SPHERE, wristR * oval[0], wristR * 0.9, wristR * oval[1], 0, -0.2, 0);   // the wrist
   // a chain of bones from a base point: each turns towards the palm by its own angle (about the hand's z axis)
   const chain = (base, yaw, lean, lens, r, bends) => {
     const P = new THREE.Group(); P.position.set(...base); P.rotation.set(0, 0, 0); P.rotateX(yaw); P.rotateZ(-lean); G.add(P); let at = P, rr = r;
@@ -285,7 +285,8 @@ function handGroup(wristR) {
 // The natural hand: one continuous surface, not bones pushed together. The bones are round cones in the same frame as
 // handGroup; they are melted into each other (a smooth minimum of their distances) and the surface is read off a grid
 // (surface nets), once. The forearm's last HAND_CUFF cm are part of it, so there is no seam at the wrist either.
-let HAND_SMOOTH = null; const HAND_CUFF = 16, HAND_R0 = 3;   // HAND_R0: the wrist's radius in the kept copy
+let HAND_SMOOTH = null; const HAND_CUFF = 16, HAND_R0 = 3;   // HAND_R0: the forearm's radius at the top of the kept copy
+const handArmA = y => lerp(HAND_R0, 2.1, smooth(-16, 0.3, y)), handArmB = y => lerp(HAND_R0, 2.7, smooth(-16, 0.3, y));   // its half thickness and half width on down to the wrist
 function smoothHandBase() {
   const D = PI / 180, smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
   // distance to a round cone from a to b, radii ra to rb (the radius is taken at the nearest point of the bone)
@@ -306,7 +307,7 @@ function smoothHandBase() {
   const palm = [cone([0, 1.6, 0.95], [0, 8.6, 2.8], 1.2, 0.95), cone([0, 1.6, 0.35], [0, 9.0, 0.95], 1.2, 0.97), cone([0, 1.6, -0.35], [0, 8.7, -0.95], 1.2, 0.93), cone([0.05, 1.6, -0.95], [0.1, 8.0, -2.65], 1.2, 0.84),
     cone([0.35, 2.4, 1.5], [0.6, 4.6, 2.6], 1.1, 1.05) /* ball of the thumb */, cone([0.35, 2.8, -1.5], [0.25, 5.2, -2.1], 0.95, 0.8) /* heel of the hand */];
   // the forearm and wrist: round at the top, narrowing and flattening to the wrist's oval over the whole of the lower forearm, as an arm does
-  const wrist = (x, y, z) => { const t = smooth(-15.5, 0.5, y), u = smooth(-2, 3, y), in_ = smooth(-0.5, 7.5, y), a = lerp(lerp(lerp(HAND_R0, 1.95, t), 1.45, u), 0.2, in_), b = lerp(lerp(lerp(HAND_R0, 2.5, t), 2.4, u), 0.3, in_); return Math.max((Math.sqrt(x * x / (a * a) + z * z / (b * b)) - 1) * Math.min(a, b), y - 7); };   // and thinning out inside the palm, so it has no end to show
+  const wrist = (x, y, z) => { const u = smooth(-2, 3, y), in_ = smooth(-0.5, 7.5, y), a = lerp(lerp(handArmA(y), 1.45, u), 0.2, in_), b = lerp(lerp(handArmB(y), 2.45, u), 0.3, in_); return Math.max((Math.sqrt(x * x / (a * a) + z * z / (b * b)) - 1) * Math.min(a, b), y - 7); };   // and thinning out inside the palm, so it has no end to show
   const f = (x, y, z) => {
     if (y < -3) return wrist(x, y, z);   // nothing of the hand reaches this far up
     let d = palm[0](x, y, z); for (let i = 1; i < palm.length; i++) d = smin(d, palm[i](x, y, z), 1.0);
@@ -356,15 +357,14 @@ function smoothHandBase() {
   for (let o = 1; o < pos.length; o += 3) if (pos[o] < -HAND_CUFF) pos[o] = -HAND_CUFF;
   return { pos, nor, idx: keep };
 }
-// the kept copy fitted to a figure's forearm: rOf(y) is the arm's radius at y in the hand's frame (y < 0 is up the arm), and girth a
-// given wrist girth there, or nothing. The forearm is the figure's own at the top; the wrist follows the hand, and only partly
-// the arm's thickness, which follows the chest. ky shortens the forearm part where the arm is too short for it.
-function smoothHand(rOf, girth, ky) {
+// the kept copy fitted to a figure's forearm: secOf(y) is the arm's half thickness and half width at y in the hand's frame (y < 0 is
+// up the arm). ky shortens the forearm part where the arm is too short for it.
+function smoothHand(secOf, ky) {
   const { pos, nor, idx } = HAND_SMOOTH || (HAND_SMOOTH = smoothHandBase()), p = Float32Array.from(pos), q = Float32Array.from(nor), g = new THREE.BufferGeometry();
-  const wristK = girth ? girth / 14.6 : lerp(1, rOf(0) / HAND_R0, 0.4), fit = y => lerp(lerp(rOf(Math.min(y, 0) * ky) / HAND_R0, wristK, smooth(-15.5, 0, y)), 1, smooth(-1, 5, y));
+  const fit = y => { const v = Math.min(y, 0), S2 = secOf(v * ky), k = smooth(-1, 5, y); return [lerp(S2[0] / handArmA(v), 1, k), lerp(S2[1] / handArmB(v), 1, k)]; };
   for (let o = 0; o < p.length; o += 3) {   // the normals follow the stretch
-    const x = p[o], y = p[o + 1], z = p[o + 2], s = fit(y), ds = (fit(y + 0.05) - fit(y - 0.05)) / 0.1, k1 = y < 0 ? ky : 1; p[o] = x * s; p[o + 2] = z * s; p[o + 1] = y * k1;
-    const n = [nor[o] / s, (nor[o + 1] - ds / s * (x * nor[o] + z * nor[o + 2])) / k1, nor[o + 2] / s], l = Math.hypot(...n) || 1; for (let k = 0; k < 3; k++) q[o + k] = n[k] / l;
+    const x = p[o], y = p[o + 1], z = p[o + 2], s = fit(y), hi = fit(y + 0.05), lo = fit(y - 0.05), k1 = y < 0 ? ky : 1; p[o] = x * s[0]; p[o + 1] = y * k1; p[o + 2] = z * s[1];
+    const nx = nor[o] / s[0], nz = nor[o + 2] / s[1], n = [nx, (nor[o + 1] - (hi[0] - lo[0]) / 0.1 * x * nx - (hi[1] - lo[1]) / 0.1 * z * nz) / k1, nz], l = Math.hypot(...n) || 1; for (let k = 0; k < 3; k++) q[o + k] = n[k] / l;
   }
   g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.BufferAttribute(q, 3)); g.setIndex(idx);
   return new THREE.Mesh(g, skin);

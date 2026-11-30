@@ -250,7 +250,7 @@ function initUI() {
   $('cloth').onchange = e => setFab({ cloth: e.target.value });
   $('colour').oninput = e => setFab({ colour: e.target.value });
   const th = e => { S.thread = e.target.value; retexture(); }; $('thread').oninput = th;
-  $('dress').checked = S.dress; $('dress').onchange = e => { S.dress = e.target.checked; if (S.stage === 1) setStage(1); };
+  $('dress').checked = S.dress; $('dress').onchange = e => { S.dress = e.target.checked; needBody = true; if (S.stage === 1) setStage(1); };
   $('allBtn').onclick = () => { if (S.sel) select(null); else { S.over = {}; retexture(); } };
   $('play').onclick = () => { if (!S.playing && S.op === garment.ops.length - 1 && S.opT >= 1) setOp(0, 0); S.playing = !S.playing; uiPlay(); };
   $('prev').onclick = () => { S.playing = false; uiPlay(); setOp(S.opT > 0.05 ? S.op : S.op - 1, 0); };

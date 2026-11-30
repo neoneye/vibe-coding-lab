@@ -270,14 +270,15 @@ function buildFigure() {
         const T = loop(al, lerp(0.84, 0.3, q)), A = b.armPoint(sgn, al, t, b.armR(Math.max(0, t)) * (1 + 0.24 * Math.exp(-Math.pow((t - 2) / 6, 2))));
         return [lerp(T[0], A[0], w), lerp(T[1], A[1], w), lerp(T[2], A[2], w)];
       }, true), skin));
-      const cuff = Math.min(HAND_CUFF * b.handLen / 19.15, 0.5 * b.armLen - 4.5);   // how much of the forearm belongs to a natural hand: never up to the elbow's bend
-      figure.add(new THREE.Mesh(gridGeo(56, 24, (u, v) => b.armPoint(sgn, sgn > 0 ? TAU * u : -TAU * u, lerp(tJ, S.hands === 'natural' ? b.armLen - cuff + 0.1 : b.armLen, v)), true), skin)) /* a natural hand brings the end of the forearm with it */;
+      // a sleeve's rows are too far apart to follow a sharply bent elbow, and the elbow came through them: under a sleeve it is drawn a little slimmer
+      const slv = garment && S.dress !== false ? garment.byId['sleeve' + (sgn > 0 ? 'L' : 'R')] : null, A1 = b.arms[sgn], tuck = slv && slv.spec.B && slv.spec.B(0)[1] > A1.tE + 6 ? Math.min(1.1, A1.be * 0.9) : 0;
+      figure.add(new THREE.Mesh(gridGeo(56, 36, (u, v) => { const t = lerp(tJ, S.hands === 'natural' ? b.armLen - b.armCuff + 0.1 : b.armLen, v); return b.armPoint(sgn, sgn > 0 ? TAU * u : -TAU * u, t, b.armR(t) - tuck * smooth(A1.tE - 7, A1.tE - 2, t) * (1 - smooth(A1.tE + 2, A1.tE + 7, t))); }, true), skin)) /* a natural hand brings the end of the forearm with it */;
       const hp = b.armPoint(sgn, 0, b.armLen + 0.045 * H, 0), hf = b.armFrame(sgn, b.armLen), hx = new THREE.Vector3(...hf.A.u), hy2 = new THREE.Vector3(...hf.d).negate();
       if (S.hands === 'ellipsoid') { const hand = ball(skin, 2.2, 0.052 * H, 3.6, hp[0], hp[1], hp[2]); hand.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(hx, hy2, new THREE.Vector3().crossVectors(hx, hy2))); figure.add(hand); }
       else {   // a hand with fingers: wrist at the end of the arm, fingers on along it, the palm towards the body and the thumb forward
         // the arm's side axis points away from the body on both arms, so the palm is turned to face it; the right hand is the left one mirrored
         const kh = b.handLen / 19.15 /* handGroup is drawn 19.15 cm from the wrist to the tip of the middle finger, held flat */, yA = new THREE.Vector3(hp[0] - hf.c[0], hp[1] - hf.c[1], hp[2] - hf.c[2]).normalize(), xA = hx.clone().negate(), zA = new THREE.Vector3().crossVectors(xA, yA);
-        const hand = S.hands === 'natural' ? smoothHand(yy => b.armR(b.armLen + yy * kh) / kh, (b.M.wristG || 0) / kh, cuff / (HAND_CUFF * kh)) : handGroup(b.armR(b.armLen) / kh); hand.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xA, yA, zA)); hand.position.set(...hf.c); hand.scale.set(kh, kh, kh * sgn); figure.add(hand);
+        const hand = S.hands === 'natural' ? smoothHand(yy => { const t = b.armLen + yy * kh, r = b.armR(t) / kh, o = b.armOval(t); return [r * o[0], r * o[1]]; }, b.armCuff / (HAND_CUFF * kh)) : handGroup(b.armR(b.armLen) / kh, b.armOval(b.armLen)); hand.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xA, yA, zA)); hand.position.set(...hf.c); hand.scale.set(kh, kh, kh * sgn); figure.add(hand);
       }
     }
     const hr = (H - y.chin) / 2, hy = hr * 0.98 + 1.5, head = new THREE.Group(); head.position.set(0, y.chin - 1.5, 0.3);   // pivots at the top of the neck

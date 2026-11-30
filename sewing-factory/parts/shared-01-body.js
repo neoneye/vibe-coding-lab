@@ -360,9 +360,14 @@ const SF = {};
     // so from the joint to the wrist it is armLen. t runs along armLen. (Running it over the whole of `arm` made every arm 5 cm too long.)
     const armDrop = M.chest * 0.052 + 0.5, armLen = M.arm - armDrop, handLen = 0.108 * M.height * (M.handK || 1);   // handLen: wrist to fingertip, hand flat
     /* arm girths in cm (upperArmG at the biceps, forearmG at its fullest, wristG), where given */
-    const armR = M.upperArmG || M.forearmG || M.wristG
+    const armR0 = M.upperArmG || M.forearmG || M.wristG
       ? (() => { const uR = (M.upperArmG || M.chest * 0.052 * TAU) / TAU, fR = (M.forearmG || M.chest * 0.043 * TAU) / TAU, wR = (M.wristG || M.chest * 0.031 * TAU) / TAU; return SF.pchip([0, 0.27 * armLen, 0.5 * armLen, 0.63 * armLen, armLen], [Math.min(uR, M.chest * 0.055), uR, 0.5 * (uR + fR) * 0.84, fR, wR]); })()
       : SF.pchip([0, 0.5 * armLen, armLen], [M.chest * 0.052, M.chest * 0.043, M.chest * 0.031]);
+    // Over the lower forearm (armCuff: 16 cm on a hand 19 long, but never up to the elbow's bend) the arm narrows to the wrist and flattens
+    // from a circle to an oval. The wrist goes with the hand's size and only partly with the chest, unless its girth is given. armR is the
+    // radius of the circle as long round as the arm, armOval that circle's two stretches: thinner palm to back, wider thumb to little finger.
+    const handU = handLen / 19.15, armCuff = Math.min(16 * handU, 0.5 * armLen - 4.5), WR = 2.42, wristR = M.wristG ? M.wristG / TAU : handU * WR * lerp(1, M.chest * 0.031 / (handU * 3), 0.4);
+    const narrow = t => smooth(armLen - armCuff, armLen + 0.3, t), armR = t => lerp(armR0(t), wristR, narrow(t)), armOval = t => { const k = narrow(t); return [lerp(1, 2.1 / WR, k), lerp(1, 2.7 / WR, k)]; };
     const P0 = Object.fromEntries(SF.POSE.map(d => [d.key, d.def]));
     const makeArms = pose => {
       const tE = 0.5 * armLen;
@@ -382,7 +387,7 @@ const SF = {};
         return { A, c: [0, 1, 2].map(i => A.S[i] + A.d[i] * t1 + A.d2[i] * t2), d: A.d.map((v, i) => v * cb + A.w[i] * sb), w: A.w.map((v, i) => v * cb - A.d[i] * sb) };
       };
       const point = (sgn, th, t, r) => {
-        const F = frame(sgn, t), rr = r === undefined ? armR(clamp(t, 0, armLen)) : r, c = Math.cos(th) * rr, s = Math.sin(th) * rr;
+        const F = frame(sgn, t), rr = r === undefined ? armR(clamp(t, 0, armLen)) : r, o = armOval(t), c = Math.cos(th) * rr * o[0], s = Math.sin(th) * rr * o[1];
         return [F.c[0] + F.A.u[0] * c + F.w[0] * s, F.c[1] + F.A.u[1] * c + F.w[1] * s, F.c[2] + F.A.u[2] * c + F.w[2] * s];
       };
       return { arms, frame, point };
@@ -390,7 +395,7 @@ const SF = {};
     const posed = makeArms({ ...P0, ...Object.fromEntries(SF.POSE.map(d => [d.key, M[d.key] ?? d.def])), ...Object.fromEntries(SF.POSE_R.filter(d => M[d.key] !== undefined).map(d => [d.key, M[d.key]])) });
     const arms = posed.arms, armPoint = posed.point, armFrame = posed.frame;
     const rest = makeArms(P0);   // patterns are drafted from the resting pose, so a pose never changes a cut piece
-    return { M, y, neckR, bustTh, CAP, CAPH, gapH, pivX, shiftIn, ringX, thOf, blendB, pEff, lower, sect, torso, girth, bump, legSect, leg, legSurf, hipBack, backOutline, frontOutline, legGirth, seat, legBack, seatY, yPiv, yMidThigh: ymid, poseLeg, legSwing: sgn => (sgn < 0 ? stR : stL), hipDrop, arms, armLen, handLen, armR, armPoint, armFrame, rest };
+    return { M, y, neckR, bustTh, CAP, CAPH, gapH, pivX, shiftIn, ringX, thOf, blendB, pEff, lower, sect, torso, girth, bump, legSect, leg, legSurf, hipBack, backOutline, frontOutline, legGirth, seat, legBack, seatY, yPiv, yMidThigh: ymid, poseLeg, legSwing: sgn => (sgn < 0 ? stR : stL), hipDrop, arms, armLen, handLen, armCuff, armR, armOval, armPoint, armFrame, rest };
   };
 })();
 // ============================================================ part 2: garment surfaces, pattern pieces, operations
