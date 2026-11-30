@@ -190,9 +190,14 @@
         const mw = q => q < y.hip ? lerp(wAnk, wHip, smooth(m0, y.hip, q)) : lerp(wHip, wTop, smooth(y.hip, m1, q));
         const edge = sd => v => { const q = lerp(m0, m1, v); return [sd * mw(q) / 2, q]; };
         pieces.push({
-          id: 'mesh' + s, name: `Mesh side panel, ${side}`, chart: mch, grain: 0, nu: 6, nv: 64, layer: 0.5, fab: { print: 'mesh' },
+          id: 'mesh' + s, name: `Mesh side panel, ${side}`, chart: mch, grain: 0, nu: 10, nv: Math.round(34 * rowK) /* as many rows as the leg it lies on, or the leg shows through between them */, layer: 1, fab: { print: 'mesh' },
           B: lin([-mw(m0) / 2, m0], [mw(m0) / 2, m0]), T: lin([-mw(m1) / 2, m1], [mw(m1) / 2, m1]), L: edge(-1), R: edge(1),
         });
+        // The leg is cut away under the strip, or the holes in the mesh would only show the same cloth behind them. Its edges
+        // lie a little way in under the strip's, as a seam allowance does.
+        const F = pieces.find(p => p.id === 'front' + s), K = pieces.find(p => p.id === 'back' + s), pE = sd => { const seen = new Map(); return q => { if (!seen.has(q)) seen.set(q, pAt(q, sd * (mw(q) / 2 - 0.35))); return seen.get(q); }; }, pF = pE(-1), pK = pE(1);
+        Object.assign(F, { B: lin([0, m0], [pF(m0), m0]), T: lin([0, m1], [pF(m1), m1]), R: v => { const q = lerp(m0, m1, v); return [pF(q), q]; } });
+        Object.assign(K, { B: lin([pK(m0), m0], [1, m0]), T: lin([pK(m1), m1], [1, m1]), L: v => { const q = lerp(m0, m1, v); return [pK(q), q]; } });
       }
       if (o.cargo) { const c0 = clamp(y.knee + 7, yH + 6, yc - 22), c1 = c0 + 17; pieces.push({   // cargo pocket: a big patch pocket on the outside of the thigh
         id: 'cargo' + s, name: `Cargo pocket, ${side}`, chart: ch, grain: 0.5, nu: 8, nv: 10, layer: 1.6, B: lin([0.42, c0], [0.58, c0]), T: lin([0.42, c1], [0.58, c1]), L: lin([0.42, c0], [0.42, c1]), R: lin([0.58, c0], [0.58, c1]) }); }
@@ -247,15 +252,16 @@
     }
     const ops = [];
     const both = f => ['L', 'R'].map(f);
-    const hems = both(s => [`front${s}.hem`, `back${s}.hem`]).flat();
+    const hems = both(s => [`front${s}.hem`, ...(o.mesh ? [`mesh${s}.b`] : []), `back${s}.hem`]).flat();
     if (knit) {
       // stretch cloth: every seam is a four-thread overlock, every hem a coverstitch, and there is no fly
       ops.push({ name: 'Front and back rise seams', machine: 'overlock4', seam: 'superimposed', joins: [J('frontL.rise', 'frontR.rise'), J('backL.seat', 'backR.seat')], bring: ['frontL', 'frontR', 'backL', 'backR'], note: 'The two fronts are joined down the centre, then the two backs. A four-thread overlock seams and neatens at once, and its looped threads stretch with the cloth.' });
       ops.push({ name: 'Inside leg seam', machine: 'overlock4', seam: 'superimposed', joins: both(s => J(`front${s}.inseam`, `back${s}.inseam`, o.close ? 0.25 : 0.16)), note: 'One run from hem to hem through the crotch, where four layers meet.' });
-      ops.push({ name: 'Side seams', machine: 'overlock4', seam: 'superimposed', joins: both(s => J(`front${s}.side`, `back${s}.side`)), note: 'Closing the side seams turns the panels into two tubes.' });
+      if (o.mesh) ops.push({ name: 'Set in the mesh side panels', machine: 'overlock4', seam: 'superimposed', bring: ['meshL', 'meshR'], joins: both(s => [J(`mesh${s}.l`, `front${s}.side`, 0.15), J(`mesh${s}.r`, `back${s}.side`, 0.15)]).flat(), note: 'There is no side seam: a strip of open mesh runs down the outside of the leg from the waistband to the hem, and the fronts and backs are sewn to its two edges.' });
+      else ops.push({ name: 'Side seams', machine: 'overlock4', seam: 'superimposed', joins: both(s => J(`front${s}.side`, `back${s}.side`)), note: 'Closing the side seams turns the panels into two tubes.' });
       if (o.scrunch) ops.push({ name: 'Gather the back seam with elastic', machine: 'zigzag', seam: 'elastic', stitch: [{ e: 'backL.seat', s: [0.25, 0.9], in: 0.3, zig: true }], note: 'A short length of narrow elastic is stretched and zigzagged along the inside of the back seam. When it relaxes it gathers the seam into the "scrunch" that draws the cloth in between the buttocks.' });
       if (o.cargo) ops.push({ name: 'Sew on the cargo pockets', machine: 'lock', seam: 'topstitch', bring: ['cargoL', 'cargoR'], stitch: both(s => [`cargo${s}.l`, `cargo${s}.b`, `cargo${s}.r`]).flat().map(e => ({ e, in: 0.3, rows: 2 })), note: 'A large patch pocket is topstitched to the outside of each thigh, across the side seam, on three sides. On real cargo trousers it goes on before the inside leg is closed, while the leg still lies flat, and often has a pleat down its middle so it can bulge.' });
-      if (o.mesh) ops.push({ name: 'Coverstitch the mesh side panels', machine: 'cover', seam: 'hem', bring: ['meshL', 'meshR'], stitch: both(s => [{ e: `mesh${s}.l`, in: 0.3, rows: 2 }, { e: `mesh${s}.r`, in: 0.3, rows: 2 }]).flat(), note: 'On seamless sportswear the open mesh is knitted into the tube on a circular machine. Cut-and-sew leggings get the same look from a strip of mesh set down the outside of the leg, from the waistband to the hem, and coverstitched flat.' });
+      if (o.mesh) ops.push({ name: 'Coverstitch the mesh side panels', machine: 'cover', seam: 'topstitch', stitch: both(s => [{ e: `mesh${s}.l`, in: 0.3, rows: 2 }, { e: `mesh${s}.r`, in: 0.3, rows: 2 }]).flat(), note: 'On seamless sportswear the open mesh is knitted into the tube on a circular machine. Cut-and-sew leggings get the same look from a strip of mesh; its seams are coverstitched flat, so they do not rub.' });
       if (o.sidePocket) ops.push({ name: 'Link the pocket on', machine: 'lock', seam: 'topstitch', lay: true, bring: ['pocketR', 'pocketTopR', 'pocketRimR'], stitch: [{ e: 'pocketR.l', in: 0.3 }, { e: 'pocketR.b', in: 0.3 }, { e: 'pocketR.r', in: 0.3 }, { e: 'pocketRimR.b', in: 0.25 }, { e: 'pocketRimR.t', in: 0.25 }, { e: 'pocketTopR.b', in: 0.25 }, { e: 'pocketTopR.t', in: 0.25 }, { e: 'pocketTopR.l', in: 0.2 }, { e: 'pocketTopR.r', in: 0.2 }, { e: 'pocketR.t', in: 0.25 }], note: 'The pocket is knitted to shape. A ribbed strip finishes its mouth and a ribbed rim runs round the other three sides; the rim is what holds it to the hip. In a knitwear factory this is done loop by loop on a linking machine; here it is shown as a plain row of stitching.' });
       if (o.ribBand) ops.push({ name: 'Link on the ribbed waistband', machine: 'overlock4', seam: 'elastic', bring: ['band'], stitch: [{ e: 'band.b', in: 0.35 }], note: 'A deep band of two-by-two rib, knitted narrower than the hips it has to pass over. The rib itself is the elastic: its columns close up like a concertina and hold the shorts at the waist.' });
       else if (o.frontZip) ops.push({ name: 'Attach the waistband', machine: 'overlock4', seam: 'elastic', bring: ['band'], stitch: [{ e: 'band.b', in: 0.35 }], note: 'A doubled strip of the same stretch cloth, cut a little shorter than the waist. It is left open at the centre front for the zip.' });

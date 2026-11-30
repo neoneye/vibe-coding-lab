@@ -142,16 +142,16 @@
     const fr = (a, b) => [frac(a, yK, yT), frac(b, yK, yT)], fb = (a, b) => [frac(a, yK, ySB), frac(b, yK, ySB)];
     const edge = (sd, s) => ({ ['leg' + s]: [sd, ...fr(yK, yLeg)], ['side' + s]: [sd, ...fr(yLeg, ySB)], ['open' + s]: [sd, ...fr(ySB, yU)], ['arm' + s]: [sd, ...fr(yU, yS)], ['sh' + s]: [sd, ...fr(yS, yT)] });
     const sideF = fnq(q => lcF(q) - sc(q), yK, yT), sideB = fnq(q => PI - lcB(q), yK, ySB);
-    const top = th => { const d = Math.abs(th - PI) / H; return lerp(yLow, ySB, d * d) + (yJ - yLow) * Math.exp(-Math.pow(d / 0.15, 2)); };   // low across the back, with the tongue up the middle
+    const top = th => { const d = Math.abs(th - PI) / H; return lerp(yLow, ySB, d * d) + (yJ - yLow) * Math.exp(-Math.pow(d / 0.16, 2.8)); };   // low across the back, with the tongue up the middle
     const pieces = [
       { id: 'front', name: 'Front', chart: tc, grain: 0, nu: 20, nv: 44, B: lin([-t0, yK], [t0, yK]), T: fnp(-H, H, ynF), L: mir(sideF), R: sideF, segs: { ...edge('L', 'R'), ...edge('R', 'L'), crotch: ['B', 0, 1], neck: ['T', 0, 1] } },
-      { id: 'back', name: 'Back', chart: tc, grain: PI, nu: 28, nv: 30, fab: SILVER, B: lin([PI - t0, yK], [PI + t0, yK]), T: fnp(H, 3 * H, top), L: sideB, R: mir(sideB, PI), segs: { legL: ['L', ...fb(yK, yLeg)], sideL: ['L', ...fb(yLeg, ySB)], legR: ['R', ...fb(yK, yLeg)], sideR: ['R', ...fb(yLeg, ySB)], crotch: ['B', 0, 1], top: ['T', 0, 1] } },
+      { id: 'back', name: 'Back', chart: tc, grain: PI, nu: 88 /* the tongue is narrow: fewer columns cut its top off */, nv: 44, fab: SILVER, B: lin([PI - t0, yK], [PI + t0, yK]), T: fnp(H, 3 * H, top), L: sideB, R: mir(sideB, PI), segs: { legL: ['L', ...fb(yK, yLeg)], sideL: ['L', ...fb(yLeg, ySB)], legR: ['R', ...fb(yK, yLeg)], sideR: ['R', ...fb(yLeg, ySB)], crotch: ['B', 0, 1], top: ['T', 0, 1] } },
     ];
     const yG = y.crotch + 7, gs = fnq(q => lcF(q) * 0.96, yK, yG);
     pieces.push({ id: 'gusset', name: 'Gusset lining', chart: tc, grain: 0, nu: 6, nv: 8, layer: -0.4, B: lin([-t0 * 0.96, yK], [t0 * 0.96, yK]), T: lin([-lcF(yG) * 0.96, yG], [lcF(yG) * 0.96, yG]), L: mir(gs), R: gs });
     for (const sgn of [1, -1]) {   // strap: from the shoulder seam straight down the back to the top of the tongue
-      const q0 = lerp(yS, yT, 0.5), C = shell(sgn * H, q0), F = shell(sgn * (H - 0.3), q0 - 1), nF = outOf(F), Tx = shell(sgn * (PI - 0.05), yJ)[0];
-      const path = [[F[0] + nF[0] * 0.5, F[1] + 0.3, F[2] + nF[2] * 0.5], [C[0], C[1] + 0.45, C[2] + 0.5], [C[0], C[1] + 0.45, C[2]], ...crestToBack(shell, C, Tx, yJ + 0.4, 0.55)];
+      const q0 = lerp(yS, yT, 0.5), C = shell(sgn * H, q0), F = shell(sgn * (H - 0.3), q0 - 1), nF = outOf(F), Tx = sgn * 1.05;
+      const path = [[F[0] + nF[0] * 0.5, F[1] + 0.3, F[2] + nF[2] * 0.5], [C[0], C[1] + 0.45, C[2] + 0.5], [C[0], C[1] + 0.45, C[2]], ...crestToBack(shell, C, Tx, yJ - 2.4, 0.55)]   /* its end lies on the top of the tongue */;
       pieces.push({ id: 'strap' + (sgn > 0 ? 'L' : 'R'), name: `Back strap, ${sgn > 0 ? 'left' : 'right'}`, ribbon: true, width: 2.4, nv: 40, small: true, fab: BLUE, path, out: c => { if (c[2] < C[2] - 0.2) { const b = Math.min(1, (C[1] - c[1]) / 6); return norm([c[0] * b * 0.3, 1 - b, -1 - b]); } return [0, 1, 0.5]; } });
     }
     const hemE = ['front.legL', 'front.legR', 'back.legL', 'back.legR', 'front.neck', 'front.armL', 'front.armR', 'front.openL', 'front.openR', 'back.top'];
@@ -167,7 +167,7 @@
     if (o.deco) {
       const GOLD = { cloth: 'foil', print: 'solid', colour: '#d9ab3c' }, w = 0.42;
       // the tongue of the racer back, faced in gold
-      decoIds.push('tongue'); pieces.push({ id: 'tongue', name: 'Gold back yoke', chart: tc, grain: PI, nu: 16, nv: 10, layer: 1, fab: GOLD, B: lin([PI - w, top(PI - w) - 0.2], [PI + w, top(PI + w) - 0.2]), T: fnp(PI - w, PI + w, th => top(th) - 0.15), L: lin([PI - w, top(PI - w) - 0.2], [PI - w, top(PI - w) - 0.15]), R: lin([PI + w, top(PI + w) - 0.2], [PI + w, top(PI + w) - 0.15]) });
+      decoIds.push('tongue'); pieces.push({ id: 'tongue', name: 'Gold back yoke', chart: tc, grain: PI, nu: 40, nv: 16, layer: 1, fab: GOLD, B: lin([PI - w, top(PI - w) - 0.2], [PI + w, top(PI + w) - 0.2]), T: fnp(PI - w, PI + w, th => top(th) - 0.15), L: lin([PI - w, top(PI - w) - 0.2], [PI - w, top(PI - w) - 0.15]), R: lin([PI + w, top(PI + w) - 0.2], [PI + w, top(PI + w) - 0.15]) });
       // two scroll-shaped appliqués on the chest: each a pair of curved leaves
       for (const sgn of [1, -1]) for (const [k, a0, q0, a1, q1, bow] of [[1, 0.2, y.bust + 1, 0.78, y.bust + 7.5, 3], [2, 0.3, y.bust - 2.5, 0.85, y.bust + 2.5, -2.6]]) {
         const id = 'scroll' + (sgn > 0 ? 'L' : 'R') + k, P0 = sgn > 0 ? [a0, q0] : [-a1, q1], P1 = sgn > 0 ? [a1, q1] : [-a0, q0],   /* left to right in the chart on both sides, or the mirrored piece is inside out */ arc = d => u => [lerp(P0[0], P1[0], u), lerp(P0[1], P1[1], u) + d * Math.sin(PI * u)];
