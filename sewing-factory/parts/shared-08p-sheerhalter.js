@@ -1,12 +1,12 @@
   // -------- a see-through beach dress, after the owner's reference photos
 
   // A bow tied of narrow tape at a point: two loops and two long ends that hang down. P: the knot, out: the way it faces.
-  function tapeBow(id, name, P, w, loop, tail, spread = 1) {
+  function tapeBow(id, name, P, w, loop, tail, spread = 1, zAt = () => 0) {
     const out = [], at = (x, yy, z) => [P[0] + x, P[1] + yy, P[2] + z];
     for (const [sgn, s, sn] of [[1, 'L', 'left'], [-1, 'R', 'right']]) {
       const lp = []; for (let i = 0; i <= 16; i++) { const a = TAU * i / 16; lp.push(at(sgn * loop * 0.55 * (1 - Math.cos(a)) * 0.9, -loop * 0.42 * (1 - Math.cos(a)) * 0.55 + loop * 0.34 * Math.sin(a) * sgn * 0 + loop * 0.3 * Math.sin(a), 0.5 + 0.35 * Math.sin(a / 2))); }
       out.push({ id: id + 'Loop' + s, name: `${name}, ${sn} loop`, ribbon: true, width: w, nv: 24, small: true, out: () => [0, 0, 1], path: lp });
-      const tl = []; for (let i = 0; i <= 14; i++) { const t = i / 14; tl.push(at(sgn * spread * (0.5 + 1.6 * t) * Math.min(1, 6 * t), -tail * (sgn > 0 ? 1 : 0.9) * t, 0.6 + 0.3 * Math.sin(PI * t))); }
+      const tl = []; for (let i = 0; i <= 14; i++) { const t = i / 14; tl.push(at(sgn * spread * (0.5 + 1.6 * t) * Math.min(1, 6 * t), -tail * (sgn > 0 ? 1 : 0.9) * t, 0.6 + 0.3 * Math.sin(PI * t) + Math.max(0, zAt(P[1] - tail * t)))); }
       out.push({ id: id + 'End' + s, name: `${name}, ${sn} end`, ribbon: true, width: w, nv: 24, small: true, out: () => [0, 0, 1], path: tl });
     }
     return out;

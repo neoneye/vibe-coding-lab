@@ -189,6 +189,7 @@
       if (spec.rot) { const t = X; X = Y; Y = -t; }
       flat[2 * k] = X; flat[2 * k + 1] = Y;
     }
+    if (spec.flatPart) for (let k = 0; k < N; k++) { const c = spec.flatPart(par[2 * k], par[2 * k + 1]); flat[2 * k] = c[0] * stretch[0]; flat[2 * k + 1] = c[1] * stretch[1]; }   // a piece that is gathered on both sides is drawn flat by its own rule
     if (spec.unrollFrom) {   // from this row up the piece is laid flat by the lengths it really has, along the grid and across its squares: unrolled along level lines, a strap that lies across the top of the shoulder comes out hooked
       const j0 = Math.round(spec.unrollFrom * nv), R = []; for (let k = 0; k < N; k++) R.push((ch.f0 || ch.f)(par[2 * k], par[2 * k + 1]));
       const con = []; for (let j = j0 + 1; j <= nv; j++) for (let i = 0; i <= nu; i++) { const k = j * W + i; for (const [di, dj] of [[1, 0], [0, -1], [1, -1], [-1, -1]]) if (i + di <= nu && i + di >= 0) con.push([k, k + dj * W + di, dist(R[k], R[k + dj * W + di])]); }

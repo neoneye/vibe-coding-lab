@@ -72,6 +72,8 @@
     crochetstripe: { name: 'Shell-stitch stripes' },
     melange: { name: 'Mélange (heather)' },
     heather: { name: 'Fine heather' },
+    greycheck: { name: 'Small plaid' },
+    ladderlace: { name: 'Ladder lace' },
     mesh: { name: 'Open mesh' },
     dots: { name: 'Polka dots' },
     harlequin: { name: 'Harlequin diamonds' },
