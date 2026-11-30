@@ -70,10 +70,10 @@ function buildPieces() {
     const D = 30 + 9 * Math.max(0, p.spec.layer || 0) + (p.spec.ribbon ? 8 : 0), half = Math.max(Math.abs(ax[1]) * p.w, Math.abs(ay[1]) * p.h) / 2;
     const c = [fr.c[0] + nh[0] * D, Math.max(fr.c[1], half + 4), fr.c[2] + nh[2] * D];
     for (let k = 0; k < N; k++) {
-      const X = p.flat[2 * k], Y = p.flat[2 * k + 1];
+      const X = p.flat[2 * k], Y = p.flat[2 * k + 1], uX = p.worn ? p.worn.flat[2 * k] : X, uY = p.worn ? p.worn.flat[2 * k + 1] : Y;   /* a piece cut wider than it is worn keeps the scale of its cloth on the figure */
       T[3 * k] = tx + Y; T[3 * k + 1] = TY + 0.5 + 0.01 * n - turnG.position.y; T[3 * k + 2] = tz + X;   // the figure's group moves up and down with heels and stance; the table does not
       for (let a = 0; a < 3; a++) F[3 * k + a] = c[a] + ax[a] * X + ay[a] * Y;
-      uv[2 * k] = zip || p.spec.place ? (X / p.w + 0.5) : X / SF.TILE_CM; uv[2 * k + 1] = zip ? Y / 1.6 : p.spec.place ? Y / p.h + 0.5 : Y / SF.TILE_CM;   /* place: a placement print, one picture across the whole piece */
+      uv[2 * k] = zip || p.spec.place ? (X / p.w + 0.5) : uX / SF.TILE_CM; uv[2 * k + 1] = zip ? Y / 1.6 : p.spec.place ? Y / p.h + 0.5 : uY / SF.TILE_CM;   /* place: a placement print, one picture across the whole piece */
     }
     const idx = [];
     for (let j = 0; j < p.nv; j++) for (let i = 0; i < p.nu; i++) { const a = j * W + i, b = a + 1, cc = a + W, d = cc + 1; idx.push(a, b, d, a, d, cc); }

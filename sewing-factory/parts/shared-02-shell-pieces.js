@@ -270,7 +270,7 @@
       const sg = segs[name]; if (!sg) throw new Error(`${spec.id}: no edge "${name}"`);
       const [side, s0, s1] = sg, across = side === 'L' || side === 'R';
       const steps = n || Math.max(4, Math.round((across ? nv : nu) * Math.abs(s1 - s0)) * 2);
-      const d = inset ? clamp(inset / Math.max(1, across !== !!spec.rot ? piece.w : piece.h), 0, 0.45) : 0, out = [];
+      const d = inset ? clamp(inset / Math.max(1, across !== !!spec.rot ? (piece.worn || piece).w : (piece.worn || piece).h), 0, 0.45) : 0, out = [];
       for (let k = 0; k <= steps; k++) {
         const s = lerp(s0, s1, k / steps);
         if (inset && spec.trueInset) {   // measured on the worn piece, for a piece whose rows lie much further apart in one place than in another
@@ -294,15 +294,16 @@
       return o;
     };
     // frame for the exploded view: flat axes ex, ey expressed in the world, and the worn centre
-    const c = piece.at(0.5, 0.5), h = 0.15;
+    const frame = () => { const c = piece.at(0.5, 0.5), h = 0.15;
     const d1 = sub(piece.flatAt(0.5 + h, 0.5).concat(0), piece.flatAt(0.5 - h, 0.5).concat(0)), w1 = sub(piece.at(0.5 + h, 0.5), piece.at(0.5 - h, 0.5));
     const d2 = sub(piece.flatAt(0.5, 0.5 + h).concat(0), piece.flatAt(0.5, 0.5 - h).concat(0)), w2 = sub(piece.at(0.5, 0.5 + h), piece.at(0.5, 0.5 - h));
     const det = (d1[0] * d2[1] - d1[1] * d2[0]) || 1;
-    piece.frame = {
+    return {
       c, n: piece.norAt(0.5, 0.5),
       ex: norm([0, 1, 2].map(k => (d2[1] * w1[k] - d1[1] * w2[k]) / det)),
       ey: norm([0, 1, 2].map(k => (-d2[0] * w1[k] + d1[0] * w2[k]) / det)),
-    };
+    }; };
+    piece.frame = frame(); piece.reframe = () => { piece.frame = frame(); };
     return piece;
   }
 

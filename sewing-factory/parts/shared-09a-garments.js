@@ -594,6 +594,18 @@
     const necks = pieces.filter(p => p.spec.segs && p.spec.segs.neck && !NECKBAND.test(p.id));
     if (necks.length) { const NL = necks.reduce((a, p) => a + p.edgeLen('neck'), 0);
       for (const p of pieces) if (NECKBAND.test(p.id) && !p.spec.ribbon && !joined.has(p.id) && NL > 5) { const was = p.edgeLen('b'); if (Math.abs(was - NL) > Math.max(0.3, NL * 0.01)) { SF.fitFlat(p, 'b', NL); p.fitted = { edge: 'b', from: was, to: NL }; } } }
+    // A binding and a doubled band are drawn on the figure as they are worn, but cut wider: a binding four times its finished width
+    // (with the allowances round it), a band twice its height. The pattern piece is drawn at the size it is cut. A binding is cut
+    // straight, as long as the edge it is sewn to, and from a stretch cloth across the roll. How the worn piece lay is kept in
+    // p.worn: the cloth on the figure keeps its scale.
+    const keep = p => { p.worn = { flat: p.flat.slice(), w: p.w, h: p.h }; };
+    for (const o of ops) if (/^Bind /.test(o.name)) for (const bid of o.bring || []) { const p = byId[bid]; if (!p || p.worn || p.spec.ribbon || p.spec.kind === 'zip') continue;
+      const e = Object.fromEntries(['l', 'r', 'b', 't'].map(k => [k, p.edgeLen(k)])), alongV = Math.max(e.l, e.r) > Math.max(e.b, e.t), far = alongV ? Math.max(e.l, e.r) : Math.max(e.b, e.t), w = p.area / (far || 1); if (w >= 4 || far < 3 * w) continue;
+      const mine = (o.joins || []).map(j => [j.a, j.b].find(x => x.length === 1 && x[0][0] === bid)).find(Boolean), len = mine ? p.edgeLen(mine[0][1]) : alongV ? (e.l + e.r) / 2 : (e.b + e.t) / 2; if (len < 0.6 * far) continue;
+      const cw = Math.max(0.4, 4 * Math.max(0.6, w) - 2), give = ((SF.CLOTHS[(p.spec.fab || {}).cloth || G.cloth] || {}).stretch || 0) >= 20, W = p.nu + 1; keep(p); p.strip = { w, len, cut: cw + 2, across: give };
+      for (let j = 0; j <= p.nv; j++) for (let i = 0; i <= p.nu; i++) { const t = (alongV ? j / p.nv : i / p.nu) - 0.5, s = (alongV ? i / p.nu : j / p.nv) - 0.5, X = t * len, Y = (alongV ? -s : s) * cw, k = 2 * (j * W + i); p.flat[k] = give ? X : -Y; p.flat[k + 1] = give ? Y : X; }
+      SF.reflat(p); p.reframe(); }
+    for (const p of pieces) if (p.spec.doubled) { keep(p); for (let k = 1; k < p.flat.length; k += 2) p.flat[k] *= 2; SF.reflat(p); }
     return { id, G, pieces, byId, trims: raw.trims, ops, legs: raw.legs, notions: raw.notions || [] };
   };
   const NECKBAND = /^(collar|hood|neckBand)/i;
