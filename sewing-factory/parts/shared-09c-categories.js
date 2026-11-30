@@ -7,7 +7,7 @@
     ['Bikinis', 'bikini stripebikini bluebikini whitebottom neckset heartset'],
     ['Bodysuits', 'zipbody halterbody zipkeyhole meshzip openback sequinbody redfoilbody bronzebody sheervbody lacehalter'],
     ['Rompers and unitards', 'flowerromper pinkromper sportromper plaidromper redunitard yokeunitard'],
-    ['Catsuits and jumpsuits', 'catsuitred catsuitbeige goldsuit ladderjersey ladderwet sequinsuit tailoredsuit crewnavy prisonorange hazmat'],
+    ['Catsuits and jumpsuits', 'catsuitred catsuitbeige goldsuit ladderjersey ladderwet sequinsuit tailoredsuit crewnavy prisonorange overalls hazmat'],
     ['Lingerie and corsets', 'wingcorset lacehalter lacebralette heartset meshbrief redfoilbody sequinbody fishnets lacestockings'],
     ['Tops', 'croptop tubetop vesttop holotop seamtee meshtee meshtop greytee cardigan wraptee crosstop cablehalter gatherhalter bandhalter ladderhalter brownhalter lacebralette wingcorset'],
     ['Shirts', 'shirt satinshirt snapshirt goldleopard patrol'],

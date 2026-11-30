@@ -1,0 +1,49 @@
+  // -------- denim overalls, after the owner's reference photos
+
+  // Overalls: the jeans with wide legs, a band across the front, a bib with a patch pocket, and a back that rises in two halves to
+  // between the shoulder blades and parts there into a V. Straps go from the back over the shoulders to buckles on the bib. The
+  // sides are buttoned; there is no waistband behind and the fly is only stitched.
+  function overalls(body, fit) {
+    const y = body.y, H = PI / 2, e = fit.ease, g = trousers(body, { length: fit.length, rise: fit.rise, ease: e, hem: fit.hem }, { denim: true, high: true, long: true, wide: true }), K = body.M.chest / 92;
+    const drop = /^(band|zip|loop\d+)$/, yTop = y.waist - 1.5 + fit.rise, bh = 5.2, yB = yTop + bh, yBib = Math.min(y.shoulder - 6, y.bust + fit.bib), pieces = g.pieces.filter(p => !drop.test(p.id));
+    // the front band
+    const bandSh = SF.makeShell(body, { ease: e + 0.15, loose: 0 }), bc = torsoChart(bandSh), hang = SF.makeShell(body, { ease: e + 0.1, loose: 0.3, hangTop: y.bust, soft: true }), shell = (th, q) => q > yB + 9 ? hang(th, q) : lerp3(bandSh(th, q), hang(th, q), smooth(yB - 1, yB + 9, q)) /* from the bust it hangs, and comes in to the band */, tc = torsoChart(shell);
+    pieces.push({ id: 'bandF', name: 'Front band', chart: bc, grain: 0, nu: 40, nv: 6, layer: 1, B: lin([-H, yTop - 0.4], [H, yTop - 0.4]), T: lin([-H, yB], [H, yB]), L: lin([-H, yTop - 0.4], [-H, yB]), R: lin([H, yTop - 0.4], [H, yB]), segs: { low: ['B', 0, 1], top: ['T', 0, 1], sideR: ['L', 0, 1], sideL: ['R', 0, 1] } });
+    // the bib: as wide as the front at the band, and drawn in to its top in two almost straight lines
+    const y0 = yB - 0.5, xT = fit.top / 2 * K, xW = shell(H, y0)[0] * 0.9, xE = q => lerp(xW, xT, Math.pow(frac(q, y0, yBib), 0.9)), aE = q => SF.angOut(shell, q, xE(q), false), side = fnq(aE, y0, yBib);
+    pieces.push({ id: 'bib', name: 'Bib', chart: tc, grain: 0, nu: 30, nv: 40, B: lin([-aE(y0), y0], [aE(y0), y0]), T: lin([-aE(yBib), yBib], [aE(yBib), yBib]), L: mir(side), R: side, segs: { low: ['B', 0, 1], top: ['T', 0, 1], sideR: ['L', 0, 1], sideL: ['R', 0, 1] } });
+    const yF = yBib - 3.2, fS = fnq(aE, yF, yBib);
+    pieces.push({ id: 'bibBand', name: 'Bib facing', chart: tc, grain: 0, nu: 24, nv: 4, layer: 0.8, B: lin([-aE(yF), yF], [aE(yF), yF]), T: lin([-aE(yBib), yBib], [aE(yBib), yBib]), L: mir(fS), R: fS });
+    // things laid on the bib are drawn by their place as seen from the front
+    const flatCh = { orient: 1, yq: true, f: (x, q) => shell((x < 0 ? -1 : 1) * SF.angOut(shell, q, Math.abs(x), false), q) }, pw = 7.4 * K, pt = yF - 1.6, pb = Math.max(y0 + 3.5, pt - 14.5), pE = q => pw * lerp(0.94, 1, frac(q, pb, pt)), pB = u => [lerp(-pE(pb), pE(pb), u), pb - 1.6 * (1 - Math.abs(2 * u - 1)) + 1.6];
+    pieces.push({ id: 'bibPocket', name: 'Bib pocket', chart: flatCh, grain: 0, nu: 20, nv: 18, layer: 1.2, B: pB, T: lin([-pw, pt], [pw, pt]), L: fnq(q => -pE(q), pb + 1.6, pt), R: fnq(pE, pb + 1.6, pt) });
+    // the back
+    const yE = y.shoulder - 4.5, yV = yE - 9, xo = fit.strap + 2.1, backSh = SF.makeShell(body, { ease: e + 0.1, loose: 0, soft: true }), bk = torsoChart(backSh), xS = backSh(H, yB)[0], xO = q => lerp(xS, xo, 1 - Math.pow(1 - frac(q, yB, yE), 2.6)), aO = q => q <= yB ? H : SF.angOut(backSh, q, xO(q), true), xI = q => 1.5 * Math.pow(frac(q, yV, yE), 1.2), aI = q => q <= yV ? 0 : SF.angOut(backSh, q, xI(q), true);
+    for (const [s, sn] of [['L', 'left'], ['R', 'right']]) pieces.push({ ...place(s, true, { chart: bk, nu: 22, nv: 80, inn: fnq(aI, yTop, yE), out: fnq(aO, yTop, yE), B: lin([0, yTop], [H, yTop]), T: lin([aI(yE), yE], [aO(yE), yE]), edges: { cb: ['in', 0, frac(yV, yTop, yE)], vee: ['in', frac(yV, yTop, yE), 1], side: ['out', 0, frac(yB, yTop, yE)], arm: ['out', frac(yB, yTop, yE), 1], low: ['B', 0, 1], top: ['T', 0, 1] } }), id: 'upB' + s, name: `Back panel, ${sn}` });
+    // straps
+    const xs = xT - fit.strap / 2 - 0.4, ST = strapTop(body, backSh, y.armpit - 3.5, { at: (yBib - y.armpit) / (y.shoulder - y.armpit), x: xs / body.sect(y.shoulder).a, w: fit.strap }), trims = [], clips = [];
+    for (const sgn of [1, -1]) { const s = sgn > 0 ? 'L' : 'R', sp = wideStrap(body, backSh, ST, sgn, 'strap' + s, `Shoulder strap, ${sgn > 0 ? 'left' : 'right'}`, fit.strap, xo - fit.strap / 2 - 0.05, yE - 1.2, 0.2, yBib - 0.6); sp.small = false; pieces.push(sp);
+      const at = (x, q, d) => { const P = flatCh.f(sgn * x, q), n = norm([P[0] * 0.4, 0, P[2]]); return [[P[0] + n[0] * d, P[1], P[2] + n[2] * d], n]; };
+      const [P, n] = at(xs, yBib - 1.7, 0.75), [Q, m] = at(xs, yBib + 0.9, 1.0); trims.push(button('bbtn' + s, 'bib', P, n, 1.0, 'steel'), { ...button('buckle' + s, 'bib', Q, m, 1.75, 'ring'), colour: '#c9ccd2' }); clips.push('bbtn' + s, 'buckle' + s);
+      [[bandSh, yTop + 2.6, 'bandF'], [bandSh, yTop - 2.6, 'front' + s], [bandSh, yTop - 6.4, 'front' + s]].forEach(([sh, q, host], i) => { const P = sh(sgn * (H - 0.3), q), n = norm([P[0], 0, P[2]]); trims.push(button(`sbtn${s}${i + 1}`, host, [P[0] + n[0] * 0.55, P[1], P[2] + n[2] * 0.55], n, 0.85, 'steel')); }); }
+    const sides = ['L', 'R'], scoop = [[0.55, 1], [0.56, 0.975], [0.61, 0.94], [0.7, 0.91], [0.83, 0.89], [1, 0.882]], N = g.ops.filter(q => !/Set the zip|belt loops|^Buttonhole|tack button|Attach the waistband/.test(q.name));
+    const rise = N.find(q => /Front rise/.test(q.name)), sideOp = N.find(q => q.name === 'Side seams'), fly = g.ops.find(q => /Set the zip/.test(q.name)).stitch;
+    Object.assign(rise, { name: 'Front rise seam', stitch: [{ e: 'frontL.rise', in: 0.2, rows: 2 }], note: 'The centre front is closed all the way up. Overalls open at the sides, so they need no fly.' });
+    sideOp.joins.push(...sides.map(s => J(`bandF.side${s}`, `upB${s}.side`, 0.3))); sideOp.note = 'The side seams are sewn up to a hand below the waist. Above that each side is faced and laps over, and is closed with three buttons.'; sideOp.bring = ['bandF', 'upBL', 'upBR'];
+    const k = N.indexOf(sideOp);
+    N.splice(k, 0,
+      { name: 'Topstitch the mock fly and the pocket openings', machine: 'lock', seam: 'topstitch', stitch: [...fly, ...sides.map(s => ({ p: 'front' + s, uv: scoop, rows: 2 }))], note: 'The J of a fly is stitched on for looks. The curved openings of the front pockets are faced and topstitched with two rows; the pocket bags hang inside.' },
+      { name: 'Join the halves of the back', machine: 'felled', seam: 'felled', joins: [J('upBL.cb', 'upBR.cb')], bring: ['upBL', 'upBR'], note: 'A felled seam up the middle of the back to where it parts.' },
+      { name: 'Sew the back to the legs', machine: 'felled', seam: 'felled', joins: sides.map(s => J(`upB${s}.low`, `yoke${s}.waist`, 0.4)), note: 'The back panel is joined to the yokes at the waist. With no waistband, the back of the overalls is one surface from the legs to the shoulders.' },
+      { name: 'Sew on the bib pocket', machine: 'lock', seam: 'topstitch', bring: ['bibPocket', 'bib'], stitch: [...['bibPocket.l', 'bibPocket.b', 'bibPocket.r'].map(q => ({ e: q, in: 0.35, rows: 2 })), { e: 'bibPocket.t', in: 1.4, rows: 2 }, { p: 'bibPocket', uv: [[0.3, 0.9], [0.4, 0.04]], rows: 1 }, { p: 'bibPocket', uv: [[0.7, 0.9], [0.6, 0.04]], rows: 1 }], note: 'A patch pocket with a pointed foot goes on while the bib is flat. Two slanting rows divide it: the middle is for a pencil.' },
+      { name: 'Face the top of the bib', machine: 'lock', seam: 'hem', bring: ['bibBand'], stitch: [{ e: 'bibBand.b', in: 0.3, rows: 2 }, { e: 'bibBand.t', in: 0.3 }, { e: 'bibBand.l', in: 0.3 }, { e: 'bibBand.r', in: 0.3 }, { e: 'bib.top', in: 0.3 }, { p: 'bibBand', uv: [[0.5, 0.02], [0.5, 0.98]] }], note: 'A doubled strip stiffens the top edge, which carries the buttons.' },
+      { name: 'Hem the sides of the bib and the back', machine: 'lock', seam: 'hem', stitch: [...['bib.sideL', 'bib.sideR', 'upBL.arm', 'upBR.arm'].map(q => ({ e: q, in: 0.9, rows: 2 })), ...['upBL.vee', 'upBR.vee'].map(q => ({ e: q, in: 0.5 }))], note: 'The slanting edges are turned twice and topstitched with two rows.' },
+      { name: 'Sew the bib and the legs to the front band', machine: 'lock', seam: 'topstitch', joins: [J('bandF.low', 'frontR.waist+frontL.waist', 1)], bring: ['bandF'], stitch: [{ e: 'bandF.low', in: 0.3, rows: 2 }, { e: 'bandF.top', in: 0.3, rows: 2 }, { e: 'bib.low', in: 0.2 }], note: 'The doubled band takes the bottom of the bib between its layers along its top edge and the tops of the front legs along its lower one.' });
+    N.push(
+      { name: 'Sew the straps to the back', machine: 'lock', seam: 'topstitch', bring: ['strapL', 'strapR'], stitch: [...sides.flatMap(s => [{ e: `strap${s}.l`, in: 0.3 }, { e: `strap${s}.r`, in: 0.3 }]), { e: 'upBL.top', in: 0.4 }, { e: 'upBR.top', in: 0.4 }], tacks: sides.map(s => [`strap${s}`, 0.5, 0.97]), note: 'Each strap is a folded band topstitched along both edges. Its end is sewn to the top of one half of the back with a boxed cross.' },
+      { name: 'Thread the buckles', machine: 'bartack', seam: 'bartack', bring: sides.map(s => 'buckle' + s), tacks: sides.map(s => [`strap${s}`, 0.5, 0.03]), note: 'The front end of the strap goes through a slide and the buckle, back up through the slide, and is bartacked. The slide sets the length.' },
+      { name: 'Buttonholes at the sides', machine: 'buttonhole', seam: 'buttonhole', holes: sides.flatMap(s => [['bandF', s === 'L' ? 0.905 : 0.095, 0.55, 0], ['front' + s, 0.81, 0.972, 0], ['front' + s, 0.81, 0.935, 0]]), note: 'Three buttonholes on each side.' },
+      { name: 'Press on the buttons', machine: null, seam: 'button', bring: trims.filter(t => t.style === 'steel').map(t => t.id), note: 'Jeans buttons: a press drives a tack through the cloth into the back of each. The two on the bib are for the buckles to hook over.' });
+    return { pieces, trims, ops: N, legs: g.legs };
+  }
+
