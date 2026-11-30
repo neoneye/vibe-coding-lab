@@ -209,7 +209,7 @@
       let O = spec.out ? spec.out(P) : [P[0], 0, P[2]]; if (len(O) < 1e-3) O = [0, 0, 1]; O = norm(O);
       let Wd = cross(T, O); if (len(Wd) < 1e-3) Wd = [1, 0, 0]; Wd = norm(Wd);
       for (let i = 0; i <= 2; i++) {
-        const k = j * W + i, a = (i - 1) * spec.width / 2;
+        const k = j * W + i, a = (i - 1) * (spec.widthAt ? spec.widthAt(j / nv) : spec.width) / 2;   /* widthAt: a ribbon that tapers */
         pos[3 * k] = P[0] + Wd[0] * a; pos[3 * k + 1] = P[1] + Wd[1] * a; pos[3 * k + 2] = P[2] + Wd[2] * a;
         if (spec.rot) { flat[2 * k] = d; flat[2 * k + 1] = -a; } else { flat[2 * k] = a; flat[2 * k + 1] = d; }
       }

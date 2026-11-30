@@ -7,6 +7,23 @@
     const taper = Math.pow(Math.max(0, 1 - Math.min(1, fm)), 2);
     return smooth(-0.08, 0.08, re / m - 0.1 - 1.1 * taper);
   }
+  // -------- python: rows of rounded saddles with a dark rim, every other row larger, paler and broken open, with small dark
+  // lozenges in the gaps. Everything is decided scale by scale on a lattice of small six-sided scales, so each edge is
+  // stepped along the scales, and each scale has its own dark outline.
+  const yW = waves(91, 2, 6, 10);
+  function pythonAt(x, y, g) {
+    const NX = 76, NY = 90, v = y * NY, r0 = Math.floor(v); let best = 9, cx = 0, cy = 0, sec = 9;
+    for (let dr = -1; dr <= 1; dr++) { const r = r0 + dr, off = (r & 1) * 0.5, c0 = Math.floor(x * NX - off); for (let dc = -1; dc <= 1; dc++) { const px = c0 + dc + 0.5 + off, d = Math.hypot((x * NX - px) * 1.05, v - (r + 0.5)); if (d < best) { sec = best; best = d; cx = px / NX; cy = (r + 0.5) / NY; } else if (d < sec) sec = d; } }
+    const line = smooth(0.34, 0.04, sec - best), id = hash2(((Math.round(cx * NX * 2) % (2 * NX)) + 2 * NX) % (2 * NX), ((Math.floor(cy * NY) % NY) + NY) % NY, 7), w = yW(cx, cy), X = cx + 0.02 * w[0], Y = cy + 0.016 * w[1], R = 6, rv = Y * R, r = Math.floor(rv), rr = ((r % R) + R) % R, big = rr & 1, n = big ? 3 : 4, fy = rv - r - 0.5;
+    const u = X * n + hash2(rr, 3, 91) * 2, k = Math.floor(u), fx = u - k - 0.5, kk = ((k % n) + n) % n, h = i => hash2(kk, rr, 92, i);
+    const sx = (big ? 0.47 : 0.39) * (0.85 + 0.25 * h(1)), sy = (big ? 0.56 : 0.43) * (0.9 + 0.16 * h(2)), dx = (fx + 0.06 * (h(7) - 0.5)) / sx, dy = (fy + 0.12 * (h(3) - 0.5)) / sy, ang = Math.atan2(dy, dx), d = Math.pow(Math.pow(Math.abs(dx), 2.7) + Math.pow(Math.abs(dy), 2.7), 1 / 2.7) * (1 + 0.1 * Math.sin(3 * ang + 6 * h(8)));
+    const inside = smooth(1.06, 0.94, d + 0.14 * (id - 0.5)), ringy = Math.sin(ang * (big ? 2 : 1) + 6 * h(5)), rim = inside * smooth(big ? 0.76 : 0.6, big ? 0.9 : 0.72, d + 0.2 * (id - 0.5)) * (big ? smooth(-0.15, 0.4, ringy + 0.7 * (id - 0.5)) : smooth(-1.3, -0.7, ringy + 0.5 * (id - 0.5)));
+    // lozenges in the gaps between two small cells
+    const ex = Math.abs(u - Math.round(u)), lozd = ex / 0.2 + Math.abs(Math.abs(fy) - 0.46) / 0.16, loz = big ? 0 : smooth(1.1, 0.85, lozd + 0.3 * (id - 0.5)) * (hash2(((Math.round(u) % n) + n) % n, rr + (fy > 0 ? 7 : 0), 95) > 0.3 ? 1 : 0) * (1 - inside);
+    const soft = 0.5 + 0.28 * w[0], pale = mix(g, [236, 212, 196], 0.36 + 0.14 * soft), mid = mix(g, [126, 88, 76], 0.5), dark = [58, 40, 42];
+    let c = mix(pale, mid, inside * (big ? 0.3 : 0.62) * smooth(0, 0.8, d)); c = mix(c, dark, clamp(0.92 * Math.max(rim, loz * (0.55 + 0.45 * smooth(0.35, 0.6, lozd))), 0, 1) * (0.82 + 0.18 * id));
+    return mix(c, mix(c, [44, 30, 30], 0.46), line * (0.55 + 0.35 * inside));
+  }
   // -------- oil-film bloom: what a thin film on dark metal looks like where it has begun to react. The film's thickness is a
   // height field, and the colour is read off it: violet where it is thinnest, then olive, then green, then blue, the order
   // in which a film steps through its colours as it thickens. So every green flake has an olive rim, and the blue lies
@@ -143,6 +160,7 @@
         return mix(netAt(x, y, g, 32), g, Math.min(1, petal * vein + 0.9 * leaf)); }
       case 'bandstripe': { const v = y * 6 + 0.5, f = v - Math.floor(v); return (Math.floor(v) & 1) ? mix([232, 228, 216], [0, 0, 0], 0.05 * smooth(0.9, 1, f)) : g; }   // woven bands as wide as a hand, the cloth's colour and unbleached white turn about
       case 'tickstripe': { const u = x * 12 + 0.5, k = Math.floor(u) % 3, f = u - Math.floor(u); return k === 0 ? g : k === 1 ? [226, 224, 214] : (f < 0.3 ? g : [226, 224, 214]); }   // a broad stripe, a white one, then a narrow stripe: mattress ticking
+      case 'python': return pythonAt(x + 0.004, y + 0.005, g);
       case 'oilbloom': return oilAt(x, y, g);
       case 'shimmersnake': {   // thousands of tiny foil dots in gold, cream, brown and red on a dark ground; which colours turn up where follows a large, soft snake marking
         const N = 84, v = y * N, j = Math.floor(v), u = x * N + (j & 1 ? 0.5 : 0), i = Math.floor(u), dx = u - i - 0.5, dy = v - j - 0.5;

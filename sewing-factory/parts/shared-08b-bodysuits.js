@@ -161,24 +161,218 @@
     const seg = s => ({ ['leg' + s]: ['out', 0, out.at[1]], ['side' + s]: ['out', out.at[1], out.at[2]], ['arm' + s]: ['out', out.at[2], 1], cb: ['in', 0, inn.at[1]], open: ['in', inn.at[1], inn.at[2]], yoke: ['in', inn.at[2], 1], crotch: ['B', 0, 1], neck: ['T', 0, 1] });
     halveBack(suit, ['L', 'R'].map(s => ({ ...place(s, true, { ...half, edges: seg(s) }), id: 'back' + s, name: `Back, ${s === 'L' ? 'left' : 'right'}` })));
     const { pieces, ops } = suit, find = re => ops.find(o => re.test(o.name));
-    for (const [sgn, id, name] of [[1, 'strapL', 'Shoulder strap, left'], [-1, 'strapR', 'Shoulder strap, right']]) {
-      const sp = strapOver(body, shell, ST, sgn, id, name, 3.4, 0.5, yY), cr = sp.path.reduce((m, p) => p[1] > m[1] ? p : m), xs = Math.abs(cr[0]), E = [cr[0], cr[1] - 0.4, cr[2]], front = sp.path.slice(0, sp.path.indexOf(cr) + 1);
-      // it comes down the back in line with the side of the yoke, and its end goes in under the yoke's neck edge
-      const xEnd = Math.max(1.6, xY - 1.9), back = crestToBack(shell, E, sgn * xEnd, yY - 1, 0.5); back.forEach((p, i) => { const u = (i + 1) / back.length, k = 0.75 * smooth(0.72, 0.95, u), n = outOf([p[0] * 0.4, 0, p[2]]); p[0] -= n[0] * k; p[2] -= n[2] * k; });
-      // wide as it is, it has to lie to the slope of the shoulder: on the crest it faces square to the shoulder line, and from there it turns to face forwards or back
-      const dx = (shell(H, E[1] + 0.4)[0] - shell(H, E[1] - 1.2)[0]) / 1.6, crest = norm([sgn, -dx, 0]);
-      front.forEach(p => { const d = Math.hypot(p[0] - front[0][0], p[1] - front[0][1]), k = 0.6 * (1 - smooth(0.8, 2.2, d)), n = outOf(p); p[0] -= n[0] * k; p[2] -= n[2] * k; });   // the front end likewise
-      // a strap has no corners: the points are spaced evenly and eased, then lifted clear again where that let them sink
-      const raw = [...front, ...back], cum = [0]; for (let i = 1; i < raw.length; i++) cum.push(cum[i - 1] + dist(raw[i - 1], raw[i]));
-      let path = []; for (let i = 0; i <= 64; i++) { const d = cum[cum.length - 1] * i / 64; let k = 1; while (k < raw.length - 1 && cum[k] < d) k++; path.push(SF.vec.lerp3(raw[k - 1], raw[k], clamp((d - cum[k - 1]) / ((cum[k] - cum[k - 1]) || 1), 0, 1))); }
-      for (let n = 0; n < 10; n++) path = path.map((p, i) => i === 0 || i === 64 ? p : [0, 1, 2].map(c => 0.25 * path[i - 1][c] + 0.5 * p[c] + 0.25 * path[i + 1][c]));
-      path = path.map(p => { const d = Math.abs(p[2] - E[2]), k = 0.5 * (1 - smooth(1.5, 6, d)); return [p[0] + crest[0] * k, p[1] + crest[1] * k, p[2]]; });
-      pieces.splice(pieces.findIndex(p => p.id === id), 1, { ...sp, path, nv: 80, out: c => { const d = c[2] - E[2], t = smooth(0, 4.5, Math.abs(d)), fl = norm([c[0] * 0.02, 0.25, d < 0 ? -1 : 1]); return norm([lerp(crest[0], fl[0], t), lerp(crest[1], fl[1], t), lerp(crest[2], fl[2], t)]); } });
-    }
+    for (const [sgn, id, name] of [[1, 'strapL', 'Shoulder strap, left'], [-1, 'strapR', 'Shoulder strap, right']]) pieces.splice(pieces.findIndex(p => p.id === id), 1, wideStrap(body, shell, ST, sgn, id, name, 3.4, Math.max(1.6, xY - 1.9), yY - 1));
     ops.unshift({ name: 'Centre back seam', machine: 'overlock4', seam: 'superimposed', joins: [J('backL.cb', 'backR.cb'), J('backL.yoke', 'backR.yoke')], bring: ['backL', 'backR'], note: 'The back is two halves, sewn together from the crotch up to the opening and again above it, at the yoke. The seam shapes the seat, which a back cut in one piece could not.' });
     const el = find(/Apply elastic/), hem = find(/Turn the edges/), open2 = ['backL.open', 'backR.open'];
     el.stitch = [...el.stitch.map(q => q.e), ...open2].map(q => ({ e: q, in: 0.3 })); hem.stitch.push(...open2.map(q => ({ e: q, in: 0.7, rows: 2 })));
     el.name = 'Apply elastic to every edge'; el.note = 'Narrow rubber tape is stretched and zigzagged to the inside of every opening. The round opening is the one that matters: its elastic is what holds the sides of the suit to the body.';
     Object.assign(find(/shoulder straps/), { name: 'Sew the straps to the yoke', tacks: ['strapL', 'strapR'].flatMap(t => [[t, 0.5, 0.065], [t, 0.5, 0.94]]), note: 'Each strap is a wide double band. It runs from the top corner of the front over the shoulder and slants in to the yoke between the shoulder blades. The neck edge between the two is drawn up on its elastic, which makes the small folds. Straps set this close together cannot slide off the shoulders, however the arms move.' });
     return suit;
+  }
+
+  // A shoulder strap that is wide enough to have to lie to the slope of the shoulder: from a front corner (strapTop) over
+  // the crest and straight down the back to the point xEnd, yEnd. Both ends go in under the panels they are sewn to.
+  function wideStrap(body, shell, ST, sgn, id, name, w, xEnd, yEnd, tuck = 0.75, flush = null) {   // flush: a height; the front end starts there, lying on the panel in line with it, instead of going in under it
+    const H = PI / 2, sp = strapOver(body, shell, ST, sgn, id, name, w, 0.5, yEnd + 1), cr = sp.path.reduce((m, p) => p[1] > m[1] ? p : m), E = [cr[0], cr[1] - 0.4, cr[2]], front = sp.path.slice(0, sp.path.indexOf(cr) + 1).map(p => p.slice()).filter(p => flush === null || p[1] >= flush);
+    const back = crestToBack(shell, E, sgn * xEnd, yEnd, 0.5); back.forEach((p, i) => { const u = (i + 1) / back.length, k = tuck * smooth(0.72, 0.95, u), n = outOf([p[0] * 0.4, 0, p[2]]); p[0] -= n[0] * k; p[2] -= n[2] * k; });
+    if (flush === null) front.forEach(p => { const d = Math.hypot(p[0] - front[0][0], p[1] - front[0][1]), k = 0.6 * (1 - smooth(0.8, 2.2, d)), n = outOf(p); p[0] -= n[0] * k; p[2] -= n[2] * k; });
+    // on the crest it faces square to the shoulder line, and from there it turns to face forwards or back
+    const dx = (shell(H, E[1] + 0.4)[0] - shell(H, E[1] - 1.2)[0]) / 1.6, crest = norm([sgn, -dx, 0]);
+    // a strap has no corners: the points are spaced evenly and eased, then lifted clear again where that let them sink
+    const raw = [...front, ...back], cum = [0]; for (let i = 1; i < raw.length; i++) cum.push(cum[i - 1] + dist(raw[i - 1], raw[i]));
+    let path = []; for (let i = 0; i <= 64; i++) { const d = cum[cum.length - 1] * i / 64; let k = 1; while (k < raw.length - 1 && cum[k] < d) k++; path.push(SF.vec.lerp3(raw[k - 1], raw[k], clamp((d - cum[k - 1]) / ((cum[k] - cum[k - 1]) || 1), 0, 1))); }
+    for (let n = 0; n < 10; n++) path = path.map((p, i) => i === 0 || i === 64 ? p : [0, 1, 2].map(c => 0.25 * path[i - 1][c] + 0.5 * p[c] + 0.25 * path[i + 1][c]));
+    path = path.map(p => { const d = Math.abs(p[2] - E[2]), k = 0.5 * (1 - smooth(1.5, 6, d)); return [p[0] + crest[0] * k, p[1] + crest[1] * k, p[2]]; });
+    return { ...sp, path, nv: 80, out: c => { const d = c[2] - E[2], t = smooth(0, 4.5, Math.abs(d)), fl = norm([c[0] * 0.02, 0.25, d < 0 ? -1 : 1]); return norm([lerp(crest[0], fl[0], t), lerp(crest[1], fl[1], t), lerp(crest[2], fl[2], t)]); } };
+  }
+  // A narrow strip along one long edge of a ribbon (a strap's binding): e = ±1 says which edge.
+  function ribbonEdge(sp, e, id, name, w, fab) {
+    const P = sp.path, path = P.map((p, i) => { const T = norm(sub(P[Math.min(P.length - 1, i + 1)], P[Math.max(0, i - 1)])), O = norm(sp.out(p)), W = norm(cross(T, O)), k = e * (sp.width - w) / 2; return [0, 1, 2].map(c => p[c] + W[c] * k + O[c] * 0.1); });
+    return { id, name, ribbon: true, width: w, nv: sp.nv, small: true, fab, out: sp.out, path };
+  }
+  // A binding along any edge of a panel: a strip of even width, measured square to the edge, lying just inside it. f gives
+  // the edge, fn(0..1) → [angle, height]; inward is +1 if the panel lies on the left of the edge as it runs, else -1.
+  function bindAlong(chart, f, inward, spec, w) {
+    const R = s => { const P = (chart.f0 || chart.f)(...f(s)); return Math.max(3, Math.hypot(P[0], P[2])); }, at = s => {
+      const a = f(Math.max(0, s - 0.012)), b = f(Math.min(1, s + 0.012)), c = f(s), r = R(s), dx = (b[0] - a[0]) * r, dq = b[1] - a[1], l = Math.hypot(dx, dq) || 1; return [c[0] - inward * dq / l * w / r, c[1] + inward * dx / l * w]; };
+    // a panel's grid has to turn the same way as its chart: the strip runs along v, so the edge is its right side when the panel lies to the left
+    const left = inward > 0 ? at : f, right = inward > 0 ? f : at;
+    return { chart, grain: f(0.5)[0], nu: 3, nv: 44, layer: 1.1, small: true, full: { seg: 'edge', times: 0.98, w }, B: lin(left(0), right(0)), T: lin(left(1), right(1)), L: left, R: right, segs: { edge: [inward > 0 ? 'R' : 'L', 0, 1], sewn: [inward > 0 ? 'L' : 'R', 0, 1] }, ...spec };
+  }
+
+  // A tank swimsuit: wide straps, a scooped neck front and back, and a visible binding on every edge.
+  // o.st: where the straps sit; o.legF, o.legB: how the leg openings curve; o.thong: the seat is cut away to a strip;
+  // o.bind: { w, fab }; o.zip: 'black', a zip down the middle of the front; o.vee: the neck runs in to the zip in a V.
+  function tanksuit(body, fit, o = {}) {
+    const y = body.y, H = PI / 2, { shell, chart: tc } = swimChart(body), st = { at: 0.6, x: 0.6, w: 3, ...o.st }, ST = strapTop(body, shell, y.armpit - 3, st), yK = y.crotch - SWIM_U, yLeg = Math.min(y.waist - 1, y.hip + fit.leg), yU = y.armpit - 3, yA = ST.yA, pieces = [], trims = [], ops = [];
+    const lcF = legCurve(body, shell, y.crotch, yLeg, o.legF || 1.8), t0 = lcF(yK), lcB0 = legCurve(body, shell, y.crotch, yLeg, o.legB || 0.95), wide = q => shell(H, q)[0];
+    const legF = s => { const q = lerp(yK, yLeg, s); return [lcF(q), q]; };
+    // the leg opening at the back. A thong leaves the side level, turns a round corner and runs down as a strip that narrows.
+    const yT = yLeg - 1.5, xT = q => lerp(1.5, o.thong || 3, smooth(y.crotch + 3, yT, q)), turn = u => { const ph = PI / 2 * u, r = wide(yLeg), x0 = xT(yT - 7), c = Math.pow(Math.sin(ph), 0.8); return [lerp(x0, r, 1 - Math.pow(Math.cos(ph), 0.8)), lerp(yT - 7, yLeg, c)]; };
+    const legB = o.thong ? stretches([[yT - 7 - yK, s => { const q = lerp(yK, yT - 7, s), a0 = t0, a1 = angOut(shell, q, xT(q), true); return [q < y.crotch + 3 ? lerp(a0, angOut(shell, y.crotch + 3, xT(y.crotch + 3), true), smooth(yK, y.crotch + 3, q)) : a1, q]; }], [12, s => { const [x, q] = turn(s); return [s >= 1 ? H : angOut(shell, q, x, true), q]; }]], 90).f : s => { const q = lerp(yK, yLeg, s); return [lcB0(q), q]; };
+    // neck: level across the strap's end, then down the inside of the strap and round (or in to the middle as a V)
+    const xIn = Math.max(2.5, body.sect(y.shoulder).a * st.x - st.w / 2), neckOf = (back, drop, e1, e2) => { const aI = angOut(shell, yA, xIn, back); return a => yA - drop * Math.pow(Math.max(0, 1 - Math.pow(Math.min(1, a / aI), e1)), 1 / e2); };
+    const nF = o.vee ? neckOf(false, fit.neck, 1.25, 1.05) : neckOf(false, fit.neck, 2.4, 1.7), nB = neckOf(true, fit.back, o.squareBack ? 4.5 : 2.8, o.squareBack ? 2.2 : 1.8), aF = ST.tF, aB = ST.tB;
+    const armF = s => { const q = lerp(yU, yA, s); return [H - ST.armF(q), q]; }, armB = s => { const q = lerp(yU, yA, s); return [H - ST.armB(q), q]; }, side = s => [H, lerp(yLeg, yU, s)], NV = 90;
+    const outF = stretches([[yLeg - yK, legF], [yU - yLeg, side], [yA - yU, armF]], NV), outB = stretches([[o.thong ? yLeg - yK + 10 : yLeg - yK, legB], [yU - yLeg, side], [yA - yU, armB]], NV);
+    const edges = O => ({ leg: ['out', 0, O.at[1]], side: ['out', O.at[1], O.at[2]], arm: ['out', O.at[2], 1], crotch: ['B', 0, 1], neck: ['T', 0, 1] });
+    const whole = (id, name, back, O, aT, n) => { const c = back ? PI : 0, R = s => [c + O.f(s)[0], O.f(s)[1]], L = s => [c - O.f(s)[0], O.f(s)[1]], sg = (e, s) => ({ ['leg' + s]: [e, 0, O.at[1]], ['side' + s]: [e, O.at[1], O.at[2]], ['arm' + s]: [e, O.at[2], 1] }); return { id, name, chart: tc, grain: c, nu: 44, nv: NV, B: lin([c - t0, yK], [c + t0, yK]), T: fnp(c - aT, c + aT, th => n(Math.abs(th - c))), L, R, segs: { ...sg('L', back ? 'L' : 'R'), ...sg('R', back ? 'R' : 'L'), crotch: ['B', 0, 1], neck: ['T', 0, 1] } }; };
+    if (o.thong) {
+      // The back of a thong is two halves. The neck edge is part of their inner edge: up the middle, then round the scoop to
+      // the strap. (Drawn as one panel with the scoop along its top, the mesh between sagged out over the cut-away sides.)
+      const qn = nB(0), aI = angOut(shell, yA, xIn, true), v0 = outB.at[1], v1 = outB.at[2], inn = v => v <= v0 ? [0, outB.f(v)[1]] : v <= v1 ? [0, lerp(yLeg, qn, (v - v0) / (v1 - v0))] : (s => { const a = aI * (1 - Math.pow(1 - s, 2.4)); return s >= 1 ? [aI, yA] : [a, nB(a)]; })((v - v1) / (1 - v1));
+      for (const s of ['L', 'R']) pieces.push({ ...place(s, true, { chart: tc, nu: 24, nv: NV, inn, out: outB.f, B: lin([0, yK], [t0, yK]), T: lin([aI, yA], [aB, yA]), edges: { ...edges(outB), neck: ['in', v1, 1], cb: ['in', 0, v1], top: ['T', 0, 1] } }), id: 'back' + s, name: `Back, ${s === 'L' ? 'left' : 'right'}` });
+    } else pieces.push(whole('back', 'Back', true, outB, aB, nB));
+    const yZ0 = y.crotch + 3, yTop = nF(0), down = o.zip ? clamp(fit.down || 0, 0, yTop - yZ0 - 6) : 0, yS = yTop - down, gapAt = q => q <= yS || !down ? 0 : 0.42 * (q - yS), aG = down ? angOut(shell, yTop, gapAt(yTop), false) : 0;
+    if (o.zip) {
+      // where the zip is open the two edges fall apart, from the slider up
+      const inn = stretches([[yZ0 - yK, s => [0, lerp(yK, yZ0, s)]], [yS - yZ0, s => [0, lerp(yZ0, yS, s)]], [Math.max(0.5, down), s => { const q = lerp(yS, yTop, s); return [down ? angOut(shell, q, gapAt(q), false) * (q > yS ? 1 : 0) : 0, q]; }]], NV);
+      const nG = a => lerp(yTop, nF(a), smooth(aG, aG + 0.12, a));
+      for (const s of ['L', 'R']) pieces.push({ ...place(s, false, { chart: tc, nu: 26, nv: NV, inn: inn.f, out: outF.f, B: lin([0, yK], [t0, yK]), T: fnp(aG, aF, nG), edges: { ...edges(outF), cf: ['in', 0, inn.at[1]], zip: ['in', inn.at[1], 1] } }), id: 'front' + s, name: `Front, ${s === 'L' ? 'left' : 'right'}` });
+      const P = (a, q, d) => { const p = shell(a, q), n = outOf(p); return [p[0] + n[0] * d, p[1], p[2] + n[2] * d]; }, half = sgn => { const l = []; for (let i = 1; i <= 8; i++) { const q = lerp(yS, yTop - 0.1, i / 8); l.push(P(sgn * Math.max(0, angOut(shell, q, Math.max(0.01, gapAt(q)), false)), q, 0.42)); } return l; };
+      const path = []; for (let i = 0; i <= 20; i++) path.push(P(0, lerp(yZ0, yS, i / 20), 0.45));
+      pieces.push({ id: 'zip', name: 'Front zip', kind: 'zip', black: true, ribbon: true, width: 0.95, nv: 60, path: down ? [...path, ...half(1)] : path, out: c => [c[0] * 0.05, 0, 1] });
+      if (down) pieces.push({ id: 'zipR', name: 'Zip tape, right', ribbon: true, width: 0.7, nv: 16, small: true, fab: { cloth: 'tricot', print: 'solid', colour: '#141416' }, path: [path[path.length - 1], ...half(-1)], out: c => [c[0] * 0.05, 0, 1] });
+      const Z = P(0, yS - 0.5, 0.75); trims.push({ ...button('pull', 'frontL', [Z[0], Z[1], Z[2] - 0.2], [0, 0.05, 1], 0.5, 'pull'), colour: '#1c1c1f' });
+    } else pieces.push(whole('front', 'Front', false, outF, aF, nF));
+    const yG = y.crotch + 4.5, gs = fnq(q => lcF(q) * 0.9, yK, yG); pieces.push({ id: 'gusset', name: 'Gusset lining', chart: tc, grain: 0, nu: 6, nv: 8, layer: -0.4, B: lin([-t0 * 0.9, yK], [t0 * 0.9, yK]), T: lin([-lcF(yG) * 0.9, yG], [lcF(yG) * 0.9, yG]), L: mir(gs), R: gs });
+    const xs = body.sect(y.shoulder).a * st.x, F = o.zip ? s => 'front' + s : () => 'front', K = (seg, s) => o.thong ? `back${s}.${seg}` : `back.${seg}${s}`, straps = [];
+    for (const [sgn, s] of [[1, 'L'], [-1, 'R']]) { const sp = wideStrap(body, shell, ST, sgn, 'strap' + s, `Shoulder strap, ${s === 'L' ? 'left' : 'right'}`, st.w, xs, yA - 0.5, 0, yA - 0.5); pieces.push(sp); straps.push(sp); }
+    // bindings: round the legs, the armholes and the neck, and on along both edges of the straps
+    const B = o.bind, joins = [], bound = [], LR = ['L', 'R'], piece = (id, name, f, inward, to) => { pieces.push(bindAlong(tc, f, inward, { id, name, fab: B.fab, nv: /^bindLB/.test(id) && o.thong ? 130 : 44 }, B.w)); bound.push(id); joins.push(J(id + '.edge', to, 0.8)); };
+    for (const s of LR) { const sg = s === 'L' ? 1 : -1, f = (g, back) => u => { const c = g(u); return [back ? PI - sg * c[0] : sg * c[0], c[1]]; }, side = s === 'L' ? 'left' : 'right', bk = s;
+      piece('bindLF' + s, `Binding, front leg ${side}`, f(legF, false), sg, `${F(s)}.leg${o.zip ? '' : s}`); piece('bindLB' + s, `Binding, back leg ${side}`, f(legB, true), -sg, K('leg', bk));
+      piece('bindAF' + s, `Binding, front armhole ${side}`, f(armF, false), sg, `${F(s)}.arm${o.zip ? '' : s}`); piece('bindAB' + s, `Binding, back armhole ${side}`, f(armB, true), -sg, K('arm', bk)); }
+    const alongT = (a0, a1, n, c) => u => { const a = lerp(a0, a1, u); return [c + a, n(Math.abs(a))]; };
+    if (o.zip) for (const s of LR) { const T = pieces.find(p => p.id === 'front' + s).T; piece('bindNF' + s, `Binding, front neck ${s === 'L' ? 'left' : 'right'}`, s === 'L' ? T : T, -1, `front${s}.neck`); } else piece('bindNF', 'Binding, front neck', alongT(-aF, aF, nF, 0), -1, 'front.neck');
+    if (o.thong) for (const s of LR) { const p = pieces.find(q => q.id === 'back' + s), e = s === 'L' ? 'R' : 'L', v1 = p.segs.neck[1]; piece('bindNB' + s, `Binding, back neck ${s === 'L' ? 'left' : 'right'}`, u => p[e](lerp(v1, 1, u)), s === 'L' ? 1 : -1, `back${s}.neck`); } else piece('bindNB', 'Binding, back neck', alongT(-aB, aB, nB, PI), -1, 'back.neck');
+    for (const id of bound) if (/^bindN/.test(id)) Object.assign(pieces.find(p => p.id === id), { nv: 90 });
+    straps.forEach((sp, i) => { for (const e of [1, -1]) { const id = `bindS${LR[i]}${e > 0 ? 1 : 2}`; pieces.push(ribbonEdge(sp, e, id, `Binding, strap ${i ? 'right' : 'left'} ${e > 0 ? 1 : 2}`, B.w * 0.8, B.fab)); bound.push(id); } });
+    const fr = o.zip ? ['frontL', 'frontR'] : ['front'], crotchF = fr.map(p => p + '.crotch').join('+'), sideJ = LR.map(s => J(`${F(s)}.side${o.zip ? '' : s}`, K('side', s), 0.2));
+    if (o.thong) ops.push({ name: 'Centre back seam', machine: 'overlock4', seam: 'superimposed', joins: [J('backL.cb', 'backR.cb')], stitch: [], bring: ['backL', 'backR'], note: 'The back is two halves, joined down the middle to the crotch. Cut away this far, it is little more than a strip there, and the seam lets that strip follow the body.' });
+    if (o.zip) ops.push({ name: 'Centre front seam below the zip', machine: 'overlock4', seam: 'superimposed', joins: [J('frontL.cf', 'frontR.cf')], bring: fr, note: 'The two front halves are joined only at the very bottom. From there up to the neck the zip joins them.' },
+      { name: 'Set in the front zip', machine: 'lock', seam: 'zip', bring: ['zip', 'pull', ...(down ? ['zipR'] : [])], stitch: LR.flatMap(s => [{ e: `front${s}.zip`, in: 0.55 }]), note: `The zip runs from the neck nearly to the crotch. Each edge is faced with a strip of the cloth, the zip's tape is laid behind it, and a row of lockstitch close to the teeth goes through all of it. The facing keeps the stretch cloth from rippling along a zip that does not stretch.${down ? ' It is drawn partly open, with the slider a little way down.' : ''}` },
+      { name: 'Topstitch the zip facing', machine: 'lock', seam: 'topstitch', stitch: LR.map(s => ({ e: `front${s}.zip`, in: 1.5 })), note: 'A second row, a finger\'s width out, holds the outer edge of the facing.' });
+    ops.push({ name: 'Baste the gusset lining to the front', machine: 'zigzag', seam: 'superimposed', lay: true, caught: ['gusset.l', 'gusset.r', 'gusset.b', 'gusset.t'], bring: [...fr, 'gusset'], note: 'A small lining panel inside the crotch. Zigzag, because any straight lockstitch would snap when the cloth stretches.' },
+      { name: 'Crotch seam', machine: 'overlock4', seam: 'superimposed', joins: [J(crotchF, o.thong ? 'backL.crotch+backR.crotch' : 'back.crotch')], note: 'The four-thread overlock is the standard seam for stretch cloth: its looped threads stretch with the fabric.' },
+      { name: 'Side seams', machine: 'overlock4', seam: 'superimposed', joins: sideJ, note: 'From the leg opening up to the armhole.' },
+      { name: 'Attach the shoulder straps', machine: 'bartack', seam: 'bartack', bring: ['strapL', 'strapR'], caught: o.thong ? ['backL.top', 'backR.top'] : [], stitch: ['strapL', 'strapR'].flatMap(t => [{ p: t, uv: [[0.1, 0.015], [0.9, 0.015]] }, { p: t, uv: [[0.1, 0.985], [0.9, 0.985]] }]), note: 'Each strap carries the front and the back on over the shoulder. Clear elastic is caught in, so the straps do not grow in the water.' },
+      { name: 'Bind every edge', machine: 'cover', seam: 'hem', bring: bound, joins, thread: B.thread, stitch: bound.map(b => /^bindS/.test(b) ? { e: b + '.l', in: 0.1 } : { e: b + '.sewn', in: 0.14 }), note: o.bindNote || 'A strip of contrasting cloth is folded over each raw edge by a folder on the machine and coverstitched down. It is cut a little shorter than the edge and stretched as it goes on, so the finished edge holds to the body.' });
+    return { pieces, trims, ops };
+  }
+
+  // Lace-up swimsuit: the front is open in a deep, narrow V with a cord laced across it. Thin straps cross over the back
+  // and run through a loop at each inner corner of the back, where they are tied to each other in a bow; below the bow
+  // the back is open.
+  function crosslace(body, fit) {
+    const y = body.y, H = PI / 2, { shell, chart: tc } = swimChart(body), st = { at: 0.82, x: 0.55, w: 1.3 }, ST = strapTop(body, shell, y.armpit - 3, st), yK = y.crotch - SWIM_U, yLeg = y.hip + fit.leg, yU = y.armpit - 3.5, yA = ST.yA, lcF = legCurve(body, shell, y.crotch, yLeg, 1.6), lcB = legCurve(body, shell, y.crotch, yLeg, 1.05), t0 = lcF(yK), wide = q => shell(H, q)[0], pieces = [], trims = [], NV = 130;
+    const pair = (id, name, back, d) => { for (const s of ['L', 'R']) pieces.push({ chart: tc, ...place(s, back, d), id: id + s, name: `${name}, ${s === 'L' ? 'left' : 'right'}` }); };
+    const yV = Math.min(y.waist + fit.deep, y.bust - 3), yL = lerp(y.bust, yA, 0.5), xL = 0.045 * body.M.chest, xTop = body.sect(y.shoulder).a * st.x - st.w / 2, gap = q => q <= yV ? 0 : q <= yL ? xL * Math.pow((q - yV) / (yL - yV), 0.85) : lerp(xL, xTop, (q - yL) / (yA - yL)), aGap = q => gap(q) < 0.02 ? 0 : angOut(shell, q, gap(q), false);
+    // the armhole: a straight line from the underarm up to the point, hollowed a little, as seen from in front
+    const xs = body.sect(y.shoulder).a * st.x + st.w / 2, armF = s => { const q = lerp(yU, yA, s); return [s <= 0 ? H : angOut(shell, q, lerp(wide(yU), xs, Math.pow(s, 0.8)), false), q]; };
+    const innF = stretches([[yV - yK, s => [0, lerp(yK, yV, s)]], [yL - yV, s => { const q = lerp(yV, yL, s); return [aGap(q), q]; }], [yA - yL, s => { const q = lerp(yL, yA, s); return [aGap(q), q]; }]], NV), outF = stretches([[yLeg - yK, s => { const q = lerp(yK, yLeg, s); return [lcF(q), q]; }], [yU - yLeg, s => [H, lerp(yLeg, yU, s)]], [yA - yU, armF]], NV);
+    pair('front', 'Front', false, { nu: 26, nv: NV, inn: innF.f, out: outF.f, B: lin([0, yK], [t0, yK]), T: lin(innF.f(1), outF.f(1)), edges: { cf: ['in', 0, innF.at[1]], slit: ['in', innF.at[1], innF.at[2]], neck: ['in', innF.at[2], 1], leg: ['out', 0, outF.at[1]], side: ['out', outF.at[1], outF.at[2]], arm: ['out', outF.at[2], 1], crotch: ['B', 0, 1], top: ['T', 0, 1] } });
+    // the back, in two halves: up the middle to the opening, out and round its lower edge, and in again along the slanting
+    // lower edge of the wing to the loop. The wing's upper edge runs from the loop out to the underarm.
+    const yO = Math.min(y.waist + fit.low, y.under - 3), yC = y.under + 0.3, xC = 0.1 * body.M.chest, yP = y.bust - 1.6, xP = 0.04 * body.M.chest, yQ = y.bust + 0.2, xQ = xP + 1.6;
+    /* each stretch gets the share of the edge that the outer edge has at the same height; with rows that climb outwards more steeply than the opening's edge, the panel lapped over it */
+    const oV = q => (q - yK) / (yU - yK + wide(yU) - xQ), innB = stretches([[oV(yO), s => [0, lerp(yK, yO, s)]], [oV(yC) - oV(yO) + 0.03, s => { const x = xC * s, q = lerp(yO, yC, s * s); return [x < 0.05 ? 0 : angOut(shell, q, x, true), q]; }], [1 - oV(yC) - 0.03, s => { const x = lerp(xC, xP, s), q = lerp(yC, yP, s); return [angOut(shell, q, x, true), q]; }]], NV);
+    const armB = s => { const x = lerp(wide(yU), xQ, s), q = lerp(yU, yQ, 1 - Math.pow(1 - s, 1.8)); return [s <= 0 ? H : angOut(shell, q, x, true), q]; }, outB = stretches([[yLeg - yK, s => { const q = lerp(yK, yLeg, s); return [lcB(q), q]; }], [yU - yLeg, s => [H, lerp(yLeg, yU, s)]], [wide(yU) - xQ, armB]], NV);
+    pair('back', 'Back', true, { nu: 26, nv: NV, inn: innB.f, out: outB.f, B: lin([0, yK], [t0, yK]), T: lin(innB.f(1), outB.f(1)), edges: { cb: ['in', 0, innB.at[1]], open: ['in', innB.at[1], 1], leg: ['out', 0, outB.at[1]], side: ['out', outB.at[1], outB.at[2]], arm: ['out', outB.at[2], 1], crotch: ['B', 0, 1], loop: ['T', 0, 1] } });
+    const yG = y.crotch + 4.5, gs = fnq(q => lcF(q) * 0.9, yK, yG); pieces.push({ id: 'gusset', name: 'Gusset lining', chart: tc, grain: 0, nu: 6, nv: 8, layer: -0.4, B: lin([-t0 * 0.9, yK], [t0 * 0.9, yK]), T: lin([-lcF(yG) * 0.9, yG], [lcF(yG) * 0.9, yG]), L: mir(gs), R: gs });
+    const P = (a, q, d = 0.6) => { const p = shell(a, q), n = outOf(p); return [p[0] + n[0] * d, p[1], p[2] + n[2] * d]; }, onF = (x, q, d) => P(Math.sign(x) * angOut(shell, q, Math.abs(x), false), q, d), onB = (x, q, d) => P(PI - Math.sign(x) * angOut(shell, q, Math.abs(x), true), q, d);
+    const cord = { cloth: 'tricot', print: 'solid' }, METAL = { cloth: 'foil', print: 'solid', colour: '#6d655c' }, ids = [], tacks = [], N = 5;
+    const rib = (id, name, width, path, o = {}) => { pieces.push({ id, name, ribbon: true, width, nv: o.nv || 60, small: true, path, ...o }); ids.push(id); };
+    // two cords, laced like a shoe: each goes from side to side on its way up, the one over where the other goes under
+    for (const sg of [1, -1]) { const s = sg > 0 ? 'L' : 'R', sn = sg > 0 ? 'left' : 'right', pts = [];
+      for (let i = 0; i <= N; i++) { const q = lerp(yV + 1.2, yL - 0.4, i / N), sd = (i & 1 ? -1 : 1) * sg, x = gap(q) + 0.55; pts.push([sd * x, q]); }
+      const path = [[0, pts[0][1] - 0.9, P(0, pts[0][1] - 0.9, 0.7)[2]]]; pts.forEach((c, i) => { const p = onF(c[0], c[1], 0.55); path.push(p); if (i < N) { const n = pts[i + 1], z = (p[2] + onF(n[0], n[1], 0.55)[2]) / 2 + ((i & 1) === (sg > 0 ? 0 : 1) ? 0.5 : 0); path.push([(c[0] + n[0]) / 2, (c[1] + n[1]) / 2, z]); } });
+      rib('lace' + s, `Lacing cord, ${sn}`, 0.5, path, { fab: cord, nv: 90, out: () => [0, 0, 1] });
+      // its end comes out of the top eyelet and hangs, with a metal tip
+      const e = pts[N], sx = Math.sign(e[0]), hang = []; for (let i = 0; i <= 14; i++) { const t = i / 14, q = yL + 0.3 - t * 17.5; hang.push(onF(sx * (xL + 0.9 + 1.4 * Math.sin(t * 2.6) * 0.8), q, 0.8)); }
+      rib('end' + s, `Cord end, ${sn}`, 0.5, [onF(e[0], e[1], 0.6), ...hang], { fab: cord, nv: 40, out: c => [c[0] * 0.2, 0, 1] });
+      const H0 = hang[14], H1 = hang[13], d = norm(sub(H0, H1)); rib('tip' + s, `Cord tip, ${sn}`, 0.72, [[H0[0] - d[0] * 0.2, H0[1] - d[1] * 0.2, H0[2] + 0.12], [H0[0] + d[0] * 1.5, H0[1] + d[1] * 1.5, H0[2] + 0.12]], { fab: METAL, nv: 4, out: () => [0, 0, 1] });
+    }
+    // straps: from the point, over the shoulder, across the back to the loop on the other side
+    for (const [sgn, s] of [[1, 'L'], [-1, 'R']]) { const a = angOut(shell, yQ, xQ - 0.6, true), sp = strapOver(body, shell, ST, sgn, 'strap' + s, `Cross-back strap, ${s === 'L' ? 'left' : 'right'}`, 0.8, -a, yQ - 0.3, sgn > 0 ? 0.35 : 0); pieces.push({ ...sp, fab: cord, nv: 90 }); ids.push('strap' + s); tacks.push(['strap' + s, 0.5, 0.02]);
+      const Q = sp.path.reduce((m, p) => Math.abs(p[1] - yA - 0.6) < Math.abs(m[1] - yA - 0.6) && p[2] > 0 ? p : m, sp.path[0]), nQ = norm([0, 0.35, 1]); trims.push({ ...button('slide' + s, 'front' + s, [Q[0] + nQ[0] * 0.1, Q[1], Q[2] + nQ[2] * 0.1], nQ, 0.75, 'ring'), colour: '#8a837a' }); ids.push('slide' + s); }
+    // the two ends, through the loops, tied in a bow in the middle of the back
+    const yB = (yP + yQ) / 2, zB = P(PI, yB, 0.9)[2], b = (x, dy, dz = 0) => [x, yB + dy, zB - dz];
+    rib('tieL', 'Strap end, left', 0.7, [onB(xQ, yQ, 0.7), onB(xP, yB, 0.75), b(1.4, 0, 0.1), b(0, 0.1, 0.2)], { fab: cord, out: () => [0, 0, -1] }); rib('tieR', 'Strap end, right', 0.7, [onB(-xQ, yQ, 0.7), onB(-xP, yB, 0.75), b(-1.4, 0, 0.1), b(0, 0.1, 0.25)], { fab: cord, out: () => [0, 0, -1] });
+    const curl = [b(2.6, -11, -0.6), b(2, -8.5, -0.3), b(1.3, -4.5, 0), b(0.2, 0, 0.3), b(2.4, 1.1, 0.5), b(4.6, 1, 0.5), b(5.1, 0, 0.5), b(4, -0.9, 0.5), b(1.6, -0.4, 0.5), b(0, 0, 0.6), b(-1.8, 0.9, 0.5), b(-4, 1.2, 0.5), b(-5, 0.3, 0.5), b(-4.2, -0.7, 0.5), b(-1.8, -0.3, 0.5), b(-0.2, 0, 0.4), b(-0.4, -4, 0), b(-1.1, -7.5, -0.3), b(-0.4, -10, -0.5)];
+    let cv = curl; for (let k = 0; k < 2; k++) cv = cv.flatMap((p, i) => i === cv.length - 1 ? [p] : i === 0 ? [p, SF.vec.lerp3(p, cv[1], 0.75)] : [SF.vec.lerp3(p, cv[i + 1], 0.25), SF.vec.lerp3(p, cv[i + 1], 0.75)]);
+    rib('bow', 'Bow', 0.7, cv, { fab: cord, nv: 120, out: () => [0, 0, -1] });
+    const LR = f => ['L', 'R'].flatMap(f), hem = [...LR(s => [`front${s}.leg`, `front${s}.slit`, `front${s}.neck`, `front${s}.arm`, `back${s}.leg`, `back${s}.arm`, `back${s}.open`])];
+    const ops = [
+      { name: 'Centre front and centre back seams', machine: 'overlock4', seam: 'superimposed', joins: [J('frontL.cf', 'frontR.cf'), J('backL.cb', 'backR.cb')], stitch: [], bring: ['frontL', 'frontR', 'backL', 'backR'], note: 'Front and back are each two halves. In front they are joined from the crotch up to the bottom of the lacing, at the back up to the opening.' },
+      { name: 'Baste the gusset lining to the front', machine: 'zigzag', seam: 'superimposed', lay: true, caught: ['gusset.l', 'gusset.r', 'gusset.b', 'gusset.t'], bring: ['gusset'], note: 'A small lining panel inside the crotch. White swimwear is usually lined all over, because it turns see-through when wet; only the gusset is drawn.' },
+      { name: 'Crotch seam', machine: 'overlock4', seam: 'superimposed', joins: [J('frontL.crotch+frontR.crotch', 'backL.crotch+backR.crotch')], note: 'The four-thread overlock is the standard seam for stretch cloth: its looped threads stretch with the fabric.' },
+      { name: 'Side seams', machine: 'overlock4', seam: 'superimposed', joins: LR(s => [J(`front${s}.side`, `back${s}.side`, 0.2)]), note: 'From the leg opening up to the armhole.' },
+      { name: 'Turn the edges and coverstitch', machine: 'cover', seam: 'hem', stitch: hem.map(e => ({ e, in: 0.6 })), note: 'Every edge has narrow elastic inside and is folded under and stitched. Along the lacing the edge is faced, and small eyelets are worked through the facing.' },
+      { name: 'Make the loops and the strap points', machine: 'bartack', seam: 'bartack', caught: LR(s => [`front${s}.top`, `back${s}.loop`]), tacks: LR(s => [[`back${s}`, s === 'L' ? 0.5 : 0.5, 0.985]]), note: 'The inner corner of each back half is folded over into a loop, and each front point round a metal slide. A bartack holds the fold.' },
+      { name: 'Attach the straps', machine: 'bartack', seam: 'bartack', bring: ids.filter(i => /strap|slide|tie|bow/.test(i)), tacks, note: 'Each strap is a thin tube. It is tacked to its front point, goes over the shoulder, crosses the other strap on the back, runs through the loop on the far side, and the two ends are tied in a bow. Untying the bow loosens the straps and the back together.' },
+      { name: 'Thread the lacing', machine: 'bartack', seam: 'bartack', bring: ids.filter(i => /lace|end|tip/.test(i)), tacks: [['laceL', 0.5, 0.03]], note: 'One cord, caught at its middle at the bottom of the V, is laced up through the eyelets in crosses. Its two ends come out at the top and hang, each with a metal tip crimped on so that it does not fray.' },
+    ];
+    return { pieces, trims, ops };
+  }
+
+  // Swimsuit in white with sheer insets: soft cups with a strip of open mesh along the neck and another along the
+  // armhole, a band under the bust, a strip of mesh below it and mesh at both sides. The back is bare down to the waist
+  // but for a narrow band, two straps and a bar between them.
+  function meshinset(body, fit) {
+    const y = body.y, H = PI / 2, { shell, chart: tc } = swimChart(body), NET = { cloth: 'net', print: 'fishnet3' }, st = { at: 0.84, x: 0.52, w: 4.6 }, ST = strapTop(body, shell, y.armpit - 3, st), wide = q => shell(H, q)[0], yK = y.crotch - SWIM_U, yLeg = y.hip + fit.leg, yU = y.armpit - 3.5, yA = ST.yA, yUb = y.under + 1.2, yB0 = yUb - fit.band, yM0 = yB0 - fit.mesh, pieces = [];
+    const lcF = legCurve(body, shell, y.crotch, yLeg, 1.6), lcB = legCurve(body, shell, y.crotch, yLeg, 1), t0 = lcF(yK);
+    // gathers under the bust: the cup's lower edge is eased into the band
+    const bt = body.bustTh, gath = f => (th, q) => { const P = f(th, q), k = 0.2 * smooth(yUb + 5.5, yUb + 0.5, q) * Math.exp(-Math.pow((Math.abs(th) - bt) / 0.5, 2)); if (k < 1e-3 || Math.cos(th) < 0) return P; const n = outOf(P), r = k * Math.sin(th * 52); return [P[0] + n[0] * r, P[1], P[2] + n[2] * r]; }, cc = { ...tc, f: gath(tc.f), f0: tc.f0 };
+    const pair = (id, name, back, d) => { for (const s of ['L', 'R']) pieces.push({ chart: tc, ...place(s, back, d), id: id + s, name: `${name}, ${s === 'L' ? 'left' : 'right'}` }); };
+    // lines of the bodice, as distances from the middle seen from in front: the V, and the armhole
+    const xs = body.sect(y.shoulder).a * st.x, up = q => frac(q, yUb, yA), xV = q => lerp(0.25, xs - st.w / 2, Math.pow(up(q), 0.9)), xE = q => q <= yU ? 1e3 : lerp(wide(yU), xs + st.w / 2, Math.pow(frac(q, yU, yA), 0.62));
+    const bn = 0.8, mw = q => lerp(fit.strip, 1.1, Math.pow(up(q), 0.8)), yS = yU + 1.2, grow = q => smooth(yS - 0.2, yS + 5, q), ab = q => lerp(0.25, 1.7, grow(q)), am = q => lerp(0.1, 0.95, grow(q));
+    const A = x => q => angOut(shell, q, Math.max(0.05, x(q)), false), V0 = A(xV), V1 = A(q => xV(q) + bn), V2 = A(q => xV(q) + bn + mw(q)), E0 = A(xE), E1 = A(q => xE(q) - ab(q)), E2 = A(q => Math.max(xE(q) - ab(q) - am(q), xV(q) + bn + mw(q) + 0.3));
+    const strip = (id, name, f0, f1, q0, q1, o = {}) => pair(id, name, false, { nu: 5, nv: 46, inn: fnq(f0, q0, q1), out: fnq(f1, q0, q1), B: lin([f0(q0), q0], [f1(q0), q0]), T: lin([f0(q1), q1], [f1(q1), q1]), ...o, edges: { in: ['in', 0, 1], out: ['out', 0, 1], low: ['B', 0, 1], top: ['T', 0, 1] } });
+    strip('vbind', 'Neck band', V0, V1, yUb, yA, { layer: 0.3 }); strip('vmesh', 'Mesh strip, neck', V1, V2, yUb, yA, { fab: NET }); strip('amesh', 'Mesh strip, armhole', E2, E1, yS, yA, { fab: NET, nu: 4 }); strip('aband', 'Armhole band', E1, E0, yS, yA, { layer: 0.3 });
+    const cup = stretches([[yU - yUb, s => [H, lerp(yUb, yU, s)]], [yS - yU, s => { const q = lerp(yU, yS, s); return [lerp(H, E2(yS), Math.pow(s, 0.5)), q]; }], [yA - yS, s => { const q = lerp(yS, yA, s); return [E2(q), q]; }]], 60);
+    pair('cup', 'Cup', false, { chart: cc, nu: 44, nv: 60, inn: fnq(V2, yUb, yA), out: cup.f, B: lin([V2(yUb), yUb], [H, yUb]), T: lin([V2(yA), yA], [E2(yA), yA]), edges: { in: ['in', 0, 1], side: ['out', 0, cup.at[1]], under: ['out', cup.at[1], cup.at[2]], arm: ['out', cup.at[2], 1], low: ['B', 0, 1], top: ['T', 0, 1] } });
+    const across = (id, name, q0, q1, o) => pieces.push({ id, name, chart: tc, grain: 0, nu: 40, nv: 8, B: lin([-H, q0], [H, q0]), T: lin([-H, q1], [H, q1]), L: lin([-H, q0], [-H, q1]), R: lin([H, q0], [H, q1]), segs: { sideR: ['L', 0, 1], sideL: ['R', 0, 1], low: ['B', 0, 1], top: ['T', 0, 1] }, ...o });
+    across('ubBand', 'Under-bust band', yB0, yUb, {}); across('wmesh', 'Mesh strip, waist', yM0, yB0, { fab: NET });
+    // below: a white middle, wider at the hip than at the waist, between two mesh sides
+    const fL = 0.72, fW = 0.7; let qL = y.crotch; { let lo = y.crotch, hi = yLeg; for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (shell(lcF(m), m)[0] < fL * wide(m)) lo = m; else hi = m; } qL = (lo + hi) / 2; }
+    const seam = q => angOut(shell, q, lerp(shell(lcF(qL), qL)[0], fW * wide(yM0), frac(q, qL, yM0)), false), mid = stretches([[qL - yK, s => { const q = lerp(yK, qL, s); return [lcF(q), q]; }], [yM0 - qL, s => { const q = lerp(qL, yM0, s); return [q <= qL ? lcF(qL) : seam(q), q]; }]], 50), m1 = mid.f(1)[0];
+    pieces.push({ id: 'front', name: 'Front', chart: tc, grain: 0, nu: 26, nv: 50, B: lin([-t0, yK], [t0, yK]), T: lin([-m1, yM0], [m1, yM0]), L: mir(mid.f), R: mid.f, segs: { legR: ['L', 0, mid.at[1]], prinR: ['L', mid.at[1], 1], legL: ['R', 0, mid.at[1]], prinL: ['R', mid.at[1], 1], crotch: ['B', 0, 1], top: ['T', 0, 1] } });
+    pair('sideF', 'Mesh side', false, { fab: NET, nu: 14, nv: 34, inn: s => { const q = lerp(qL, yM0, s); return [q <= qL ? lcF(qL) : seam(q), q]; }, out: fnq(() => H, yLeg, yM0), B: s => { const q = lerp(qL, yLeg, s); return [lcF(q), q]; }, T: lin([m1, yM0], [H, yM0]), edges: { prin: ['in', 0, 1], side: ['out', 0, 1], leg: ['B', 0, 1], top: ['T', 0, 1] } });
+    // the back: a bottom up to the waist, hollowed at its top edge, and a narrow band level with the under-bust band
+    const yBt = yB0, dip = 5, lB = s => { const q = lerp(yK, yLeg, s); return [lcB(q), q]; }, oB = stretches([[yLeg - yK, lB], [yBt - yLeg, s => [H, lerp(yLeg, yBt, s)]]], 50);
+    pieces.push({ id: 'back', name: 'Back', chart: tc, grain: PI, nu: 34, nv: 50, B: lin([PI - t0, yK], [PI + t0, yK]), T: fnp(H, 3 * H, th => yBt - dip * Math.pow(Math.abs(Math.cos(th)), 1.4)), L: s => [PI - oB.f(s)[0], oB.f(s)[1]], R: s => [PI + oB.f(s)[0], oB.f(s)[1]], segs: { legL: ['L', 0, oB.at[1]], sideL: ['L', oB.at[1], 1], legR: ['R', 0, oB.at[1]], sideR: ['R', oB.at[1], 1], crotch: ['B', 0, 1], top: ['T', 0, 1] } });
+    const bb0 = yUb - 1.6, bb1 = yUb + 1.6, bShell = { f: tc.f, f0: tc.f0, orient: 1, yq: true };
+    pieces.push({ id: 'backBand', name: 'Back band', chart: bShell, grain: PI, nu: 40, nv: 4, layer: 0.6, rot: true, B: lin([H - 0.03, bb0], [3 * H + 0.03, bb0]), T: lin([H - 0.03, bb1], [3 * H + 0.03, bb1]), L: lin([H - 0.03, bb0], [H - 0.03, bb1]), R: lin([3 * H + 0.03, bb0], [3 * H + 0.03, bb1]), segs: { low: ['B', 0, 1], top: ['T', 0, 1], endL: ['L', 0, 1], endR: ['R', 0, 1] } });
+    // where the band closes it is ruched into a short sleeve of cloth over the clasp
+    { const P = shell(PI, yUb), z = P[2] - 0.75, ru = []; for (let i = 0; i <= 4; i++) ru.push(i); ru.forEach(i => { const x = -1.3 + i * 0.65; pieces.push({ id: 'ruche' + i, name: `Ruching ${i + 1}`, ribbon: true, width: 0.62, nv: 10, small: true, path: [[x, bb0 - 0.2, z + 0.3], [x, bb0 + 0.4, z - 0.15], [x, yUb, z - 0.3], [x, bb1 - 0.4, z - 0.15], [x, bb1 + 0.2, z + 0.3]], out: () => [x * 0.3, 0, -1] }); }); }
+    const sw = 2.8, xEnd = 0.72 * wide(yUb), straps = []; for (const [sgn, s] of [[1, 'L'], [-1, 'R']]) { const sp = wideStrap(body, shell, ST, sgn, 'strap' + s, `Shoulder strap, ${s === 'L' ? 'left' : 'right'}`, 4.7, xEnd, bb1 - 0.8, 0.2, yA - 0.6); pieces.push({ ...sp, widthAt: t => lerp(4.7, sw, smooth(0.12, 0.45, t)) }); straps.push('strap' + s); }
+    // the bar between the straps, across the top of the back
+    { const L = pieces.find(p => p.id === 'strapL'), at = q => { const pts = L.path.filter(p => p[2] < 0); let b = pts[0]; for (const p of pts) if (Math.abs(p[1] - q) < Math.abs(b[1] - q)) b = p; return Math.abs(b[0]); }, q1 = y.shoulder - 0.6, q0 = q1 - 3, e = q => angOut(shell, q, at(q) - 0.3, true), ed = fnq(e, q0, q1);
+      pieces.push({ id: 'bar', name: 'Bar between the straps', chart: tc, grain: PI, nu: 20, nv: 5, layer: 0.2, rot: true, B: lin([PI - e(q0), q0], [PI + e(q0), q0]), T: lin([PI - e(q1), q1], [PI + e(q1), q1]), L: s => [PI - ed(s)[0], ed(s)[1]], R: s => [PI + ed(s)[0], ed(s)[1]], segs: { low: ['B', 0, 1], top: ['T', 0, 1], endL: ['L', 0, 1], endR: ['R', 0, 1] } }); }
+    const yG = y.crotch + 4.5, gs = fnq(q => lcF(q) * 0.9, yK, yG); pieces.push({ id: 'gusset', name: 'Gusset lining', chart: tc, grain: 0, nu: 6, nv: 8, layer: -0.4, B: lin([-t0 * 0.9, yK], [t0 * 0.9, yK]), T: lin([-lcF(yG) * 0.9, yG], [lcF(yG) * 0.9, yG]), L: mir(gs), R: gs });
+    // binding round the legs, across the top of the back, and along the armhole under the arm
+    const joins = [], bound = [], bind = (id, name, f, inward, to, o = {}) => { pieces.push(bindAlong(tc, f, inward, { id, name, ...o }, 0.8)); bound.push(id); if (to) joins.push(J(id + '.edge', to, 0.8)); };
+    for (const s of ['L', 'R']) { const sg = s === 'L' ? 1 : -1, sn = s === 'L' ? 'left' : 'right';
+      bind('bindF' + s, `Leg binding, front ${sn}`, u => { const q = lerp(yK, yLeg, u); return [sg * lcF(q), q]; }, sg, `front.leg${s}+sideF${s}.leg`); bind('bindB' + s, `Leg binding, back ${sn}`, u => { const c = lB(u); return [PI - sg * c[0], c[1]]; }, -sg, 'back.leg' + s); }
+    bind('bindT', 'Binding, top of the back', u => { const th = lerp(H, 3 * H, u); return [th, yBt - dip * Math.pow(Math.abs(Math.cos(th)), 1.4)]; }, -1, 'back.top');
+    const LR = f => ['L', 'R'].flatMap(f), top = s => ['vbind', 'vmesh', 'cup', 'amesh', 'aband'].map(p => `${p}${s}.top`);
+    const ops = [
+      { name: 'Join the neck strips to the cups', machine: 'overlock4', seam: 'superimposed', joins: LR(s => [J(`vbind${s}.out`, `vmesh${s}.in`, 0.3), J(`vmesh${s}.out`, `cup${s}.in`, 0.3)]), note: 'Each cup is built up in strips along the neck: a band of the white cloth, a strip of open mesh, then the cup itself. Mesh frays into its own holes, so every seam takes in a full row of cells.' },
+      { name: 'Join the armhole strips to the cups', machine: 'overlock4', seam: 'superimposed', joins: LR(s => [J(`amesh${s}.in`, `cup${s}.arm`, 0.3), J(`aband${s}.in`, `amesh${s}.out`, 0.3)]), note: 'The same along the armhole: a narrow strip of mesh and a band outside it, starting at the underarm and widening towards the shoulder.' },
+      { name: 'Join the band and the mesh strip', machine: 'overlock4', seam: 'superimposed', joins: [J('wmesh.top', 'ubBand.low')], bring: ['ubBand', 'wmesh'], note: 'A plain band under the bust, with wide elastic inside, carries the cups. Below it a strip of mesh goes right across.' },
+      { name: 'Gather the cups on to the band', machine: 'overlock4', seam: 'superimposed', gather: true, joins: [J('vbindL.low+vmeshL.low+cupL.low+cupR.low+vmeshR.low+vbindR.low', 'ubBand.top', 0.6)], note: 'The lower edge of each cup is gathered a little below the fullest part of the bust. That takes the place of a dart.' },
+      { name: 'Set the mesh sides to the front', machine: 'overlock4', seam: 'superimposed', joins: LR(s => [J(`sideF${s}.prin`, `front.prin${s}`, 0.3)]), note: 'The middle of the front is white and narrows from the hip to the waist; the mesh fills the sides.' },
+      { name: 'Join the lower front to the mesh strip', machine: 'overlock4', seam: 'superimposed', joins: [J('sideFL.top+front.top+sideFR.top', 'wmesh.low', 0.4)], note: 'A level seam at the waist.' },
+      { name: 'Topstitch the mesh seams', machine: 'cover', seam: 'topstitch', stitch: [{ e: 'front.prinL', in: 0.3 }, { e: 'front.prinR', in: 0.3 }, { e: 'front.top', in: 0.3 }, { e: 'ubBand.low', in: 0.3 }, { e: 'ubBand.top', in: 0.3 }, ...LR(s => [{ e: `cup${s}.in`, in: 0.25 }, { e: `cup${s}.arm`, in: 0.25 }])], note: 'The allowances are turned on to the white cloth, so they do not show through the mesh, and stitched down flat.' },
+      { name: 'Baste the gusset lining to the front', machine: 'zigzag', seam: 'superimposed', lay: true, caught: ['gusset.l', 'gusset.r', 'gusset.b', 'gusset.t'], bring: ['gusset'], note: 'A small lining panel inside the crotch. Only the gusset is drawn; a white suit is usually lined throughout.' },
+      { name: 'Crotch seam', machine: 'overlock4', seam: 'superimposed', joins: [J('front.crotch', 'back.crotch')], note: 'The four-thread overlock is the standard seam for stretch cloth: its looped threads stretch with the fabric.' },
+      { name: 'Side seams', machine: 'overlock4', seam: 'superimposed', joins: LR(s => [J(`sideF${s}.side+wmesh.side${s}`, `back.side${s}`, 0.4)]), note: 'The back reaches only to the top of the waist mesh. Above that the side of the front is a finished edge, with elastic in it.' },
+      { name: 'Attach the back band', machine: 'bartack', seam: 'bartack', bring: ['backBand', 'ruche0', 'ruche1', 'ruche2', 'ruche3', 'ruche4'], caught: ['backBand.endL', 'backBand.endR'], stitch: [{ e: 'backBand.low', in: 0.3 }, { e: 'backBand.top', in: 0.3 }], tacks: [['backBand', 0.02, 0.5], ['backBand', 0.98, 0.5]], note: 'A narrow double band carries on round the back from the band in front. It closes in the middle with a flat clasp, hidden under a short ruched sleeve of the cloth.' },
+      { name: 'Attach the straps and the bar', machine: 'lock', seam: 'topstitch', bring: [...straps, 'bar'], caught: [...LR(top), 'bar.endL', 'bar.endR'], stitch: [...straps.flatMap(t => [{ p: t, uv: [[0.1, 0.02], [0.9, 0.02]] }, { p: t, uv: [[0.1, 0.97], [0.9, 0.97]] }]), { e: 'bar.low', in: 0.3 }, { e: 'bar.top', in: 0.3 }], note: 'Each strap takes in the whole top of its cup, strips and all, and runs over the shoulder and out to the back band. A bar across the top of the back joins the two, so they cannot slide off the shoulders.' },
+      { name: 'Finish the neck and the armholes', machine: 'cover', seam: 'hem', stitch: LR(s => [{ e: `vbind${s}.in`, in: 0.3 }, { e: `aband${s}.out`, in: 0.3 }, { e: `cup${s}.under`, in: 0.3 }]), caught: LR(s => [`aband${s}.low`, `amesh${s}.low`, `ubBand.side${s}`, `cup${s}.side`]), note: 'The outer edges of the bands are turned under with narrow elastic in the fold.' },
+      { name: 'Bind the legs and the top of the back', machine: 'cover', seam: 'hem', bring: bound, joins, stitch: bound.map(b => ({ e: b + '.sewn', in: 0.14 })), note: 'A strip of the white cloth is folded over each raw edge and coverstitched down.' },
+    ];
+    return { pieces, trims: [], ops };
   }
