@@ -49,6 +49,8 @@
     lame: { name: 'Metallic satin (lamé)', kind: 'woven', weave: 'satin', weight: 120, stretch: 0, rough: 0.24, metal: 0.55, thread: '#8a6420', note: 'Satin with a metallised thread in the weft, so its face shines like foil. It frays badly, creases sharply and shows every needle mark.' },
     holomesh: { name: 'Iridescent mesh (sheer)', kind: 'knit', weave: 'tricot', weight: 70, stretch: 60, rough: 0.35, irid: 1, sheer: 0.42, thread: '#3a2a66', note: 'A fine net knitted from a flat iridescent yarn. It is half see-through, and the colour slides from violet to blue as the cloth moves.' },
     tulle: { name: 'Stretch mesh (sheer)', kind: 'knit', weave: 'tricot', weight: 80, stretch: 100, rough: 0.8, sheer: 0.5, thread: '#888888', note: 'A fine warp-knitted net of nylon and elastane, so thin that it is half see-through: the skin and whatever is worn under it show.' },
+    softtulle: { name: 'Soft tulle', kind: 'knit', weave: 'softtulle', weight: 40, stretch: 20, rough: 0.9, sheer: 0.86, layered: true, glow: 0.16, thread: '#b9808a', note: 'A very fine warp-knitted net of nylon with six-sided holes too small to see. One layer is half see-through; gathered into many it looks solid, and pale along every edge where only one is left. It weighs next to nothing, holds a fold, and does not fray.' },
+    snakefoil: { name: 'Snake-pressed foil jersey', kind: 'knit', weave: 'finescales', weight: 260, stretch: 45, rough: 0.24, metal: 0.4, gloss: 1, relief: 'finescales', thread: '#1c1714', note: 'A dark stretch jersey printed with a snake pattern, covered with a clear glossy film and pressed between rollers that leave a relief of fine scales. Every scale catches the light a little differently. The film cannot be ironed, and needle holes stay.' },
     tricot: { name: 'Swim tricot', kind: 'knit', weave: 'tricot', weight: 190, stretch: 80, rough: 0.45, thread: '#888888', note: 'Warp-knitted nylon with about 20 % elastane (spandex, Lycra): stretches both ways and snaps back.' },
   };
   SF.PRINTS = {
@@ -82,6 +84,7 @@
     pinksnake: { name: 'Snake skin' },
     oilbloom: { name: 'Oil-film bloom' },
     python: { name: 'Python' },
+    foilsnake: { name: 'Dark snake, gold chains', ground: '#2a211c' },
     shimmersnake: { name: 'Shimmer dots, snake' },
     bandstripe: { name: 'Broad bands, across' },
     tickstripe: { name: 'Ticking stripes, lengthwise' },

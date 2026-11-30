@@ -65,6 +65,9 @@
     shinyleggings: { name: 'Shiny leggings', cloth: 'gloss', print: 'solid', colour: '#ef7468', thread: '#f7f1e8', stretch: [0.86, 0.93], usual: ['gloss', 'tricot'],
       fit: [{ key: 'length', label: 'Leg length', min: 55, max: 100, def: 96, step: 1, unit: '%' }, { key: 'rise', label: 'Waistband, from the natural waist', min: -8, max: 4, def: 1, step: 0.5, unit: 'cm' }, { key: 'ease', label: 'Ease', min: 0.3, max: 2, def: 0.4, step: 0.05, unit: 'cm' }],
       build: (b, f) => trousers(b, f, { knit: true, high: true, close: true, long: true, vband: true }) },
+    snakeleggings: { name: 'Dark snake foil leggings', cloth: 'snakefoil', print: 'foilsnake', colour: '#4a2c17', thread: '#1c1714', stretch: [0.86, 0.93], usual: ['snakefoil', 'gloss', 'holosnake', 'tricot'],
+      fit: [{ key: 'length', label: 'Leg length', min: 55, max: 100, def: 97, step: 1, unit: '%' }, { key: 'rise', label: 'Waistband, from the natural waist', min: -8, max: 4, def: 2, step: 0.5, unit: 'cm' }, { key: 'ease', label: 'Ease', min: 0.3, max: 2, def: 0.4, step: 0.05, unit: 'cm' }],
+      build: (b, f) => trousers(b, f, { knit: true, high: true, close: true, long: true, bandH: 10 }) },
     zebraleggings: { name: 'Zebra leggings', cloth: 'tricot', print: 'zebragrey', colour: '#b4b7be', thread: '#3a3a3e', stretch: [0.86, 0.93], usual: ['tricot', 'jersey', 'gloss'],
       fit: [{ key: 'length', label: 'Leg length', min: 55, max: 100, def: 96, step: 1, unit: '%' }, { key: 'rise', label: 'Waistband, from the natural waist', min: -8, max: 4, def: 1, step: 0.5, unit: 'cm' }, { key: 'ease', label: 'Ease', min: 0.3, max: 2, def: 0.4, step: 0.05, unit: 'cm' }],
       build: (b, f) => trousers(b, f, { knit: true, high: true, close: true, long: true }) },
@@ -176,6 +179,9 @@
     dotskirt: { name: 'Tiered polka-dot skirt', cloth: 'crepe', print: 'dots', colour: '#e3222b', thread: '#e3222b', stretch: [1, 1], usual: ['crepe', 'poplin', 'jersey'],
       fit: [{ key: 'length', label: 'Length below the waistband', min: 16, max: 50, def: 26, step: 1, unit: 'cm' }, { key: 'flare', label: 'Flare', min: 10, max: 90, def: 50, step: 1, unit: '%' }, { key: 'rise', label: 'Top edge, from the natural waist', min: -8, max: 5, def: 2, step: 0.5, unit: 'cm' }],
       build: (b, f) => skirt(b, f, { tiers: 2, band: 8, shirred: true, waves: 11 }) },
+    tutu: { name: 'Dusty-pink tulle skirt, frilled hem', cloth: 'softtulle', print: 'solid', colour: '#b07a88', thread: '#9c6876', stretch: [1, 1], usual: ['softtulle', 'tulle', 'crepe'],
+      fit: [{ key: 'length', label: 'Length below the waistband', min: 18, max: 48, def: 30, step: 1, unit: 'cm' }, { key: 'puff', label: 'How far it stands out', min: 50, max: 140, def: 100, step: 5, unit: '%' }, { key: 'rise', label: 'Top edge, from the natural waist', min: -8, max: 5, def: 2, step: 0.5, unit: 'cm' }],
+      build: tutuskirt },
     silverskirt: { name: 'Silver flared skirt', cloth: 'foil', print: 'solid', colour: '#c9ccd2', thread: '#b4b8bf', stretch: [0.95, 0.97], usual: ['foil', 'holofoil', 'gloss'],
       fit: [{ key: 'length', label: 'Length below the yoke', min: 8, max: 40, def: 14, step: 1, unit: 'cm' }, { key: 'flare', label: 'Flare', min: 10, max: 90, def: 50, step: 1, unit: '%' }, { key: 'rise', label: 'Top edge, from the natural waist', min: -14, max: 4, def: -7, step: 0.5, unit: 'cm' }],
       build: (b, f) => skirt(b, f, { waves: 12, band: 8, vband: 3.6 }) },
@@ -557,7 +563,7 @@
     SF.trueSeams({ pieces, byId, ops });
     // A ruffle is drawn already gathered, at the length of the edge it sits on. Its pattern piece is cut longer by the
     // fullness it is given (spec.full: which edge, and how many times the length of the edge it is sewn to).
-    for (const p of pieces) if (p.spec.full) for (const o of ops) for (const j of o.joins || []) for (const [mine, other] of [[j.a, j.b], [j.b, j.a]]) if (mine.length === 1 && mine[0][0] === p.id && mine[0][1] === p.spec.full.seg) { const want = p.spec.full.times * other.reduce((a, e) => a + byId[e[0]].edgeLen(e[1]), 0), W = p.nu + 1; let wid = 0;
+    for (const p of pieces) if (p.spec.full) for (const o of ops) for (const j of o.joins || []) for (const [mine, other] of [[j.a, j.b], [j.b, j.a]]) if (mine.some(e => e[0] === p.id && e[1] === p.spec.full.seg)) { const want = p.spec.full.times * other.reduce((a, e) => a + byId[e[0]].edgeLen(e[1]), 0) / mine.length /* several strips may share the edge */, W = p.nu + 1; let wid = 0;
       // the strip is cut straight: as wide as it is drawn, and as long as its fullness asks
       for (let jj = 0; jj <= p.nv; jj++) wid += (p.spec.full.w ?? dist(p.at(0, jj / p.nv), p.at(1, jj / p.nv))) / (p.nv + 1);
       for (let jj = 0; jj <= p.nv; jj++) for (let i = 0; i <= p.nu; i++) { p.flat[2 * (jj * W + i)] = (i / p.nu - 0.5) * wid; p.flat[2 * (jj * W + i) + 1] = (jj / p.nv - 0.5) * want; } SF.reflat(p); }

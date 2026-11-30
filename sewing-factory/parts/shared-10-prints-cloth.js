@@ -171,6 +171,7 @@
         return mix(netAt(x, y, g, 32), g, Math.min(1, petal * vein + 0.9 * leaf)); }
       case 'bandstripe': { const v = y * 6 + 0.5, f = v - Math.floor(v); return (Math.floor(v) & 1) ? mix([232, 228, 216], [0, 0, 0], 0.05 * smooth(0.9, 1, f)) : g; }   // woven bands as wide as a hand, the cloth's colour and unbleached white turn about
       case 'tickstripe': { const u = x * 12 + 0.5, k = Math.floor(u) % 3, f = u - Math.floor(u); return k === 0 ? g : k === 1 ? [226, 224, 214] : (f < 0.3 ? g : [226, 224, 214]); }   // a broad stripe, a white one, then a narrow stripe: mattress ticking
+      case 'foilsnake': return foilSnakeAt(x, y, g);
       case 'python': return pythonAt(x + 0.004, y + 0.005, g);
       case 'oilbloom': return oilAt(x, y, g);
       case 'shimmersnake': {   // thousands of tiny foil dots in gold, cream, brown and red on a dark ground; which colours turn up where follows a large, soft snake marking
@@ -296,6 +297,20 @@
     const fx = Math.abs((xx - r.b[i]) / (r.b[i + 1] - r.b[i]) - 0.5) * 2, fy = Math.abs((yy - r.y0) / r.h - 0.5) * 2, pw = lerp(2.6, 7, r.big);
     return [Math.pow(Math.pow(fx, pw) + Math.pow(fy, pw), 1 / pw), hash2(k, i, 75), r.big];
   };
+  // Fine snake scales: a lattice of six-sided cells in offset rows. Gives how near a point is to its cell's edge (0 in the middle, 1 on the edge) and which cell it is in.
+  SF.fineScaleAt = (x, y, NX = 30, NY = 36) => { const v = y * NY, r0 = Math.floor(v); let best = 9, sec = 9, bc = 0, br = 0; for (let dr = -1; dr <= 1; dr++) { const r = r0 + dr, off = (r & 1) * 0.5, c0 = Math.floor(x * NX - off); for (let dc = -1; dc <= 1; dc++) { const c = c0 + dc, d = Math.hypot(x * NX - c - 0.5 - off, (v - r - 0.5) * 0.92); if (d < best) { sec = best; best = d; bc = c; br = r; } else if (d < sec) sec = d; } } return [1 - clamp((sec - best) / 0.8, 0, 1), ((bc % NX) + NX) % NX, ((br % NY) + NY) % NY, (bc + 0.5 + (br & 1) * 0.5) / NX, (br + 0.5) / NY]; };
+  // Dark snake foil: scales in near-black, with rounded brown patches, and chains of small gold scales that wander round and
+  // between the patches and here and there close up into a solid gold spot.
+  const fsW = waves(131, 1.5, 4.2, 12), fsV = waves(77, 2, 5.5, 10);
+  function foilSnakeAt(x, y, g) {
+    const [d, i, j, cx, cy] = SF.fineScaleAt(x, y), id = hash2(i, j, 17), w = fsW(cx, cy), v = fsV(cx, cy), f = w[0] + 0.35 * v[0] + 0.14 * (id - 0.5), patch = smooth(0.05, 0.32, f), deep = smooth(0.5, 1.15, f);
+    const line = smooth(0.62, 0.95, d); let c = mix([26, 22, 21], [58, 48, 40], 0.5 * id);
+    c = mix(c, mix(g, [136, 88, 50], 0.25 + 0.4 * id), patch * (0.86 - 0.45 * deep)); c = mix(c, [10, 8, 8], line * 0.85);
+    // the chains: a finer lattice of beads, gold where a contour of the same field runs through it
+    const W = fsW(x, y), V = fsV(x, y), F = W[0] + 0.35 * V[0], G = W[1] + 0.4 * V[1], wide = 0.05 + 0.16 * smooth(0.5, 1.2, V[1]) , near = Math.min(Math.abs(F - 0.14), Math.abs(G - 0.55) * 1.2, Math.abs(F + 1.0) * 1.1);
+    const [bd, bi, bj] = SF.fineScaleAt(x, y, 78, 90), k = hash2(bi, bj, 23), gold = smooth(wide * 1.15, wide * 0.8, near + 0.02 * (k - 0.5));
+    return mix(c, mix([206, 160, 92], [244, 214, 156], k), gold * (1 - 0.9 * smooth(0.6, 0.95, bd)) * (0.75 + 0.25 * k));
+  }
   SF.scaleAt = (x, y) => { const v = y * 16, r = Math.floor(v), u = x * 12 + (r & 1) * 0.5, fx = Math.abs(u - Math.floor(u) - 0.5) * 2, fy = Math.abs(v - r - 0.5) * 2; return Math.pow(Math.pow(fx, 3) + Math.pow(fy, 3), 1 / 3); };
   // Weave or knit structure as a brightness factor at pixel (i, j) of an S × S tile; all periods divide S.
   function weaveAt(weave, i, j, S) {
@@ -329,6 +344,8 @@
       case 'crackfoil': { const v = 0.5 * h(i >> 1, j >> 1, 21) + 0.3 * h(i, j, 22) + 0.3 * h(i >> 2, j >> 1, 23); return v < 0.5 ? 0.12 : 0.8 + 0.32 * h(i >> 1, j, 24); }   /* specks of foil on a dark ground */
       case 'dotfoil': return 0.84 + 0.3 * h(i >> 1, j >> 1, 9) * (0.6 + 0.4 * h(i, j, 10));   /* fine dots, each throwing back a little more or less light */
       case 'foil': return 0.985 + 0.03 * h(i >> 3, j >> 1, 5);
+      case 'finescales': return 1;
+      case 'softtulle': return 0.97 + 0.04 * h(i >> 1, j, 41) + 0.02 * ((i ^ j) & 1);
       case 'tricot': return 0.97 + 0.05 * ((i & 3) === 0 ? -1 : 0.3) + 0.02 * ((j & 1) ? 1 : -1);
     }
     return 1;

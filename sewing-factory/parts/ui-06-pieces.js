@@ -78,7 +78,7 @@ function buildPieces() {
     const f = fabOf(p.id), cl = SF.CLOTHS[f.cloth];
     const mat = zip ? new THREE.MeshStandardMaterial({ ...(p.spec.hidden ? { color: p.spec.zipColour || '#121215' } : { map: zipTexture(p.spec.zipStyle || (p.spec.black ? 'black' : 'metal')) }), roughness: 0.6, metalness: 0.2, side: THREE.DoubleSide })
       : new THREE.MeshPhysicalMaterial({ iridescence: cl.irid || 0, iridescenceIOR: cl.metal ? 1.6 : 2.3, iridescenceThicknessRange: cl.metal ? [240, 520] : [250, 620], iridescenceThicknessMap: cl.irid && (!cl.metal || cl.flat) ? iridMap() : null, map: fabTex(f), roughness: cl.rough, metalness: cl.metal || 0, envMap: clothEnv(cl), envMapIntensity: 1.3, normalMap: clothRelief(cl), normalScale: FOIL_N, side: THREE.DoubleSide });
-    if (!zip) photoCloth(mat, cl);
+    if (!zip) { photoCloth(mat, cl); clothGlow(mat, cl); }
     const mesh = new THREE.Mesh(g, mat); mesh.userData.piece = p.id; cloth.add(mesh);
     const o = { p, mesh, T, F, W: p.pos, f: 0, w: 0, tf: 0, tw: 0, first: firstOp(p.id), dirty: true, decor: null };
     if (!zip) o.decor = buildDecor(p, tx, tz, n);
@@ -220,7 +220,7 @@ function movePieces(dt) {
   // pieces still waiting for their operation are ghosted, so they do not hide the work
   for (const o of objs) {
     const sheer = o.p.spec.kind === 'zip' ? 1 : (SF.CLOTHS[fabOf(o.p.id).cloth] || {}).sheer || 1, op = (S.stage === 6 ? lerp(0.34, 1, ease(o.w)) : 1) * sheer, m = o.mesh.material, open = !!(m.map && m.map.userData.open);   /* a sheer cloth is drawn half see-through; a cloth with holes shows whatever is behind them */
-    { const t = op < 1 || open; if (m.transparent !== t) { m.transparent = t; m.depthWrite = !t; m.needsUpdate = true; } if (m.opacity !== op) m.opacity = op; if (m.alphaTest !== (open ? 0.04 : 0)) { m.alphaTest = open ? 0.04 : 0; m.needsUpdate = true; } o.mesh.renderOrder = t ? 2 : 0; }
+    { const t = op < 1 || open; if (m.transparent !== t) { m.transparent = t; m.depthWrite = !t || !!(SF.CLOTHS[fabOf(o.p.id).cloth] || {}).layered; /* layered: fine cloth in many folds, which has to hide its own far side */ m.needsUpdate = true; } if (m.opacity !== op) m.opacity = op; if (m.alphaTest !== (open ? 0.04 : 0)) { m.alphaTest = open ? 0.04 : 0; m.needsUpdate = true; } o.mesh.renderOrder = t ? 2 : 0; }
   }
   for (const o of trimObjs) {
     if (!step(o, 1.1)) continue; o.dirty = false;
@@ -349,7 +349,7 @@ function rebuild() {
 }
 function retexture() {
   if (sockMat && garment && garment.byId.legL) { const was = !!(sockMat.map && sockMat.map.userData.open); sockMat.map = fabTex(fabOf('legL')); sockOpen(); if (was !== sockMat.map.userData.open) needBody = true; }   // a change between solid and open cloth changes how the foot is built
-  for (const o of objs) if (o.p.spec.kind !== 'zip') { const f = fabOf(o.p.id); o.mesh.material.map = fabTex(f); o.mesh.material.roughness = SF.CLOTHS[f.cloth].rough; if (o.mesh.material.userData.uPhoto) o.mesh.material.userData.uPhoto.value = SF.CLOTHS[f.cloth].photo ? 1 : 0; o.mesh.material.metalness = SF.CLOTHS[f.cloth].metal || 0; o.mesh.material.iridescence = SF.CLOTHS[f.cloth].irid || 0; o.mesh.material.iridescenceThicknessMap = SF.CLOTHS[f.cloth].irid && (!SF.CLOTHS[f.cloth].metal || SF.CLOTHS[f.cloth].flat) ? iridMap() : null; o.mesh.material.iridescenceIOR = SF.CLOTHS[f.cloth].metal ? 1.6 : 2.3; o.mesh.material.envMap = clothEnv(SF.CLOTHS[f.cloth]); o.mesh.material.normalMap = clothRelief(SF.CLOTHS[f.cloth]); o.mesh.material.needsUpdate = true; }
+  for (const o of objs) if (o.p.spec.kind !== 'zip') { const f = fabOf(o.p.id); o.mesh.material.map = fabTex(f); o.mesh.material.roughness = SF.CLOTHS[f.cloth].rough; if (o.mesh.material.userData.uPhoto) o.mesh.material.userData.uPhoto.value = SF.CLOTHS[f.cloth].photo ? 1 : 0; o.mesh.material.metalness = SF.CLOTHS[f.cloth].metal || 0; o.mesh.material.iridescence = SF.CLOTHS[f.cloth].irid || 0; o.mesh.material.iridescenceThicknessMap = SF.CLOTHS[f.cloth].irid && (!SF.CLOTHS[f.cloth].metal || SF.CLOTHS[f.cloth].flat) ? iridMap() : null; o.mesh.material.iridescenceIOR = SF.CLOTHS[f.cloth].metal ? 1.6 : 2.3; o.mesh.material.envMap = clothEnv(SF.CLOTHS[f.cloth]); o.mesh.material.normalMap = clothRelief(SF.CLOTHS[f.cloth]); clothGlow(o.mesh.material, SF.CLOTHS[f.cloth]); o.mesh.material.needsUpdate = true; }
   for (const m of lineMats) m.color.set(m.userData.own || S.thread);
   for (const o of trimObjs) for (const [k, id] of o.mesh.userData.knots || []) k.material.color.set(fabOf(id).colour);
   syncMachine(); uiFabric();
