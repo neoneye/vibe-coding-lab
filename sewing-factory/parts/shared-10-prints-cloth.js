@@ -153,6 +153,16 @@
       case 'harlequin': { const u = x * 3, v = y * 2, d = Math.abs(u - Math.floor(u) - 0.5) + Math.abs(v - Math.floor(v) - 0.5); return d < 0.5 ? g : [34, 30, 28]; }   // diamonds of the ground colour on black
       case 'pastel': { const C = [[246, 170, 190], [250, 200, 160], [250, 236, 160], [200, 232, 170], [170, 226, 200], [166, 204, 240], [190, 184, 238], [226, 180, 226]], t = x * 16, f = t - Math.floor(t), i = ((Math.floor(t) % 8) + 8) % 8; return mix(C[i], [252, 250, 246], smooth(0.36, 0.5, Math.abs(f - 0.5))); }   // eight pastel stripes with a fine white line between; 16 per tile, so the tile wraps
       case 'fishnet1': case 'fishnet2': case 'fishnet3': case 'fishnet4': { return netAt(x, y, g, [8, 16, 32, 64][+print.slice(-1) - 1]); }
+      case 'picot': {   // a narrow elastic with loops along its edge: rows of small rings on a close net
+        const u = x * 40, v = y * 40, fx = u - Math.floor(u) - 0.5, fy = v - Math.floor(v) - 0.5, d = Math.hypot(fx, fy);
+        return mix(SKIN, g, Math.max(smooth(0.1, 0.02, Math.abs(d - 0.36)), smooth(0.14, 0.06, Math.abs(fy)) * 0.9)); }
+      case 'guipure': {   // heavy flowers joined edge to edge by a few bars, with fans and open net in the gaps
+        const N = 8, v = y * N, r = Math.floor(v), u = x * N + (r & 1) * 0.5, k = Math.floor(u), fx = u - k - 0.5, fy = v - r - 0.5, d = Math.hypot(fx, fy), a = Math.atan2(fy, fx) + hash2(((k % N) + N) % N, ((r % N) + N) % N, 17) * TAU;
+        const R = 0.5 * (0.5 + 0.5 * Math.pow(Math.abs(Math.cos(2.5 * a)), 0.6)), petal = smooth(0.02, -0.03, d - R), vein = 1.06 - 0.1 * smooth(0.06, 0.01, Math.abs(Math.sin(2.5 * a)) * d) - 0.22 * smooth(0.03, 0.01, Math.abs(d - 0.1));
+        const hole = smooth(0.035, 0.06, Math.hypot(d - 0.3, 0.32 * Math.cos(2.5 * a) * 0.5));   // an eyelet in the middle of every petal
+        const gx = u + 0.5 - Math.floor(u + 0.5) - 0.5, gap = Math.hypot(gx, fy), fan = smooth(0.035, 0.01, Math.abs(gap - 0.17)) + smooth(0.03, 0.01, Math.abs(gx * 0.3 - fy * (gx > 0 ? 1 : -1)) ) * smooth(0.2, 0.1, gap);
+        const net = netAt(x, y, g, 32), c = mix(net, g, Math.min(1, Math.max(petal * Math.max(0.35, hole), Math.min(1, fan) * 0.9)));
+        const l = petal > 0.5 ? vein : 1; return c.length > 3 ? [c[0] * l, c[1] * l, c[2] * l, c[3]] : [c[0] * l, c[1] * l, c[2] * l]; }
       case 'floralnet': {   // a fine net carrying flowers and leaves knitted solid, in offset rows
         const u = x * 6, v = y * 6, r = Math.floor(v), uu = u + (r & 1) * 0.5, fx = uu - Math.floor(uu) - 0.5, fy = v - r - 0.5, d = Math.hypot(fx, fy), a = Math.atan2(fy, fx) + r * 0.7;
         const petal = smooth(0.025, -0.025, d - 0.34 * (0.5 + 0.5 * Math.pow(Math.abs(Math.cos(2.5 * a)), 0.7))), vein = smooth(0.02, 0.05, Math.abs(Math.sin(2.5 * a)) * d) * 0.25 + 0.75;
@@ -301,6 +311,7 @@
       case 'jersey': { const u = i & 7, v = j & 7, a = Math.abs(u - 3.5) / 3.5; return 0.9 + 0.2 * Math.abs(((v / 8 + a * 0.5) % 1) - 0.5); }
       case 'sequin': { const N = 40, r = j * N / S, row = Math.floor(r), c = i * N / S + (row & 1) * 0.5, cx = Math.floor(c), d = Math.hypot(c - cx - 0.5, r - row - 0.5) * 2; return d < 0.94 ? 0.7 + 0.75 * h(cx % N, row, 9) : 0.42; }
       case 'rib': { const u = (i * 36 / S) % 1; return 0.78 + 0.3 * smooth(0, 0.3, u) * smooth(1, 0.55, u) + 0.04 * (((j * 96 / S + Math.abs(u - 0.4) * 2) % 1) - 0.5); }
+      case 'cable': { const u = i * 20 / S, c = Math.floor(u), f = u - c, r = c & 1 ? Math.abs(Math.sin(Math.PI * 3 * f)) : smooth(0.2, 0.06, Math.abs(f - 0.5 - 0.2 * Math.sin(TAU * 16 * j / S + c * 1.7))); return 0.93 + 0.08 * r; }
       case 'crochet': return 0.98 + 0.04 * Math.sin(TAU * 64 * j / S) * Math.sin(TAU * 64 * i / S);
       case 'crinkle': return 0.97 + 0.07 * Math.sin(TAU * 32 * i / S) * Math.sin(TAU * 32 * j / S);
       case 'chain': { const fx = Math.abs((i * 48 / S) % 1 - 0.5) * 2, fy = Math.abs((j * 48 / S) % 1 - 0.5) * 2; return 1.12 - 0.5 * smooth(0.6, 1, Math.max(fx, fy)); }

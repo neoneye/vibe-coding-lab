@@ -156,7 +156,7 @@ still on.
 
 Garments: jeans, shorts, jean shorts, hot shorts, silver shorts, gold shorts,
 rainbow shorts, black zip-front shorts, striped knit shorts, faux-leather shorts, bike shorts, leggings, scrunch leggings, mesh leggings, shiny leggings, zebra leggings,
-flared pants, leather jacket, snake-skin jacket, puffer jacket, puffer coat, chainmail dress, cut-out swimsuit, red catsuit, beige catsuit, gold-shoulder suit, hazmat suit, red-brown crocodile leather jacket (in a generated crocodile emboss: rows of large belly tiles shrinking to small flank scales; fitted, a stand collar open in a deep V, three buttons with buttonholes cut across the overlap, three-quarter sleeves with turned-back cuffs, three parallel seams down the back, and the centre back seam left open below the collar over a leather underlay, with an arrowhead patch at each end of the opening), red leather bootcut trousers (in a smooth, dark red nappa leather; low rise, close to the knee, flaring to the hem), the crocodile jacket with the leather trousers (the two worn together, each in its own leather and sewn by its own steps; the jacket hangs outside the trousers), navy patrol uniform (a uniform shirt with flapped chest pockets and shoulder straps, tucked into straight trousers with belt loops; no badge, belt or shoes), blue dress, gold dress, long dress, racer-back swimsuit, halter bodysuit, tailored jumpsuit, sequin jumpsuit, holographic leggings, zip bodysuit, side-strap dress, glossy midi dress, gold slip dress, iridescent pink dress, harlequin mesh dress, six skirts (gold mesh, pleated leather, iridescent flared, tiered polka-dot, silver flared, tennis), four tops (zip tube top, leather zip vest, red snap shirt, glossy crop top), striped bikini, glossy blue shorts, white halter dress, pearl racer swimsuit, ruched blue bikini, white bikini bottom, iridescent high-neck swimsuit, white chain monokini, red keyhole monokini, pink vinyl dress, The Dress, fishnet tights, lace stockings, one-sleeve snake swimsuit, laser-cut swimsuit, two-cats swimsuit, gold lace-up monokini, olive ring monokini, black two-keyhole monokini, black and leopard monokini, three-colour one-shoulder swimsuit, black one-shoulder swimsuit, cross-halter three-colour swimsuit, colour-band swimsuit, hourglass-stripe swimsuit, sequin swimsuit with chains, plaid boy-leg swimsuit, holographic swimsuit with neon straps, cherry swimsuit, two-tone ring monokini, dark snake keyhole monokini, blue cross-wrap swimsuit, white mesh-strip halter top, brown gathered halter top, black bodysuit with a sheer V, black cross-halter dress, pink glossy racer swimsuit, bronze shimmer long-sleeve bodysuit, floral sequin romper, red vinyl unitard, navy and yellow swim unitard, gold ring keyhole monokini, black zip sports romper, waistcoat swimsuit, green exposed-seam crop tee, teal mesh top with bandeau, long black vinyl coat, long black buttoned coat, flared vinyl zip coat, double-breasted vinyl coat, clear raincoat, orange prison coverall, black-and-white striped jacket and trousers, blue ticking-stripe jacket and trousers, striped prison dress, navy crew suit, grey crew jacket and trousers, white belted uniform dress, white officer coat dress, balloon cargo trousers, grey wide-leg sweatpants, brown plunge halter dress, black sequin bell-sleeve dress, black zip keyhole bodysuit, sequin bustier bodysuit, red foil and mesh bodysuit, black open-back bodysuit, purple zip bodysuit with mesh, oil-film fly-back swimsuit, python swimsuit with gold binding, gold zip swimsuit with black binding, silver zip swimsuit, white lace-up swimsuit with crossed straps, white swimsuit with mesh insets, heart-lace halter teddy, pink net romper, long-sleeve swimsuit,
+flared pants, leather jacket, snake-skin jacket, puffer jacket, puffer coat, chainmail dress, cut-out swimsuit, red catsuit, beige catsuit, gold-shoulder suit, hazmat suit, red-brown crocodile leather jacket (in a generated crocodile emboss: rows of large belly tiles shrinking to small flank scales; fitted, a stand collar open in a deep V, three buttons with buttonholes cut across the overlap, three-quarter sleeves with turned-back cuffs, three parallel seams down the back, and the centre back seam left open below the collar over a leather underlay, with an arrowhead patch at each end of the opening), red leather bootcut trousers (in a smooth, dark red nappa leather; low rise, close to the knee, flaring to the hem), the crocodile jacket with the leather trousers (the two worn together, each in its own leather and sewn by its own steps; the jacket hangs outside the trousers), navy patrol uniform (a uniform shirt with flapped chest pockets and shoulder straps, tucked into straight trousers with belt loops; no badge, belt or shoes), blue dress, gold dress, long dress, racer-back swimsuit, halter bodysuit, tailored jumpsuit, sequin jumpsuit, holographic leggings, zip bodysuit, side-strap dress, glossy midi dress, gold slip dress, iridescent pink dress, harlequin mesh dress, six skirts (gold mesh, pleated leather, iridescent flared, tiered polka-dot, silver flared, tennis), four tops (zip tube top, leather zip vest, red snap shirt, glossy crop top), striped bikini, glossy blue shorts, white halter dress, pearl racer swimsuit, ruched blue bikini, white bikini bottom, iridescent high-neck swimsuit, white chain monokini, red keyhole monokini, pink vinyl dress, The Dress, fishnet tights, lace stockings, one-sleeve snake swimsuit, laser-cut swimsuit, two-cats swimsuit, gold lace-up monokini, olive ring monokini, black two-keyhole monokini, black and leopard monokini, three-colour one-shoulder swimsuit, black one-shoulder swimsuit, cross-halter three-colour swimsuit, colour-band swimsuit, hourglass-stripe swimsuit, sequin swimsuit with chains, plaid boy-leg swimsuit, holographic swimsuit with neon straps, cherry swimsuit, two-tone ring monokini, dark snake keyhole monokini, blue cross-wrap swimsuit, white mesh-strip halter top, brown gathered halter top, black bodysuit with a sheer V, black cross-halter dress, pink glossy racer swimsuit, bronze shimmer long-sleeve bodysuit, floral sequin romper, red vinyl unitard, navy and yellow swim unitard, gold ring keyhole monokini, black zip sports romper, waistcoat swimsuit, green exposed-seam crop tee, teal mesh top with bandeau, long black vinyl coat, long black buttoned coat, flared vinyl zip coat, double-breasted vinyl coat, clear raincoat, orange prison coverall, black-and-white striped jacket and trousers, blue ticking-stripe jacket and trousers, striped prison dress, navy crew suit, grey crew jacket and trousers, white belted uniform dress, white officer coat dress, balloon cargo trousers, grey wide-leg sweatpants, brown plunge halter dress, black sequin bell-sleeve dress, black zip keyhole bodysuit, sequin bustier bodysuit, red foil and mesh bodysuit, black open-back bodysuit, purple zip bodysuit with mesh, oil-film fly-back swimsuit, python swimsuit with gold binding, gold zip swimsuit with black binding, silver zip swimsuit, white lace-up swimsuit with crossed straps, white swimsuit with mesh insets, white cable-knit halter top, white gathered halter top, white crossed halter top, white wrap-front tee, white halter top with wide bands, pink bralette with a lace back, heart-lace halter teddy, pink net romper, long-sleeve swimsuit,
 shirt, dress, swimsuit, bikini. Cloths: denim, stretch denim, chino twill,
 poplin, oxford, linen, flannel, satin, viscose crepe, cotton jersey, foil-coated
 stretch, leather, scale-embossed leather, quilted nylon, faux leather, metal mesh, wet-look vinyl, coated barrier cloth, glossy tricot, swim tricot. Prints: solid, zebra, leopard, pink leopard, rainbow tie-dye, grey zebra, paisley stripes, red dragon brocade, mélange, open mesh,
@@ -884,6 +884,36 @@ and a real binding strip on every edge:
   band with a ruched clasp, two straps and a bar between them. The mesh is a net
   of diamonds; the original's cells are six-sided.
 
+### Six tops
+
+Six tops after the owner's reference photos.
+
+- **White cable-knit halter top** (`cablehalter`): two cups that meet in the
+  middle of a fitted band, with a puckered, elasticated binding along the neck,
+  the armholes and the back. The seam under the cups dips under each breast. The
+  cloth is a new one, a knit with wavy ridges and thin cables (*cable*).
+- **White gathered halter top** (`gatherhalter`): the same cut in a smooth glossy
+  knit, with a V right down to the band and the cups gathered at top and bottom.
+  On both, a slider takes the neckline from a V to a scoop. The photos show only
+  the front; the backs are a guess.
+- **White crossed halter top** (`crosstop`): each half crosses over the chest to
+  the other side of the neck and carries on as a band behind it. A keyhole stays
+  open below the crossing, and the band under it is ruched at the sides.
+- **White wrap-front tee** (`wraptee`): short sleeves, a yoke that comes over the
+  shoulder to the front, and a wide, deep neckline whose right side crosses over
+  the left under the bust. The photo ends there; the length is a guess (slider).
+- **White halter top, wide bands** (`bandhalter`): a wide band round the neck
+  opening, mitred in the middle, and one along each armhole, which end together
+  in the strap behind the neck. The back is a guess.
+- **Pink bralette, lace back** (`lacebralette`): a plain front, cut in at the
+  armholes; the back is two panels of flower lace (a new print, *guipure*) with
+  a tall opening between them, a button at the nape and a hook-and-eye band.
+
+The neck ties lie on the surface between shoulder and neck and turn with it.
+Where gathers end in a seam the folds are drawn only on the panel, not on the
+tie that takes them up. The fronts of the wide-band halter and the bralette are
+drafted in two halves; that seam is not in the photos and is not drawn.
+
 ### Hosiery
 
 **Fishnet tights** and **lace stockings** are one tube of **hosiery net** per
@@ -935,6 +965,9 @@ at the shoulder point is rounded with a soft minimum. Sleeveless garments
 end in a corner on the upper chest and on the shoulder blade, and a separate
 strap, bartacked at each end, runs flat over the shoulder between them;
 the shirt keeps a fuller envelope so its sleeve head clears the top of the arm.
+The close sleeves of catsuits, long-sleeve swimsuits and the wrap tee are kept
+outside the body as worn (`headOver`): where the tube of the arm would run inside
+the shoulder, the sleeve lies on the bodice's own surface instead.
 
 ## The lower body
 
@@ -1034,6 +1067,7 @@ them into one self-contained page when it builds the site. The parts, in the ord
 | `parts/shared-07-qipao-uniforms.js` | the qipao block that jackets, coats and uniforms are cut from; crew suit, striped suit, patrol uniform, long dress |
 | `parts/shared-08-more-suits.js` | halter bodysuit, sequin and tailored jumpsuits, racer suit, bikini |
 | `parts/shared-08b-bodysuits.js` | open-back bodysuit, mesh zip bodysuit, fly-back swimsuit, tank suits (python, gold and silver zip), lace-up swimsuit, swimsuit with mesh insets |
+| `parts/shared-08c-tops.js` | halter ties, folds, and six tops: V-neck halters, crossed halter, wrap-front tee, wide-band halter, lace-back bralette |
 | `parts/shared-09a-garments.js` | the garment catalogue: every entry of the Type list, with its fit sliders |
 | `parts/shared-09b-cloths.js` | cloths and the list of prints |
 | `parts/shared-10-prints-cloth.js` | how prints, weaves and embossed leathers are drawn |
