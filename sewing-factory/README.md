@@ -931,7 +931,7 @@ After the owner's reference photos, without the print and the lettering on them.
   straps over each hip. Only fronts are in the photos: the backs are guesses.
 - **Silver two-piece, high neck** (`neckset`): a short top with a tall neck band
   and armholes cut away to the neck, and a brief that dips in front and rises
-  over the hips, in *satin lycra* (new). The back of the top is a guess.
+  over the hips, in silver *metallic lycra* (new cloth). The back of the top is a guess.
 - **White knit dress, mock neck** (`knitdress`): a close dress in a chunky
   *stocking stitch* (new cloth), sleeveless, straight down from the hip. The
   picture ends at the waist: the skirt and its length are a guess (slider).

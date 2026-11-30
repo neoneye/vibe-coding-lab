@@ -219,7 +219,7 @@
     heartset: { name: 'White rib set, lace and hearts', cloth: 'finerib', print: 'solid', colour: '#f7f7f5', thread: '#e6e6e4', stretch: [0.86, 0.94], usual: ['finerib', 'tricot', 'jersey'],
       fit: [{ key: 'trim', label: 'Lace', choices: ['Pink', 'Lilac'], min: 0, max: 1, def: 0, step: 1 }, { key: 'gap', label: 'Gap in the middle', min: 1.6, max: 6, def: 3.4, step: 0.2, unit: 'cm' }, { key: 'hole', label: 'Roundness of the openings', min: 0, max: 3, def: 1.5, step: 0.1, unit: 'cm' }, { key: 'rise', label: 'Waist of the brief', min: -4, max: 6, def: 1.5, step: 0.5, unit: 'cm' }, { key: 'hips', label: 'Straps, rise over the hips', min: 0, max: 14, def: 6, step: 0.5, unit: 'cm' }],
       build: heartset },
-    neckset: { name: 'Silver two-piece, high neck', cloth: 'satinlycra', print: 'solid', colour: '#d3d6dd', thread: '#c3c6cc', stretch: [0.86, 0.94], usual: ['satinlycra', 'gloss', 'champfoil'],
+    neckset: { name: 'Silver two-piece, high neck', cloth: 'metallycra', print: 'solid', colour: '#dde1e8', thread: '#8d9199', stretch: [0.86, 0.94], usual: ['metallycra', 'smoothfoil', 'satinlycra', 'gloss'],
       fit: [{ key: 'low', label: 'Hem, below the under-bust', min: -1, max: 10, def: 1.5, step: 0.5, unit: 'cm' }, { key: 'collar', label: 'Height of the neck band', min: 1, max: 5.5, def: 3, step: 0.2, unit: 'cm' }, { key: 'rise', label: 'Front of the brief', min: -5, max: 8, def: 0, step: 0.5, unit: 'cm' }, { key: 'hips', label: 'Brief, rise over the hips', min: 2, max: 14, def: 8.5, step: 0.5, unit: 'cm' }, { key: 'side', label: 'Side seam height', min: 1.5, max: 10, def: 3, step: 0.5, unit: 'cm' }],
       build: neckset },
     bluebikini: { name: 'Ruched blue bikini', cloth: 'tricot', print: 'solid', colour: '#a9bfe8', thread: '#a9bfe8', stretch: [0.86, 0.94], usual: ['tricot', 'gloss'],
@@ -549,6 +549,9 @@
       o.used = [...o.used];
       return o;
     });
+    // Elastic is zigzagged to the raw edge; when that edge is then turned under and stitched down, the zigzag is inside the
+    // fold and no longer shows (drawn on the face it made the edge look saw-toothed).
+    ops.forEach((o, i) => { const z = (o.stitch || []).filter(t => t.zig && t.e); if (z.length && z.length === o.stitch.length) { const k = ops.findIndex((q, n) => n > i && q.seam === 'hem' && z.every(t => (q.stitch || []).some(u => u.e === t.e))); if (k > 0) o.foldedBy = k; } });
     // each trim belongs with its host piece
     for (const t of raw.trims) for (const o of ops) if (o.used.includes(t.id) && !o.used.includes(t.host)) o.used.push(t.host);
     SF.trueSeams({ pieces, byId, ops });

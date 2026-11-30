@@ -148,7 +148,7 @@ function buildStitches() {
   const V = SF.vec;
   garment.ops.forEach(op => {
     const seg = [], add = (a, b) => seg.push(a[0], a[1], a[2], b[0], b[1], b[2]);
-    const lift = (pid, u, v, h = 0.2) => { const p = garment.byId[pid], P = p.at(u, v), n = p.norAt(u, v); return [P[0] + n[0] * h, P[1] + n[1] * h, P[2] + n[2] * h]; };
+    const lift = (pid, u, v, h = garment.byId[pid].spec.layer < 0 ? -0.1 : 0.12 /* a lining's own rows stay under the cloth over it */) => { const p = garment.byId[pid], P = p.at(u, v), n = p.norAt(u, v); return [P[0] + n[0] * h, P[1] + n[1] * h, P[2] + n[2] * h]; };
     for (const ln of op.lines) {
       const pts = ln.uv.map(c => lift(ln.piece, c[0], c[1]));
       // walk the polyline laying stitches of 0.34 cm with a small gap
@@ -235,6 +235,7 @@ function showStitches() {
     let r = 0;
     if (S.stage >= 7 || (S.stage > 1 && S.stage < 5) || (S.stage === 1 && S.dress)) r = 1;
     else if (S.stage === 6) r = i < S.op ? 1 : i === S.op ? clamp((S.opT - 0.3) / 0.7, 0, 1) : 0;
+    const fold = garment.ops[i].foldedBy; if (fold && (S.stage !== 6 || S.op >= fold)) r = 0;   // a row that a later turn of the edge has hidden
     const n = Math.round(L.n * r);
     if (n !== L.shown) { L.geo.instanceCount = n; L.shown = n; }
     L.mesh.visible = n > 0;
