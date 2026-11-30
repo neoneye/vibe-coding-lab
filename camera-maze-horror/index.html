@@ -26,6 +26,8 @@ button, select, input[type=number] { font: inherit; color: var(--text); backgrou
 button, select { cursor: pointer; }
 button:hover, select:hover { background: var(--btn-hover); }
 button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button:disabled { opacity: .45; cursor: default; }
+button:disabled:hover { background: var(--btn); }
 button.active { border-color: var(--accent); color: var(--accent); }
 #modes button { flex: 1 1 auto; padding: 6px 7px; }
 .btns { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -103,7 +105,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
           <button id="btnKeys">Mouse and keyboard</button>
           <button id="btnDemo">Watch a demo</button>
         </div>
-        <p class="note" style="margin:12px 0 0">The video is analysed in this browser and is not sent anywhere. At a scare the game takes photos of you for its walls; they stay in this page and are gone with the next maze. There are sudden, loud scares; the panel can turn the monsters and the photos off.</p>
+        <p class="note" style="margin:12px 0 0">The video is analysed in this browser and is not sent anywhere. At a scare the game takes photos of you for its walls; they stay in this page and are gone when you close it, unless you download them. There are sudden, loud scares; the panel can turn the monsters and the photos off.</p>
       </div>
     </div>
   </div>
@@ -126,6 +128,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     <label class="tog"><input type="checkbox" data-opt="monsters"><span>Monsters that hunt you</span></label>
     <div id="monsterRows"></div>
     <label class="tog" id="photoRow"><input type="checkbox" data-opt="photos"><span>Photos of you at a scare, on the concrete walls (kept in this page only)</span></label>
+    <div class="btns" id="photoBtns"><button id="btnPhotos" disabled title="Save the photos and their posters as one picture">Download the photos</button></div>
     <h2>Look</h2>
     <div id="lookRows"></div>
     <label class="tog"><input type="checkbox" data-opt="hold"><span>Hold the view after a turn, while the head comes back</span></label>
@@ -1613,10 +1616,24 @@ function stepMonsters(dt) {
 
 // ---- Photos of the player ----
 // A camera picture is copied a few times while the face on the screen screams, cut to the player's face and printed as
-// posters on the concrete. Nothing is stored or sent; the pictures go with the next maze.
+// posters on the concrete. Nothing is stored or sent. The walls lose them with the next maze; the last ones can be
+// downloaded until new ones are taken, the photos are turned off or the page is closed.
 const POSTERS = 4, PW = 512, PH = 640, SHOOT = { scare: [0.25, 0.5, 0.8, 1.1], caught: [0.45] };
-let shots = [], shotN = 0, fresh = [], slot = 0, sheet = null, wake = null;
-function clearPhotos() { shots = []; fresh = []; slot = 0; wake = null; if (sheet) sheet.clearRect(0, 0, PW * 2, PH * 2); if (sets?.posters) sets.posters.visible = false; }
+let shots = [], shotN = 0, fresh = [], slot = 0, sheet = null, wake = null, album = [];
+function clearPhotos() { shots = []; fresh = []; slot = 0; wake = null; if (sets?.posters) sets.posters.visible = false; }
+function photoButton() { const n = album.length; $('btnPhotos').disabled = !n; $('btnPhotos').textContent = n ? `Download ${n === 1 ? 'the photo' : n + ' photos'}` : 'Download the photos'; }
+function album2canvas() {   // the photos in colour, and under each its poster
+  const G = 32, n = album.length, c = document.createElement('canvas'); c.width = G + n * (PW + G); c.height = G + 2 * (PH + G);
+  const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.fillStyle = '#2b2c2a'; x.fillRect(0, 0, c.width, c.height);
+  album.forEach(({ q, i }, k) => { const px = G + k * (PW + G); x.drawImage(q.full, px, G, PW, PH); x.drawImage(sheet.canvas, (i % 2) * PW, Math.floor(i / 2) * PH, PW, PH, px, G * 2 + PH, PW, PH); });
+  return c;
+}
+function downloadPhotos() {
+  if (album.length) album2canvas().toBlob((b) => {
+    if (!b) return;
+    const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'camera-maze-horror-photos.png'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }, 'image/png');
+}
 function posterMesh() {
   if (!sheet) { const c = document.createElement('canvas'); c.width = PW * 2; c.height = PH * 2; sheet = c.getContext('2d', { willReadFrequently: true }); sheet.tex = texture(c); sheet.tex.wrapS = sheet.tex.wrapT = THREE.ClampToEdgeWrapping; }
   const q = new Quads(); q.add([[0, -9, 0], [0.01, -9, 0], [0.01, -8.99, 0], [0, -8.99, 0]], [0, 0, 1], [[0, 0], [1, 0], [1, 1], [0, 1]], [1, 1, 1, 1]);
@@ -1630,7 +1647,7 @@ function photograph(h) {
   if (fresh.length && h.t > 1.45) {   // develop them in the dark
     const p = fresh.shift(); printPoster(slot, p); shots[slot] = p; slot = (slot + 1) % POSTERS;   // one a frame
     if (fresh.length) return;
-    sheet.tex.needsUpdate = true; wake = { x: rig.x, z: rig.z, yaw: rig.yaw };
+    album = shots.map((q, i) => ({ q, i })); photoButton(); sheet.tex.needsUpdate = true; wake = { x: rig.x, z: rig.z, yaw: rig.yaw };
     if (walled) pastePosters();
   }
 }
@@ -1638,9 +1655,10 @@ function snap() {   // the part of the camera picture round the face, or its mid
   const vw = video.videoWidth, vh = video.videoHeight, f = face; let cx = vw / 2, cy = vh / 2, ch = vh;
   if (f) { const xs = f.map((p) => p.x * vw), ys = f.map((p) => p.y * vh), y0 = Math.min(...ys), y1 = Math.max(...ys); cx = (Math.min(...xs) + Math.max(...xs)) / 2; cy = (y0 + y1) / 2 - (y1 - y0) * 0.06; ch = (y1 - y0) * 1.75; }
   ch = Math.min(ch, vh, vw * PH / PW); const cw = ch * PW / PH; cx = clamp(cx, cw / 2, vw - cw / 2); cy = clamp(cy, ch / 2, vh - ch / 2);
-  const c = document.createElement('canvas'); c.width = 384; c.height = 480; c.getContext('2d', { willReadFrequently: true }).drawImage(video, cx - cw / 2, cy - ch / 2, cw, ch, 0, 0, 384, 480);
+  const cut = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d', { willReadFrequently: true }).drawImage(video, cx - cw / 2, cy - ch / 2, cw, ch, 0, 0, w, h); return c; };
+  const c = cut(384, 480), full = cut(Math.round(cw), Math.round(ch));
   const at = (i) => ({ x: (f[i].x * vw - cx + cw / 2) / cw, y: (f[i].y * vh - cy + ch / 2) / ch }), mid = (a, b) => ({ x: (at(a).x + at(b).x) / 2, y: (at(a).y + at(b).y) / 2 });
-  return { c, eyes: f ? [mid(33, 133), mid(263, 362)] : null };
+  return { c, full, eyes: f ? [mid(33, 133), mid(263, 362)] : null };
 }
 // Photocopied: levels stretched, then tinted from dark to light.
 function copied(src, dark, light, gamma, steps = 0) {
@@ -1681,7 +1699,7 @@ function printPoster(i, shot) {
   // Paste wrinkles, dirt and a torn strip.
   for (let n = 0; n < 26; n++) { const px = R() * W, py = R() * H, a = Math.PI / 2 + (R() - 0.5) * 1.1, l = 40 + R() * 170; x.lineWidth = 1 + R() * 2; for (const [o, cc] of [[0, 'rgba(255,250,235,.28)'], [2, 'rgba(0,0,0,.2)']]) { x.strokeStyle = cc; x.beginPath(); x.moveTo(px + o, py); x.quadraticCurveTo(px + Math.cos(a) * l * 0.5 + 8 + o, py + Math.sin(a) * l * 0.5, px + Math.cos(a) * l + o, py + Math.sin(a) * l); x.stroke(); } }
   const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, 'rgba(30,28,20,.3)'); g.addColorStop(0.25, 'rgba(30,28,20,.04)'); g.addColorStop(0.8, 'rgba(30,28,20,.05)'); g.addColorStop(1, 'rgba(30,34,22,.4)'); x.fillStyle = g; x.fillRect(0, 0, W, H);
-  x.globalCompositeOperation = 'destination-out'; for (let n = 0; n < 5; n++) { const px = R() < 0.5 ? R() * 40 : W - R() * 40, py = R() * H, r = 14 + R() * 34; x.beginPath(); for (let a = 0; a < 9; a++) { const t = a / 9 * 6.283, q = r * (0.5 + R() * 0.7); x[a ? 'lineTo' : 'moveTo'](px + Math.cos(t) * q, py + Math.sin(t) * q); } x.fill(); }
+  x.globalCompositeOperation = 'destination-out'; x.fillStyle = '#000'; for (let n = 0; n < 5; n++) { const px = R() < 0.5 ? R() * 40 : W - R() * 40, py = R() * H, r = 14 + R() * 34; x.beginPath(); for (let a = 0; a < 9; a++) { const t = a / 9 * 6.283, q = r * (0.5 + R() * 0.7); x[a ? 'lineTo' : 'moveTo'](px + Math.cos(t) * q, py + Math.sin(t) * q); } x.fill(); }
   x.restore();
 }
 function pastePosters() {
@@ -1843,12 +1861,12 @@ function apply() {
   $('btnPause').disabled = mode === 'keys'; $('btnCentre').disabled = mode === 'demo';
   $('hud').hidden = !opt.hud || mode === 'keys' || mode === 'none'; $('map').hidden = !opt.minimap || mode === 'none';
   $('btnWalk').classList.toggle('show', mode === 'keys' || (mode === 'camera' && !opt.leanWalk));
-  $('monsterRows').hidden = $('photoRow').hidden = !opt.monsters; if (!opt.photos) clearPhotos(); $('normalBox').hidden = opt.fisheye; $('fisheyeBox').hidden = !opt.fisheye;
+  $('monsterRows').hidden = $('photoRow').hidden = $('photoBtns').hidden = !opt.monsters; if (!opt.photos) { clearPhotos(); album = []; } photoButton(); $('normalBox').hidden = opt.fisheye; $('fisheyeBox').hidden = !opt.fisheye;
   camera.fov = opt.fov; camera.updateProjectionMatrix(); lens.stale = true;
 }
 $('btnCamera').onclick = () => setMode('camera'); $('btnKeys').onclick = () => setMode('keys'); $('btnDemo').onclick = () => setMode('demo');
 for (const b of document.querySelectorAll('[data-mode]')) b.onclick = () => { setMode(b.dataset.mode); $('panel').classList.remove('off'); };
-$('btnCentre').onclick = startCentre; $('btnPause').onclick = togglePause; $('btnFull').onclick = fullScreen; $('btnPanel').onclick = togglePanel;
+$('btnCentre').onclick = startCentre; $('btnPause').onclick = togglePause; $('btnFull').onclick = fullScreen; $('btnPhotos').onclick = downloadPhotos; $('btnPanel').onclick = togglePanel;
 $('btnNew').onclick = () => newMaze(nextSeed()); $('btnRestart').onclick = () => { resetHead(); restart(); startCentre(); };
 $('optSeed').onchange = () => newMaze(clamp(Math.round(+$('optSeed').value) || 1, 1, 999999));
 $('optTheme').onchange = () => { opt.theme = $('optTheme').value; save(); build(); };
