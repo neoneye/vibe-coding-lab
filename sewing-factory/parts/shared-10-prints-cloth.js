@@ -240,6 +240,16 @@
         c = mix(c, [86, 170, 84], smooth(1, 0.8, Math.pow((fx - 0.16) / 0.12, 2) + Math.pow((fy + 0.27) / 0.055, 2)));
         for (const [cx, cy] of [[-0.15, 0.14], [0.13, 0.2]]) { const d = Math.hypot(fx - cx, fy - cy); c = mix(c, [214, 28, 44], smooth(0.135, 0.12, d)); c = mix(c, [255, 190, 196], 0.8 * smooth(0.04, 0.02, Math.hypot(fx - cx + 0.045, fy - cy + 0.045))); }
         return c; }
+      // dark cherries, scattered: each pair turned its own way, painted wet, with a blotched skin, a curl of stalk and half a leaf
+      case 'darkcherries': { const NX = 3, NY = 4, ci = Math.floor(x * NX), cj = Math.floor(y * NY); let c = g;
+        for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const a = ci + di, b = cj + dj, i = ((a % NX) + NX) % NX, j = ((b % NY) + NY) % NY; if (hash2(i, j, 71) < 0.25) continue;
+          const px = (x * NX - a - 0.5 - 0.5 * ((b & 1) ? 0.5 : -0.5) - 0.24 * (hash2(i, j, 72) - 0.5)) * 10.5 / NX, py = (y * NY - b - 0.5 - 0.3 * (hash2(i, j, 73) - 0.5)) * 10.5 / NY; if (px * px + py * py > 4.6) continue;
+          const t = TAU * hash2(i, j, 74), fl = hash2(i, j, 75) < 0.5 ? -1 : 1, u = (px * Math.cos(t) + py * Math.sin(t)) * fl, v = -px * Math.sin(t) + py * Math.cos(t), wob = 0.06 * Math.sin(5 * u + 3 * v + 9 * hash2(i, j, 76));
+          const stalk = (ax, bend) => { const k = clamp((v + 1.25) / 1.55, 0, 1); return Math.abs(u - (ax * k + bend * Math.sin(TAU / 2 * k))) + (v < -1.25 || v > 0.3 ? 1 : 0); };
+          c = mix(c, [122, 96, 62], 0.75 * smooth(0.055, 0.02, Math.min(stalk(-0.42, -0.18), stalk(0.4, 0.2))));
+          if (hash2(i, j, 77) < 0.6) { const lu = u - 0.55, lv = v + 1.2, e = Math.pow(lu / 0.55, 2) + Math.pow((lv + 0.12 * lu) / 0.2, 2); c = mix(c, mix([52, 128, 92], [112, 168, 78], smooth(-0.3, 0.4, lu)), 0.9 * smooth(1.1, 0.75, e + wob)); }
+          for (const [cx, cy, r, sd] of [[-0.45, 0.52, 0.46, 0], [0.44, 0.62, 0.42, 1]]) { const d = Math.hypot(u - cx, (v - cy) * 1.06) / r + wob; if (d > 1.1) continue; const sh = smooth(-0.6, 0.7, (u - cx) / r * 0.6 + (v - cy) / r * 0.5 + 0.35 * Math.sin(7 * u - 5 * v + sd * 2)); c = mix(c, mix([150, 26, 34], [44, 10, 16], sh), smooth(1.06, 0.9, d)); c = mix(c, [228, 196, 190], 0.6 * smooth(0.2, 0.08, Math.hypot((u - cx + 0.14) / 0.9, (v - cy + 0.12) / 1.5))); } }
+        return c; }
       case 'windowplaid': { const bar = t => { t = t * 4 - Math.floor(t * 4); return (t > 0.08 && t < 0.15) || (t > 0.24 && t < 0.44) || (t > 0.53 && t < 0.6); }; return bar(x) !== bar(y) ? [30, 32, 48] : g; }   // bars thin, thick, thin both ways; where two bars cross the ground shows again
       case 'slantbands': { const X = x - 0.5, P = [255, 31, 138], G = [96, 226, 30], K = [22, 23, 30]; return y < 0.3 - 0.3 * X ? P : y < 0.46 - 0.02 * X ? G : y < 0.55 ? K : y < 0.635 + 0.04 * X ? P : y < 0.75 + 0.3 * X ? G : K; }   // one picture for a whole piece: pink, green and black bands, two of them on a slant
       case 'hourglass': { const X = x - 0.5, w = 0.085 + 2.4 * Math.pow(y - 0.47, 2), u = X / w, k = Math.sign(u) * Math.pow(Math.abs(u), 0.8) * 3.6; return (Math.floor(k + 0.5) & 1) ? [18, 18, 20] : g; }   // one picture for a whole piece: stripes drawn in at the waist and fanning out above and below

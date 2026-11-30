@@ -943,6 +943,26 @@ Six tops after the owner's reference photos.
   `capR`, not `sleeve…`, so the skin of the armpit stays as it is with bare
   arms. New print *fine heather*. On the large woman, with the arms forward, a
   small opening is left at the front of the armhole.
+- **Mink cropped cardigan** (`cardigan`): the T-shirt's neckline and armholes in
+  fine rib, with the close sleeve carried on to the wrist as a tube (`long` in
+  `capSleeve`), a button band, a ribbed neck band and a deep ribbed welt in three
+  pieces. It is drawn buttoned to the neck.
+- **Blue denim overalls** (`overalls`): the jeans with wide legs, without
+  waistband or fly, a front band, a bib with a pocket and a back in two halves
+  that part between the shoulder blades (`wideStrap` for the straps). The
+  buckles are drawn as plain rings.
+- **Gold-brown see-through halter dress** (`sheerhalter`, new cloth *shimmering
+  voile*): close at its edges, hanging in folds from the bust; a keyhole and a
+  bow (`tapeBow`), cords round the neck and down the back. The bikini under it in
+  the photos is left out.
+- **Grey check tiered dress** (`tierdress`, new prints *small plaid* and *ladder
+  lace*): five gathered tiers, a shirred waist drawn as rows of puffs, and puff
+  sleeves (`puffSleeve`) whose upper edge is the side of the neckline. A piece
+  gathered on both sides is drawn flat by its own rule (`flatPart`).
+- **Black cherry off-shoulder dress** (`bardotdress`, new cloth *chiffon*, new print
+  *dark cherries, scattered*): close to the knee, then a flounce with a slanting
+  hem. The ruffles follow the outline of the body and both upper arms
+  (`armsHull`); with an arm lifted the cloth lies round its root.
 - **White wrap-front tee** (`wraptee`): short sleeves, a yoke that comes over the
   shoulder to the front, and a wide, deep neckline whose right side crosses over
   the left under the bust. The photo ends there; the length is a guess (slider).
@@ -1251,7 +1271,7 @@ sliders, every garment at default and extreme sizes, the seam walk (joined edges
 must match in flat length), the marker, stitch thread paths and tile wrap.
 
 URL parameters for screenshots: `?still` renders one settled frame, `&bare`
-hides the panel, `&stage=1..6` (1 Studio, 2 Model, 3 Pose, 4 Shoes, 5 Cloth, 6 Finished; `&tab=categories` opens Cloth's Categories subtab, `&tab=customize` its Customize subtab and `&tab=sew` Finished's Sew subtab, `&tab=export` its Export subtab), `&g=jeans|shorts|jeanshorts|hotshorts|metalshorts|goldshorts|rainbowshorts|bikeshorts|leggings|scrunchleggings|meshleggings|shinyleggings|snakeleggings|zebraleggings|flarepants|leatherjacket|snakejacket|pufferjacket|puffercoat|chaindress|leathershorts|rashsuit|cutoutsuit|catsuitred|catsuitbeige|goldsuit|hazmat|bluedress|golddress|longdress|racersuit|halterbody|tailoredsuit|sequinsuit|hololeggings|zipbody|sidedress|glossdress|goldslip|pinkslip|harlequindress|chainskirt|leatherskirt|pinkskirt|dotskirt|silverskirt|tutu|skaterred|cutdress|keyholemini|drapehalter|wingcorset|bomber|satinshirt|tennisskirt|tubetop|vesttop|snapshirt|croptop|stripebikini|blueshorts|halterdress|metalsuit|bluebikini|whitebottom|holosuit|chainsuit|redmonokini|pinkvinyl|thedress|fishnets|lacestockings|snakesuit|lasersuit|catswim|goldlace|olivering|blackcutouts|leopardblock|tricolor|blackshoulder|crosshalter|ladderhalter|brownhalter|sheervbody|crossdress|pinkgloss|bronzebody|flowerromper|greytee|redunitard|yokeunitard|goldkeyhole|sportromper|vestswim|seamtee|meshtop|coatvinyl|coatbutton|coatgoth|coatdouble|raincoat|prisonorange|convictstripe|tickstripesuit|stripedress|crewnavy|crewgrey|uniformbelt|uniformcoat|cargopants|widesweats|plungedress|sequindress|zipkeyhole|openback|meshzip|oilracer|pythongold|zipgold|zipsilver|crosslace|meshinset|sequinbody|redfoilbody|lacehalter|pinkromper|colorbands|hourglass|sequinchains|plaidromper|neonholo|cherrysuit|ringduo|nightsnake|bluewrap|shirt|dress|swimsuit|bikini`,
+hides the panel, `&stage=1..6` (1 Studio, 2 Model, 3 Pose, 4 Shoes, 5 Cloth, 6 Finished; `&tab=categories` opens Cloth's Categories subtab, `&tab=customize` its Customize subtab and `&tab=sew` Finished's Sew subtab, `&tab=export` its Export subtab), `&g=jeans|shorts|jeanshorts|hotshorts|metalshorts|goldshorts|rainbowshorts|bikeshorts|leggings|scrunchleggings|meshleggings|shinyleggings|snakeleggings|zebraleggings|flarepants|leatherjacket|snakejacket|pufferjacket|puffercoat|chaindress|leathershorts|rashsuit|cutoutsuit|catsuitred|catsuitbeige|goldsuit|hazmat|bluedress|golddress|longdress|racersuit|halterbody|tailoredsuit|sequinsuit|hololeggings|zipbody|sidedress|glossdress|goldslip|pinkslip|harlequindress|chainskirt|leatherskirt|pinkskirt|dotskirt|silverskirt|tutu|skaterred|cutdress|keyholemini|drapehalter|wingcorset|bomber|satinshirt|tennisskirt|tubetop|vesttop|snapshirt|croptop|stripebikini|blueshorts|halterdress|metalsuit|bluebikini|whitebottom|holosuit|chainsuit|redmonokini|pinkvinyl|thedress|fishnets|lacestockings|snakesuit|lasersuit|catswim|goldlace|olivering|blackcutouts|leopardblock|tricolor|blackshoulder|crosshalter|ladderhalter|brownhalter|sheervbody|crossdress|pinkgloss|bronzebody|flowerromper|greytee|cardigan|overalls|sheerhalter|tierdress|bardotdress|redunitard|yokeunitard|goldkeyhole|sportromper|vestswim|seamtee|meshtop|coatvinyl|coatbutton|coatgoth|coatdouble|raincoat|prisonorange|convictstripe|tickstripesuit|stripedress|crewnavy|crewgrey|uniformbelt|uniformcoat|cargopants|widesweats|plungedress|sequindress|zipkeyhole|openback|meshzip|oilracer|pythongold|zipgold|zipsilver|crosslace|meshinset|sequinbody|redfoilbody|lacehalter|pinkromper|colorbands|hourglass|sequinchains|plaidromper|neonholo|cherrysuit|ringduo|nightsnake|bluewrap|shirt|dress|swimsuit|bikini`,
 `&form=w|m|wl|ml`, `&xray`, `&mode=stand`, `&op=N&t=0..1` (operation and progress), `&cyc=6.55` (machine
 cycle), `&az=&el=&zoom=&ty=` (camera), `&cloth=&print=&colour=RRGGBB`, `&sel=`
 (selected piece). `window.__sf` exposes the state and a `tick/render` pair.
