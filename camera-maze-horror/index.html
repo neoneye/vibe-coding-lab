@@ -103,7 +103,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
           <button id="btnKeys">Mouse and keyboard</button>
           <button id="btnDemo">Watch a demo</button>
         </div>
-        <p class="note" style="margin:12px 0 0">The video is analysed in this browser and is not sent anywhere. There are sudden, loud scares; the panel can turn the monsters off.</p>
+        <p class="note" style="margin:12px 0 0">The video is analysed in this browser and is not sent anywhere. At a scare the game takes photos of you for its walls; they stay in this page and are gone with the next maze. There are sudden, loud scares; the panel can turn the monsters and the photos off.</p>
       </div>
     </div>
   </div>
@@ -125,6 +125,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     <h2>Monsters</h2>
     <label class="tog"><input type="checkbox" data-opt="monsters"><span>Monsters that hunt you</span></label>
     <div id="monsterRows"></div>
+    <label class="tog" id="photoRow"><input type="checkbox" data-opt="photos"><span>Photos of you at a scare, on the concrete walls (kept in this page only)</span></label>
     <h2>Look</h2>
     <div id="lookRows"></div>
     <label class="tog"><input type="checkbox" data-opt="hold"><span>Hold the view after a turn, while the head comes back</span></label>
@@ -735,7 +736,7 @@ const stage = $('stage'), video = $('video');
 
 // ---- Settings ----
 const KEY = 'camera-maze-horror.v1';
-const BASE = { ...DEFAULTS, fov: 75, fisheye: true, feFov: 150, curve: 50, circle: false, smooth: 45, hud: true, video: true, minimap: false, monsters: true, monSpeed: 100 * MON_SPEED, comfort: true, sound: true, theme: 'hedge', size: 8 };
+const BASE = { ...DEFAULTS, fov: 75, fisheye: true, feFov: 150, curve: 50, circle: false, smooth: 45, hud: true, video: true, minimap: false, monsters: true, photos: true, monSpeed: 100 * MON_SPEED, comfort: true, sound: true, theme: 'hedge', size: 8 };
 const opt = { ...BASE };
 try {
   const o = JSON.parse(localStorage.getItem(KEY) || '{}');
@@ -1051,6 +1052,7 @@ function showWalls() {
   sets.hemi.color.set(walled ? 0xc3cacc : 0xd6e6ff); sets.hemi.groundColor.set(walled ? 0x6a6862 : 0x8a8a58); sets.hemi.intensity = walled ? 2.6 : 2.3;
   sets.sun.color.set(walled ? 0xd5dade : 0xfff0d0); sets.sun.intensity = walled ? 1.0 : 2.7;
   sets.floor.color.set(walled ? 0x8c8c8a : 0xffffff); sets.lawn.color.set(walled ? 0x4a4a42 : 0x5d7a3a);
+  if (walled) pastePosters();
   renderer.shadowMap.needsUpdate = true;
 }
 const THEMES = {
@@ -1165,10 +1167,11 @@ function concreteWalls(m) {
   add(merged(pipes), new THREE.MeshStandardMaterial({ vertexColors: true, map: once('concreteGrain', () => { const n1 = fbm(377, 8, 4), n2 = fbm(379, 30, 2); return surface(256, 2, (u, v) => { const k = 0.62 + 0.5 * n1(u, v) + 0.2 * (n2(u, v) - 0.5); return [235 * k, 235 * k, 230 * k, n2(u, v)]; }).map; }), roughness: 0.95 }));
   // Graffiti on some of the faces; every picture turns up once before any comes again.
   const R = rng(m.seed * 7 + 5), q = new Quads(); let bag = [];
-  const reserved = new Set([m.start, m.exit]);
+  const reserved = new Set([m.start, m.exit]), painted = new Set();
   for (let i = 0; i < m.w * m.h; i++) for (const d of MazeCore.DIRS) {
     if (m.open[i] & d.b || reserved.has(i) || R() > 0.5) continue;
     if (!bag.length) bag = Array.from({ length: PAINTED }, (_, n) => n);
+    painted.add(i * 16 + d.b);
     const k = bag.splice(Math.floor(R() * bag.length), 1)[0];
     const c = centre(m, i), f = m.P / 2 - SLAB.half - 0.006, w = 0.66 + R() * 0.26, y0 = 0.14 + R() * 0.16, y1 = y0 + 1.4 + R() * 0.2, off = (R() - 0.5) * 0.3;
     const right = { x: -d.dz, z: d.dx }, cx = c.x + d.dx * f + right.x * off, cz = c.z + d.dz * f + right.z * off;   // facing the wall, right of it
@@ -1177,6 +1180,7 @@ function concreteWalls(m) {
   }
   const paint = add(q.geometry(), new THREE.MeshStandardMaterial({ map: once('graffiti', graffiti), vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
   paint.castShadow = false; paint.renderOrder = 1;
+  G.userData.painted = painted;
   return G;
 }
 function greyDome() {   // low cloud
@@ -1230,8 +1234,8 @@ function build() {
     const lawn = new THREE.Mesh(new THREE.CircleGeometry(170, 48).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x5d7a3a })); lawn.position.set(W / 2, -0.03, D / 2); scene.add(lawn);
     const leaves = leafCards(m, T.height); scene.add(contactShadow(m, 0.006, 0.55), leaves);
     if (opt.monsters) {   // what it turns into at the first scare, ready beforehand
-      const grey = greyDome(), slabs = concreteWalls(m); scene.add(grey, slabs);
-      sets = { before: [sky, leaves], after: [grey, slabs], hemi, sun, floor: floor.material, lawn: lawn.material };
+      const grey = greyDome(), slabs = concreteWalls(m), posters = posterMesh(); slabs.add(posters); scene.add(grey, slabs);
+      sets = { posters, painted: slabs.userData.painted, before: [sky, leaves], after: [grey, slabs], hemi, sun, floor: floor.material, lawn: lawn.material };
     }
     stand = new THREE.MeshStandardMaterial({ color: 0xb9b2a2, roughness: 0.9 });
   } else if (name === 'stone') {
@@ -1594,23 +1598,128 @@ function stepMonsters(dt) {
   const before = h.monsters.map((a) => Math.floor(a.walked / (a.height / 6) / STRIDE));
   for (const e of h.step({ x: rig.x, z: rig.z, lean, clear: h.phase === 'lurk' ? clearAhead() : 2 }, opt.speed * opt.monSpeed / 100, dt)) {
     if (e === 'rustle') rustle();
-    else if (e === 'scare') { scream(1.35); shake = 1; }
+    else if (e === 'scare') { scream(1.35); shake = 1; shotN = 0; }
     else if (e === 'run') { flash('Run', 'Watch for heads above the walls, and listen.'); roar(h.monsters[0]); }
     else if (e === 'spawn') roar(h.monsters[h.monsters.length - 1]);
-    else if (e === 'caught') { scream(1.3, 0.85); shake = 1; flashMsg = null; }
+    else if (e === 'caught') { scream(1.3, 0.85); shake = 1; flashMsg = null; shotN = 0; }
     else if (e === 'over') { restart(); return; }
   }
+  if (h.phase === 'scare' || h.phase === 'caught') photograph(h);
   if (h.phase === 'scare' && h.t > 1.5 && !walled) { walled = true; showWalls(); }   // while it is dark
   if (h.phase === 'hunt') h.monsters.forEach((a, i) => {
     if (i < before.length && Math.floor(a.walked / (a.height / 6) / STRIDE) !== before[i]) { const d = Math.hypot(a.x - rig.x, a.z - rig.z); thump(a); shake = Math.max(shake, 0.1 * clamp(1 - d / 6, 0, 1)); }
   });
 }
 
+// ---- Photos of the player ----
+// A camera picture is copied a few times while the face on the screen screams, cut to the player's face and printed as
+// posters on the concrete. Nothing is stored or sent; the pictures go with the next maze.
+const POSTERS = 4, PW = 512, PH = 640, SHOOT = { scare: [0.25, 0.5, 0.8, 1.1], caught: [0.45] };
+let shots = [], shotN = 0, fresh = [], slot = 0, sheet = null, wake = null;
+function clearPhotos() { shots = []; fresh = []; slot = 0; wake = null; if (sheet) sheet.clearRect(0, 0, PW * 2, PH * 2); if (sets?.posters) sets.posters.visible = false; }
+function posterMesh() {
+  if (!sheet) { const c = document.createElement('canvas'); c.width = PW * 2; c.height = PH * 2; sheet = c.getContext('2d', { willReadFrequently: true }); sheet.tex = texture(c); sheet.tex.wrapS = sheet.tex.wrapT = THREE.ClampToEdgeWrapping; }
+  const q = new Quads(); q.add([[0, -9, 0], [0.01, -9, 0], [0.01, -8.99, 0], [0, -8.99, 0]], [0, 0, 1], [[0, 0], [1, 0], [1, 1], [0, 1]], [1, 1, 1, 1]);
+  const o = new THREE.Mesh(q.geometry(), new THREE.MeshStandardMaterial({ map: sheet.tex, vertexColors: true, transparent: true, depthWrite: false, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
+  o.receiveShadow = true; o.renderOrder = 2; return o;
+}
+const canShoot = () => opt.photos && sets && mode === 'camera' && stream && video.videoWidth > 0 && video.readyState >= 2;
+function photograph(h) {
+  const times = SHOOT[h.phase];
+  if (shotN < times.length && h.t >= times[shotN]) { shotN++; if (canShoot()) fresh.push(snap()); }
+  if (fresh.length && h.t > 1.45) {   // develop them in the dark
+    const p = fresh.shift(); printPoster(slot, p); shots[slot] = p; slot = (slot + 1) % POSTERS;   // one a frame
+    if (fresh.length) return;
+    sheet.tex.needsUpdate = true; wake = { x: rig.x, z: rig.z, yaw: rig.yaw };
+    if (walled) pastePosters();
+  }
+}
+function snap() {   // the part of the camera picture round the face, or its middle
+  const vw = video.videoWidth, vh = video.videoHeight, f = face; let cx = vw / 2, cy = vh / 2, ch = vh;
+  if (f) { const xs = f.map((p) => p.x * vw), ys = f.map((p) => p.y * vh), y0 = Math.min(...ys), y1 = Math.max(...ys); cx = (Math.min(...xs) + Math.max(...xs)) / 2; cy = (y0 + y1) / 2 - (y1 - y0) * 0.06; ch = (y1 - y0) * 1.75; }
+  ch = Math.min(ch, vh, vw * PH / PW); const cw = ch * PW / PH; cx = clamp(cx, cw / 2, vw - cw / 2); cy = clamp(cy, ch / 2, vh - ch / 2);
+  const c = document.createElement('canvas'); c.width = 384; c.height = 480; c.getContext('2d', { willReadFrequently: true }).drawImage(video, cx - cw / 2, cy - ch / 2, cw, ch, 0, 0, 384, 480);
+  const at = (i) => ({ x: (f[i].x * vw - cx + cw / 2) / cw, y: (f[i].y * vh - cy + ch / 2) / ch }), mid = (a, b) => ({ x: (at(a).x + at(b).x) / 2, y: (at(a).y + at(b).y) / 2 });
+  return { c, eyes: f ? [mid(33, 133), mid(263, 362)] : null };
+}
+// Photocopied: levels stretched, then tinted from dark to light.
+function copied(src, dark, light, gamma, steps = 0) {
+  const c = document.createElement('canvas'); c.width = src.width; c.height = src.height; const x = c.getContext('2d'); x.drawImage(src, 0, 0);
+  const im = x.getImageData(0, 0, c.width, c.height), d = im.data, n = d.length / 4, L = new Float32Array(n), hist = new Uint32Array(256); let n0 = 0;
+  for (let i = 0; i < n; i++) { L[i] = 0.3 * d[i * 4] + 0.59 * d[i * 4 + 1] + 0.11 * d[i * 4 + 2]; const u = (i % c.width) / c.width - 0.5, w = Math.floor(i / c.width) / c.height - 0.52; if (u * u / 0.07 + w * w / 0.09 < 1) { hist[L[i] | 0]++; n0++; } }   // exposed for the face in the middle
+  let lo = 0, hi = 255; for (let s = 0; lo < 255 && (s += hist[lo]) < n0 * 0.03; lo++); for (let s = 0; hi > 0 && (s += hist[hi]) < n0 * 0.03; hi--);
+  const R = rng(n + lo), span = Math.max(20, hi - lo);
+  for (let i = 0; i < n; i++) {
+    let v = Math.pow(clamp((L[i] - lo) / span, 0, 1), gamma); v = clamp((v - 0.5) * 1.25 + 0.5 + (R() - 0.5) * 0.1, 0, 1); if (steps) v = Math.round(v * steps) / steps;
+    for (let k = 0; k < 3; k++) d[i * 4 + k] = dark[k] + (light[k] - dark[k]) * v;
+  }
+  x.putImageData(im, 0, 0); return c;
+}
+function printPoster(i, shot) {
+  const x = sheet, R = rng(900 + i * 7), W = PW, H = PH, kind = i % POSTERS, paper = ['#d9d2bd', '#d3cdb9', '#cfd2cf', '#d8d4c6'][kind];
+  x.save(); x.translate((i % 2) * W, Math.floor(i / 2) * H); x.clearRect(0, 0, W, H);
+  // Torn paper.
+  const edge = [], M = 12; const side = (x0, y0, x1, y1) => { for (let k = 0; k < 26; k++) { const t = k / 26, j = (R() - 0.5) * (R() < 0.1 ? 18 : 6); edge.push([x0 + (x1 - x0) * t + (y1 !== y0 ? j : 0), y0 + (y1 - y0) * t + (x1 !== x0 ? j : 0)]); } };
+  side(M, M, W - M, M); side(W - M, M, W - M, H - M - 30 * R()); side(W - M, H - M, M, H - M); side(M, H - M, M, M);
+  x.beginPath(); edge.forEach((p, k) => x[k ? 'lineTo' : 'moveTo'](p[0], p[1])); x.closePath(); x.clip(); x.fillStyle = paper; x.fillRect(0, 0, W, H);
+  const type = (t, size, y, fill, w = W - 70) => { x.font = `900 ${size}px Impact, "Arial Black", "Helvetica Neue", sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = fill; x.fillText(t, W / 2, y, w); };
+  const box = kind === 0 ? [56, 118, 400, 430] : kind === 2 ? [40, 40, 432, 470] : [0, 0, W, H];
+  const img = kind === 0 ? copied(shot.c, [18, 18, 20], [226, 219, 200], 0.8) : kind === 1 ? copied(shot.c, [14, 8, 8], [226, 48, 40], 0.75, 3) : kind === 2 ? copied(shot.c, [10, 20, 40], [222, 229, 231], 0.8) : copied(shot.c, [16, 15, 14], [222, 216, 200], 0.8);
+  const k = Math.max(box[2] / 384, box[3] / 480), iw = 384 * k, ih = 480 * k, ox = box[0] + (box[2] - iw) / 2, oy = box[1] + (box[3] - ih) / 2;
+  x.save(); x.beginPath(); x.rect(...box); x.clip(); x.drawImage(img, ox, oy, iw, ih);
+  if (kind === 2) { x.globalCompositeOperation = 'multiply'; x.fillStyle = 'rgba(0,0,0,.16)'; for (let y = box[1]; y < box[1] + box[3]; y += 5) x.fillRect(box[0], y, box[2], 2); }   // a bad copier
+  x.restore();
+  if (kind === 0) { type('VERMISST', 96, 66, '#16150f'); type('ZULETZT GESEHEN: HIER', 40, 590, '#16150f'); }
+  if (kind === 1) { x.save(); x.translate(0, 560); x.rotate(-0.04); x.fillStyle = '#e9e3d0'; x.fillRect(-20, -52, W + 40, 100); type('RUN', 92, 0, '#120c0a'); x.restore(); }
+  if (kind === 2) type('GESUCHT', 100, 572, '#0d1a33');
+  if (kind === 3) {   // the eyes painted out
+    const es = shot.eyes || [{ x: 0.36, y: 0.42 }, { x: 0.64, y: 0.42 }], gap = Math.max(34, Math.abs(es[0].x - es[1].x) * iw * 0.3);
+    x.strokeStyle = '#a5121a'; x.lineCap = 'round'; x.shadowColor = '#a5121a'; x.shadowBlur = 5;
+    for (const e of es) { const ex = ox + e.x * iw, ey = oy + e.y * ih; x.lineWidth = gap * 0.3; for (const q of [-1, 1]) { x.beginPath(); x.moveTo(ex - gap, ey - q * gap * 0.9); x.lineTo(ex + gap + (R() - 0.5) * 10, ey + q * gap * 0.9); x.stroke(); } x.lineWidth = 5; for (let n = 0; n < 3; n++) { const dx = ex + (R() - 0.5) * gap * 1.5; x.beginPath(); x.moveTo(dx, ey + gap * 0.4); x.lineTo(dx + R() * 4, ey + gap + 40 + R() * 130); x.stroke(); } }
+    x.shadowBlur = 0;
+  }
+  // Paste wrinkles, dirt and a torn strip.
+  for (let n = 0; n < 26; n++) { const px = R() * W, py = R() * H, a = Math.PI / 2 + (R() - 0.5) * 1.1, l = 40 + R() * 170; x.lineWidth = 1 + R() * 2; for (const [o, cc] of [[0, 'rgba(255,250,235,.28)'], [2, 'rgba(0,0,0,.2)']]) { x.strokeStyle = cc; x.beginPath(); x.moveTo(px + o, py); x.quadraticCurveTo(px + Math.cos(a) * l * 0.5 + 8 + o, py + Math.sin(a) * l * 0.5, px + Math.cos(a) * l + o, py + Math.sin(a) * l); x.stroke(); } }
+  const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, 'rgba(30,28,20,.3)'); g.addColorStop(0.25, 'rgba(30,28,20,.04)'); g.addColorStop(0.8, 'rgba(30,28,20,.05)'); g.addColorStop(1, 'rgba(30,34,22,.4)'); x.fillStyle = g; x.fillRect(0, 0, W, H);
+  x.globalCompositeOperation = 'destination-out'; for (let n = 0; n < 5; n++) { const px = R() < 0.5 ? R() * 40 : W - R() * 40, py = R() * H, r = 14 + R() * 34; x.beginPath(); for (let a = 0; a < 9; a++) { const t = a / 9 * 6.283, q = r * (0.5 + R() * 0.7); x[a ? 'lineTo' : 'moveTo'](px + Math.cos(t) * q, py + Math.sin(t) * q); } x.fill(); }
+  x.restore();
+}
+function pastePosters() {
+  const o = sets?.posters; if (!o) return;
+  const have = [...shots.keys()].filter((i) => shots[i]); o.visible = have.length > 0; if (!have.length) return;
+  const m = maze, R = rng(m.seed * 5 + 3), q = new Quads(); let turn = 0;
+  const put = (i, d, off, y, half, slotI, tilt) => {
+    const c = centre(m, i), f = m.P / 2 - SLAB.half - 0.011, rx = -d.dz, rz = d.dx, hh = half * PH / PW, co = Math.cos(tilt), si = Math.sin(tilt), k = have[slotI % have.length];
+    const P = (a, b) => { const u = off + a * half * co - b * hh * si, v = y + a * half * si + b * hh * co; return [c.x + d.dx * f + rx * u, v, c.z + d.dz * f + rz * u]; };
+    const U = (a, b) => [(k % 2 + 0.004 + 0.992 * a) / 2, 1 - (Math.floor(k / 2) + 0.996 - 0.992 * b) / 2], l = 0.96 + 0.1 * R();
+    q.add([P(-1, -1), P(1, -1), P(1, 1), P(-1, 1)], [-d.dx, 0, -d.dz], [U(0, 0), U(1, 0), U(1, 1), U(0, 1)], [l * 0.85, l * 0.85, l, l]);
+  };
+  const some = (i, d) => { const n = R() < 0.4 ? 3 : R() < 0.5 ? 2 : 1; for (let k = 0; k < n; k++) put(i, d, (k - (n - 1) / 2) * 0.7 + (R() - 0.5) * 0.03, 1.17 + (R() - 0.5) * 0.12, 0.34, turn++, (R() - 0.5) * 0.1); };
+  // The wall the player faces when the light comes back gets a large one, the walls on the way there get some too.
+  const sure = new Set(), big = new Set();
+  if (wake) {
+    let i = cellAt(m, wake.x, wake.z); const fx = -Math.sin(wake.yaw), fz = -Math.cos(wake.yaw), by = [...MazeCore.DIRS].sort((a, b) => b.dx * fx + b.dz * fz - a.dx * fx - a.dz * fz), d = by[0];
+    for (const s of MazeCore.DIRS) sure.add(i * 16 + s.b);
+    let n = 0, close = null;
+    for (; n < 6 && m.open[i] & d.b; n++) { i += d.dz * m.w + d.dx; for (const s of by.slice(1, 3)) { const id = i * 16 + s.b; sure.add(id); if (!close && !(m.open[i] & s.b)) close = id; } }
+    if (!(m.open[i] & d.b)) big.add(i * 16 + d.b);
+    if (n > 2 && close !== null) big.add(close);   // the facing wall is far off: one along the way too
+  }
+  const near = startSpot(m).machines.map((v) => cellAt(m, v.x, v.z));
+  for (let i = 0; i < m.w * m.h; i++) for (const d of MazeCore.DIRS) {
+    const id = i * 16 + d.b; if (m.open[i] & d.b) continue;
+    if (big.has(id)) put(i, d, 0, 1.0, 0.56, turn++, (R() - 0.5) * 0.04);
+    else if (sure.has(id) && !near.includes(i)) some(i, d);
+    else if (!sets.painted.has(id) && i !== m.start && i !== m.exit && !near.includes(i) && R() < 0.3) some(i, d);
+  }
+  o.geometry.dispose(); o.geometry = q.geometry();
+}
+
 // ---- Game state ----
 const rig = new Rig();
 let seed = clamp(Math.round(+params.get('seed')) || 1 + Math.floor(Math.random() * 999999), 1, 999999), visited = new Set(), won = 0, demo = null, hunt = null;
 function newMaze(s) {
-  walled = false;
+  walled = false; clearPhotos();
   seed = s; $('optSeed').value = s; maze = makeMaze(opt.size, opt.size, seed, opt.monsters ? LOOPS : undefined); build(); restart();
 }
 function restart() {
@@ -1734,7 +1843,7 @@ function apply() {
   $('btnPause').disabled = mode === 'keys'; $('btnCentre').disabled = mode === 'demo';
   $('hud').hidden = !opt.hud || mode === 'keys' || mode === 'none'; $('map').hidden = !opt.minimap || mode === 'none';
   $('btnWalk').classList.toggle('show', mode === 'keys' || (mode === 'camera' && !opt.leanWalk));
-  $('monsterRows').hidden = !opt.monsters; $('normalBox').hidden = opt.fisheye; $('fisheyeBox').hidden = !opt.fisheye;
+  $('monsterRows').hidden = $('photoRow').hidden = !opt.monsters; if (!opt.photos) clearPhotos(); $('normalBox').hidden = opt.fisheye; $('fisheyeBox').hidden = !opt.fisheye;
   camera.fov = opt.fov; camera.updateProjectionMatrix(); lens.stale = true;
 }
 $('btnCamera').onclick = () => setMode('camera'); $('btnKeys').onclick = () => setMode('keys'); $('btnDemo').onclick = () => setMode('demo');
@@ -1981,7 +2090,7 @@ function frame(now) {
   step(dt, now); messages(now); draw(dt, now); updateSounds();
 }
 refresh(); apply(); newMaze(seed);
-window.__maze = { MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, walled: () => walled, concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+window.__maze = { MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, walled: () => walled, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
 if (params.has('demo')) setMode('demo'); else if (params.has('keys')) setMode('keys');
 for (let i = 0; i < (+params.get('pump') || 0) * 60; i++) step(1 / 60, performance.now());
 renderer.setAnimationLoop(frame);
