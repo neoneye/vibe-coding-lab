@@ -220,6 +220,20 @@ const MazeCore = (() => {
   }
   const centre = (m, i) => ({ x: (i % m.w + 0.5) * m.P, z: (Math.floor(i / m.w) + 0.5) * m.P });
   const cellAt = (m, x, z) => clamp(Math.floor(z / m.P), 0, m.h - 1) * m.w + clamp(Math.floor(x / m.P), 0, m.w - 1);
+  // Where the player starts, and two vending machines side by side against the outer wall just ahead.
+  // The wall on that side goes on past the next cell, and the machines leave the middle of the path free.
+  const VEND = { w: 0.86, d: 0.55, h: 1.86, at: [0.4, 1.3] };
+  function startSpot(m) {
+    const d = DIRS.find((q) => m.open[m.start] & q.b), next = m.start + d.dz * m.w + d.dx, c = centre(m, m.start), right = { x: -d.dz, z: d.dx };
+    const shut = (k) => DIRS.some((q) => q.dx === right.x * k && q.dz === right.z * k && !((m.open[m.start] | m.open[next]) & q.b));
+    const k = shut(-1) ? -1 : 1, side = { x: right.x * k, z: right.z * k }, back = m.P / 2 - m.T / 2 - 0.02;
+    const at = (f, l) => ({ x: c.x + d.dx * f + side.x * l, z: c.z + d.dz * f + side.z * l });
+    const machines = VEND.at.map((f) => {
+      const a = at(f - VEND.w / 2, back), b = at(f + VEND.w / 2, back - VEND.d);
+      return { ...at(f, back), yaw: Math.atan2(-side.x, -side.z), box: { x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), z0: Math.min(a.z, b.z), z1: Math.max(a.z, b.z) } };
+    });
+    return { ...at(-0.55, -0.3), yaw: Math.atan2(-d.dx, -d.dz) - k * 0.3, machines };
+  }
   function distances(m, from, parent) {
     const d = new Array(m.w * m.h).fill(-1); d[from] = 0;
     for (let q = [from], k = 0; k < q.length; k++) for (const s of DIRS) if (m.open[q[k]] & s.b) {
@@ -534,7 +548,7 @@ const MazeCore = (() => {
     }
   }
 
-  return { DEG, PITCH, THICK, DIRS, DEFAULTS, REST, CHANNELS, TURN_SPAN, BACK_START, BODY_R, HEAD_R, EYE, clamp, wrapPi, rng, makeMaze, centre, cellAt, distances, path, index, moveCircle, clearance, headFromMatrix, meanHead, relative, OneEuro, HeadFilter, walkFromLean, lookOffset, turnFromYaw, lensK, lensRadius, lensAngle, lensLimit, lensHalf, LOOPS, MON_SPEED, CATCH_R, MON_R, SCARE_T, CAUGHT_T, LEAN_IN, STRIDE, KINDS, monsterCount, Hunt, Rig, DemoHead };
+  return { DEG, PITCH, THICK, DIRS, DEFAULTS, REST, CHANNELS, TURN_SPAN, BACK_START, BODY_R, HEAD_R, EYE, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, distances, path, index, moveCircle, clearance, headFromMatrix, meanHead, relative, OneEuro, HeadFilter, walkFromLean, lookOffset, turnFromYaw, lensK, lensRadius, lensAngle, lensLimit, lensHalf, LOOPS, MON_SPEED, CATCH_R, MON_R, SCARE_T, CAUGHT_T, LEAN_IN, STRIDE, KINDS, monsterCount, Hunt, Rig, DemoHead };
 })();
 
 const CMTests = {
@@ -648,6 +662,20 @@ const CMTests = {
       check('demo head finds the exit', t < 400, `seed ${seed}`);
     }
 
+    // Vending machines at the start: inside the path, against a wall, not in the way.
+    for (const size of [5, 8, 12, 18]) for (let seed = 1; seed <= 40; seed++) {
+      const m = C.makeMaze(size, size, seed, C.LOOPS), p = C.startSpot(m);
+      check('two machines', p.machines.length === 2);
+      for (const q of p.machines) { const mid = { x: (q.box.x0 + q.box.x1) / 2, z: (q.box.z0 + q.box.z1) / 2 }, w = C.clearance(m, mid.x, mid.z); check('a machine stands with its back to a wall', w > 0.2 && w < 0.33, [size, seed, w]); }
+      m.boxes.push(...p.machines.map((q) => q.box)); C.index(m);
+      check('room at the start', C.clearance(m, p.x, p.z) > C.BODY_R && C.cellAt(m, p.x, p.z) === m.start, [size, seed]);
+      for (let i = 0; i < size * size; i++) { const c = C.centre(m, i); check('the middle of the path is free', C.clearance(m, c.x, c.z) > C.BODY_R, [size, seed, i]); }
+      if (size !== 8) continue;
+      const g = new C.Rig(), d = new C.DemoHead(seed), e = C.centre(m, m.exit); g.place(p.x, p.z, p.yaw);
+      let t = 0; for (; t < 300 && Math.hypot(g.x - e.x, g.z - e.z) > 0.6; t += dt) g.step(m, d.step(m, g, S, dt), {}, S, dt);
+      check('past the machines and out', t < 300, seed);
+    }
+
     // Monsters.
     const LOOPS = C.LOOPS;
     {   // turns: only changes of direction count, not going back
@@ -699,7 +727,7 @@ const CMTests = {
 </script>
 <script type="module">
 import * as THREE from 'three';
-const { DEG, clamp, wrapPi, rng, makeMaze, centre, cellAt, index, clearance, Hunt, KINDS, monsterCount, LOOPS, MON_SPEED, SCARE_T, CAUGHT_T, STRIDE, headFromMatrix, meanHead, relative, HeadFilter, walkFromLean, turnFromYaw, lensK, lensRadius, lensAngle, lensHalf, Rig, DemoHead, DEFAULTS, REST, TURN_SPAN, BACK_START } = MazeCore;
+const { DEG, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, index, clearance, Hunt, KINDS, monsterCount, LOOPS, MON_SPEED, SCARE_T, CAUGHT_T, STRIDE, headFromMatrix, meanHead, relative, HeadFilter, walkFromLean, turnFromYaw, lensK, lensRadius, lensAngle, lensHalf, Rig, DemoHead, DEFAULTS, REST, TURN_SPAN, BACK_START } = MazeCore;
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const stage = $('stage'), video = $('video');
@@ -1131,6 +1159,9 @@ function build() {
     landmarks.push({ cell, colour });
   });
 
+  // Two vending machines where the player starts.
+  startSpot(m).machines.forEach((q, i) => { const v = vendingMachine(i); v.position.set(q.x, 0, q.z); v.rotation.y = q.yaw; scene.add(v); m.boxes.push(q.box); });
+
   // The exit: an arch with a column of light.
   exitPos = centre(m, m.exit);
   const d = openDir(m, m.exit);
@@ -1348,6 +1379,62 @@ class MonsterView {
     this.neck.forEach((o, k) => this.bone(o, B(k / 10), B((k + 1.15) / 10)));
   }
 }
+// ---- Vending machines ----
+// Local frame: back on z = 0, front at z = VEND.d, standing on y = 0.
+function drawn(w, h, fn) { const c = document.createElement('canvas'); c.width = w; c.height = h; fn(c.getContext('2d'), w, h); const t = texture(c); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return t; }
+function vendingMachine(kind) {
+  const G = new THREE.Group(), R = rng(71 + kind), { w, d, h } = VEND, dim = theme !== 'hedge', lamplit = theme === 'stone', snacks = kind === 1;
+  const hue = snacks ? 0x1d5f74 : 0xa8201f, metal = col(hue), trim = col(hue, 0.45), black = col(0x0a0a0b), steel = col(0x8f9499), inside = col(0xdfe6e8);
+  const block = (x0, x1, y0, y1, z0, z1, c) => [new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), new THREE.Matrix4().makeTranslation((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), c];
+  const L = -w / 2, X = w / 2, wx0 = L + 0.04, wx1 = X - 0.23, wy0 = 0.5, wy1 = 1.6, t = 0.03;   // the window
+  const shell = [
+    block(L, X, 0.06, h, 0, 0.02, metal), block(L, L + t, 0.06, h, 0.02, d, metal), block(X - t, X, 0.06, h, 0.02, d, metal), block(L, X, h - t, h, 0.02, d, metal), block(L, X, 0, 0.06, 0.04, d - 0.04, black),
+    block(L + t, wx0, 0.06, h - t, d - 0.05, d, metal), block(wx1, X - t, 0.06, h - t, 0.1, d, trim), block(wx0, wx1, wy1, h - t, 0.1, d - 0.02, trim),   // frame, control column, header
+    block(wx0, wx1, 0.06, 0.2, 0.1, d, metal), block(wx0, wx1, 0.42, wy0, 0.1, d, metal), block(wx0, wx1, 0.2, 0.42, 0.1, d - 0.12, black),   // the tray is a deep slot
+    block(wx0 + 0.03, wx1 - 0.03, 0.34, 0.415, d - 0.035, d - 0.02, steel), block(wx1 - 0.012, wx1, wy0, wy1, d - 0.01, d + 0.012, steel), block(wx0, wx0 + 0.012, wy0, wy1, d - 0.01, d + 0.012, steel), block(wx0, wx1, wy0 - 0.012, wy0, d - 0.01, d + 0.012, steel), block(wx0, wx1, wy1, wy1 + 0.012, d - 0.01, d + 0.012, steel),
+    block(wx1 + 0.05, X - 0.07, 0.62, 0.76, d, d + 0.008, steel), block(wx1 + 0.07, X - 0.09, 0.64, 0.73, d + 0.002, d + 0.01, black),   // returned coins
+  ];
+  const goods = [block(wx0, wx1, wy0, wy1, 0.1, 0.12, inside), block(wx0, wx0 + 0.008, wy0, wy1, 0.12, d - 0.03, inside), block(wx1 - 0.008, wx1, wy0, wy1, 0.12, d - 0.03, inside), block(wx0, wx1, wy1 - 0.015, wy1, 0.12, d - 0.03, col(0xffffff))];
+  const rows = snacks ? 4 : 5, step = (wy1 - wy0) / rows, paint = snacks ? [0xe8b21f, 0xc9372c, 0x2f8f4e, 0x7b3fa0, 0xe06a1f, 0x2b62b8] : [0xc9222a, 0x1f9d55, 0xf2a31b, 0x2460c0, 0xe9e9ea, 0x6d2f9c];
+  for (let r = 0; r < rows; r++) {
+    const y = wy0 + r * step, n = snacks ? 4 : 6;
+    goods.push(block(wx0, wx1, y, y + 0.015, 0.12, d - 0.1, steel), block(wx0, wx1, y - 0.005, y + 0.035, d - 0.1, d - 0.095, col(0xf5f1d8)));
+    for (let k = 0; k < n; k++) {
+      const x = wx0 + (k + 0.5) * (wx1 - wx0) / n, c = col(paint[(k + r * (snacks ? 1 : 2)) % 6]), gone = R() < 0.12;   // some are sold out
+      goods.push(block(x - 0.025, x + 0.025, y + 0.002, y + 0.028, d - 0.095, d - 0.093, col(0x2a2a2a)));
+      for (let q = gone ? 1 : 0; q < 2; q++) {
+        const z = d - 0.16 - q * 0.13, yy = y + 0.015;
+        if (snacks) {   // a bag with a pale label and crimped ends
+          const bw = 0.056, bh = step * 0.62, g = new THREE.SphereGeometry(1, 14, 10), P = g.attributes.position;
+          for (let v = 0; v < P.count; v++) { const px = P.getX(v), py = P.getY(v), pz = P.getZ(v), sq = (a) => Math.sign(a) * Math.pow(Math.abs(a), 0.45); P.setXYZ(v, sq(px) * bw, sq(py) * bh / 2, pz * 0.034); }
+          g.computeVertexNormals(); const tip = (R() - 0.5) * 0.12;
+          goods.push([g, new THREE.Matrix4().makeRotationZ(tip).setPosition(x, yy + bh / 2 + 0.005, z), c], [new THREE.SphereGeometry(0.03, 12, 8), new THREE.Matrix4().compose(V3(x, yy + bh * 0.55, z + 0.026), new THREE.Quaternion(), V3(1.15, 1.2, 0.35)), col(0xf6ecd0)], block(x - bw * 0.9, x + bw * 0.9, yy + bh - 0.004, yy + bh + 0.014, z - 0.002, z + 0.002, c));
+        } else {   // a can: silver ends, a pale band
+          const can = (y0, y1, r0, r1, cc) => goods.push([new THREE.CylinderGeometry(r1, r0, y1 - y0, 18), new THREE.Matrix4().makeTranslation(x, yy + (y0 + y1) / 2, z), cc]);
+          can(0, 0.01, 0.026, 0.031, steel); can(0.01, 0.055, 0.032, 0.032, c); can(0.055, 0.078, 0.0325, 0.0325, col(0xf3f3ee)); can(0.078, 0.122, 0.032, 0.032, c); can(0.122, 0.136, 0.032, 0.026, steel);
+        }
+      }
+    }
+  }
+  const add = (g, m) => { const o = new THREE.Mesh(g, m); o.receiveShadow = true; G.add(o); return o; };
+  add(merged(shell), new THREE.MeshStandardMaterial({ vertexColors: true, color: lamplit ? 0x777777 : 0xffffff, roughness: 0.42, metalness: 0.15 })).castShadow = true;
+  add(merged(goods), new THREE.MeshStandardMaterial({ vertexColors: true, color: lamplit ? 0x6a6a6a : 0xffffff, roughness: 0.5, emissive: 0xbfd4dd, emissiveIntensity: dim ? 0.03 : 0.06 })).receiveShadow = false;
+  const face = (tex, cx, cy, pw, ph, z) => { const o = add(new THREE.PlaneGeometry(pw, ph), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false })); o.position.set(cx, cy, z); return o; };
+  face(drawn(512, 176, (x, a, b) => {
+    const g = x.createLinearGradient(0, 0, 0, b); g.addColorStop(0, snacks ? '#ffe9b0' : '#fff3ee'); g.addColorStop(1, snacks ? '#f3b53c' : '#ffc9bd'); x.fillStyle = g; x.fillRect(0, 0, a, b);
+    x.fillStyle = snacks ? '#12455a' : '#a3161a'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = '800 92px system-ui, sans-serif'; x.fillText(snacks ? 'SNACKS' : 'DRINKS', a / 2, b / 2 + 4);
+  }), (wx0 + wx1) / 2, (wy1 + h - t) / 2 + 0.006, wx1 - wx0 - 0.02, h - t - wy1 - 0.03, d - 0.018);
+  face(drawn(200, 560, (x, a, b) => {
+    x.fillStyle = '#16181b'; x.fillRect(0, 0, a, b); x.fillStyle = '#04140a'; x.fillRect(18, 18, a - 36, 74); x.fillStyle = '#6dff9c'; x.font = '700 52px ui-monospace, Menlo, monospace'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(snacks ? '2.00' : '1.50', a / 2, 57);
+    x.font = '700 30px system-ui, sans-serif'; '123456789*0#'.split('').forEach((k, i) => { const px = 26 + (i % 3) * 52, py = 118 + Math.floor(i / 3) * 58; x.fillStyle = '#c9ced2'; x.beginPath(); x.roundRect(px, py, 44, 46, 7); x.fill(); x.fillStyle = '#1a1c1f'; x.fillText(k, px + 22, py + 25); });
+    x.fillStyle = '#8f9499'; x.beginPath(); x.roundRect(30, 378, a - 60, 60, 8); x.fill(); x.fillStyle = '#000'; x.fillRect(58, 402, a - 116, 11);   // notes
+    x.fillStyle = '#8f9499'; x.beginPath(); x.arc(a / 2, 498, 36, 0, 7); x.fill(); x.fillStyle = '#000'; x.fillRect(a / 2 - 5, 474, 10, 48);        // coins
+  }), (wx1 + X - t) / 2, 1.2, 0.17, 0.476, d + 0.002);
+  const glass = add(new THREE.PlaneGeometry(wx1 - wx0, wy1 - wy0), new THREE.MeshStandardMaterial({ color: 0xcfe4ee, transparent: true, opacity: lamplit ? 0.02 : 0.09, roughness: 0.08, depthWrite: false })); glass.position.set((wx0 + wx1) / 2, (wy0 + wy1) / 2, d - 0.005);
+  if (dim) { const l = new THREE.PointLight(0xdff0ff, lamplit ? 0.5 : 1.1, 3.2, 1.5); l.position.set((wx0 + wx1) / 2, 1.3, d + 0.35); G.add(l); }
+  return G;
+}
+
 let views = [], warm = false, scareLight = null, shake = 0, darkness = 0, hadMonsters = false;
 function addMonsters() {
   views = []; scareLight = null; if (!opt.monsters) return;
@@ -1411,8 +1498,8 @@ function newMaze(s) {
   seed = s; $('optSeed').value = s; maze = makeMaze(opt.size, opt.size, seed, opt.monsters ? LOOPS : undefined); build(); restart();
 }
 function restart() {
-  const c = centre(maze, maze.start), d = openDir(maze, maze.start);
-  rig.place(c.x, c.z, Math.atan2(-d.dx, -d.dz)); visited = new Set([maze.start]); won = 0; demo = new DemoHead(seed);
+  const p = startSpot(maze);
+  rig.place(p.x, p.z, p.yaw); visited = new Set([maze.start]); won = 0; demo = new DemoHead(seed);
   hunt = opt.monsters ? new Hunt(maze, seed + Math.floor(Math.random() * 1e6)) : null; shake = 0; flashMsg = null; silence(); setBanner();
 }
 const nextSeed = () => 1 + Math.floor(Math.random() * 999999);
