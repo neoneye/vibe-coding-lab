@@ -12,6 +12,7 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+#app.idle, #app.idle * { cursor: none !important; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
 #app { display: flex; height: 100%; }
 #stage { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; touch-action: none; cursor: grab; }
@@ -1240,9 +1241,10 @@ function leafCards(m, height) {
 }
 // The wall they stand behind: thin slabs, each of its own height, higher than the player can look.
 // They carry the tiles of the floor, 2.4 m square with a bulge in the middle, one after the other without a seam. Now and
-// then one is mounted askew, on top of the others and cut off where the wall ends.
+// then one is mounted askew, on top of the others and cut off where the wall ends. TALL.share of the wall, in pieces one
+// cell wide, has no end upward that could be seen: it fades into the cloud.
 const SLAB = { w: 1.2, low: 2.02, high: 2.7, half: 0.12 };
-const ASKEW = { share: 0.16, turn: 15 };
+const TALL = { share: 0.6, h: 130 }, ASKEW = { share: 0.16, turn: 15 };
 function clipped(poly, lo, hi, top) {   // a polygon of [s, y] cut to a piece of wall
   for (const [k, v, sign] of [[0, lo, 1], [0, hi, -1], [1, 0, 1], [1, top, -1]]) {
     const out = [], inside = (q) => (q[k] - v) * sign >= 0;
@@ -1252,38 +1254,46 @@ function clipped(poly, lo, hi, top) {   // a polygon of [s, y] cut to a piece of
   return poly;
 }
 function tiledWalls(m) {
-  const G = new THREE.Group(), R = rng(m.seed * 11 + 3), q = new Quads(), rims = new Quads(), T = m.P, U = T * 2, cut = THICK / 2, shade = (y) => 0.62 + 0.38 * Math.min(1, y / 0.5);
+  const G = new THREE.Group(), R = rng(m.seed * 11 + 3), q = new Quads(), rims = new Quads(), up = new Quads(), upRims = new Quads(), T = m.P, U = T * 2, cut = THICK / 2, shade = (y) => 0.62 + 0.38 * Math.min(1, y / 0.5);
   const walls = m.walls.map((b) => { const along = b.x1 - b.x0 > b.z1 - b.z0; return { along, a0: (along ? b.x0 : b.z0) + cut, a1: (along ? b.x1 : b.z1) - cut, c: along ? (b.z0 + b.z1) / 2 : (b.x0 + b.x1) / 2 }; });   // from crossing to crossing
-  for (const b of walls) {
+  // Which pieces are tall: [wall, cell along it], a share of the whole length.
+  const pieces = [], tall = new Set(); let total = 0, sum = 0;
+  walls.forEach((b, w) => { for (let k = Math.floor(b.a0 / T + 0.01); k * T < b.a1 - 0.01; k++) { const len = Math.min(b.a1, (k + 1) * T) - Math.max(b.a0, k * T); pieces.push([w + ',' + k, len]); total += len; } });
+  for (let k = pieces.length - 1; k > 0; k--) { const j = Math.floor(R() * (k + 1)); [pieces[k], pieces[j]] = [pieces[j], pieces[k]]; }
+  for (const [id, len] of pieces) if (sum + len <= total * TALL.share + 0.6) { sum += len; tall.add(id); }
+  G.userData.tall = sum / total;
+  for (const [w, b] of walls.entries()) {
     const meets = (a) => walls.some((o) => o.along !== b.along && Math.abs(o.c - a) < 0.1 && b.c > o.a0 - 0.1 && b.c < o.a1 + 0.1), n = Math.round((b.a1 - b.a0) / SLAB.w);
-    const askew = [];   // [side, tile, angle], the tile counted along the wall
-    for (let k = Math.ceil(b.a0 / T - 0.01); (k + 1) * T < b.a1 + 0.01; k++) for (const side of [1, -1]) if (R() < ASKEW.share) askew.push([side, k, (R() < 0.5 ? 1 : -1) * ASKEW.turn * DEG]);
+    const askew = [];   // [side, tile, angle, row], the tile counted along the wall
+    for (let k = Math.ceil(b.a0 / T - 0.01); (k + 1) * T < b.a1 + 0.01; k++) for (const side of [1, -1]) for (let row = 0; row < (tall.has(w + ',' + k) ? 6 : 1); row++) if (R() < ASKEW.share) askew.push([side, k, (R() < 0.5 ? 1 : -1) * ASKEW.turn * DEG, row]);
     let last = 0;
     for (let k = 0; k < n; k++) {
       let h; do h = SLAB.low + (SLAB.high - SLAB.low) * R(); while (Math.abs(h - last) < 0.1); last = h;   // a step that shows
+      const high = tall.has(w + ',' + Math.floor((b.a0 + (k + 0.5) * SLAB.w) / T)), end = high ? TALL.h : h;
       // At a crossing it stops just short of the far side of the other wall.
       const out = [0, 1].map((e) => (e ? k < n - 1 : k > 0) ? 0 : meets(e ? b.a1 : b.a0) ? SLAB.half - 0.004 : SLAB.half), lo = b.a0 + k * SLAB.w - out[0], hi = b.a0 + (k + 1) * SLAB.w + out[1];
       const box = b.along ? { x0: lo, x1: hi, z0: b.c - SLAB.half, z1: b.c + SLAB.half } : { x0: b.c - SLAB.half, x1: b.c + SLAB.half, z0: lo, z1: hi };
       for (const [ax, az, bx, bz, nx, nz] of sides(box)) {
         const s0 = nx ? -az * nx : ax * nz, len = Math.abs(bx - ax) + Math.abs(bz - az), ux = (bx - ax) / len, uz = (bz - az) / len;
         for (const [y0, y1] of [[0, 0.5], [0.5, h]]) q.add([[ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az]], [nx, 0, nz], [[s0 / U, y0 / U], [(s0 + len) / U, y0 / U], [(s0 + len) / U, y1 / U], [s0 / U, y1 / U]], [shade(y0), shade(y0), shade(y1), shade(y1)]);
+        if (high) up.add([[ax, h, az], [bx, h, bz], [bx, end, bz], [ax, end, az]], [nx, 0, nz], [[s0 / U, h / U], [(s0 + len) / U, h / U], [(s0 + len) / U, end / U], [s0 / U, end / U]], [1, 1, 1, 1]);
         if (b.along ? nx : nz) continue;   // the long sides
         const g = nz === 1 || nx === -1 ? 1 : -1;   // along the face, seen from outside, and along the wall
-        for (const [side, t, turn] of askew) {
+        for (const [side, t, turn, row] of askew) {   // neighbours lie at different depths, where they overlap
           if (side !== nx + nz) continue;
-          const sc = g * (t + 0.5) * T, yc = T / 2, co = Math.cos(turn), si = Math.sin(turn);
-          for (const [half, off, mesh] of [[T / 2 + 0.016, 0.005, rims], [T / 2, 0.009, q]]) {
-            const poly = clipped([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => [sc + (x * co - y * si) * half, yc + (x * si + y * co) * half]), s0, s0 + len, h), first = mesh.p.length / 3;
+          const sc = g * (t + 0.5) * T, yc = (row + 0.5) * T, off0 = 0.008 + 0.006 * ((t & 1) + 2 * (row & 1)), co = Math.cos(turn), si = Math.sin(turn);
+          for (const [half, off, mesh] of [[T / 2 + 0.016, off0 - 0.003, row ? upRims : rims], [T / 2, off0, row ? up : q]]) {
+            const poly = clipped([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => [sc + (x * co - y * si) * half, yc + (x * si + y * co) * half]), s0, s0 + len, end), first = mesh.p.length / 3;
             poly.forEach(([s, y], k) => { const x = s - sc, v = y - yc, c = shade(y); mesh.p.push(ax + ux * (s - s0) + nx * off, y, az + uz * (s - s0) + nz * off); mesh.n.push(nx, 0, nz); mesh.u.push((sc + x * co + v * si) / U, (yc - x * si + v * co) / U); mesh.c.push(c, c, c); if (k > 1) mesh.i.push(first, first + k - 1, first + k); });
           }
         }
       }
-      q.add([[box.x0, h, box.z1], [box.x1, h, box.z1], [box.x1, h, box.z0], [box.x0, h, box.z0]], [0, 1, 0], [[box.x0 / U, box.z1 / U], [box.x1 / U, box.z1 / U], [box.x1 / U, box.z0 / U], [box.x0 / U, box.z0 / U]], [0.7, 0.7, 0.7, 0.7]);
+      if (!high) q.add([[box.x0, h, box.z1], [box.x1, h, box.z1], [box.x1, h, box.z0], [box.x0, h, box.z0]], [0, 1, 0], [[box.x0 / U, box.z1 / U], [box.x1 / U, box.z1 / U], [box.x1 / U, box.z0 / U], [box.x0 / U, box.z0 / U]], [0.7, 0.7, 0.7, 0.7]);
     }
   }
-  const add = (g, mat) => { const o = new THREE.Mesh(g, mat); o.castShadow = o.receiveShadow = true; G.add(o); };
-  add(q.geometry(), new THREE.MeshStandardMaterial({ map: once('bulge', bulgeFloor), color: new THREE.Color().setScalar(2.1), vertexColors: true, roughness: 0.7 }));
-  if (rims.i.length) add(rims.geometry(), new THREE.MeshStandardMaterial({ color: 0x0c0b0a, roughness: 1 }));   // the edge of a tile that is askew
+  const tiles = new THREE.MeshStandardMaterial({ map: once('bulge', bulgeFloor), color: new THREE.Color().setScalar(2.1), vertexColors: true, roughness: 0.7 }), rim = new THREE.MeshStandardMaterial({ color: 0x0c0b0a, roughness: 1 });   // the edge of a tile that is askew
+  // What is above the lower walls casts no shadow: it would reach out of the light's picture, and take all the light.
+  for (const [g, mat, cast] of [[q, tiles, true], [rims, rim, true], [up, tiles, false], [upRims, rim, false]]) if (g.i.length) { const o = new THREE.Mesh(g.geometry(), mat); o.castShadow = cast; o.receiveShadow = true; G.add(o); }
   return G;
 }
 function greyDome() {   // low cloud
@@ -1851,7 +1861,7 @@ function pastePosters() {
   const have = [...shots.keys()].filter((i) => shots[i]); o.visible = have.length > 0; if (!have.length) return;
   const m = maze, R = rng(m.seed * 5 + 3), q = new Quads(); let turn = 0;
   const put = (i, d, off, y, half, slotI, tilt) => {
-    const c = centre(m, i), f = m.P / 2 - SLAB.half - 0.016, rx = -d.dz, rz = d.dx, hh = half * PH / PW, co = Math.cos(tilt), si = Math.sin(tilt), k = have[slotI % have.length];
+    const c = centre(m, i), f = m.P / 2 - SLAB.half - 0.034, rx = -d.dz, rz = d.dx, hh = half * PH / PW, co = Math.cos(tilt), si = Math.sin(tilt), k = have[slotI % have.length];
     const P = (a, b) => { const u = off + a * half * co - b * hh * si, v = y + a * half * si + b * hh * co; return [c.x + d.dx * f + rx * u, v, c.z + d.dz * f + rz * u]; };
     const U = (a, b) => [(k % 2 + 0.004 + 0.992 * a) / 2, 1 - (Math.floor(k / 2) + 0.996 - 0.992 * b) / 2], l = 0.96 + 0.1 * R();
     q.add([P(-1, -1), P(1, -1), P(1, 1), P(-1, 1)], [-d.dx, 0, -d.dz], [U(0, 0), U(1, 0), U(1, 1), U(0, 1)], [l * 0.85, l * 0.85, l, l]);
@@ -1916,17 +1926,17 @@ function resetHead() { raw = null; rawT = -9; neutral = null; gather = null; tar
 let waiting = false, ready = false, gateTimer = 0;
 const canFull = () => !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
 function enterFull() { const a = $('app'); if (!fullElement() && canFull()) Promise.resolve((a.requestFullscreen || a.webkitRequestFullscreen).call(a)).catch(() => showGate('The browser did not allow full screen.')); }
-function showGate(why = '') { clearTimeout(gateTimer); if (!waiting || !ready || fullElement()) return; $('gateText').textContent = (why ? why + ' ' : '') + 'The game is played in full screen.'; $('gate').hidden = false; }
+function showGate(why = '') { clearTimeout(gateTimer); if (!waiting || !ready || fullElement()) return; $('gateText').textContent = (why ? why + ' ' : '') + 'The game is played in full screen.'; $('gate').hidden = false; stir(); }
 function tryStart() {
   clearTimeout(gateTimer); if (!waiting || !ready) return;
   if (canFull() && !fullElement()) { if ($('gate').hidden) gateTimer = setTimeout(showGate, 600); return; }
-  waiting = false; $('gate').hidden = true; down.clear();
+  waiting = false; $('gate').hidden = true; down.clear(); stir();
   if (mode === 'camera') startCentre(); else if (!carrying) flash(...FIND);
 }
 function stopWaiting() { waiting = ready = false; clearTimeout(gateTimer); $('gate').hidden = true; }
 function play(next) { enterFull(); setMode(next); }
 async function setMode(next, free = false) {   // free: from the address line, where there is no click to ask with
-  $('intro').hidden = true; menuMusic(); $('panel').classList.add('off');
+  $('intro').hidden = true; menuMusic(); $('panel').classList.add('off'); stir();
   stopWaiting(); waiting = !free; stopCamera(); resetHead(); mode = next; paused = false; rig.mousePitch = 0; setStatus('');
   if (next === 'demo') restart();
   if (free) flash(...FIND);
@@ -2040,10 +2050,19 @@ $('panel').addEventListener('change', (e) => { if (e.target.tagName === 'SELECT'
 $('panel').addEventListener('pointerup', (e) => { if (e.target.type === 'range') e.target.blur(); });
 $('panel').addEventListener('click', (e) => { if (e.target.closest('button, input[type=checkbox]')) document.activeElement?.blur(); });
 
+// ---- The mouse pointer ----
+// Out of sight when the mouse has not been touched for a while in the game; the menu keeps it. Some browsers send a move
+// without any when the page changes under the pointer, so the place is compared.
+const IDLE = 1500; let idleTimer = 0, mouseAt = '';
+const rest = () => { if (!inMenu() && $('gate').hidden) $('app').classList.add('idle'); };
+function stir() { $('app').classList.remove('idle'); clearTimeout(idleTimer); idleTimer = setTimeout(rest, IDLE); }
+addEventListener('mousemove', (e) => { const at = e.screenX + ',' + e.screenY; if (at !== mouseAt) { mouseAt = at; stir(); } });
+for (const ev of ['mousedown', 'wheel']) addEventListener(ev, stir, { passive: true });
+
 // ---- Menu ----
 function openMenu() {
   stopWaiting(); stopCamera(); resetHead(); mode = 'none'; paused = false; down.clear(); rig.mousePitch = 0; setStatus(''); newMaze(seed);
-  $('intro').hidden = false; $('panel').classList.add('off'); apply(); menuMusic();
+  $('intro').hidden = false; $('panel').classList.add('off'); apply(); menuMusic(); stir();
 }
 $('btnMenu').onclick = openMenu;
 // Music plays in the menu and nowhere else. A bare audio element, so that it also works from a file. Browsers keep it
@@ -2320,7 +2339,7 @@ function frame(now) {
   step(dt, now); messages(now); draw(dt, now); updateSounds();
 }
 refresh(); apply(); newMaze(seed); menuMusic();
-window.__maze = { MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, carrying: () => carrying, rosePos: () => rosePos, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+window.__maze = { MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, tall: () => sets?.after[1].userData.tall, carrying: () => carrying, rosePos: () => rosePos, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
 if (params.has('demo')) setMode('demo', true); else if (params.has('keys')) setMode('keys', true);
 for (let i = 0; i < (+params.get('pump') || 0) * 60; i++) step(1 / 60, performance.now());
 renderer.setAnimationLoop(frame);
