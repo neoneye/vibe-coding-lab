@@ -285,10 +285,12 @@ const MazeCore = (() => {
       }
     }
     const dist = distances(m, m.start);
-    const deadEnd = (i) => (open[i] & (open[i] - 1)) === 0;
-    // Where the rose grows: far from the start, and in a dead end if there is one about as far.
-    const worth = (i) => dist[i] + (deadEnd(i) ? 3 : 0);
-    m.rose = dist.reduce((a, _, i) => (i !== m.start && (a === m.start || worth(i) > worth(a)) ? i : a), m.start);
+    // Where the rose grows: in the quarter of the maze opposite the start, one to three cells in from the outer wall, how
+    // many is drawn first. There one of the few best cells: a long way to walk, and rather a dead end than a passage.
+    const worth = (i) => dist[i] + ((open[i] & (open[i] - 1)) === 0 ? 5 : 0), rim = (i) => Math.min(i % w, w - 1 - i % w, Math.floor(i / w), h - 1 - Math.floor(i / w)), part = (n) => (n - 1) * (n > 8 ? 0.6 : 0.5);
+    const quarter = [...dist.keys()].filter((i) => i % w >= part(w) && h - 1 - Math.floor(i / w) >= part(h) && rim(i) >= 1 && rim(i) <= 3), rims = [...new Set(quarter.map(rim))], at = rims[Math.floor(R() * rims.length)];
+    const spots = (quarter.length ? quarter.filter((i) => rim(i) === at) : [...dist.keys()].filter((i) => i !== m.start)).sort((a, b) => worth(b) - worth(a));
+    m.rose = spots[Math.floor(R() * Math.max(1, Math.min(4, spots.length * 0.4)))];
     m.walls = wallBoxes(m);
     m.boxes = m.walls.map((b) => ({ ...b }));   // what you bump into; the page adds the machines
     index(m);
@@ -679,6 +681,7 @@ const CMTests = {
       for (let i = 0; i < w * h; i++) for (const d of C.DIRS) if (m.open[i] & d.b) check('symmetric', m.open[i + d.dz * w + d.dx] & d.o);
       for (let i = 0; i < w * h; i++) for (const d of C.DIRS) if (m.open[i] & d.b && i !== m.start) { let n = 2, j = i + d.dz * w + d.dx; while (m.open[j] & d.b) { j += d.dz * w + d.dx; n++; } check('no long line', n <= 5, [seed, i, n]); }
       check('rose away from start', m.rose !== m.start);
+      { const x = m.rose % w, z = Math.floor(m.rose / w), rim = Math.min(x, w - 1 - x, z, h - 1 - z); check('the rose is opposite the start and in from the outer wall', x >= (w - 1) / 2 && z <= (h - 1) / 2 && rim >= 1 && rim <= 3, [seed, w, h, x, z]); }
       { const r = C.roseSpot(m); check('the rose is in its cell and free', C.cellAt(m, r.x, r.z) === m.rose && C.clearance(m, r.x, r.z) > 0.4, [seed]); }
       check('repeatable', C.makeMaze(w, h, seed).open.join() === m.open.join());
       const p = C.path(m, m.start, m.rose);
@@ -959,7 +962,9 @@ camera.rotation.order = 'YXZ';
 const ANISO = renderer.capabilities.getMaxAnisotropy();
 
 // Fog by distance instead of depth, so that it is the same in every direction of a wide view.
-THREE.ShaderChunk.fog_vertex = THREE.ShaderChunk.fog_vertex.replace('- mvPosition.z', 'length( mvPosition.xyz )');
+// The distance is taken in every pixel: taken at the corners, it would be wrong in between on a large surface such as the floor.
+for (const [chunk, from, to] of [['fog_pars_vertex', 'varying float vFogDepth', 'varying vec3 vFogPos'], ['fog_vertex', 'vFogDepth = - mvPosition.z', 'vFogPos = mvPosition.xyz'], ['fog_pars_fragment', 'varying float vFogDepth', 'varying vec3 vFogPos'], ['fog_fragment', /vFogDepth/g, 'length( vFogPos )']])
+  THREE.ShaderChunk[chunk] = THREE.ShaderChunk[chunk].replace(from, to);
 
 // ---- Fisheye lens ----
 // The surroundings are rendered into the faces of a cube around the camera (only those the lens sees), then the
@@ -1275,6 +1280,7 @@ function leafCards(m, height) {
 // then one is mounted askew, on top of the others and cut off where the wall ends. TALL.share of the wall, in pieces one
 // cell wide, has no end upward that could be seen: it fades into the cloud.
 const SLAB = { w: 1.2, low: 2.02, high: 2.7, half: 0.12 };
+const BRIDGE = { share: 0.05, thick: 0.25, low: 2.5, high: 7, under: 0.62 };   // parts of the cells and of a cell, metres; how light the underside is
 const FLOOR = 1.4;   // as white as the walls; matt, for a shine turns its black grey
 const TALL = { share: 0.6, h: 130 }, ASKEW = { share: 0.16, turn: 15 };
 function clipped(poly, lo, hi, top) {   // a polygon of [s, y] cut to a piece of wall
@@ -1286,7 +1292,7 @@ function clipped(poly, lo, hi, top) {   // a polygon of [s, y] cut to a piece of
   return poly;
 }
 function tiledWalls(m) {
-  const G = new THREE.Group(), R = rng(m.seed * 11 + 3), q = new Quads(), rims = new Quads(), up = new Quads(), upRims = new Quads(), T = m.P, U = T * 2, cut = THICK / 2, shade = (y) => 0.62 + 0.38 * Math.min(1, y / 0.5);
+  const G = new THREE.Group(), R = rng(m.seed * 11 + 3), q = new Quads(), rims = new Quads(), up = new Quads(), upRims = new Quads(), under = new Quads(), T = m.P, U = T * 2, cut = THICK / 2, shade = (y) => 0.62 + 0.38 * Math.min(1, y / 0.5);
   const walls = m.walls.map((b) => { const along = b.x1 - b.x0 > b.z1 - b.z0; return { along, a0: (along ? b.x0 : b.z0) + cut, a1: (along ? b.x1 : b.z1) - cut, c: along ? (b.z0 + b.z1) / 2 : (b.x0 + b.x1) / 2 }; });   // from crossing to crossing
   // Which pieces are tall: [wall, cell along it], a share of the whole length.
   const pieces = [], tall = new Set(); let total = 0, sum = 0;
@@ -1294,6 +1300,19 @@ function tiledWalls(m) {
   for (let k = pieces.length - 1; k > 0; k--) { const j = Math.floor(R() * (k + 1)); [pieces[k], pieces[j]] = [pieces[j], pieces[k]]; }
   for (const [id, len] of pieces) if (sum + len <= total * TALL.share + 0.6) { sum += len; tall.add(id); }
   G.userData.tall = sum / total;
+  // Bridges overhead, one cell square, from wall to wall across a passage. Best between two tall walls.
+  const isTall = new Set([...tall].map((id) => { const [w, k] = id.split(','), b = walls[w]; return `${b.along ? 'h' : 'v'},${Math.round(b.c / T)},${k}`; }));
+  const held = (i, d) => { const x = i % m.w, z = Math.floor(i / m.w); return !(m.open[i] & d.b) && isTall.has(d.dz ? `h,${z + (d.dz > 0 ? 1 : 0)},${x}` : `v,${x + (d.dx > 0 ? 1 : 0)},${z}`); };
+  const spans = []; for (let i = 0; i < m.w * m.h; i++) if (i !== m.start) for (const [a, b] of [[0, 2], [1, 3]]) { const D = MazeCore.DIRS, n = held(i, D[a]) + held(i, D[b]); if (!(m.open[i] & (D[a].b | D[b].b))) spans.push([n + 0.9 * R(), i, !!D[a].dx]); }
+  spans.sort((a, b) => b[0] - a[0]); const taken = new Set(); G.userData.bridges = [];
+  for (const [, i, alongX] of spans) {
+    if (taken.size >= Math.max(1, Math.round(m.w * m.h * BRIDGE.share))) break;
+    if (taken.has(i)) continue; taken.add(i);
+    const x0 = i % m.w * T, z0 = Math.floor(i / m.w) * T, e = 0.004, y0 = BRIDGE.low + (BRIDGE.high - BRIDGE.low) * R() * R(), y1 = y0 + T * BRIDGE.thick, box = alongX ? { x0, x1: x0 + T, z0: z0 + e, z1: z0 + T - e } : { x0: x0 + e, x1: x0 + T - e, z0, z1: z0 + T };
+    G.userData.bridges.push({ cell: i, y0, y1 });
+    for (const [ax, az, bx, bz, nx, nz] of sides(box)) { const s0 = nx ? -az * nx : ax * nz, len = Math.abs(bx - ax) + Math.abs(bz - az); up.add([[ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az]], [nx, 0, nz], [[s0 / U, y0 / U], [(s0 + len) / U, y0 / U], [(s0 + len) / U, y1 / U], [s0 / U, y1 / U]], [1, 1, 1, 1]); }
+    for (const [y, n, c, mesh] of [[y0, -1, 1, under], [y1, 1, 0.75, up]]) { const [za, zb] = n > 0 ? [box.z1, box.z0] : [box.z0, box.z1]; mesh.add([[box.x0, y, za], [box.x1, y, za], [box.x1, y, zb], [box.x0, y, zb]], [0, n, 0], [[box.x0 / U, za / U], [box.x1 / U, za / U], [box.x1 / U, zb / U], [box.x0 / U, zb / U]], [c, c, c, c]); }
+  }
   for (const [w, b] of walls.entries()) {
     const meets = (a) => walls.some((o) => o.along !== b.along && Math.abs(o.c - a) < 0.1 && b.c > o.a0 - 0.1 && b.c < o.a1 + 0.1), n = Math.round((b.a1 - b.a0) / SLAB.w);
     const askew = [];   // [side, tile, angle, row], the tile counted along the wall
@@ -1325,7 +1344,7 @@ function tiledWalls(m) {
   }
   const tiles = new THREE.MeshStandardMaterial({ map: once('bulge', bulgeFloor), color: new THREE.Color().setScalar(2.1), vertexColors: true, roughness: 0.7 }), rim = new THREE.MeshStandardMaterial({ color: 0x0c0b0a, roughness: 1 });   // the edge of a tile that is askew
   // What is above the lower walls casts no shadow: it would reach out of the light's picture, and take all the light.
-  for (const [g, mat, cast] of [[q, tiles, true], [rims, rim, true], [up, tiles, false], [upRims, rim, false]]) if (g.i.length) { const o = new THREE.Mesh(g.geometry(), mat); o.castShadow = cast; o.receiveShadow = true; G.add(o); }
+  for (const [g, mat, cast] of [[q, tiles, true], [rims, rim, true], [up, tiles, false], [upRims, rim, false], [under, new THREE.MeshBasicMaterial({ map: tiles.map, color: new THREE.Color().setScalar(BRIDGE.under) }), false]]) if (g.i.length) { const o = new THREE.Mesh(g.geometry(), mat); o.castShadow = cast; o.receiveShadow = true; G.add(o); }   // the light from below is brown: the underside of a bridge does without
   return G;
 }
 function greyDome() {   // low cloud
@@ -2383,7 +2402,7 @@ function frame(now) {
   step(dt, now); messages(now); draw(dt, now); updateSounds();
 }
 refresh(); apply(); newMaze(seed); menuMusic();
-window.__maze = { MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, tall: () => sets?.after[1].userData.tall, carrying: () => carrying, rosePos: () => rosePos, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+window.__maze = { MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, tall: () => sets?.after[1].userData.tall, bridges: () => sets?.after[1].userData.bridges, carrying: () => carrying, rosePos: () => rosePos, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
 if (params.has('demo')) setMode('demo', true); else if (params.has('keys')) setMode('keys', true);
 for (let i = 0; i < (+params.get('pump') || 0) * 60; i++) step(1 / 60, performance.now());
 renderer.setAnimationLoop(frame);
