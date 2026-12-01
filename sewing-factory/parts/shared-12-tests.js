@@ -151,6 +151,20 @@
         for (let u = 0.1; u < 0.95; u += 0.1) for (let v = 0.1; v < 0.6; v += 0.1) { const P = p.at(u, v), sgn = P[0] > 0 ? 1 : -1, A = b.arms[sgn], d = V.sub(P, A.S), t = V.dot(d, A.d); if (Math.abs(P[0]) < b.M.shoulder / 4 || t < 4 || Math.sqrt(V.dot(d, d) - t * t) > 13) continue /* a cuff of a trouser leg, say */; n++; if (V.dot(p.norAt(u, v), [0, 1, 2].map(k => d[k] - A.d[k] * t)) > 0) out++; }
         if (n > 8) assert(out > 0.7 * n, `${id}: ${p.id} faces inwards (${out} of ${n})`); } }
   }, true);
+  SewTests.add('lab: no more changes, fabrics or unsuitable cloths than the settings allow, and nothing changes that is not listed', () => {
+    const b = SF.makeBody({ ...SF.FORMS.w });
+    for (const [i, id] of SewTests.garments().entries()) { if (!SewTests.mine(i)) continue;
+      const G = SF.GARMENTS[id], rnd = (n => () => (n = (n * 1103515245 + 12345) % 2147483648) / 2147483648)(i + 7), f0 = { cloth: G.cloth, print: G.print, colour: G.colour }, fit0 = SF.defaultFit(id), g0 = SF.buildGarment(id, b, {}), own = SF.fabricsUsed(g0, f0, {}).size;
+      for (const o of [{ temp: 1, misfit: 0, fabrics: own, changes: 3 }, { temp: 1, misfit: 0.4, fabrics: own + 1, changes: Infinity }, { temp: 1, misfit: 1, fabrics: Infinity, changes: 0 }, { temp: 0, misfit: 1, fabrics: Infinity, changes: Infinity }]) {
+        const L = SF.labLook(id, b, o, rnd), tag = `${id} ${JSON.stringify(o)}`; assert(L, `${tag}: no look`);
+        const g = SF.buildGarment(id, b, L.fit), fits = Object.keys(fit0).filter(k => L.fit[k] !== fit0[k]).length, fabs = ['cloth', 'print', 'colour'].filter(k => L.fabric[k] !== f0[k]).length, n = L.changes.length;
+        assert(n <= o.changes, `${tag}: ${n} changes`); if (o.temp === 0) assert(n === 0, `${tag}: ${n} changes at 0`);
+        const by = k => L.changes.filter(c => c.kind === k).length; assert(by('fit') === fits && by('fabric') === fabs && by('thread') === (L.thread !== G.thread ? 1 : 0) && (by('piece') > 0) === (Object.keys(L.over).length > 0), `${tag}: the list of changes is not what changed`);
+        assert(SF.fabricsUsed(g, L.fabric, L.over).size <= o.fabrics, `${tag}: ${SF.fabricsUsed(g, L.fabric, L.over).size} fabrics`);
+        assert(SF.misfit(L.fabric.cloth, G) <= o.misfit, `${tag}: ${L.fabric.cloth} does not suit it`);
+        for (const [pid, f] of Object.entries(L.over)) { const p = g.byId[pid]; if (p) assert(SF.misfit(f.cloth, G, SF.pieceFab(p, f0, {}).cloth) <= o.misfit, `${tag}: ${pid} in ${f.cloth}`); } } }
+    assert(SF.labLook('tutu', b, { temp: 1, misfit: 1, fabrics: 1, changes: 5 }) === null, 'a garment of several fabrics is passed over when only one is allowed');
+  }, true);
   SewTests.add('categories: every garment is in a product group, every texture in a texture group, and the table of fabrics is right', () => {
     const all = Object.keys(SF.GARMENTS), listed = new Set(SF.PRODUCTS.flatMap(g => g.ids)), cl = new Set(SF.TEXTURES.flatMap(t => t.cloths)), pr = new Set(SF.TEXTURES.flatMap(t => t.prints));
     for (const id of all) assert(listed.has(id), `${id} is in no product group`);

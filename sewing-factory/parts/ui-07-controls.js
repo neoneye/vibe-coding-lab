@@ -98,14 +98,20 @@ function uiMeasures() {
 function setGarment(id) {
   S.garment = id; const G = SF.GARMENTS[id]; S.fit = SF.defaultFit(id); S.over = {}; S.sel = null; S.op = 0; S.opT = 0; S.playing = false;
   S.fabric = { cloth: G.cloth, print: G.print, colour: G.colour }; S.thread = G.thread; needGarment = true; needBody = true;   // the figure too: some garments come with something worn on the head
-  for (const b of $('garments').querySelectorAll('button')) b.className = b.dataset.g === id ? 'on' : '';
-  paintCats();
+  paintCats(); paintLab();
 }
 // Cloth → Categories: the garments by what they are and by what they are made of, all of it text. A group's garments are listed when it
 // is first opened. The groups the chosen garment is in are marked.
 let catIds = null;   // the garments of the group last picked from, which the arrow keys step through
 function paintCats() { for (const d of $('cats').querySelectorAll('details')) { d.classList.toggle('has', d._ids.includes(S.garment)); for (const b of d.querySelectorAll('button')) b.className = b.dataset.g === S.garment ? 'on' : ''; } }
-function setCat(on) { S.cat = on; document.body.dataset.cat = on ? '1' : '0'; for (const b of $('subtC').children) if (S.stage === 4 && +b.dataset.s === 4) b.className = !!b.dataset.cat === on ? 'on' : ''; if (!on) { const b = $('garments').querySelector('button.on'); if (b) b.scrollIntoView({ block: 'nearest' }); } }
+function setCat(on) { S.cat = on; document.body.dataset.cat = on ? '1' : '0'; for (const b of $('subtC').children) if (S.stage === 4 && +b.dataset.s === 4) b.className = !!b.dataset.cat === on ? 'on' : ''; }
+// Cloth → Lab: the garment's name and, if it came out of Randomize, what is different from its design
+function paintLab(L) {
+  const el = $('labNote'); el.innerHTML = ''; if (!SF.GARMENTS[S.garment]) return;
+  const h = document.createElement('b'); h.textContent = SF.GARMENTS[S.garment].name; el.append(h); if (!L) return;
+  const p = document.createElement('p'), n = L.changes.length; p.textContent = `${n ? n + (n === 1 ? ' change' : ' changes') + ' from its design' : 'As designed'}, ${L.fabrics} ${L.fabrics === 1 ? 'fabric' : 'fabrics'}.`; el.append(p);
+  if (n) { const ul = document.createElement('ul'); const lines = new Map(); for (const c of L.changes) { const t = c.kind === 'piece' ? `${c.name}: another fabric` : c.kind === 'fit' ? c.name : c.name[0].toUpperCase() + c.name.slice(1) + (c.to ? ': ' + c.to : ''); lines.set(t, (lines.get(t) || 0) + 1); } for (const [t, k] of lines) { const li = document.createElement('li'); li.textContent = k > 1 ? `${t} (×${k})` : t; ul.append(li); } el.append(ul); }
+}
 function uiCats() {
   for (const sec of SF.categories()) { const h = document.createElement('h2'); h.textContent = sec.name; $('cats').appendChild(h);
     for (const g of sec.groups) { const d = document.createElement('details'), s = document.createElement('summary'), a = document.createElement('span'), n = document.createElement('span'); a.textContent = g.name; n.textContent = g.ids.length; s.append(a, n); d.append(s); d._ids = g.ids;
@@ -210,7 +216,6 @@ function initUI() {
   const paintShoes = () => { for (const c of $('shoes').querySelectorAll('button')) c.className = c.dataset.shoe === S.shoe ? 'on' : ''; };
   for (const [id, sh] of Object.entries(SHOES)) { const b = document.createElement('button'); b.textContent = sh.name; b.dataset.shoe = id; b.onclick = () => { S.shoe = id; needBody = true; paintShoes(); uiMeasures(); }; $('shoes').appendChild(b); }
   if (!SHOES[S.shoe]) S.shoe = 'none'; paintShoes();
-  for (const [id, G] of Object.entries(SF.GARMENTS)) { const b = document.createElement('button'); b.textContent = G.name; b.dataset.g = id; b.onclick = () => { setGarment(id); }; $('garments').appendChild(b); }
   uiCats(); if (Q.get('tab') === 'categories') setCat(true);
   for (const b of [...$('steps').children, ...$('subt').children, ...$('subtC').children]) b.onclick = () => { if (b.parentNode === $('subtC') && +b.dataset.s === 4) setCat(!!b.dataset.cat); setStage(+b.dataset.s); };
   $('exHtml').onclick = () => saveText(`sewing-factory-${S.garment}.html`, docFile(false), 'text/html');
@@ -224,7 +229,7 @@ function initUI() {
     if (S.stage !== 4 || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName || '')) return;
     const ids = S.cat && catIds && catIds.includes(S.garment) ? catIds : Object.keys(SF.GARMENTS), i = ids.indexOf(S.garment), id = ids[(i + (e.key === 'ArrowRight' ? 1 : -1) + ids.length) % ids.length];
     e.preventDefault(); setGarment(id);
-    const b = $(S.cat ? 'cats' : 'garments').querySelector(S.cat ? `details[open] [data-g="${id}"]` : `[data-g="${id}"]`); if (b) b.scrollIntoView({ block: 'nearest' });
+    const b = S.cat && $('cats').querySelector(`details[open] [data-g="${id}"]`); if (b) b.scrollIntoView({ block: 'nearest' });
   });
   // F fills the screen with the view alone: no header, no panel. Esc (or F again) brings them back. The browser's own
   // fullscreen is asked for as well; where it is refused, the view still takes the whole window.
@@ -242,23 +247,22 @@ function initUI() {
     return { cloth: anyOf(Object.keys(SF.CLOTHS).filter(id => id !== not)), print, colour: SF.PRINTS[print].ground || '#' + c.getHexString(THREE.SRGBColorSpace) }; };
   // A fabric for every piece (zips keep their own look). alike: the left and the right piece of a pair share one.
   const eachPiece = (g, alike, fab) => { S.over = {}; const of = {}; for (const p of g.pieces) if (p.spec.kind !== 'zip') { const k = alike ? p.id.replace(/[LR](?=\d*$)/, '') : p.id; S.over[p.id] = of[k] = of[k] || fab(p); } };
-  // Lab: another garment, never the one already chosen. The temperature T sets how far it strays from the usual:
-  // at 0 it is the garment as designed; at 1 every fit slider lands anywhere in its range and every piece gets its own
-  // random fabric. In between, each slider moves a share T of the way to a random value, each either-or option and
-  // each part of the fabric (cloth, print, thread) is re-drawn with probability T, and the colour is mixed T of the
-  // way to a random one. Separate fabrics for every piece become likelier as T squared.
-  $('temp').value = S.temp; $('tempV').textContent = S.temp.toFixed(2);
-  $('temp').oninput = e => { S.temp = +e.target.value; $('tempV').textContent = S.temp.toFixed(2); saveSettings(); };
+  // Lab: another garment, never the one already chosen (SF.labLook). It starts as designed. The temperature T sets how far each change
+  // goes: at 0 there are none; at 1 every fit slider lands anywhere in its range and every piece may get its own random fabric. In
+  // between, each slider moves a share T of the way to a random value, each either-or option and each part of the fabric (cloth,
+  // print, thread) is re-drawn with probability T, and the colour is mixed T of the way to a random one. The other three settings
+  // are limits. The far right of the two counts is no limit.
+  const LAB = [
+    { key: 'temp', label: 'Temperature', min: 0, max: 1, step: 0.05, tip: 'How far each change goes, and how likely it is. 0: the garment as designed. 1: as different as it can be.', fmt: v => v.toFixed(2) },
+    { key: 'changes', label: 'Mutations, at most', min: 0, max: LAB_MAX.changes, step: 1, tip: 'How many things may differ from the garment as designed: a fit setting, its cloth, print, colour or thread, or the fabric of one piece', fmt: v => v >= LAB_MAX.changes ? 'no limit' : String(v) },
+    { key: 'fabrics', label: 'Fabrics, at most', min: 1, max: LAB_MAX.fabrics, step: 1, tip: 'How many different fabrics the garment may be made of. A garment that needs more by design is passed over.', fmt: v => v >= LAB_MAX.fabrics ? 'no limit' : String(v) },
+    { key: 'misfit', label: 'Incompatible fabrics', min: 0, max: 1, step: 0.05, tip: 'How badly a cloth may suit the garment. 0: only its usual cloths. Further right come cloths of another weight or transparency, then ones that stretch too little or are the wrong kind for its seams. 1: any cloth.', fmt: v => v <= 0 ? 'none' : v >= 1 ? 'any cloth' : v.toFixed(2) },
+  ];
+  for (const d of LAB) { const l = document.createElement('label'); l.className = 'sl'; l.title = d.tip; l.innerHTML = `<span>${d.label}</span><span class="val"></span><input type="range" id="lab-${d.key}" min="${d.min}" max="${d.max}" step="${d.step}">`;
+    const inp = l.querySelector('input'), val = l.querySelector('.val'); inp.value = S.lab[d.key]; val.textContent = d.fmt(S.lab[d.key]); inp.oninput = () => { S.lab[d.key] = +inp.value; val.textContent = d.fmt(S.lab[d.key]); saveSettings(); }; $('labP').append(l); }
   $('rndType').onclick = () => {
-    const T = S.temp, id = anyOf(Object.keys(SF.GARMENTS).filter(g => g !== S.garment)), G = SF.GARMENTS[id], hit = () => Math.random() < T; setGarment(id);
-    const blend = (base, f) => ({ cloth: hit() ? f.cloth : base.cloth, print: hit() ? f.print : base.print, colour: '#' + new THREE.Color(base.colour).lerp(new THREE.Color(f.colour), T).getHexString() });
-    if (T > 0) {
-      for (const d of G.fit) S.fit[d.key] = d.choices ? (hit() ? Math.floor(Math.random() * d.choices.length) : d.def) : +(Math.round(lerp(d.def, d.min + Math.random() * (d.max - d.min), T) / d.step) * d.step).toFixed(3);
-      S.fabric = blend(S.fabric, anyFab()); if (hit()) S.thread = Math.random() < 0.5 ? S.fabric.colour : anyFab().colour;
-      try { const g = SF.buildGarment(id, body, S.fit); if (Math.random() < T * T) eachPiece(g, Math.random() < 0.5, p => blend({ ...S.fabric, ...(p.spec.fab || {}) }, anyFab())); }
-      catch (e) { S.fit = SF.defaultFit(id); }   // a fit the garment cannot be drafted with: keep the fabrics, use its usual fit
-    }
-    const b = $('garments').querySelector(`[data-g="${id}"]`); if (b) b.scrollIntoView({ block: 'nearest' });
+    const lim = k => S.lab[k] >= LAB_MAX[k] ? Infinity : S.lab[k], L = SF.labPick(S.garment, body, { temp: S.lab.temp, misfit: S.lab.misfit, fabrics: lim('fabrics'), changes: lim('changes') }); if (!L) return;
+    setGarment(L.id); S.fit = L.fit; S.fabric = L.fabric; S.over = L.over; S.thread = L.thread; paintLab(L);
   };
   // one fabric for the whole garment
   $('rndFab').onclick = () => { if (S.sel) select(null); setFab(anyFab(S.fabric.cloth)); };

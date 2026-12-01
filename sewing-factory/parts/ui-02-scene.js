@@ -2,7 +2,7 @@
 const MERGED = { coatgoth: 'coatvinyl' };   // garments that are now a setting of another one, so old links and saved settings still find it
 const S = {
   stage: (n => n === 6 ? (Q.get('tab') === 'sew' ? 6 : Q.get('tab') === 'export' ? 8 : 7) : n === 5 ? (Q.get('tab') === 'customize' ? 5 : 4) : [2, 3, 4].includes(n) ? n - 1 : 9)(+Q.get('stage')), /* The link's &stage= counts the six pages: 1 Studio, 2 Model, 3 Pose, 4 Shoes, 5 Cloth, 6 Finished. Inside, the stages keep their own numbers: Studio 9, Model 1, Pose 2, Shoes 3; Cloth has Type (4) and Customize (5); Finished has the finished view (7), Sew (6) and Export (8). */ form: ({ w3: 'wl', m3: 'ml', ag: 'w', ab: 'm' })[Q.get('form')] || (SF.FORMS[Q.get('form')] ? Q.get('form') : 'w'), mode: Q.get('mode') === 'stand' ? 'stand' : 'figure', xray: Q.has('xray'), xrayKind: Q.get('xray') === 'robot' ? 'robot' : 'bones', shoe: Q.get('shoe') || 'none', headTurn: +(Q.get('headTurn') || 0), headNod: +(Q.get('headNod') || 0), M: null, garment: SF.GARMENTS[MERGED[Q.get('g')] || Q.get('g')] ? MERGED[Q.get('g')] || Q.get('g') : 'jeans', fit: {}, fabric: null, over: {}, thread: '#c98a2b',
-  dress: Q.get('dress') !== '0', animPose: false, temp: 0.5, sel: null, op: +(Q.get('op') || 0), opT: +(Q.get('t') || 0), playing: false, lineSpeed: 1, turn: false, wait: 0,
+  dress: Q.get('dress') !== '0', animPose: false, lab: { temp: 0.5, changes: 20, fabrics: 9, misfit: 1 }, sel: null, op: +(Q.get('op') || 0), opT: +(Q.get('t') || 0), playing: false, lineSpeed: 1, turn: false, wait: 0,
 };
 S.M = { ...SF.FORMS[S.form] };
 S.hands = ['ellipsoid', 'jointed', 'natural'].includes(Q.get('hands')) ? Q.get('hands') : 'ellipsoid';
@@ -13,10 +13,11 @@ const STILL = Q.has('still');
 // comes back to the same figure in the same clothes. A link that names a figure, shoe or garment uses that instead
 // for that item, and a review still ignores storage altogether. Storage can be missing
 // or blocked (private windows, some file:// setups); then nothing is saved and nothing breaks.
+const LAB_MAX = { changes: 20, fabrics: 9 };   // the far ends of two of the Lab's sliders, which mean no limit
 const LS_KEY = 'sewing-factory:measure:v1', M_DEFS = () => [...SF.MEASURES, ...SF.BUST, ...SF.LEGS, ...SF.HEAD, ...SF.POSE, ...SF.POSE_R];
 function saveSettings() {
   if (STILL) return;
-  try { localStorage.setItem(LS_KEY, JSON.stringify({ form: S.form, shoe: S.shoe, garment: S.garment, animPose: S.animPose, temp: S.temp, headTurn: S.headTurn, headNod: S.headNod, hands: S.hands, backdrop: S.backdrop, skin: S.skin, hair: (({ name, ...h }) => h)(S.hair), M: Object.fromEntries(M_DEFS().filter(d => d.key in S.M).map(d => [d.key, S.M[d.key]])) })); } catch (e) { /* no storage */ }
+  try { localStorage.setItem(LS_KEY, JSON.stringify({ form: S.form, shoe: S.shoe, garment: S.garment, animPose: S.animPose, lab: S.lab, headTurn: S.headTurn, headNod: S.headNod, hands: S.hands, backdrop: S.backdrop, skin: S.skin, hair: (({ name, ...h }) => h)(S.hair), M: Object.fromEntries(M_DEFS().filter(d => d.key in S.M).map(d => [d.key, S.M[d.key]])) })); } catch (e) { /* no storage */ }
 }
 if (!STILL) try {
   const o = JSON.parse(localStorage.getItem(LS_KEY) || 'null'), ok = (v, lo, hi) => typeof v === 'number' && isFinite(v) && v >= lo && v <= hi;
@@ -30,7 +31,8 @@ if (!STILL) try {
     if (hex(o.hair.c1)) h.c1 = o.hair.c1; if (hex(o.hair.c2)) h.c2 = o.hair.c2; if (SF.HAIR_MIX[o.hair.mix]) h.mix = o.hair.mix; if (SF.HAIR_CUTS[o.hair.cut]) h.cut = o.hair.cut;
     S.hair = h;
   }
-  if (o && typeof o.temp === 'number' && o.temp >= 0 && o.temp <= 1) S.temp = o.temp;
+  if (o && ok(o.temp, 0, 1)) S.lab.temp = o.temp;   // as it was kept before the Lab had more than one setting
+  if (o && o.lab) for (const [k, lo, hi] of [['temp', 0, 1], ['misfit', 0, 1], ['changes', 0, LAB_MAX.changes], ['fabrics', 1, LAB_MAX.fabrics]]) if (ok(o.lab[k], lo, hi)) S.lab[k] = o.lab[k];
   if (o && !Q.has('g') && SF.GARMENTS[MERGED[o.garment] || o.garment]) S.garment = MERGED[o.garment] || o.garment;
   if (o && !Q.has('form') && SF.FORMS[o.form]) {
     S.form = o.form; S.M = { ...SF.FORMS[o.form] };

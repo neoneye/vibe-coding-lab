@@ -57,7 +57,7 @@ Standard figures derive most of their shape from height, chest, waist and hip. T
    change with the pose.
 4. **Shoes.** Pick what the figure wears on its feet. Shoes are only worn,
    not cut or sewn, and stay on while the clothes are tried.
-5. **Cloth.** Three subtabs. **Lab** and **Categories** pick the garment to make; it is drafted
+5. **Cloth.** Three subtabs. **Lab** draws a garment to make at random and **Categories** lists them all; the garment is drafted
    for the figure and shown on it. **Customize** is the cutting table: the pattern pieces of the chosen garment lie on a cutting table as a
    marker: grain arrows, cutting line, stitch line. Click a piece to give it its
    own cloth, print or colour.
@@ -195,8 +195,7 @@ The page has six steps: **1 Studio**, **2 Model**, **3 Pose**, **4 Shoes**,
 **5 Cloth** and **6 Finished**; it opens on Studio. The header holds only the step buttons. Two pages have subtabs
 at the top of their panel:
 
-- **Cloth**: **Lab**, the garment picker (all the garments, as one list of buttons, with its
-  **Randomize**); **Categories**, the garments grouped by what they are (swimsuits,
+- **Cloth**: **Lab**, a random garment and the settings that steer it; **Categories**, the garments grouped by what they are (swimsuits,
   dresses, jackets…) and by what they are made of (denim, sequins, lace, snake and
   crocodile…), as text: a group opens to its garments, a garment of several cloths
   is in several groups, and the groups of the chosen garment are marked; and **Customize**, the cutting table with the garment's fit sliders
@@ -204,15 +203,32 @@ at the top of their panel:
 - **Finished**: **Finished**, the garment on the figure, and **Sew**, the
   sewing line with its machine close-ups.
 
-Lab has a **Randomize** button that picks another garment, and a
-**Temperature** slider that sets how far the pick strays from the usual. At 0
-it is the garment as designed. At 1 every fit slider lands anywhere in its
-range and every piece gets its own random fabric. In between, each slider moves
-that share of the way to a random value, options, cloth, print and thread are
-re-drawn with that probability, and the colour is mixed that far towards a
-random one. The temperature is remembered. On Lab the
+Lab has a **Randomize** button that picks another garment. It starts from the
+garment as designed and changes it as far as four sliders let it
+(`SF.labPick`, `SF.labLook` in `parts/shared-09d-lab.js`):
+
+- **Temperature**: how far each change goes and how likely it is. At 0 there are
+  none. At 1 every fit slider lands anywhere in its range and every piece may get
+  its own random fabric. In between, each slider moves that share of the way to a
+  random value, options, cloth, print and thread are re-drawn with that
+  probability, and the colour is mixed that far towards a random one. Separate
+  fabrics for the pieces become likelier as its square.
+- **Mutations, at most**: how many things may differ from the design. A fit
+  setting, the cloth, the print, the colour, the thread and the fabric of one
+  piece (or of a pair) each count as one. At the far right there is no limit.
+- **Fabrics, at most**: how many fabrics the garment may be made of, told apart by
+  cloth, print and colour; zips do not count. A garment that needs more by design
+  is passed over, and once the number is reached a piece can only take a fabric
+  that is already there. At the far right there is no limit.
+- **Incompatible fabrics**: how badly a cloth may suit the garment (`SF.misfit`).
+  At 0 only its usual cloths are drawn. Further right come cloths of another weight
+  or transparency, then ones that stretch too little or are the wrong kind for its
+  seams, and at 1 any cloth.
+
+Below the sliders stand the garment's name and a list of what was changed. The
+settings are remembered. On Lab the
 left and right arrow keys step to the previous and the next garment in the
-list, wrapping round at the ends; on Categories they step through the group the
+catalogue, wrapping round at the ends; on Categories they step through the group the
 garment was picked from. Customize's fit
 card has **Randomize** and **Reset** for the garment's fit sliders and options
 (zip position and the like). Its fabric card has two more:
@@ -1231,9 +1247,10 @@ them into one self-contained page when it builds the site. The parts, in the ord
 | `parts/shared-08d-shorts.js` | suede shorts with zip pockets, high-waisted faux-leather shorts, mesh-panel brief |
 | `parts/shared-08e-ladder.js` | folds at ankles and wrists, two ladder-back catsuits, silver leggings |
 | `parts/shared-08f-sets.js` | lace edging, white rib set, silver high-neck set, knit dress |
-| `parts/shared-09a-garments.js` | the garment catalogue: every entry of the Lab list, with its fit sliders |
+| `parts/shared-09a-garments.js` | the garment catalogue: every garment, with its fit sliders |
 | `parts/shared-09b-cloths.js` | cloths and the list of prints |
 | `parts/shared-09c-categories.js` | product and texture groups, and the cloths of each garment; after a change of cloths the test says what the table should hold |
+| `parts/shared-09d-lab.js` | the Lab's Randomize: how badly a cloth suits a garment, and a random look within the limits |
 | `parts/shared-10-prints-cloth.js` | how prints, weaves and embossed leathers are drawn |
 | `parts/shared-11-machines.js` | sewing machines, stitch geometry, seam types |
 | `parts/shared-12-tests.js` | the tests `node test.mjs` runs |
