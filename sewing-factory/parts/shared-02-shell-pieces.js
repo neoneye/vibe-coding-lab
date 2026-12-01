@@ -194,7 +194,7 @@
       const j0 = Math.round(spec.unrollFrom * nv), R = []; for (let k = 0; k < N; k++) R.push((ch.f0 || ch.f)(par[2 * k], par[2 * k + 1]));
       const con = []; for (let j = j0 + 1; j <= nv; j++) for (let i = 0; i <= nu; i++) { const k = j * W + i; for (const [di, dj] of [[1, 0], [0, -1], [1, -1], [-1, -1]]) if (i + di <= nu && i + di >= 0) con.push([k, k + dj * W + di, dist(R[k], R[k + dj * W + di])]); }
       for (let k = 0; k < N; k++) { flat[2 * k] /= stretch[0]; flat[2 * k + 1] /= stretch[1]; }
-      const sx = Math.sign(flat[2 * (j0 * W + nu)] * R[j0 * W + nu][0]) || 1;   // a first try: sideways as seen from the front, and up by the length that goes up and over
+      const sx = Math.sign((flat[2 * (j0 * W + nu)] - flat[2 * j0 * W]) * (R[j0 * W + nu][0] - R[j0 * W][0])) || 1;   // a first try: sideways as seen from the front, and up by the length that goes up and over
       for (let j = j0 + 1; j <= nv; j++) for (let i = 0; i <= nu; i++) { const k = j * W + i, A = R[k - W], B = R[k]; flat[2 * k] = flat[2 * (k - W)] + sx * (B[0] - A[0]); flat[2 * k + 1] = flat[2 * (k - W) + 1] + Math.hypot(B[1] - A[1], B[2] - A[2]) * (B[1] < A[1] ? -1 : 1); }
       const nc = con.length, A = Int32Array.from(con, c => 2 * c[0]), B = Int32Array.from(con, c => 2 * c[1]), L = Float64Array.from(con, c => c[2]), below = 2 * (j0 + 1) * W, F = Float64Array.from(flat);
       for (let it = 0; it < 240; it++) for (let n = 0; n < nc; n++) { const c = it & 1 ? nc - 1 - n : n, a = A[c], b = B[c], dx = F[b] - F[a], dy = F[b + 1] - F[a + 1], d = Math.sqrt(dx * dx + dy * dy) || 1e-9, held = b < below, f = (d - L[c]) / d * (held ? 1 : 0.5); F[a] += f * dx; F[a + 1] += f * dy; if (!held) { F[b] -= f * dx; F[b + 1] -= f * dy; } }
@@ -234,7 +234,7 @@
       for (let i = 0; i <= 2; i++) {
         const k = j * W + i, a = (i - 1) * (spec.widthAt ? spec.widthAt(j / nv) : spec.width) / 2;   /* widthAt: a ribbon that tapers */
         pos[3 * k] = P[0] + Wd[0] * a; pos[3 * k + 1] = P[1] + Wd[1] * a; pos[3 * k + 2] = P[2] + Wd[2] * a;
-        if (spec.rot) { flat[2 * k] = d; flat[2 * k + 1] = -a; } else { flat[2 * k] = a; flat[2 * k + 1] = d; }
+        const Y = spec.cut ? spec.cut * j / nv : d;   /* cut: how long it is at rest, where the pose changes the way it runs */ if (spec.rot) { flat[2 * k] = Y; flat[2 * k + 1] = -a; } else { flat[2 * k] = a; flat[2 * k + 1] = Y; }
       }
     }
     if (spec.push) for (let k = 0; k < pos.length; k += 3) { const Q = spec.push([pos[k], pos[k + 1], pos[k + 2]]); pos[k] = Q[0]; pos[k + 1] = Q[1]; pos[k + 2] = Q[2]; }   // worn shape only: its cut length is already measured
@@ -256,6 +256,7 @@
     const off = (spec.layer || 0) * 0.28;
     if (off) for (let k = 0; k < N * 3; k++) pos[k] += nor[k] * off;
     if (spec.turned) for (let j = 0; j <= nv; j++) if (j / nv > spec.turned) for (let i = 0; i < 3 * W; i++) nor[3 * j * W + i] *= -1;   // turned: from this far up it is folded over (the fall of a collar), and its outside is the other face
+    if (spec.turnedAt) for (let k = 0; k < N; k++) if (spec.turnedAt((k % W) / nu, Math.floor(k / W) / nv)) for (let c = 0; c < 3; c++) nor[3 * k + c] *= -1;   // the same for a part that is not a whole run of rows (a lapel)
     // flat: centre on the bounding box, measure the area
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (let k = 0; k < N; k++) { x0 = Math.min(x0, flat[2 * k]); x1 = Math.max(x1, flat[2 * k]); y0 = Math.min(y0, flat[2 * k + 1]); y1 = Math.max(y1, flat[2 * k + 1]); }

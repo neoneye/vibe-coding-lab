@@ -463,6 +463,7 @@
       case 'crochet': return 0.98 + 0.04 * Math.sin(TAU * 64 * j / S) * Math.sin(TAU * 64 * i / S);
       case 'crinkle': return 0.97 + 0.07 * Math.sin(TAU * 32 * i / S) * Math.sin(TAU * 32 * j / S);
       case 'chain': { const fx = Math.abs((i * 48 / S) % 1 - 0.5) * 2, fy = Math.abs((j * 48 / S) % 1 - 0.5) * 2; return 1.12 - 0.5 * smooth(0.6, 1, Math.max(fx, fy)); }
+      case 'rings': { const [d, n] = ringAt(i / S, j / S); return 0.62 + 0.5 * (1 - d) + 0.12 * n; }
       case 'quilt': { const v = j / S * 5, d = Math.abs(v - Math.floor(v) - 0.5) * 2; return 1.06 - 0.3 * smooth(0.88, 1, d) - 0.06 * d; }
       case 'leather': return 0.93 + 0.14 * h(i >> 1, j >> 1, 7) * h(i >> 3, j >> 2, 8);
       /* nappa: almost even, with only a faint cloudiness where the dye took differently */
@@ -481,6 +482,9 @@
     return 1;
   }
   // RGBA tile, row 0 at the top. Grain (warp) runs along y.
+  // Ring mesh: rows of rings, every other row moved half a ring along, each ring reaching into its neighbours. Gives how far the point
+  // is from the middle of the nearest wire (1 is its edge) and which ring it is of.
+  const RINGS = 56, ringAt = SF.ringAt = (x, y) => { const v = y * RINGS, r0 = Math.round(v); let best = 9, id = 0; for (let r = r0 - 1; r <= r0 + 1; r++) { const u = x * RINGS + (((r % 2) + 2) % 2) * 0.5, c0 = Math.round(u); for (let c = c0 - 1; c <= c0 + 1; c++) { const d = Math.abs(Math.hypot((u - c) * 1.0, (v - r) * 0.86) - 0.47) / 0.16; if (d < best) { best = d; id = (c * 7 + r * 13) & 3; } } } return [best, id / 3]; };
   SF.fabricTile = function (clothId, printId, colour, S = 512) {
     const cloth = SF.CLOTHS[clothId] || SF.CLOTHS.poplin, g = SF.hexRgb(colour), out = new Uint8ClampedArray(S * S * 4);
     const ox = clothId === 'oxford', sym = !!(SF.PRINTS[printId] || {}).mirror, row = [];   // mirror: a picture that is the same on both sides of the middle is drawn once
@@ -493,7 +497,7 @@
       if (ox && w > 1) c = mix(c, [250, 250, 250], 0.45);
       if (c.raised) w = lerp(w, 1, c.raised);
       const k = 4 * (j * S + i);
-      const a = c.length > 3 ? clamp(c[3], 0, 1) : 1;
+      let a = c.length > 3 ? clamp(c[3], 0, 1) : 1; if (cloth.weave === 'rings') a *= 1 - smooth(0.75, 1.25, ringAt(i / S, j / S)[0]);
       if (a < 1) c = a > 0.02 ? [(c[0] - (1 - a) * SKIN[0]) / a, (c[1] - (1 - a) * SKIN[1]) / a, (c[2] - (1 - a) * SKIN[2]) / a] : g;   // the cloth's own colour at a hole's edge, with the stand-in for skin taken out again
       out[k] = c[0] * w; out[k + 1] = c[1] * w; out[k + 2] = c[2] * w; out[k + 3] = Math.round(255 * a);
     }

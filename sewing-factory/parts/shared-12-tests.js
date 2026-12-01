@@ -177,7 +177,7 @@
       assert(has === SF.fabricsOf(id).map(f => f.join('/')).sort().join(' '), `${id}: FABRICS in shared-09c-categories.js should say '${has}'`); }
   }, true);
   SewTests.add('fabric: every cloth has a weave, and swim tricot is the stretchy one', () => {
-    for (const [id, c] of Object.entries(SF.CLOTHS)) { const t = SF.fabricTile(id, 'solid', '#808080', 32); assert(t.length === 32 * 32 * 4 && t[3] === 255, id); assert(c.name && c.note && c.thread, id); }
+    for (const [id, c] of Object.entries(SF.CLOTHS)) { const t = SF.fabricTile(id, 'solid', '#808080', 32); assert(t.length === 32 * 32 * 4 && (t[3] === 255 || c.weave === 'rings' /* the one cloth with holes of its own */), id); assert(c.name && c.note && c.thread, id); }
     assert(SF.CLOTHS.tricot.stretch > 40 && SF.CLOTHS.denim.stretch === 0);
     for (const g of Object.values(SF.GARMENTS)) { assert(SF.CLOTHS[g.cloth] && SF.PRINTS[g.print], g.name); for (const u of g.usual) assert(SF.CLOTHS[u], g.name + ' ' + u); }
   });

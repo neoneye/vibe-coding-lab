@@ -492,6 +492,19 @@
     uniformcoat: { name: 'White officer coat dress', cloth: 'chino', print: 'solid', colour: '#f4f4f1', thread: '#e2e2dc', stretch: [1, 1], usual: ['chino', 'crepe', 'poplin'],
       fit: [{ key: 'length', label: 'Skirt length', min: 20, max: 60, def: 36, step: 1, unit: 'cm' }, { key: 'flare', label: 'Flare of the skirt', min: 0, max: 50, def: 30, step: 1, unit: '%' }, { key: 'sleeve', label: 'Sleeve length', min: 8, max: 60, def: 60, step: 1, unit: 'cm' }, { key: 'ease', label: 'Ease', min: 0.6, max: 3, def: 1.3, step: 0.1, unit: 'cm' }],
       build: (b, f) => qipao(b, f, { uni: { front: 'buttons', epaulettes: 2.8, tapes: 1, flare: f.flare / 100, patch: { cloth: 'chino', print: 'solid', colour: '#b3202a' }, dark: { cloth: 'chino', print: 'solid', colour: '#17171a' } } }) },
+    // Two biker jackets after the owner's reference photos, both worn open.
+    bikerjacket: { name: 'Black biker jacket, laced sides', cloth: 'leather', print: 'solid', colour: '#19191b', thread: '#3d3d41', stretch: [1, 1], usual: ['leather', 'nappa'],
+      fit: [{ key: 'length', label: 'Length below the waist', min: 4, max: 26, def: 13, step: 1, unit: 'cm' }, { key: 'tail', label: 'How much lower the back hangs', min: 0, max: 10, def: 5, step: 0.5, unit: 'cm' }, { key: 'sleeve', label: 'Sleeve length', min: 40, max: 70, def: 70, step: 1, unit: 'cm' }, { key: 'open', label: 'How far it hangs open', min: 0, max: 14, def: 5, step: 0.5, unit: 'cm' }, { key: 'ease', label: 'Ease', min: 1.2, max: 4, def: 2.2, step: 0.1, unit: 'cm' }],
+      build: bikerjacket },
+    riderjacket: { name: 'Brown-black rider jacket, round pocket', cloth: 'leather', print: 'solid', colour: '#1f1b1b', thread: '#4a3a30', stretch: [1, 1], usual: ['leather', 'nappa'],
+      fit: [{ key: 'length', label: 'Length below the waist', min: 4, max: 26, def: 13, step: 1, unit: 'cm' }, { key: 'tail', label: 'How much lower the back hangs', min: 0, max: 10, def: 7, step: 0.5, unit: 'cm' }, { key: 'sleeve', label: 'Sleeve length', min: 40, max: 70, def: 70, step: 1, unit: 'cm' }, { key: 'open', label: 'How far it hangs open', min: 0, max: 14, def: 0.5, step: 0.5, unit: 'cm' }, { key: 'ease', label: 'Ease', min: 1.2, max: 4, def: 2.2, step: 0.1, unit: 'cm' }],
+      build: (b, f) => bikerjacket(b, f, { two: true }) },
+    zipjacket: { name: 'Red zip jacket, metal-mesh shoulders', cloth: 'nappa', print: 'solid', colour: '#a8292b', thread: '#701418', stretch: [1, 1], usual: ['nappa', 'leather'],
+      fit: [{ key: 'length', label: 'Length below the waist', min: 4, max: 26, def: 15, step: 1, unit: 'cm' }, { key: 'sleeve', label: 'Sleeve length', min: 40, max: 70, def: 70, step: 1, unit: 'cm' }, { key: 'ruche', label: 'How much longer the sleeves are cut', min: 10, max: 60, def: 45, step: 5, unit: '%' }, { key: 'collar', label: 'Collar height', min: 4, max: 9, def: 7, step: 0.5, unit: 'cm' }, { key: 'open', label: 'How far it hangs open', min: 0, max: 16, def: 7, step: 0.5, unit: 'cm' }, { key: 'ease', label: 'Ease', min: 1.2, max: 4, def: 2, step: 0.1, unit: 'cm' }],
+      build: zipjacket },
+    riderpants: { name: 'Black leather rider trousers', cloth: 'nappa', print: 'solid', colour: '#1d1b1a', thread: '#3f3a36', stretch: [1, 1], usual: ['nappa', 'leather', 'pu'],
+      fit: [{ key: 'length', label: 'Leg length', min: 80, max: 104, def: 100, step: 1, unit: '%' }, { key: 'hem', label: 'Leg opening', min: 24, max: 46, def: 33, step: 1, unit: 'cm' }, { key: 'zip', label: 'Ankle zip', min: 8, max: 26, def: 19, step: 1, unit: 'cm' }, { key: 'ease', label: 'Ease', min: 0.6, max: 3, def: 0.8, step: 0.1, unit: 'cm' }],
+      build: riderpants },
     // A jacket and trousers after the owner's reference photos, as two garments: a fitted crocodile-embossed leather
     // jacket (stand collar open in a deep V, three buttons, three-quarter sleeves) and low-rise bootcut leather trousers.
     crocjacket: { name: 'Red-brown crocodile leather jacket', cloth: 'croc', print: 'solid', colour: '#a82f43', thread: '#9c3346', stretch: [1, 1], usual: ['croc', 'snakeskin', 'leather'],
@@ -579,7 +592,7 @@
           if (st.uv) { const d = r * 0.035, raw = st.uv.map(c => [Math.max(0, c[0] - d), c[1] + (c[0] < 0.1 ? d : 0)]);
             // a row given by a few points is subdivided, so it follows the curve of the piece instead of cutting straight
             // between its ends through the air (or through the body)
-            uv = [raw[0]]; for (let i = 1; i < raw.length; i++) for (let k = 1; k <= 16; k++) uv.push([lerp(raw[i - 1][0], raw[i][0], k / 16), lerp(raw[i - 1][1], raw[i][1], k / 16)]); }
+            uv = [raw[0]]; for (let i = 1; i < raw.length; i++) for (let k = 1, m = st.fine ? 1 : 16; k <= m; k++) uv.push([lerp(raw[i - 1][0], raw[i][0], k / m), lerp(raw[i - 1][1], raw[i][1], k / m)]); }
           else {
             const seg = st.e.split('.')[1], inset = (st.in || 0.25) + r * 0.65; uv = p.edgeUV(seg, inset);
             if (st.s) { const a = Math.floor(st.s[0] * (uv.length - 1)), b = Math.ceil(st.s[1] * (uv.length - 1)); uv = uv.slice(a, b + 1); }
@@ -784,8 +797,8 @@
       for (const bj of bands) if (bj.step === o.n) { if (bj.to.length) pair(bj.kind, o, side([bj.band]), side(bj.to), true, bj.lap); else checks.push({ kind: bj.kind, step: o.n, name: o.name, verdict: 'unverified', ids: [bj.band[0]] }); }
       // A zip is checked against the stitching that holds it, one row down each tape. Where the two disagree the opening is
       // not fully drafted (a zip that runs on over a second piece, a fly with a curved row): unverified, not a fault.
-      const zip = o.used.map(id => garment.byId[id]).find(p => p && p.spec.kind === 'zip');
-      if (zip || o.seam === 'zip') { const zl = zip ? Math.max(zip.w, zip.h) : 0; let run = 0;
+      const all = o.used.map(id => garment.byId[id]).filter(p => p && p.spec.kind === 'zip'), zip = all[0], halves = all.length > 1 && all.every(p => / half$/.test(p.name));   // several zips in one step: all their lengths; of a zip shown as two halves each has one row
+      if (zip || o.seam === 'zip') { const zl = all.reduce((a, p) => a + Math.max(p.w, p.h), 0) * (halves ? 0.5 : 1); let run = 0;
         for (const ln of o.lines || []) { const p = garment.byId[ln.piece]; if (!p || p.spec.kind === 'zip') continue; try { const pts = ln.uv.map(c => p.flatAt(c[0], c[1])); for (let i = 1; i < pts.length; i++) run += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); } catch (e) { /* not laid flat */ } }
         // A fly is different: one J-shaped row on one front, running down beside the zip and round below its end. Its opening
         // is how far that row reaches down the piece, less the turn below the zip; half its length means nothing.
