@@ -64,6 +64,11 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
 #gate p { margin: 0 0 14px; color: var(--dim); }
 #btnGate { background: var(--accent); color: #17190c; border-color: var(--accent); font-weight: 650; font-size: 17px; padding: 10px 22px; }
 #btnGate:hover { background: #e6f48a; }
+#place { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 14px; background: rgba(6, 8, 5, .8); cursor: default; text-align: center; }
+#place h2 { margin: 0; font-size: clamp(19px, 2.6vw, 28px); font-weight: 700; color: var(--text); text-transform: none; letter-spacing: 0; }
+#placeCanvas { width: min(720px, 92vw, calc((100vh - 190px) * var(--shape, 1.333))); aspect-ratio: var(--shape, 1.333); border-radius: 16px; background: #14180f; }
+#placeHint { margin: 0; min-height: 1.5em; font-size: clamp(16px, 1.8vw, 21px); font-weight: 600; }
+#btnPlace { visibility: hidden; } #btnPlace.on { visibility: visible; }
 #card { width: min(520px, 100%); background: var(--panel); border-radius: 16px; padding: 24px 28px 22px; }
 #card { position: relative; }
 #card h1 { font-size: 26px; margin-bottom: 4px; padding-right: 110px; }
@@ -96,6 +101,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     <div id="banner"></div>
     <button id="btnWalk">Hold to walk</button>
     <button id="btnPanel" title="Show or hide the panel (H)">Panel</button>
+    <div id="place" hidden><h2>Place your face in the outline</h2><canvas id="placeCanvas"></canvas><p id="placeHint"></p><button id="btnPlace">Start from where I am</button></div>
     <div id="gate" hidden><div><p id="gateText"></p><button id="btnGate">Full screen</button></div></div>
     <div id="intro">
       <div id="card">
@@ -385,6 +391,17 @@ const MazeCore = (() => {
     };
   }
   const CHANNELS = ['yaw', 'pitch', 'roll', 'x', 'y', 'dist'];
+  // Where the player should sit to begin with. The face as a box in the mirrored picture, in parts of the picture's height:
+  // x from its middle, y from its top, h the height from the chin to the top of the forehead. What to do, or nothing when it fits.
+  const PLACE = { y: 0.5, h: 0.34, dx: 0.12, dy: 0.12, near: 0.45, far: 0.25 };
+  function placeHint(box, h) {
+    if (box.h > PLACE.near) return 'Move back a little';
+    if (box.h < PLACE.far) return 'Move closer';
+    if (Math.abs(box.x) > PLACE.dx) return box.x > 0 ? 'Move to your left' : 'Move to your right';
+    if (Math.abs(box.y - PLACE.y) > PLACE.dy) return box.y > PLACE.y ? 'Sit up a little, or tilt the camera down' : 'Sit lower, or tilt the camera up';
+    if (Math.abs(h.yaw) > 18 || Math.abs(h.pitch) > 28) return 'Look at the middle of the screen';
+    return '';
+  }
   const meanHead = (list) => Object.fromEntries(CHANNELS.map((k) => [k, list.reduce((s, q) => s + q[k], 0) / list.length]));
   // Head relative to the neutral pose. lean is in percent of the neutral distance: + = closer to the screen.
   const relative = (h, n) => ({ yaw: h.yaw - n.yaw, pitch: h.pitch - n.pitch, roll: h.roll - n.roll, x: h.x - n.x, y: h.y - n.y, lean: 100 * (1 - h.dist / n.dist) });
@@ -625,7 +642,7 @@ const MazeCore = (() => {
     }
   }
 
-  return { DEG, PITCH, THICK, DIRS, DEFAULTS, REST, CHANNELS, TURN_SPAN, BACK_START, BODY_R, HEAD_R, EYE, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, distances, path, index, moveCircle, clearance, headFromMatrix, meanHead, relative, OneEuro, HeadFilter, walkFromLean, lookOffset, turnFromYaw, lensK, lensRadius, lensAngle, lensLimit, lensHalf, LOOPS, MON_SPEED, CATCH_R, MON_R, SCARE_T, CAUGHT_T, LEAN_IN, STRIDE, KIND, SIGHT, view, stubAt, Hunt, Rig, DemoHead };
+  return { DEG, PITCH, THICK, DIRS, DEFAULTS, REST, CHANNELS, TURN_SPAN, BACK_START, BODY_R, HEAD_R, EYE, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, distances, path, index, moveCircle, clearance, headFromMatrix, PLACE, placeHint, meanHead, relative, OneEuro, HeadFilter, walkFromLean, lookOffset, turnFromYaw, lensK, lensRadius, lensAngle, lensLimit, lensHalf, LOOPS, MON_SPEED, CATCH_R, MON_R, SCARE_T, CAUGHT_T, LEAN_IN, STRIDE, KIND, SIGHT, view, stubAt, Hunt, Rig, DemoHead };
 })();
 
 const CMTests = {
@@ -678,6 +695,13 @@ const CMTests = {
     const nt = C.headFromMatrix(matrix(5, -8, 2, 4, 1, -50));
     check('neutral is zero', Object.values(C.relative(nt, nt)).every((v) => v === 0));
     check('closer is positive lean', near(C.relative({ ...nt, dist: 40 }, nt).lean, 20));
+
+    // Where to sit.
+    const sit = (o, e) => C.placeHint({ x: 0, y: C.PLACE.y, h: C.PLACE.h, ...o }, { yaw: 0, pitch: 0, ...e });
+    check('in place', sit({}) === '' && sit({ x: 0.1, y: 0.55, h: 0.28 }) === '');
+    check('too near and too far', /back/.test(sit({ h: 0.6 })) && /closer/.test(sit({ h: 0.15 })));
+    check('to the side', /left/.test(sit({ x: 0.3 })) && /right/.test(sit({ x: -0.3 })));
+    check('up and down', /Sit up/.test(sit({ y: 0.8 })) && /lower/.test(sit({ y: 0.2 }))); check('looking away', /Look/.test(sit({}, { yaw: 30 })));
 
     // Lean to walk.
     check('dead zone', C.walkFromLean(4, 0, S) === 0 && C.walkFromLean(-8, 0, S) === 0);
@@ -830,7 +854,7 @@ const CMTests = {
 </script>
 <script type="module">
 import * as THREE from 'three';
-const { DEG, THICK, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, index, clearance, Hunt, KIND, stubAt, LOOPS, MON_SPEED, SCARE_T, CAUGHT_T, STRIDE, headFromMatrix, meanHead, relative, HeadFilter, walkFromLean, turnFromYaw, lensK, lensRadius, lensAngle, lensHalf, Rig, DemoHead, DEFAULTS, REST, TURN_SPAN, BACK_START } = MazeCore;
+const { DEG, THICK, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, index, clearance, Hunt, KIND, stubAt, LOOPS, MON_SPEED, SCARE_T, CAUGHT_T, STRIDE, headFromMatrix, PLACE, placeHint, meanHead, relative, HeadFilter, walkFromLean, turnFromYaw, lensK, lensRadius, lensAngle, lensHalf, Rig, DemoHead, DEFAULTS, REST, TURN_SPAN, BACK_START } = MazeCore;
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const stage = $('stage'), video = $('video');
@@ -1926,7 +1950,12 @@ async function setMode(next, free = false) {   // free: from the address line, w
   }
 }
 // Centre: average the pose over a second with a face in view, after a moment to settle.
-function startCentre() { if (mode === 'camera' && landmarker) { gather = { t0: null, list: [] }; target = null; headOn = false; rig.mousePitch = 0; } else rig.mousePitch = 0; }
+function startCentre() { if (mode === 'camera' && landmarker) { gather = { ok: null, bad: null, any: false, list: [], since: performance.now() / 1000 }; target = null; headOn = false; rig.mousePitch = 0; } else rig.mousePitch = 0; }
+const HOLD = 1.6;   // seconds in place
+function faceBox() {   // in the mirrored picture, see placeHint
+  const xs = OVAL.map((i) => face[i].x), ys = OVAL.map((i) => face[i].y), lo = Math.min(...ys), hi = Math.max(...ys);
+  return { x: (0.5 - (Math.min(...xs) + Math.max(...xs)) / 2) * video.videoWidth / video.videoHeight, y: (lo + hi) / 2, h: hi - lo };
+}
 let lastVideoTime = -1, lastTs = 0, detectMs = 0;
 function detect(now) {
   if (!landmarker || video.readyState < 2 || video.currentTime === lastVideoTime) return;
@@ -1940,9 +1969,10 @@ function detect(now) {
   if (now / 1000 - rawT > 0.5) filter = new HeadFilter();
   rawT = now / 1000;
   if (gather) {
-    if (gather.t0 === null) gather.t0 = rawT;
-    if (rawT - gather.t0 > 1) gather.list.push(h);
-    if (rawT - gather.t0 > 2 && gather.list.length >= 5) { neutral = meanHead(gather.list); gather = null; filter = new HeadFilter(); target = null; flash(...(carrying ? BACK : ['Find the rose', 'Lean toward the screen to walk. Press C to centre again.'])); }
+    gather.hint = gather.any ? '' : placeHint(faceBox(), h);
+    if (gather.hint) { gather.bad ??= rawT; if (rawT - gather.bad > 0.35) { gather.ok = null; gather.list.length = 0; } }
+    else { gather.bad = null; gather.ok ??= rawT; if (rawT - gather.ok > 0.4) gather.list.push(h); }
+    if (gather.ok !== null && rawT - gather.ok > HOLD && gather.list.length >= 5) { neutral = meanHead(gather.list); gather = null; filter = new HeadFilter(); target = null; flash(...(carrying ? BACK : ['Find the rose', 'Lean toward the screen to walk. Press C to centre again.'])); }
   }
   if (neutral && !gather) target = filter.filter(relative(h, neutral), rawT);
 }
@@ -1968,7 +1998,7 @@ addEventListener('keydown', (e) => {
 addEventListener('keyup', (e) => { const k = keyMap[e.key.toLowerCase()]; if (k) down.delete(k); });
 addEventListener('blur', () => down.clear());
 let drag = null;
-stage.addEventListener('pointerdown', (e) => { if (e.target.closest('button, #intro, #gate')) return; drag = { id: e.pointerId, x: e.clientX, y: e.clientY }; stage.setPointerCapture(e.pointerId); stage.classList.add('drag'); });
+stage.addEventListener('pointerdown', (e) => { if (e.target.closest('button, #intro, #gate, #place')) return; drag = { id: e.pointerId, x: e.clientX, y: e.clientY }; stage.setPointerCapture(e.pointerId); stage.classList.add('drag'); });
 stage.addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.id) return;
   rig.bodyYaw = wrapPi(rig.bodyYaw + (e.clientX - drag.x) * 0.0042); rig.mousePitch = clamp(rig.mousePitch + (e.clientY - drag.y) * 0.0035, -1.2, 1.2);
@@ -1996,7 +2026,7 @@ function apply() {
   $('monsterRows').hidden = $('photoRow').hidden = $('photoBtns').hidden = !opt.monsters; if (!opt.photos) { clearPhotos(); album = []; } photoButton(); $('normalBox').hidden = opt.fisheye; $('fisheyeBox').hidden = !opt.fisheye;
   camera.fov = opt.fov; camera.updateProjectionMatrix(); lens.stale = true;
 }
-$('btnCamera').onclick = () => play('camera'); $('btnKeys').onclick = () => play('keys'); $('btnDemo').onclick = () => play('demo'); $('btnGate').onclick = enterFull;
+$('btnCamera').onclick = () => play('camera'); $('btnKeys').onclick = () => play('keys'); $('btnDemo').onclick = () => play('demo'); $('btnGate').onclick = enterFull; $('btnPlace').onclick = () => { if (gather) gather.any = true; };
 for (const b of document.querySelectorAll('[data-mode]')) b.onclick = () => play(b.dataset.mode);
 $('btnCentre').onclick = startCentre; $('btnPause').onclick = togglePause; $('btnFull').onclick = fullScreen; $('btnPhotos').onclick = downloadPhotos; $('btnPanel').onclick = togglePanel;
 $('btnNew').onclick = () => newMaze(nextSeed()); $('btnRestart').onclick = () => { resetHead(); restart(); startCentre(); };
@@ -2138,6 +2168,31 @@ function fit(canvas) {
 }
 const OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
 const css = getComputedStyle(document.documentElement), C = Object.fromEntries(['text', 'dim', 'accent', 'turn', 'walk', 'line', 'err'].map((k) => [k, css.getPropertyValue('--' + k).trim()]));
+// The player's head and shoulders, as they should be in the picture: a path in parts of its height, y down, x from the middle.
+function silhouette(x) {
+  const k = PLACE.h / 0.34, Y = (y) => PLACE.y + (y - PLACE.y) * k, X = (v) => v * k;
+  x.beginPath(); x.moveTo(X(-0.46), 1.2); x.bezierCurveTo(X(-0.45), Y(0.92), X(-0.34), Y(0.87), X(-0.2), Y(0.83)); x.bezierCurveTo(X(-0.11), Y(0.8), X(-0.085), Y(0.77), X(-0.085), Y(0.68));
+  x.bezierCurveTo(X(-0.13), Y(0.63), X(-0.145), Y(0.57), X(-0.15), Y(0.52)); x.bezierCurveTo(X(-0.18), Y(0.53), X(-0.185), Y(0.43), X(-0.152), Y(0.43)); x.bezierCurveTo(X(-0.165), Y(0.31), X(-0.11), Y(0.245), 0, Y(0.245));
+  x.bezierCurveTo(X(0.11), Y(0.245), X(0.165), Y(0.31), X(0.152), Y(0.43)); x.bezierCurveTo(X(0.185), Y(0.43), X(0.18), Y(0.53), X(0.15), Y(0.52)); x.bezierCurveTo(X(0.145), Y(0.57), X(0.13), Y(0.63), X(0.085), Y(0.68));
+  x.bezierCurveTo(X(0.085), Y(0.77), X(0.11), Y(0.8), X(0.2), Y(0.83)); x.bezierCurveTo(X(0.34), Y(0.87), X(0.45), Y(0.92), X(0.46), 1.2);
+}
+function drawPlace(now) {
+  const show = mode === 'camera' && !!gather && !waiting && !!stream && video.videoWidth > 0; if ($('place').hidden === show) $('place').hidden = !show; if (!show) return;
+  const A = video.videoWidth / video.videoHeight; $('place').style.setProperty('--shape', A.toFixed(4));
+  const x = fit($('placeCanvas')), h = $('placeCanvas').height, w = $('placeCanvas').width, here = !!face && now / 1000 - rawT < 0.6, good = here && !gather.hint && gather.ok !== null, colour = good ? C.accent : here ? C.turn : '#e9eadf';
+  if (!here) { gather.ok = null; gather.list.length = 0; }
+  x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, w, h); x.save(); x.translate(w, 0); x.scale(-1, 1); if (opt.video) x.drawImage(video, 0, 0, w, h);
+  if (face && here) { x.strokeStyle = colour; x.globalAlpha = 0.8; x.lineWidth = h * 0.004; x.beginPath(); OVAL.forEach((i, k) => x[k ? 'lineTo' : 'moveTo'](face[i].x * w, face[i].y * h)); x.closePath(); x.stroke(); }
+  x.restore();
+  x.save(); x.translate(w / 2, 0); x.scale(h, h);
+  silhouette(x); x.lineTo(A, 1.2); x.lineTo(A, -0.1); x.lineTo(-A, -0.1); x.lineTo(-A, 1.2); x.closePath(); x.fillStyle = 'rgba(8, 10, 6, .62)'; x.fill('evenodd');   // all but the outline is dimmed
+  silhouette(x); x.lineJoin = x.lineCap = 'round'; x.strokeStyle = 'rgba(0, 0, 0, .55)'; x.lineWidth = 0.017; x.stroke(); x.strokeStyle = colour; x.lineWidth = 0.009; if (!good) x.setLineDash([0.026, 0.02]); x.stroke(); x.setLineDash([]);
+  if (good) { const t = clamp((rawT - gather.ok) / HOLD, 0, 1); x.lineWidth = 0.02; x.beginPath(); x.moveTo(-A / 2, 0.99); x.lineTo(-A / 2 + A * t, 0.99); x.stroke(); }
+  x.restore();
+  const say = !here ? 'I cannot see your face. Sit in front of the camera, with light on your face.' : good ? 'Good. Keep still and look at the middle of the screen.' : gather.hint || 'Keep still';
+  if ($('placeHint').textContent !== say) $('placeHint').textContent = say; $('placeHint').style.color = colour;
+  $('btnPlace').classList.toggle('on', here && !good && performance.now() / 1000 - gather.since > 8);
+}
 function drawHud() {
   const x = fit($('hudCanvas')), W = 232, H = 184; x.setTransform($('hudCanvas').width / W, 0, 0, $('hudCanvas').height / H, 0, 0);
   x.clearRect(0, 0, W, H); x.font = '11px system-ui, sans-serif'; x.textBaseline = 'middle';
@@ -2230,7 +2285,7 @@ function messages(now) {
   if (hunt?.phase === 'scare') return setBanner();
   if (paused && mode !== 'keys') return setBanner('Paused', 'Press P to go on');
   if (mode === 'camera' && landmarker && stream) {
-    if (gather) { if (gather.t0 === null || now / 1000 - rawT > 0.6) { gather.t0 = null; gather.list.length = 0; return setBanner('Looking for your face', 'Sit in front of the camera, with light on your face'); } return setBanner('Look at the middle of the screen', 'Sit comfortably and keep still'); }
+    if (gather) return setBanner();   // the outline says it
     if (neutral && now / 1000 - rawT > 0.6) return setBanner('I cannot see your face', 'You stand still until it is back');
   }
   if (flashMsg && now < flashUntil) return setBanner(...flashMsg);
@@ -2257,7 +2312,7 @@ function draw(dt, now = performance.now()) {
   if (opt.fisheye) renderFisheye(); else renderer.render(scene, camera);
   const want = opt.comfort && mode !== 'none' ? clamp((Math.abs(rig.turn) / DEG - 12) / 70, 0, 1) * 0.75 : 0;
   comfort += (want - comfort) * (1 - Math.exp(-dt / 0.2)); $('comfort').style.opacity = comfort.toFixed(3);
-  if (!$('hud').hidden) drawHud();
+  drawPlace(now); if (!$('hud').hidden) drawHud();
   if (!$('map').hidden) drawMap();
 }
 function frame(now) {
