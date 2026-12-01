@@ -1032,6 +1032,35 @@ function hermannGrid() {
   x.fillStyle = '#ffffff'; for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) { x.beginPath(); x.arc(i * t, j * t, GRID.disc * t / 2, 0, 7); x.fill(); }
   return texture(c);
 }
+// Pictures of one cell's width of wall, 2.4 m each way. The middle is a little under that of the wall, clear of the pipe.
+const PICTURE_Y = 0.94;
+// Kanizsa's triangle: nobody has drawn the white one that points down. In the units of a figure 1300 wide.
+function kanizsa() {
+  const n = 2048, c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d'), k = 1.7 / 1300 * n / 2.4;
+  x.fillStyle = '#ffffff'; x.fillRect(0, 0, n, n); x.translate(n / 2, n / 2); x.scale(k, k); x.translate(-650, -642);
+  const tri = (colour, ...p) => { x.fillStyle = colour; x.beginPath(); p.forEach(([a, b], i) => x[i ? 'lineTo' : 'moveTo'](a, b)); x.fill(); };
+  tri('#030303', [650, 0], [168, 848], [1132, 848]); tri('#ffffff', [650, 33], [196, 832], [1104, 832]);
+  x.fillStyle = '#030303'; for (const [a, b] of [[168, 271], [1132, 271], [650, 1117]]) { x.beginPath(); x.arc(a, b, 168, 0, 7); x.fill(); }
+  tri('#ffffff', [183, 279], [1117, 279], [650, 1102]);
+  return texture(c);
+}
+// Munker's illusion with balls, after David Novick: every ball is the same beige, the stripes in front of it give it a colour.
+const BALLS = [[-0.8, -0.66, 2], [-0.12, -0.72, 1], [0.62, -0.7, 0], [-0.48, -0.12, 0], [0.22, -0.2, 2], [0.82, -0.08, 1], [-0.82, 0.46, 1], [-0.2, 0.52, 2], [0.42, 0.4, 0], [0.84, 0.72, 2]];   // metres from the middle, and the stripes in front
+function munker() {
+  const n = 2160, w = 20, c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d'), M = n / 2.4, colours = ['#ff0000', '#1a7dff', '#38f000'].map((v, i) => [v, [0, 2, 1][i]]);
+  const stripes = (only) => { for (let i = 0; i * w < n; i++) { const [v, id] = colours[i % 3]; if (only === undefined || id === only) { x.fillStyle = v; x.fillRect(0, i * w, n, w); } } };
+  stripes();
+  for (const [bx, by, id] of BALLS) {
+    const px = n / 2 + bx * M, py = n / 2 + by * M, r = 0.2 * M; x.save(); x.beginPath(); x.arc(px, py, r, 0, 7); x.clip();
+    const g = x.createRadialGradient(px - r * 0.05, py - r * 0.15, r * 0.04, px - r * 0.12, py - r * 0.1, r * 1.12);
+    [[0, '#fff0cf'], [0.12, '#f4cf9c'], [0.5, '#d9a97c'], [0.82, '#a97a55'], [1, '#6f4a31']].forEach(([a, v]) => g.addColorStop(a, v));
+    x.fillStyle = g; x.fillRect(px - r, py - r, 2 * r, 2 * r); stripes(id); x.restore();
+  }
+  return texture(c);
+}
+// The lilac chaser, after Jeremy Hinton: twelve dots, one of them missing in turn. Look at the black dot and the gap
+// turns into a green dot that runs round. Metres on the wall.
+const CHASER = { ring: 0.75, dot: 0.11, middle: 0.034, n: 12, ms: 100 };
 // Graffiti, as a sheet of 4 x 2 pictures with transparent ground.
 const PAINTED = 8;
 function graffiti() {
@@ -1180,10 +1209,12 @@ function leafCards(m, height) {
 }
 // The wall of the 1980s: thin slabs with a round pipe along the top, painted over here and there.
 const SLAB = { h: 1.98, half: 0.12, pipe: 0.19 };
-// Half of the wall, by length, for the grid. It goes by stretches, so that a wall in view is all grid or all concrete:
-// a stretch is the side of a wall that one passage runs along. Returns the faces, cell * 16 + direction bit.
-function gridFaces(m) {
-  const R = rng(m.seed * 13 + 9), list = [], out = new Set(); let total = 0, sum = 0;
+// What is on each wall: half of the length gets the Hermann grid and a quarter the other illusions, the rest stays
+// concrete. It goes by stretches, so that a wall in view is all of one kind: a stretch is the side of a wall that one
+// passage runs along. Returns a map from the face, cell * 16 + direction bit, to the kind.
+const PICTURES = ['chaser', 'kanizsa', 'munker'];
+function wallKinds(m) {
+  const R = rng(m.seed * 13 + 9), list = [], out = new Map(), sum = { grid: 0, chaser: 0, kanizsa: 0, munker: 0 }; let total = 0, pictures = 0;
   for (const d of MazeCore.DIRS) {
     const r = MazeCore.DIRS.find((q) => q.dx === Math.abs(d.dz) && q.dz === Math.abs(d.dx)), step = r.dz * m.w + r.dx;   // along the wall
     for (let i = 0; i < m.w * m.h; i++) {
@@ -1193,20 +1224,45 @@ function gridFaces(m) {
     }
   }
   for (let k = list.length - 1; k > 0; k--) { const j = Math.floor(R() * (k + 1)); [list[k], list[j]] = [list[j], list[k]]; }
-  for (const s of list) if (sum + s.length <= total / 2) { sum += s.length; for (const f of s) out.add(f); }
+  const give = (s, kind) => { sum[kind] += s.length; for (const f of s) out.set(f, kind); };
+  for (const s of list) if (sum.grid + s.length <= total / 2) give(s, 'grid');
+  for (const s of list) {
+    if (out.has(s[0]) || s.length > 3 || pictures + s.length > total / 4) continue;   // no picture four times in a row
+    pictures += s.length; give(s, PICTURES.reduce((a, b) => (sum[b] < sum[a] ? b : a)));
+  }
   return out;
 }
-function gridWalls(m, faces) {
-  const q = new Quads(), y0 = 0, y1 = SLAB.h, size = GRID.pitch * 8, mid = y1 / 2;
+// The faces of one kind as one mesh, just in front of the concrete; one picture is size metres.
+function wallPanels(m, kinds, kind, size, mid, foot, mat) {
+  const q = new Quads(), y1 = SLAB.h;
   for (let i = 0; i < m.w * m.h; i++) for (const d of MazeCore.DIRS) {
-    if (!faces.has(i * 16 + d.b)) continue;
+    if (kinds.get(i * 16 + d.b) !== kind) continue;
     const c = centre(m, i), f = m.P / 2 - SLAB.half - 0.003, rx = -d.dz, rz = d.dx;
     const end = (k) => { const e = MazeCore.DIRS.find((o) => o.dx === rx * k && o.dz === rz * k); if (!(m.open[i] & e.b)) return k * (m.P / 2 - SLAB.half); return k * (m.P / 2 + (m.open[i + e.dz * m.w + e.dx] & d.b ? SLAB.half : 0)); };   // into a corner, round the end of the wall, or on to the next cell
-    const a = end(-1), b = end(1), P = (s, y) => [c.x + d.dx * f + rx * s, y, c.z + d.dz * f + rz * s], U = (s, y) => [s / size, (y - mid) / size];
-    q.add([P(a, y0), P(b, y0), P(b, y1), P(a, y1)], [-d.dx, 0, -d.dz], [U(a, y0), U(b, y0), U(b, y1), U(a, y1)], [0.8, 0.8, 1, 1]);
+    const a = end(-1), b = end(1), P = (s, y) => [c.x + d.dx * f + rx * s, y, c.z + d.dz * f + rz * s], U = (s, y) => [s / size + 0.5, (y - mid) / size + 0.5];
+    q.add([P(a, 0), P(b, 0), P(b, y1), P(a, y1)], [-d.dx, 0, -d.dz], [U(a, 0), U(b, 0), U(b, y1), U(a, y1)], [foot, foot, 1, 1]);
   }
-  const o = new THREE.Mesh(q.geometry(), new THREE.MeshStandardMaterial({ map: once('hermann', hermannGrid), color: new THREE.Color().setScalar(2.6), vertexColors: true, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+  const o = new THREE.Mesh(q.geometry(), new THREE.MeshStandardMaterial({ roughness: 0.85, vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, ...mat }));
   o.receiveShadow = true; return o;
+}
+// The dots of every chaser in one mesh: dot 0 of all walls, dot 1 of all walls and so on, and that list twice over.
+// Any eleven that follow one another are then one range to draw.
+function chaserDots(m, kinds) {
+  const p = [], nrm = [], idx = [], SEG = 40, at = [...kinds].filter(([, k]) => k === 'chaser').map(([f]) => ({ c: centre(m, f >> 4), d: MazeCore.DIRS.find((q) => q.b === (f & 15)) }));
+  const disc = ({ c, d }, s, y, r) => {
+    const f = m.P / 2 - SLAB.half - 0.005, k = p.length / 3, put = (a, b) => { p.push(c.x + d.dx * f - d.dz * a, b, c.z + d.dz * f + d.dx * a); nrm.push(-d.dx, 0, -d.dz); };
+    put(s, y); for (let i = 0; i < SEG; i++) put(s + r * Math.cos(i / SEG * 2 * Math.PI), y + r * Math.sin(i / SEG * 2 * Math.PI));
+    for (let i = 0; i < SEG; i++) idx.push(k, k + 1 + i, k + 1 + (i + 1) % SEG);
+  };
+  const make = (mat) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3)); g.setIndex(idx.slice()); const o = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, ...mat })); p.length = nrm.length = idx.length = 0; return o; };
+  const G = new THREE.Group(), N = CHASER.n;
+  for (const a of at) disc(a, 0, PICTURE_Y, CHASER.middle);
+  G.add(make({ color: 0x050505 }));
+  for (let k = 0; k < N; k++) for (const a of at) { const t = (92 - k * 360 / N) * DEG; disc(a, CHASER.ring * Math.cos(t), PICTURE_Y + CHASER.ring * Math.sin(t), CHASER.dot); }   // clockwise
+  idx.push(...idx);
+  const dots = make({ color: new THREE.Color(1, 0, 1).multiplyScalar(3.2) }), each = at.length * SEG * 3;
+  dots.userData.step = (now) => dots.geometry.setDrawRange((Math.floor(now / CHASER.ms) % N + 1) * each, (N - 1) * each);
+  dots.userData.step(0); G.add(dots); G.userData.step = dots.userData.step; return G;
 }
 function concreteWalls(m) {
   const G = new THREE.Group(), cut = THICK / 2 - SLAB.half, walls = m.walls.map((b) => ({ x0: b.x0 + cut, x1: b.x1 - cut, z0: b.z0 + cut, z1: b.z1 - cut }));
@@ -1229,12 +1285,16 @@ function concreteWalls(m) {
     for (let a = a0 + 2.4; a < a1 - 1; a += 2.4) pipes.push([new THREE.CylinderGeometry(SLAB.pipe + 0.015, SLAB.pipe + 0.015, 0.12, 22).rotateZ(Math.PI / 2), turn(a - 1.2), col(0xaeaea7)]);   // sleeves
   }
   add(merged(pipes), new THREE.MeshStandardMaterial({ vertexColors: true, map: once('concreteGrain', () => { const n1 = fbm(377, 8, 4), n2 = fbm(379, 30, 2); return surface(256, 2, (u, v) => { const k = 0.62 + 0.5 * n1(u, v) + 0.2 * (n2(u, v) - 0.5); return [235 * k, 235 * k, 230 * k, n2(u, v)]; }).map; }), roughness: 0.95 }));
-  const grid = gridFaces(m); G.add(gridWalls(m, grid)); G.userData.grid = grid;
+  const kinds = wallKinds(m), light = (k) => new THREE.Color().setScalar(k), dots = chaserDots(m, kinds), plain = wallPanels(m, kinds, 'chaser', 2.4, PICTURE_Y, 1, { color: light(0.72) });
+  plain.receiveShadow = false;   // the chaser wants an even grey
+  G.add(wallPanels(m, kinds, 'grid', GRID.pitch * 8, SLAB.h / 2, 0.8, { map: once('hermann', hermannGrid), color: light(2.6) }), wallPanels(m, kinds, 'kanizsa', 2.4, PICTURE_Y, 0.9, { map: once('kanizsa', kanizsa), color: light(1.9) }),
+    wallPanels(m, kinds, 'munker', 2.4, PICTURE_Y, 0.9, { map: once('munker', munker), color: light(2.5) }), plain, dots);
+  Object.assign(G.userData, { kinds, chase: dots.userData.step });
   // Graffiti on some of the concrete faces; every picture turns up once before any comes again.
   const R = rng(m.seed * 7 + 5), q = new Quads(); let bag = [];
   const reserved = new Set([m.start, m.exit]), painted = new Set();
   for (let i = 0; i < m.w * m.h; i++) for (const d of MazeCore.DIRS) {
-    if (m.open[i] & d.b || reserved.has(i) || grid.has(i * 16 + d.b) || R() > 0.5) continue;
+    if (m.open[i] & d.b || reserved.has(i) || kinds.has(i * 16 + d.b) || R() > 0.5) continue;
     if (!bag.length) bag = Array.from({ length: PAINTED }, (_, n) => n);
     painted.add(i * 16 + d.b);
     const k = bag.splice(Math.floor(R() * bag.length), 1)[0];
@@ -1302,7 +1362,7 @@ function build() {
       const grey = greyDome(), slabs = concreteWalls(m), posters = posterMesh(); slabs.add(posters); scene.add(grey, slabs);
       const tiles = plane(m, 0, 1, new THREE.MeshStandardMaterial({ map: once('bulge', bulgeFloor), roughness: 0.55 })), at = tiles.geometry.attributes, uv = at.uv; tiles.receiveShadow = true; scene.add(tiles);
       for (let i = 0; i < uv.count; i++) uv.setXY(i, (at.position.getX(i) + W / 2) / (2 * m.P), (at.position.getZ(i) + D / 2) / (2 * m.P));   // a bulge in the middle of each cell
-      sets = { posters, painted: slabs.userData.painted, grid: slabs.userData.grid, before: [sky, leaves, floor], after: [grey, slabs, tiles], hemi, sun, lawn: lawn.material };
+      sets = { posters, painted: slabs.userData.painted, kinds: slabs.userData.kinds, chase: slabs.userData.chase, before: [sky, leaves, floor], after: [grey, slabs, tiles], hemi, sun, lawn: lawn.material };
     }
     stand = new THREE.MeshStandardMaterial({ color: 0xb9b2a2, roughness: 0.9 });
   } else if (name === 'stone') {
@@ -1792,7 +1852,7 @@ function pastePosters() {
     const id = i * 16 + d.b; if (m.open[i] & d.b) continue;
     if (big.has(id)) put(i, d, 0, 1.0, 0.56, turn++, (R() - 0.5) * 0.04);
     else if (sure.has(id) && !near.includes(i)) some(i, d);
-    else if (!sets.painted.has(id) && !sets.grid.has(id) && i !== m.start && i !== m.exit && !near.includes(i) && R() < 0.6) some(i, d);
+    else if (!sets.painted.has(id) && !sets.kinds.has(id) && i !== m.start && i !== m.exit && !near.includes(i) && R() < 0.6) some(i, d);
   }
   o.geometry.dispose(); o.geometry = q.geometry();
 }
@@ -2177,7 +2237,7 @@ function draw(dt, now = performance.now()) {
   shake = Math.max(0, shake - dt * (shake > 0.3 ? 0.55 : 0.5));
   if (shake > 0) { const k = shake * (opt.comfort ? 0.5 : 1), q = () => (Math.random() - 0.5) * k; camera.position.y += q() * 0.06; camera.rotation.x += q() * 0.06; camera.rotation.z += q() * 0.08; }
   camera.updateMatrixWorld();
-  drawMonsters(dt, now);
+  drawMonsters(dt, now); if (walled) sets?.chase(now);
   if (warm) {   // draw them once, unseen, so that the first real sight does not stutter
     warm = false; if (sets) for (const o of [...sets.before, ...sets.after]) o.visible = true;
     views.forEach((v, i) => v.pose({ x: rig.x - Math.sin(rig.yaw) * 4, z: rig.z - Math.cos(rig.yaw) * 4, yaw: rig.yaw, walked: i, height: 3 }, 0, 0, null));
@@ -2200,7 +2260,7 @@ function frame(now) {
   step(dt, now); messages(now); draw(dt, now); updateSounds();
 }
 refresh(); apply(); newMaze(seed); menuMusic();
-window.__maze = { MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, grid: () => sets?.grid, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+window.__maze = { MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, kinds: () => sets?.kinds, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
 if (params.has('demo')) setMode('demo'); else if (params.has('keys')) setMode('keys');
 for (let i = 0; i < (+params.get('pump') || 0) * 60; i++) step(1 / 60, performance.now());
 renderer.setAnimationLoop(frame);
