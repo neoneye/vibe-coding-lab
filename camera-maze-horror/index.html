@@ -131,7 +131,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     <h2>Monsters</h2>
     <label class="tog"><input type="checkbox" data-opt="monsters"><span>Monsters that hunt you</span></label>
     <div id="monsterRows"></div>
-    <label class="tog" id="photoRow"><input type="checkbox" data-opt="photos"><span>Photos of you at a scare, on the concrete walls (kept in this page only)</span></label>
+    <label class="tog" id="photoRow"><input type="checkbox" data-opt="photos"><span>Photos of you at a scare, on the tiled walls (kept in this page only)</span></label>
     <div class="btns" id="photoBtns"><button id="btnPhotos" disabled title="Save the photos and their posters as one picture">Download the photos</button></div>
     <h2>Look</h2>
     <div id="lookRows"></div>
@@ -990,27 +990,13 @@ function flagstones() {
     return [150 * k, 142 * k, 130 * k, j * 0.7 + 0.5 * n1(u, v) + 0.12 * n2(u, v)];
   });
 }
-// Precast concrete, 2.4 m across: two segments of 1.2 m. The top of the picture is 2.4 m up; the wall ends below it.
-function concrete() {
-  const big = fbm(301, 3, 5), fine = fbm(317, 110, 2), mid = fbm(331, 12, 3), run = noise2(347, 64), run2 = noise2(353, 24), crack = fbm(367, 4, 5);
-  return surface(1024, 4, (u, v) => {
-    const y = (1 - v) * 2.4, x = u * 2, f = x - Math.floor(x), j = Math.min(f, 1 - f) * 1.2;   // metres to the joint between segments
-    const joint = clamp((j - 0.004) / 0.008, 0, 1), bevel = clamp((j - 0.008) / 0.03, 0, 1), tone = Math.floor(x) % 2 ? 0.93 : 1.04;
-    const top = clamp((2.0 - y) / 1.7, 0, 1), streak = Math.max(0, run(u, v * 0.06) * 0.6 + run2(u, v * 0.05) * 0.6 - 0.56) * (1 - top * 0.75) * 2.2;   // dirt run down from the pipe
-    const damp = clamp(1 - (y - 0.1 - 0.35 * big(u, 0.3)) / 0.3, 0, 1), holes = [[0.22, 0.5], [0.78, 0.5], [0.22, 1.45], [0.78, 1.45]].reduce((a, [hx, hy]) => Math.max(a, 1 - clamp((Math.hypot((f - hx) * 1.2, y - hy) - 0.016) / 0.01, 0, 1)), 0);
-    const c = clamp(1 - Math.abs(crack(u, v) - 0.5) * 60, 0, 1) * clamp((mid(v, u) - 0.45) * 8, 0, 1), chip = clamp((mid(u, v) - 0.66) * 14, 0, 1) * clamp(1 - (j - 0.02) / 0.12, 0, 1);
-    const board = 0.03 * Math.sin(y * 2 * Math.PI / 0.2) * (Math.sin(y * 2 * Math.PI / 0.2) > 0.96 ? 1 : 0), pores = clamp((0.27 - fine(u, v)) * 9, 0, 1);
-    const k = tone * (0.98 + 0.5 * (big(u, v) - 0.5) + 0.22 * (mid(u, v) - 0.5) + 0.1 * (fine(u, v) - 0.5)) * (0.25 + 0.75 * joint) * (1 - 0.42 * clamp(streak, 0, 1)) * (1 - 0.3 * damp) * (1 - 0.8 * holes) * (1 - 0.55 * c) * (1 - 0.3 * pores);
-    return [196 * k * (1 - 0.06 * damp), 194 * k, 186 * k * (1 - 0.08 * damp), 0.6 * bevel + 0.3 * big(u, v) + 0.14 * fine(u, v) + board - 0.5 * holes - 0.35 * c - 0.2 * pores - 0.5 * chip];
-  });
-}
 // The bulging checkerboard, after Akiyoshi Kitaoka's "A Bulge" (1998): every line is straight and every tile is the
 // same size. Where two black tiles touch at a corner, on a line out from the middle, each has a small white square
 // there; that tilts the edges for the eye, and the floor swells. One bulge in each cell of the maze. The number of
 // tiles across a cell is odd, so that a tile is in the middle; the picture is 2 x 2 cells, where the checks repeat.
-const BULGE = { floor: { n: 13, radius: 5.6 }, wall: { n: 15, radius: 5.6 } };   // smaller on the wall, to fit under the pipe
-function bulges({ n, radius }) {
-  const N = n * 2, t = 80, size = N * t, c = document.createElement('canvas'); c.width = c.height = size;
+const BULGE = { n: 13, radius: 5.6 };
+function bulgeFloor() {
+  const { n, radius } = BULGE, N = n * 2, t = 80, size = N * t, c = document.createElement('canvas'); c.width = c.height = size;
   const x = c.getContext('2d'), R = rng(611), mod = (a) => ((a % N) + N) % N, black = (i, j) => (mod(i) + mod(j)) % 2 === 0, s = Math.round(t * 0.2), gap = Math.round(t * 0.07);
   x.fillStyle = '#16120f'; x.fillRect(0, 0, size, size);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = R(), v = black(i, j) ? 20 + 7 * k : 226 + 12 * k; x.fillStyle = black(i, j) ? `rgb(${v + 6},${v + 1},${v - 3})` : `rgb(${v - 2},${v},${v})`; x.fillRect(i * t + 1, j * t + 1, t - 2, t - 2); }
@@ -1022,76 +1008,34 @@ function bulges({ n, radius }) {
   }
   return texture(c);
 }
-// The Hermann grid in its form with white discs at the crossings, the scintillating grid: dark spots flicker in the
-// discs you are not looking at. 8 x 8 crossings, with one in the middle of the picture.
-const GRID = { pitch: 0.15, bar: 0.24, disc: 0.34 };   // metres from crossing to crossing; the others are parts of that
-function hermannGrid() {
-  const n = 8, t = 128, c = document.createElement('canvas'); c.width = c.height = n * t; const x = c.getContext('2d'), b = GRID.bar * t;
-  x.fillStyle = '#030303'; x.fillRect(0, 0, n * t, n * t);
-  x.fillStyle = '#727272'; for (let i = 0; i <= n; i++) { x.fillRect(i * t - b / 2, 0, b, n * t); x.fillRect(0, i * t - b / 2, n * t, b); }
-  x.fillStyle = '#ffffff'; for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) { x.beginPath(); x.arc(i * t, j * t, GRID.disc * t / 2, 0, 7); x.fill(); }
-  return texture(c);
-}
-// Pictures of one cell's width of wall, 2.4 m each way. The middle is a little under that of the wall, clear of the pipe.
-const PICTURE_Y = 0.94;
-// Kanizsa's triangle: nobody has drawn the white one that points down. In the units of a figure 1300 wide.
-function kanizsa() {
-  const n = 2048, c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d'), k = 1.7 / 1300 * n / 2.4;
-  x.fillStyle = '#ffffff'; x.fillRect(0, 0, n, n); x.translate(n / 2, n / 2); x.scale(k, k); x.translate(-650, -642);
-  const tri = (colour, ...p) => { x.fillStyle = colour; x.beginPath(); p.forEach(([a, b], i) => x[i ? 'lineTo' : 'moveTo'](a, b)); x.fill(); };
-  tri('#030303', [650, 0], [168, 848], [1132, 848]); tri('#ffffff', [650, 33], [196, 832], [1104, 832]);
-  x.fillStyle = '#030303'; for (const [a, b] of [[168, 271], [1132, 271], [650, 1117]]) { x.beginPath(); x.arc(a, b, 168, 0, 7); x.fill(); }
-  tri('#ffffff', [183, 279], [1117, 279], [650, 1102]);
-  return texture(c);
-}
-// Munker's illusion with balls, after David Novick: every ball is the same beige, the stripes in front of it give it a colour.
-const BALLS = [[-0.8, -0.66, 2], [-0.12, -0.72, 1], [0.62, -0.7, 0], [-0.48, -0.12, 0], [0.22, -0.2, 2], [0.82, -0.08, 1], [-0.82, 0.46, 1], [-0.2, 0.52, 2], [0.42, 0.4, 0], [0.84, 0.72, 2]];   // metres from the middle, and the stripes in front
-function munker() {
-  const n = 2160, w = 20, c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d'), M = n / 2.4, colours = ['#ff0000', '#1a7dff', '#38f000'].map((v, i) => [v, [0, 2, 1][i]]);
-  const stripes = (only) => { for (let i = 0; i * w < n; i++) { const [v, id] = colours[i % 3]; if (only === undefined || id === only) { x.fillStyle = v; x.fillRect(0, i * w, n, w); } } };
-  stripes();
-  for (const [bx, by, id] of BALLS) {
-    const px = n / 2 + bx * M, py = n / 2 + by * M, r = 0.2 * M; x.save(); x.beginPath(); x.arc(px, py, r, 0, 7); x.clip();
-    const g = x.createRadialGradient(px - r * 0.05, py - r * 0.15, r * 0.04, px - r * 0.12, py - r * 0.1, r * 1.12);
-    [[0, '#fff0cf'], [0.12, '#f4cf9c'], [0.5, '#d9a97c'], [0.82, '#a97a55'], [1, '#6f4a31']].forEach(([a, v]) => g.addColorStop(a, v));
-    x.fillStyle = g; x.fillRect(px - r, py - r, 2 * r, 2 * r); stripes(id); x.restore();
+// The same checkerboard on the wall, laid by nobody sober: every tile is turned by up to TILES.turn and has slid off its
+// place, some of them far. n tiles across a cell, the middle of a bulge in row 5 from the floor; four cells wide, after
+// which it comes round again. 16 rows high, an even number, so that the checks go on in the tallest segments.
+const TILES = { n: 15, rows: 16, cells: 4, mid: 5.5, radius: 5.6, turn: 15, slide: 0.2, far: 0.42 };
+function crookedTiles() {
+  const { n, rows, cells, mid, radius, turn, slide, far } = TILES, t = 68, cols = n * cells, c = document.createElement('canvas'); c.width = cols * t; c.height = rows * t;
+  const x = c.getContext('2d'), R = rng(733), gauge = t * 0.92, s = t * 0.19, gap = t * 0.06, W = c.width;
+  x.fillStyle = '#5d5850'; x.fillRect(0, 0, W, c.height);   // mortar
+  for (let k = 0; k < 9000; k++) { const v = 60 + 60 * R(); x.fillStyle = `rgba(${v},${v * 0.95},${v * 0.87},.35)`; x.fillRect(R() * W, R() * c.height, 1 + 3 * R(), 1 + 3 * R()); }
+  const order = Array.from({ length: cols * rows }, (_, k) => k); for (let k = order.length - 1; k > 0; k--) { const j = Math.floor(R() * (k + 1)); [order[k], order[j]] = [order[j], order[k]]; }
+  for (const id of order) {
+    const i = id % cols, j = Math.floor(id / cols), black = (i + j) % 2 === 0, a = (R() * 2 - 1) * turn * DEG, d = t * (R() < 0.14 ? far : slide) * Math.sqrt(R()), w = R() * 6.28, px = (i + 0.5) * t + d * Math.cos(w), py = (j + 0.5) * t + d * Math.sin(w);
+    const v = black ? 20 + 9 * R() : 222 + 16 * R(), tilt = R() * 6.28, h = gauge / 2, sq = [];
+    if (black) for (const sx of [-1, 1]) for (const sy of [-1, 1]) {   // a small white square at the corners that lie along the line out from the middle
+      const dx = ((i + (sx > 0 ? 1 : 0)) % n) - n / 2, dy = j + (sy > 0 ? 1 : 0) - (rows - mid);
+      if (Math.hypot(dx, dy) <= radius && dx * dy * sx * sy > 0) sq.push([sx, sy]);
+    }
+    for (const ox of [0, -W, W]) {
+      if (px + ox < -t || px + ox > W + t) continue;
+      x.save(); x.translate(px + ox, py); x.rotate(a);
+      x.save(); x.shadowColor = 'rgba(0,0,0,.75)'; x.shadowBlur = 7; x.shadowOffsetX = 1.5; x.shadowOffsetY = 4; x.fillStyle = black ? `rgb(${v + 6},${v + 1},${v - 3})` : `rgb(${v - 2},${v},${v})`; x.fillRect(-h, -h, gauge, gauge); x.restore();
+      for (const [sx, sy] of sq) { x.fillStyle = '#e6eaea'; x.fillRect(sx > 0 ? h - gap - s : gap - h, sy > 0 ? h - gap - s : gap - h, s, s); }
+      const g = x.createLinearGradient(-h * Math.cos(tilt), -h * Math.sin(tilt), h * Math.cos(tilt), h * Math.sin(tilt)); g.addColorStop(0, 'rgba(255,255,255,.07)'); g.addColorStop(1, 'rgba(0,0,0,.16)'); x.fillStyle = g; x.fillRect(-h, -h, gauge, gauge);   // it does not lie flat
+      x.strokeStyle = black ? 'rgba(255,255,255,.2)' : 'rgba(255,255,255,.9)'; x.lineWidth = 1.5; x.beginPath(); x.moveTo(-h, h); x.lineTo(-h, -h); x.lineTo(h, -h); x.stroke();
+      x.strokeStyle = 'rgba(0,0,0,.45)'; x.beginPath(); x.moveTo(h, -h); x.lineTo(h, h); x.lineTo(-h, h); x.stroke(); x.restore();
+    }
   }
   return texture(c);
-}
-// The lilac chaser, after Jeremy Hinton: twelve dots, one of them missing in turn. Look at the black dot and the gap
-// turns into a green dot that runs round. Metres on the wall.
-const CHASER = { ring: 0.75, dot: 0.11, middle: 0.034, n: 12, ms: 100 };
-// Graffiti, as a sheet of 4 x 2 pictures with transparent ground.
-const PAINTED = 8;
-function graffiti() {
-  const n = 512, c = document.createElement('canvas'); c.width = n * 4; c.height = n * 2; const x = c.getContext('2d'), R = rng(404);
-  const spray = (px, py, r, colour, k = 1) => { x.fillStyle = colour; for (let i = 0; i < 900 * k; i++) { const a = R() * 6.28, d = r * Math.pow(R(), 0.6) * 1.15; x.globalAlpha = 0.12 + 0.35 * R(); x.beginPath(); x.arc(px + Math.cos(a) * d, py + Math.sin(a) * d * 0.8, 0.8 + 2.4 * R() * R(), 0, 7); x.fill(); } x.globalAlpha = 1; };
-  const line = (pts, w, colour) => { x.strokeStyle = colour; x.lineWidth = w; x.lineCap = x.lineJoin = 'round'; x.shadowColor = colour; x.shadowBlur = w * 0.45; x.beginPath(); pts.forEach((p, i) => x[i ? 'lineTo' : 'moveTo'](p[0], p[1])); x.stroke(); x.shadowBlur = 0; };
-  const drips = (list, colour) => { for (const [px, py] of list) line([[px, py], [px + R() * 3, py + 26 + R() * 90]], 3 + R() * 3, colour); };
-  const word = (t, size, px, py, fill, edge, tilt = 0) => {
-    x.save(); x.translate(px, py); x.rotate(tilt); x.font = `900 ${size}px Impact, "Arial Black", "Helvetica Neue", sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle';
-    const gap = size * 0.07, w = x.measureText(t).width + gap * (t.length - 1), s = Math.min(1, 440 / w); x.scale(s, 1); let cx = -w / 2;
-    for (const ch of t) { const cw = x.measureText(ch).width; x.save(); x.translate(cx + cw / 2, (R() - 0.5) * size * 0.14); x.rotate((R() - 0.5) * 0.14); x.lineJoin = 'round'; x.strokeStyle = edge; x.lineWidth = size * 0.1; x.strokeText(ch, 0, 0); x.fillStyle = fill; x.fillText(ch, 0, 0); x.restore(); cx += cw + gap; }
-    x.restore();
-  };
-  const cell = (i, fn) => { x.save(); x.beginPath(); x.rect((i % 4) * n, Math.floor(i / 4) * n, n, n); x.clip(); x.translate((i % 4) * n, Math.floor(i / 4) * n); fn(); x.restore(); };
-  cell(0, () => { spray(256, 250, 220, '#f2d23a', 8); word('WARUM?', 170, 256, 240, '#d7263d', '#14110f', -0.06); drips([[110, 300], [250, 310], [390, 296]], '#d7263d'); });
-  cell(1, () => { spray(256, 250, 200, '#2a6fd6', 6); word('RUN', 250, 256, 240, '#f4f1e6', '#163a8a', 0.05); drips([[140, 330], [330, 340]], '#f4f1e6'); });
-  cell(2, () => {   // a mouth full of teeth
-    spray(256, 260, 190, '#101010', 8); x.fillStyle = '#8f1420'; x.beginPath(); x.ellipse(256, 270, 190, 110, 0, 0, 7); x.fill(); x.fillStyle = '#efe6c8';
-    for (let i = 0; i < 12; i++) { const a = 90 + i * 30, h = 50 + R() * 50, o = 12 + Math.abs(i - 5.5) * 7; x.beginPath(); x.moveTo(a - 14, 168 + o); x.lineTo(a + 14, 168 + o); x.lineTo(a, 168 + o + h); x.fill(); x.beginPath(); x.moveTo(a - 14, 372 - o); x.lineTo(a + 14, 372 - o); x.lineTo(a, 372 - o - h * 0.8); x.fill(); }
-    drips([[150, 350], [256, 375], [350, 355]], '#8f1420');
-  });
-  cell(3, () => { word('HALT', 150, 256, 200, '#1a1a1a', 'rgba(0,0,0,0)', 0); line([[60, 290], [452, 290]], 10, '#1a1a1a'); line([[90, 400], [400, 400]], 14, '#b01822'); line([[340, 350], [405, 400], [340, 450]], 14, '#b01822'); });
-  cell(4, () => {   // an eye
-    spray(256, 256, 210, '#35a06a', 7); x.fillStyle = '#f3efdf'; x.beginPath(); x.moveTo(50, 256); x.quadraticCurveTo(256, 60, 462, 256); x.quadraticCurveTo(256, 452, 50, 256); x.fill();
-    x.fillStyle = '#e08a1e'; x.beginPath(); x.arc(256, 256, 88, 0, 7); x.fill(); x.fillStyle = '#0c0c0c'; x.beginPath(); x.ellipse(256, 256, 22, 80, 0, 0, 7); x.fill();
-    line([[50, 256], [140, 180], [256, 152], [372, 180], [462, 256], [372, 332], [256, 360], [140, 332], [50, 256]], 14, '#101010'); drips([[180, 345], [256, 362], [330, 345]], '#101010');
-  });
-  cell(5, () => { word('FREIHEIT', 150, 256, 180, '#e36bb0', '#2b1030', -0.1); line([[70, 330], [150, 290], [240, 350], [330, 290], [440, 340]], 16, '#39c2c9'); line([[60, 235], [450, 130]], 11, '#15110f'); drips([[110, 220], [400, 150]], '#15110f'); });
-  cell(6, () => { for (let k = 0; k < 9; k++) for (let i = 0; i < 5; i++) { const px = 60 + (k % 3) * 140, py = 70 + Math.floor(k / 3) * 135; if (i < 4) line([[px + i * 22, py], [px + i * 22 + R() * 8 - 4, py + 90]], 7, '#191614'); else if (k < 8) line([[px - 14, py + 76], [px + 84, py + 14]], 7, '#191614'); } });
-  cell(7, () => { word('NO WAY', 150, 256, 160, '#f08a24', '#1b1b1b', 0.04); word('OUT', 190, 256, 330, '#f08a24', '#1b1b1b', -0.05); drips([[120, 240], [300, 400], [380, 390]], '#f08a24'); });
-  const t = texture(c); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return t;
 }
 function gridTexture(line, back, cells) {
   const n = 512, c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d');
@@ -1107,7 +1051,7 @@ const cache = {};
 const once = (k, fn) => cache[k] || (cache[k] = fn());
 
 // ---- Building the maze ----
-// At the first scare in a maze the hedges are gone and concrete stands in their place, until the next maze.
+// At the first scare in a maze the hedges are gone and tiled walls stand in their place, until the next maze.
 let walled = false, sets = null;
 function showWalls() {
   if (!sets) return;
@@ -1207,105 +1151,34 @@ function leafCards(m, height) {
   mesh.receiveShadow = true; mesh.frustumCulled = false;
   return mesh;
 }
-// The wall of the 1980s: thin slabs with a round pipe along the top, painted over here and there.
-const SLAB = { h: 1.98, half: 0.12, pipe: 0.19 };
-// What is on each wall, as parts of the length: most of it bulges, some has the Hermann grid or one of the pictures, and
-// the rest stays concrete. It goes by stretches, so that a wall in view is all of one kind: a stretch is the side of a wall that one
-// passage runs along. Returns a map from the face, cell * 16 + direction bit, to the kind.
-const SHARE = { bulge: 0.8, grid: 0.1, pictures: 0.05 }, PICTURES = ['chaser', 'kanizsa', 'munker'];
-function wallKinds(m) {
-  const R = rng(m.seed * 13 + 9), list = [], out = new Map(), sum = { bulge: 0, grid: 0, chaser: 0, kanizsa: 0, munker: 0 }; let total = 0, pictures = 0;
-  for (const d of MazeCore.DIRS) {
-    const r = MazeCore.DIRS.find((q) => q.dx === Math.abs(d.dz) && q.dz === Math.abs(d.dx)), step = r.dz * m.w + r.dx;   // along the wall
-    for (let i = 0; i < m.w * m.h; i++) {
-      if (m.open[i] & d.b || (m.open[i] & r.o && !(m.open[i - step] & d.b))) continue;   // none here, or it began earlier
-      const s = [i * 16 + d.b]; for (let j = i; m.open[j] & r.b && !(m.open[j + step] & d.b);) { j += step; s.push(j * 16 + d.b); }
-      list.push(s); total += s.length;
+// The wall they stand behind: thin slabs, each of its own height, with a length of round pipe on top, and tiled all over.
+const SLAB = { w: 1.2, low: 1.72, high: 2.5, half: 0.12, pipe: 0.19 };
+function tiledWalls(m) {
+  const G = new THREE.Group(), R = rng(m.seed * 11 + 3), add = (g, mat) => { const o = new THREE.Mesh(g, mat); o.castShadow = o.receiveShadow = true; G.add(o); return o; };
+  const q = new Quads(), tops = new Quads(), pipes = [], grey = col(0xc9c9c2), hole = col(0x161616), U = m.P * TILES.cells, V = m.P / TILES.n * TILES.rows, cut = THICK / 2;
+  const walls = m.walls.map((b) => { const along = b.x1 - b.x0 > b.z1 - b.z0; return { along, a0: (along ? b.x0 : b.z0) + cut, a1: (along ? b.x1 : b.z1) - cut, c: along ? (b.z0 + b.z1) / 2 : (b.x0 + b.x1) / 2 }; });   // from crossing to crossing
+  for (const b of walls) {
+    const meets = (a) => walls.some((o) => o.along !== b.along && Math.abs(o.c - a) < 0.1 && b.c > o.a0 - 0.1 && b.c < o.a1 + 0.1), n = Math.round((b.a1 - b.a0) / SLAB.w);
+    let last = 0;
+    for (let k = 0; k < n; k++) {
+      let h; do h = SLAB.low + (SLAB.high - SLAB.low) * R(); while (Math.abs(h - last) < 0.1); last = h;   // a step that shows
+      // At a crossing it stops just short of the far side of the other wall.
+      const out = [0, 1].map((e) => (e ? k < n - 1 : k > 0) ? 0 : meets(e ? b.a1 : b.a0) ? SLAB.half - 0.004 : SLAB.half), lo = b.a0 + k * SLAB.w - out[0], hi = b.a0 + (k + 1) * SLAB.w + out[1];
+      const box = b.along ? { x0: lo, x1: hi, z0: b.c - SLAB.half, z1: b.c + SLAB.half } : { x0: b.c - SLAB.half, x1: b.c + SLAB.half, z0: lo, z1: hi };
+      for (const [ax, az, bx, bz, nx, nz] of sides(box)) {
+        const s0 = nx ? -az * nx : ax * nz, len = Math.abs(bx - ax) + Math.abs(bz - az);
+        for (const [y0, y1, c0] of [[0, 0.5, 0.62], [0.5, h, 1]]) q.add([[ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az]], [nx, 0, nz], [[s0 / U, y0 / V], [(s0 + len) / U, y0 / V], [(s0 + len) / U, y1 / V], [s0 / U, y1 / V]], [c0, c0, 1, 1]);
+      }
+      tops.add([[box.x0, h, box.z1], [box.x1, h, box.z1], [box.x1, h, box.z0], [box.x0, h, box.z0]], [0, 1, 0], [[box.x0, box.z1], [box.x1, box.z1], [box.x1, box.z0], [box.x0, box.z0]], [0.7, 0.7, 0.7, 0.7]);
+      const turn = (a) => new THREE.Matrix4().makeRotationY(b.along ? 0 : -Math.PI / 2).setPosition(b.along ? a : b.c, h + 0.02, b.along ? b.c : a), len = hi - lo;
+      const g = new THREE.CylinderGeometry(SLAB.pipe, SLAB.pipe, len, 22, 1, true).rotateZ(Math.PI / 2), uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 0.5, 0.5 + 0.02 * uv.getY(i) * len);
+      pipes.push([g, turn((lo + hi) / 2), grey]);
+      for (const [e, s] of [[lo, -1], [hi, 1]]) pipes.push([new THREE.TorusGeometry(SLAB.pipe - 0.02, 0.022, 4, 18).rotateY(Math.PI / 2), turn(e), grey], [new THREE.CircleGeometry(SLAB.pipe - 0.02, 18).rotateY(s * Math.PI / 2), turn(e + s * 0.004), hole]);   // open ends
     }
   }
-  for (let k = list.length - 1; k > 0; k--) { const j = Math.floor(R() * (k + 1)); [list[k], list[j]] = [list[j], list[k]]; }
-  const give = (s, kind) => { sum[kind] += s.length; for (const f of s) out.set(f, kind); };
-  for (const s of list) {
-    if (out.has(s[0]) || s.length > 2 || pictures + s.length > Math.round(total * SHARE.pictures)) continue;   // no picture three times in a row
-    pictures += s.length; give(s, PICTURES.reduce((a, b) => (sum[b] < sum[a] ? b : a)));
-  }
-  for (const kind of ['grid', 'bulge']) for (const s of list) if (!out.has(s[0]) && sum[kind] + s.length <= Math.round(total * SHARE[kind])) give(s, kind);
-  return out;
-}
-// The faces of one kind as one mesh, just in front of the concrete; one picture is size metres.
-function wallPanels(m, kinds, kind, size, mid, foot, mat) {
-  const q = new Quads(), y1 = SLAB.h, o0 = size > m.P ? 0.25 : 0.5;   // where in the picture the middle of a cell is
-  for (let i = 0; i < m.w * m.h; i++) for (const d of MazeCore.DIRS) {
-    if (kinds.get(i * 16 + d.b) !== kind) continue;
-    const c = centre(m, i), f = m.P / 2 - SLAB.half - 0.003, rx = -d.dz, rz = d.dx, s0 = (i % m.w * rx + Math.floor(i / m.w) * rz) * m.P;
-    const end = (k) => { const e = MazeCore.DIRS.find((o) => o.dx === rx * k && o.dz === rz * k); if (!(m.open[i] & e.b)) return k * (m.P / 2 - SLAB.half); return k * (m.P / 2 + (m.open[i + e.dz * m.w + e.dx] & d.b ? SLAB.half : 0)); };   // into a corner, round the end of the wall, or on to the next cell
-    const a = end(-1), b = end(1), P = (s, y) => [c.x + d.dx * f + rx * s, y, c.z + d.dz * f + rz * s], U = (s, y) => [(s0 + s) / size + o0, (y - mid) / size + o0];
-    q.add([P(a, 0), P(b, 0), P(b, y1), P(a, y1)], [-d.dx, 0, -d.dz], [U(a, 0), U(b, 0), U(b, y1), U(a, y1)], [foot, foot, 1, 1]);
-  }
-  const o = new THREE.Mesh(q.geometry(), new THREE.MeshStandardMaterial({ roughness: 0.85, vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, ...mat }));
-  o.receiveShadow = true; return o;
-}
-// The dots of every chaser in one mesh: dot 0 of all walls, dot 1 of all walls and so on, and that list twice over.
-// Any eleven that follow one another are then one range to draw.
-function chaserDots(m, kinds) {
-  const p = [], nrm = [], idx = [], SEG = 40, at = [...kinds].filter(([, k]) => k === 'chaser').map(([f]) => ({ c: centre(m, f >> 4), d: MazeCore.DIRS.find((q) => q.b === (f & 15)) }));
-  const disc = ({ c, d }, s, y, r) => {
-    const f = m.P / 2 - SLAB.half - 0.005, k = p.length / 3, put = (a, b) => { p.push(c.x + d.dx * f - d.dz * a, b, c.z + d.dz * f + d.dx * a); nrm.push(-d.dx, 0, -d.dz); };
-    put(s, y); for (let i = 0; i < SEG; i++) put(s + r * Math.cos(i / SEG * 2 * Math.PI), y + r * Math.sin(i / SEG * 2 * Math.PI));
-    for (let i = 0; i < SEG; i++) idx.push(k, k + 1 + i, k + 1 + (i + 1) % SEG);
-  };
-  const make = (mat) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3)); g.setIndex(idx.slice()); const o = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, ...mat })); p.length = nrm.length = idx.length = 0; return o; };
-  const G = new THREE.Group(), N = CHASER.n;
-  for (const a of at) disc(a, 0, PICTURE_Y, CHASER.middle);
-  G.add(make({ color: 0x050505 }));
-  for (let k = 0; k < N; k++) for (const a of at) { const t = (92 - k * 360 / N) * DEG; disc(a, CHASER.ring * Math.cos(t), PICTURE_Y + CHASER.ring * Math.sin(t), CHASER.dot); }   // clockwise
-  idx.push(...idx);
-  const dots = make({ color: new THREE.Color(1, 0, 1).multiplyScalar(3.2) }), each = at.length * SEG * 3;
-  dots.userData.step = (now) => dots.geometry.setDrawRange((Math.floor(now / CHASER.ms) % N + 1) * each, (N - 1) * each);
-  dots.userData.step(0); G.add(dots); G.userData.step = dots.userData.step; return G;
-}
-function concreteWalls(m) {
-  const G = new THREE.Group(), cut = THICK / 2 - SLAB.half, walls = m.walls.map((b) => ({ x0: b.x0 + cut, x1: b.x1 - cut, z0: b.z0 + cut, z1: b.z1 - cut }));
-  const add = (g, mat) => { const o = new THREE.Mesh(g, mat); o.castShadow = o.receiveShadow = true; G.add(o); return o; }, tex = once('concrete', concrete);
-  add(wallGeometry({ walls }, SLAB.h, 2.4, 0.5), new THREE.MeshStandardMaterial({ ...tex, vertexColors: true, roughness: 0.95 }));
-  const pipes = [], grey = col(0xc9c9c2), hole = col(0x161616);
-  for (const b of walls) {
-    const along = b.x1 - b.x0 > b.z1 - b.z0, z = (b.z0 + b.z1) / 2, x = (b.x0 + b.x1) / 2, a0 = (along ? b.x0 : b.z0) + SLAB.half, a1 = (along ? b.x1 : b.z1) - SLAB.half;   // from crossing to crossing
-    const at = (a) => (along ? [a, z] : [x, a]), meets = (a) => { const [px, pz] = at(a); return walls.some((o) => o !== b && px > o.x0 - 0.01 && px < o.x1 + 0.01 && pz > o.z0 - 0.01 && pz < o.z1 + 0.01); };
-    const turn = (a) => { const [px, pz] = at(a); return new THREE.Matrix4().makeRotationY(along ? 0 : -Math.PI / 2).setPosition(px, SLAB.h + 0.02, pz); };
-    // Where it meets another wall the pipe goes round the corner; a free end is open.
-    const free = [!meets(a0), !meets(a1)], e0 = a0 - (free[0] ? SLAB.half + 0.03 : 0), e1 = a1 + (free[1] ? SLAB.half + 0.03 : 0), len = e1 - e0;
-    const g = new THREE.CylinderGeometry(SLAB.pipe, SLAB.pipe, len, 22, 1, true).rotateZ(Math.PI / 2), uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 0.5, 0.5 + 0.02 * uv.getY(i) * len);
-    pipes.push([g, turn((e0 + e1) / 2), grey]);
-    [e0, e1].forEach((e, i) => {
-      const s = i ? 1 : -1;
-      if (free[i]) pipes.push([new THREE.TorusGeometry(SLAB.pipe - 0.02, 0.022, 6, 22).rotateY(Math.PI / 2), turn(e), grey], [new THREE.CircleGeometry(SLAB.pipe - 0.02, 22).rotateY(s * Math.PI / 2), turn(e + s * 0.004), hole]);
-      else { const o = new THREE.SphereGeometry(SLAB.pipe - 0.002, 22, 14), w = o.attributes.uv; for (let k = 0; k < w.count; k++) w.setXY(k, 0.25, 0.5); pipes.push([o, turn(e), grey]); }
-    });
-    for (let a = a0 + 2.4; a < a1 - 1; a += 2.4) pipes.push([new THREE.CylinderGeometry(SLAB.pipe + 0.015, SLAB.pipe + 0.015, 0.12, 22).rotateZ(Math.PI / 2), turn(a - 1.2), col(0xaeaea7)]);   // sleeves
-  }
-  add(merged(pipes), new THREE.MeshStandardMaterial({ vertexColors: true, map: once('concreteGrain', () => { const n1 = fbm(377, 8, 4), n2 = fbm(379, 30, 2); return surface(256, 2, (u, v) => { const k = 0.62 + 0.5 * n1(u, v) + 0.2 * (n2(u, v) - 0.5); return [235 * k, 235 * k, 230 * k, n2(u, v)]; }).map; }), roughness: 0.95 }));
-  const kinds = wallKinds(m), light = (k) => new THREE.Color().setScalar(k), dots = chaserDots(m, kinds), plain = wallPanels(m, kinds, 'chaser', 2.4, PICTURE_Y, 1, { color: light(0.72) });
-  plain.receiveShadow = false;   // the chaser wants an even grey
-  G.add(wallPanels(m, kinds, 'bulge', m.P * 2, PICTURE_Y, 0.85, { map: once('bulgeWall', () => bulges(BULGE.wall)), color: light(2.1) }), wallPanels(m, kinds, 'grid', GRID.pitch * 8, SLAB.h / 2, 0.8, { map: once('hermann', hermannGrid), color: light(2.6) }), wallPanels(m, kinds, 'kanizsa', 2.4, PICTURE_Y, 0.9, { map: once('kanizsa', kanizsa), color: light(1.9) }),
-    wallPanels(m, kinds, 'munker', 2.4, PICTURE_Y, 0.9, { map: once('munker', munker), color: light(2.5) }), plain, dots);
-  Object.assign(G.userData, { kinds, chase: dots.userData.step });
-  // Graffiti on some of the concrete faces; every picture turns up once before any comes again.
-  const R = rng(m.seed * 7 + 5), q = new Quads(); let bag = [];
-  const reserved = new Set([m.start, m.exit]), painted = new Set();
-  for (let i = 0; i < m.w * m.h; i++) for (const d of MazeCore.DIRS) {
-    if (m.open[i] & d.b || reserved.has(i) || kinds.has(i * 16 + d.b) || R() > 0.5) continue;
-    if (!bag.length) bag = Array.from({ length: PAINTED }, (_, n) => n);
-    painted.add(i * 16 + d.b);
-    const k = bag.splice(Math.floor(R() * bag.length), 1)[0];
-    const c = centre(m, i), f = m.P / 2 - SLAB.half - 0.006, w = 0.66 + R() * 0.26, y0 = 0.14 + R() * 0.16, y1 = y0 + 1.4 + R() * 0.2, off = (R() - 0.5) * 0.3;
-    const right = { x: -d.dz, z: d.dx }, cx = c.x + d.dx * f + right.x * off, cz = c.z + d.dz * f + right.z * off;   // facing the wall, right of it
-    const P = (s, y) => [cx + right.x * s * w, y, cz + right.z * s * w], U = (a, b) => [(k % 4 + 0.01 + 0.98 * a) / 4, 1 - (Math.floor(k / 4) + 0.99 - 0.98 * b) / 2];
-    q.add([P(-1, y0), P(1, y0), P(1, y1), P(-1, y1)], [-d.dx, 0, -d.dz], [U(0, 0), U(1, 0), U(1, 1), U(0, 1)], [0.7, 0.7, 0.82, 0.82]);
-  }
-  const paint = add(q.geometry(), new THREE.MeshStandardMaterial({ map: once('graffiti', graffiti), vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
-  paint.castShadow = false; paint.renderOrder = 1;
-  G.userData.painted = painted;
+  const grain = once('concreteGrain', () => { const n1 = fbm(377, 8, 4), n2 = fbm(379, 30, 2); return surface(256, 2, (u, v) => { const k = 0.62 + 0.5 * n1(u, v) + 0.2 * (n2(u, v) - 0.5); return [235 * k, 235 * k, 230 * k, n2(u, v)]; }).map; });
+  add(q.geometry(), new THREE.MeshStandardMaterial({ map: once('crooked', crookedTiles), color: new THREE.Color().setScalar(2.1), vertexColors: true, roughness: 0.7 }));
+  add(tops.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, map: grain, roughness: 0.95 })); add(merged(pipes), new THREE.MeshStandardMaterial({ vertexColors: true, map: grain, roughness: 0.95 }));
   return G;
 }
 function greyDome() {   // low cloud
@@ -1359,10 +1232,10 @@ function build() {
     const lawn = new THREE.Mesh(new THREE.CircleGeometry(170, 48).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x5d7a3a })); lawn.position.set(W / 2, -0.03, D / 2); scene.add(lawn);
     const leaves = leafCards(m, T.height); scene.add(contactShadow(m, 0.006, 0.55), leaves);
     if (opt.monsters) {   // what it turns into at the first scare, ready beforehand
-      const grey = greyDome(), slabs = concreteWalls(m), posters = posterMesh(); slabs.add(posters); scene.add(grey, slabs);
-      const tiles = plane(m, 0, 1, new THREE.MeshStandardMaterial({ map: once('bulgeFloor', () => bulges(BULGE.floor)), roughness: 0.55 })), at = tiles.geometry.attributes, uv = at.uv; tiles.receiveShadow = true; scene.add(tiles);
+      const grey = greyDome(), slabs = tiledWalls(m), posters = posterMesh(); slabs.add(posters); scene.add(grey, slabs);
+      const tiles = plane(m, 0, 1, new THREE.MeshStandardMaterial({ map: once('bulge', bulgeFloor), roughness: 0.55 })), at = tiles.geometry.attributes, uv = at.uv; tiles.receiveShadow = true; scene.add(tiles);
       for (let i = 0; i < uv.count; i++) uv.setXY(i, (at.position.getX(i) + W / 2) / (2 * m.P), (at.position.getZ(i) + D / 2) / (2 * m.P));   // a bulge in the middle of each cell
-      sets = { posters, painted: slabs.userData.painted, kinds: slabs.userData.kinds, chase: slabs.userData.chase, before: [sky, leaves, floor], after: [grey, slabs, tiles], hemi, sun, lawn: lawn.material };
+      sets = { posters, before: [sky, leaves, floor], after: [grey, slabs, tiles], hemi, sun, lawn: lawn.material };
     }
     stand = new THREE.MeshStandardMaterial({ color: 0xb9b2a2, roughness: 0.9 });
   } else if (name === 'stone') {
@@ -1740,7 +1613,7 @@ function stepMonsters(dt) {
 
 // ---- Photos of the player ----
 // A camera picture is copied a few times while the face on the screen screams, cut to the player's face and printed as
-// posters on the concrete. Nothing is stored or sent. The walls lose them with the next maze; the last ones can be
+// posters on the tiles. Nothing is stored or sent. The walls lose them with the next maze; the last ones can be
 // downloaded until new ones are taken, the photos are turned off or the page is closed.
 const POSTERS = 4, PW = 512, PH = 640, SHOOT = { scare: [0.25, 0.5, 0.8, 1.1], caught: [0.45] };
 let shots = [], shotN = 0, fresh = [], slot = 0, sheet = null, wake = null, album = [];
@@ -1852,7 +1725,7 @@ function pastePosters() {
     const id = i * 16 + d.b; if (m.open[i] & d.b) continue;
     if (big.has(id)) put(i, d, 0, 1.0, 0.56, turn++, (R() - 0.5) * 0.04);
     else if (sure.has(id) && !near.includes(i)) some(i, d);
-    else if (!sets.painted.has(id) && i !== m.start && i !== m.exit && !near.includes(i) && R() < ({ undefined: 0.6, bulge: 0.15 }[sets.kinds.get(id)] || 0)) some(i, d);
+    else if (i !== m.start && i !== m.exit && !near.includes(i) && R() < 0.15) some(i, d);
   }
   o.geometry.dispose(); o.geometry = q.geometry();
 }
@@ -2237,7 +2110,7 @@ function draw(dt, now = performance.now()) {
   shake = Math.max(0, shake - dt * (shake > 0.3 ? 0.55 : 0.5));
   if (shake > 0) { const k = shake * (opt.comfort ? 0.5 : 1), q = () => (Math.random() - 0.5) * k; camera.position.y += q() * 0.06; camera.rotation.x += q() * 0.06; camera.rotation.z += q() * 0.08; }
   camera.updateMatrixWorld();
-  drawMonsters(dt, now); if (walled) sets?.chase(now);
+  drawMonsters(dt, now);
   if (warm) {   // draw them once, unseen, so that the first real sight does not stutter
     warm = false; if (sets) for (const o of [...sets.before, ...sets.after]) o.visible = true;
     views.forEach((v, i) => v.pose({ x: rig.x - Math.sin(rig.yaw) * 4, z: rig.z - Math.cos(rig.yaw) * 4, yaw: rig.yaw, walked: i, height: 3 }, 0, 0, null));
@@ -2260,7 +2133,7 @@ function frame(now) {
   step(dt, now); messages(now); draw(dt, now); updateSounds();
 }
 refresh(); apply(); newMaze(seed); menuMusic();
-window.__maze = { MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, kinds: () => sets?.kinds, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+window.__maze = { MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
 if (params.has('demo')) setMode('demo'); else if (params.has('keys')) setMode('keys');
 for (let i = 0; i < (+params.get('pump') || 0) * 60; i++) step(1 / 60, performance.now());
 renderer.setAnimationLoop(frame);
