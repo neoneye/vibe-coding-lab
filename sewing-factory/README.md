@@ -429,8 +429,8 @@ the underarm to the neck, and a black band along that edge carries on over the
 shoulder as the strap, so each armhole is a rounded opening. Each side panel has
 a tall narrow slit up from the hem (a slider sets its height; 0 closes it). The **racer-back
 swimsuit** has a high-necked black front, a short silver back panel with a
-tongue rising up the spine, and two blue straps from the shoulders to the top
-of the tongue; between them the back is open.
+tongue rising up the spine, and two blue straps from the front's top corners
+over the shoulders to the top of the tongue; between them the back is open.
 
 ### Three more one-piece suits
 

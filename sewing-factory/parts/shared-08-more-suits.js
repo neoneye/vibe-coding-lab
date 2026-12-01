@@ -152,34 +152,33 @@
   }
 
   // Racer-back swimsuit: a high-necked front, a low back panel with a tongue rising up the spine, and two straps
-  // from the shoulders meeting at the top of the tongue. Between them the back is open.
+  // from the top corners of the front over the shoulders, meeting at the top of the tongue. Between them the back is open.
+  // (The front ends in those corners, well inside the arm. Carried on to the shoulder tip, its edge ran where the arm grows out
+  // of the body, and came out ragged.)
   function racersuit(body, fit, o = {}) {   // o.back, o.strap: fabrics of the back panel and the straps
     const y = body.y, H = PI / 2, { shell, chart: tc } = swimChart(body), SILVER = o.back || { colour: '#c7cad0' }, BLUE = o.strap || { colour: '#2b46d6' };
-    const yK = y.crotch - SWIM_U, yLeg = y.hip + fit.leg, yU = y.armpit - 3, yS = y.shoulder + 0.4, yT = y.neck - 0.4, sc = scoop(0.55, yU, yS), ySB = Math.max(yLeg + 3, y.waist + fit.back), yLow = ySB - 6, yJ = y.bust - 1;
-    const lcF = legCurve(body, shell, y.crotch, yLeg, 2.3), lcB = legCurve(body, shell, y.crotch, yLeg, 0.85), ynF = neckFn(yT, 3.6, 1.6), t0 = lcF(yK);
+    const yK = y.crotch - SWIM_U, yLeg = y.hip + fit.leg, yU = y.armpit - 3, SW = 2.8, ST = strapTop(body, shell, yU, { at: 0.78, x: 0.62, w: SW - 0.9 }), yT = ST.yA, sc = ST.armF, ySB = Math.max(yLeg + 3, y.waist + fit.back), yLow = ySB - 6, yJ = y.bust - 1;
+    const lcF = legCurve(body, shell, y.crotch, yLeg, 2.3), lcB = legCurve(body, shell, y.crotch, yLeg, 0.85), ynF = ST.neckF(3.2, 2.4), t0 = lcF(yK);
     const fr = (a, b) => [frac(a, yK, yT), frac(b, yK, yT)], fb = (a, b) => [frac(a, yK, ySB), frac(b, yK, ySB)];
-    const edge = (sd, s) => ({ ['leg' + s]: [sd, ...fr(yK, yLeg)], ['side' + s]: [sd, ...fr(yLeg, ySB)], ['open' + s]: [sd, ...fr(ySB, yU)], ['arm' + s]: [sd, ...fr(yU, yS)], ['sh' + s]: [sd, ...fr(yS, yT)] });
+    const edge = (sd, s) => ({ ['leg' + s]: [sd, ...fr(yK, yLeg)], ['side' + s]: [sd, ...fr(yLeg, ySB)], ['open' + s]: [sd, ...fr(ySB, yU)], ['arm' + s]: [sd, ...fr(yU, yT)] });
     const sideF = fnq(q => lcF(q) - sc(q), yK, yT), sideB = fnq(q => PI - lcB(q), yK, ySB);
     const top = th => { const d = Math.abs(th - PI) / H; return lerp(yLow, ySB, d * d) + (yJ - yLow) * Math.exp(-Math.pow(d / 0.16, 2.8)); };   // low across the back, with the tongue up the middle
     const pieces = [
-      { id: 'front', name: 'Front', chart: tc, grain: 0, nu: 20, nv: 44, B: lin([-t0, yK], [t0, yK]), T: fnp(-H, H, ynF), L: mir(sideF), R: sideF, segs: { ...edge('L', 'R'), ...edge('R', 'L'), crotch: ['B', 0, 1], neck: ['T', 0, 1] } },
+      { id: 'front', name: 'Front', chart: tc, grain: 0, nu: 36, nv: 88, B: lin([-t0, yK], [t0, yK]), T: fnp(-ST.tF, ST.tF, ynF), L: mir(sideF), R: sideF, segs: { ...edge('L', 'R'), ...edge('R', 'L'), crotch: ['B', 0, 1], neck: ['T', 0, 1] } },
       { id: 'back', name: 'Back', chart: tc, grain: PI, nu: 88 /* the tongue is narrow: fewer columns cut its top off */, nv: 44, fab: SILVER, B: lin([PI - t0, yK], [PI + t0, yK]), T: fnp(H, 3 * H, top), L: sideB, R: mir(sideB, PI), segs: { legL: ['L', ...fb(yK, yLeg)], sideL: ['L', ...fb(yLeg, ySB)], legR: ['R', ...fb(yK, yLeg)], sideR: ['R', ...fb(yLeg, ySB)], crotch: ['B', 0, 1], top: ['T', 0, 1] } },
     ];
     const yG = y.crotch + 7, gs = fnq(q => lcF(q) * 0.96, yK, yG);
     pieces.push({ id: 'gusset', name: 'Gusset lining', chart: tc, grain: 0, nu: 6, nv: 8, layer: -0.4, B: lin([-t0 * 0.96, yK], [t0 * 0.96, yK]), T: lin([-lcF(yG) * 0.96, yG], [lcF(yG) * 0.96, yG]), L: mir(gs), R: gs });
-    for (const sgn of [1, -1]) {   // strap: from the shoulder seam straight down the back to the top of the tongue
-      const q0 = lerp(yS, yT, 0.5), C = shell(sgn * H, q0), F = shell(sgn * (H - 0.3), q0 - 1), nF = outOf(F), Tx = sgn * 1.05;
-      const path = [[F[0] + nF[0] * 0.5, F[1] + 0.3, F[2] + nF[2] * 0.5], [C[0], C[1] + 0.45, C[2] + 0.5], [C[0], C[1] + 0.45, C[2]], ...crestToBack(shell, C, Tx, yJ - 2.4, 0.55)]   /* its end lies on the top of the tongue */;
-      pieces.push({ id: 'strap' + (sgn > 0 ? 'L' : 'R'), name: `Back strap, ${sgn > 0 ? 'left' : 'right'}`, ribbon: true, width: 2.4, nv: 40, small: true, fab: BLUE, path, out: c => { if (c[2] < C[2] - 0.2) { const b = Math.min(1, (C[1] - c[1]) / 6); return norm([c[0] * b * 0.3, 1 - b, -1 - b]); } return [0, 1, 0.5]; } });
-    }
+    // each strap's ends lie on the front's corner and on the top of the tongue
+    for (const sgn of [1, -1]) pieces.push({ ...wideStrap(body, shell, ST, sgn, 'strap' + (sgn > 0 ? 'L' : 'R'), `Back strap, ${sgn > 0 ? 'left' : 'right'}`, SW, 1.2, yJ - 2.4, 0, yT - 0.9), fab: BLUE });
     const hemE = ['front.legL', 'front.legR', 'back.legL', 'back.legR', 'front.neck', 'front.armL', 'front.armR', 'front.openL', 'front.openR', 'back.top'];
     const ops = [
       { name: 'Baste the gusset lining to the front', machine: 'zigzag', seam: 'superimposed', lay: true, caught: ['gusset.l', 'gusset.r', 'gusset.b'], stitch: [{ e: 'gusset.t', in: 0.4 }], bring: ['front'], note: 'A small lining panel inside the crotch. Zigzag, because any straight lockstitch would snap when the cloth stretches.' },
       { name: 'Crotch seam', machine: 'overlock4', seam: 'superimposed', joins: [J('front.crotch', 'back.crotch')], note: 'The four-thread overlock is the standard seam for stretch cloth: its looped threads stretch with the fabric.' },
-      { name: 'Side seams', machine: 'overlock4', seam: 'superimposed', joins: [J('front.sideL', 'back.sideL', 0.1), J('front.sideR', 'back.sideR', 0.1)], note: 'The back panel is much shorter than the front, so the side seams are short too: above them the front edge runs on alone, up to the armhole.' },
+      { name: 'Side seams', machine: 'overlock4', seam: 'superimposed', joins: [J('front.sideL', 'back.sideL', 0.1), J('front.sideR', 'back.sideR', 0.1)], note: 'The back panel is much shorter than the front, so the side seams are short too: above them the front edge runs on alone, round the armhole to the strap.' },
       { name: 'Apply elastic to every edge', machine: 'zigzag', seam: 'elastic', stitch: hemE.map(e => ({ e, in: 0.25, zig: true })), note: 'An open back only stays put if every free edge grips: narrow elastic is stretched slightly and zigzagged round the legs, the neck, the armholes and the top of the back panel.' },
       { name: 'Turn the edges and coverstitch', machine: 'cover', seam: 'hem', stitch: hemE.map(e => ({ e, in: 0.7, rows: 2 })), note: 'The elasticated edge is folded under and held by a coverstitch.' },
-      { name: 'Bartack the back straps', machine: 'bartack', seam: 'bartack', bring: ['strapL', 'strapR'], tacks: [['strapL', 0.5, 0.04], ['strapL', 0.5, 0.97], ['strapR', 0.5, 0.04], ['strapR', 0.5, 0.97]], note: 'Each strap is tacked to the front at the shoulder and to the top of the tongue at the centre back. The two straps and the tongue carry the whole suit; that is why a racer back stays on in the water.' },
+      { name: 'Bartack the back straps', machine: 'bartack', seam: 'bartack', bring: ['strapL', 'strapR'], tacks: [['strapL', 0.5, 0.012], ['strapL', 0.5, 0.97], ['strapR', 0.5, 0.012], ['strapR', 0.5, 0.97]], note: 'The front end of each strap lies on a top corner of the front, and the back end on the top of the tongue at the centre back. The two straps and the tongue carry the whole suit; that is why a racer back stays on in the water.' },
     ];
     return { pieces, trims: [], ops };
   }
