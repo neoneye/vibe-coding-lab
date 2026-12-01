@@ -223,14 +223,18 @@ function initUI() {
   $('exJson').onclick = () => saveText(`sewing-factory-${S.garment}.json`, docJSON(docModel()), 'application/json');
   $('exPrint').onclick = () => { const w = window.open(URL.createObjectURL(new Blob([docFile(true)], { type: 'text/html' })), '_blank'); if (!w) saveText(`sewing-factory-${S.garment}.html`, docFile(false), 'text/html'); };
   const anyOf = a => a[Math.floor(Math.random() * a.length)];
-  // On Cloth → Lab the left and right arrow keys step to the previous and the next garment in the list, wrapping round at the ends.
-  // On Categories they step through the group the garment was picked from.
+  // On Cloth → Categories the left and right arrow keys step through the group the garment was picked from, wrapping round at the ends.
   window.addEventListener('keydown', e => {
-    if (S.stage !== 4 || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName || '')) return;
-    const ids = S.cat && catIds && catIds.includes(S.garment) ? catIds : Object.keys(SF.GARMENTS), i = ids.indexOf(S.garment), id = ids[(i + (e.key === 'ArrowRight' ? 1 : -1) + ids.length) % ids.length];
+    if (S.stage !== 4 || !S.cat || !catIds || !catIds.includes(S.garment) || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName || '')) return;
+    const i = catIds.indexOf(S.garment), id = catIds[(i + (e.key === 'ArrowRight' ? 1 : -1) + catIds.length) % catIds.length];
     e.preventDefault(); setGarment(id);
-    const b = S.cat && $('cats').querySelector(`details[open] [data-g="${id}"]`); if (b) b.scrollIntoView({ block: 'nearest' });
+    const b = $('cats').querySelector(`details[open] [data-g="${id}"]`); if (b) b.scrollIntoView({ block: 'nearest' });
   });
+  // On Cloth → Lab the space bar is Randomize, whatever has the focus (a slider just moved, or the tab just clicked, which it would
+  // otherwise press again: a button is pressed as the key comes up).
+  const labSpace = e => S.stage === 4 && !S.cat && e.key === ' ' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
+  window.addEventListener('keydown', e => { if (labSpace(e)) { e.preventDefault(); if (!e.repeat) $('rndType').click(); } });
+  window.addEventListener('keyup', e => { if (labSpace(e)) e.preventDefault(); });
   // F fills the screen with the view alone: no header, no panel. Esc (or F again) brings them back. The browser's own
   // fullscreen is asked for as well; where it is refused, the view still takes the whole window.
   const wasBare = document.body.classList.contains('bare'); let full = false;

@@ -226,10 +226,9 @@ garment as designed and changes it as far as four sliders let it
   seams, and at 1 any cloth.
 
 Below the sliders stand the garment's name and a list of what was changed. The
-settings are remembered. On Lab the
-left and right arrow keys step to the previous and the next garment in the
-catalogue, wrapping round at the ends; on Categories they step through the group the
-garment was picked from. Customize's fit
+settings are remembered. The space bar presses
+Randomize. On Categories the left and right arrow keys step through the group the
+garment was picked from, wrapping round at the ends. Customize's fit
 card has **Randomize** and **Reset** for the garment's fit sliders and options
 (zip position and the like). Its fabric card has two more:
 **Randomize** picks one cloth, print and colour for the whole garment, and
