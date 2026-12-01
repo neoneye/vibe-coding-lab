@@ -6,8 +6,9 @@
 <title>Simple Car</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #0000ff; }
-  body { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; color: #fff; user-select: none; }
-  #view { position: fixed; inset: 0; display: block; }
+  body { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; color: #fff; user-select: none;
+    -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  #view { position: fixed; inset: 0; display: block; touch-action: none; }  /* a held finger is the booster, not a scroll or zoom */
   #score { position: fixed; top: 3vh; left: 0; right: 0; text-align: center; color: #ff0; font-weight: 700;
     font-size: clamp(56px, 13vh, 150px); line-height: 1; pointer-events: none; }
   #caption { position: fixed; top: calc(3vh + clamp(56px, 13vh, 150px) + 6px); left: 0; right: 0; text-align: center;
@@ -17,7 +18,8 @@
     height: 6px; background: rgba(255,255,255,0.25); display: none; pointer-events: none; }
   #fuelFill { height: 100%; width: 100%; background: #ff0; }
   #go { position: fixed; bottom: 4vh; left: 50%; transform: translateX(-50%); background: none; border: 0; padding: 0 0.2em;
-    color: #ff0; font: 700 clamp(56px, 12vh, 140px)/1 "Helvetica Neue", Helvetica, Arial, sans-serif; cursor: pointer; }
+    color: #ff0; font: 700 clamp(56px, 12vh, 140px)/1 "Helvetica Neue", Helvetica, Arial, sans-serif; cursor: pointer;
+    touch-action: manipulation; }
   #go:focus-visible { outline: 3px solid #fff; }
   #panel { position: fixed; top: 0; left: 0; bottom: 0; width: 300px; padding: 18px 20px; box-sizing: border-box;
     background: rgba(0, 0, 90, 0.35); overflow-y: auto; }
@@ -45,6 +47,7 @@
     cursor: pointer; padding: 0; }
   #help { position: fixed; left: 12px; bottom: 8px; font-size: 12px; color: rgba(255,255,255,0.75); pointer-events: none; }
   #panel:not(.hidden) ~ #help { left: 312px; }
+  @media (hover: none) and (pointer: coarse) { #panel:not(.hidden) ~ #help { display: none; } }  /* touch: the booster hint during a run only */
   #music { position: fixed; top: 14px; right: 14px; display: flex; align-items: center; gap: 8px; padding: 6px 8px;
     background: #0000b4; border: 1px solid rgba(255,255,255,0.35); color: #fff; cursor: pointer;
     font: 13px "Helvetica Neue", Helvetica, Arial, sans-serif; }
@@ -1411,6 +1414,7 @@ function updateHud() {
 function startRun() {
   if (document.activeElement) document.activeElement.blur();
   lastResult = ""; lastScore = 0;
+  fingers.clear();
   rebuild();
   save.tried[level] = true;
   persist();
@@ -1519,7 +1523,16 @@ addEventListener("keydown", e => {
   }
 });
 addEventListener("keyup", e => { keys.delete(e.code); if (e.code === "Space") spaceStarted = false; });
-addEventListener("blur", () => { keys.clear(); spaceStarted = false; sound.update(false, 0, false); });
+// Touch screen: a finger held anywhere on the picture is the booster. Start/Stop, Music and the panel lie above the canvas.
+const fingers = new Set();
+canvas.addEventListener("pointerdown", e => {
+  if (e.pointerType === "mouse" || mode !== "run") return;
+  e.preventDefault();
+  fingers.add(e.pointerId);
+});
+for (const type of ["pointerup", "pointercancel"]) addEventListener(type, e => fingers.delete(e.pointerId));
+canvas.addEventListener("contextmenu", e => { if (mode === "run") e.preventDefault(); });  // a long press on Android
+addEventListener("blur", () => { keys.clear(); fingers.clear(); spaceStarted = false; sound.update(false, 0, false); });
 // A hidden tab stops rAF, so sound.update never runs: suspend the context so the hum cannot drone on.
 document.addEventListener("visibilitychange", () => {
   if (sound.music) { if (document.hidden) sound.music.pause(); else sound.playMusic(); }
@@ -1687,7 +1700,7 @@ class Sound {
   }
 }
 const sound = new Sound(save.muted, save.music);
-const HELP_KEYS = ui.help.textContent;
+const HELP_KEYS = matchMedia("(hover: none) and (pointer: coarse)").matches ? "Touch the screen for the booster" : ui.help.textContent;
 function updateHelp() { ui.help.textContent = HELP_KEYS + (sound.muted ? " · muted" : ""); }
 function updateSoundUi() { updateHelp(); ui.music.setAttribute("aria-checked", sound.musicPlays); }
 function saveSound() { save.muted = sound.muted; save.music = sound.musicOn; persist(); updateSoundUi(); }
@@ -1696,7 +1709,7 @@ updateSoundUi();
 function tick() {
   if (mode === "garage") { sim.step(); return; }
   if (mode !== "run") return;  // over / win: the car is frozen
-  const input = { boost: keys.has("Space"), tilt: (keys.has("ArrowRight") ? 1 : 0) - (keys.has("ArrowLeft") ? 1 : 0) };
+  const input = { boost: keys.has("Space") || fingers.size > 0, tilt: (keys.has("ArrowRight") ? 1 : 0) - (keys.has("ArrowLeft") ? 1 : 0) };
   const r = sim.step(input);
   afterStep(r);
   const res = monitor.update(1 / 60, sim.state());
