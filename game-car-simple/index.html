@@ -19,7 +19,7 @@
   #fuelFill { height: 100%; width: 100%; background: #ff0; }
   #go { position: fixed; bottom: 4vh; left: 50%; transform: translateX(-50%); background: none; border: 0; padding: 0 0.2em;
     color: #ff0; font: 700 clamp(56px, 12vh, 140px)/1 "Helvetica Neue", Helvetica, Arial, sans-serif; cursor: pointer;
-    touch-action: manipulation; }
+    touch-action: manipulation; text-shadow: 0 0 3px #00f, 2px 2px 1px #00f, -2px 2px 1px #00f, 2px -2px 1px #00f, -2px -2px 1px #00f; }
   #go:focus-visible { outline: 3px solid #fff; }
   #panel { position: fixed; top: 0; left: 0; bottom: 0; width: 300px; padding: 18px 20px; box-sizing: border-box;
     background: rgba(0, 0, 90, 0.35); overflow-y: auto; }
@@ -45,9 +45,15 @@
   input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 50%; background: #fff; border: 0; }
   #reset { background: none; border: 0; color: rgba(255,255,255,0.7); font-size: 12px; text-decoration: underline;
     cursor: pointer; padding: 0; }
-  #help { position: fixed; left: 12px; bottom: 8px; font-size: 12px; color: rgba(255,255,255,0.75); pointer-events: none; }
+  #help { position: fixed; left: 12px; bottom: 8px; font-size: 12px; color: rgba(255,255,255,0.75); pointer-events: none;
+    text-shadow: 0 0 3px #00f, 1px 1px 1px #00f, -1px 1px 1px #00f, 1px -1px 1px #00f, -1px -1px 1px #00f; }
   #panel:not(.hidden) ~ #help { left: 312px; }
-  @media (hover: none) and (pointer: coarse) { #panel:not(.hidden) ~ #help { display: none; } }  /* touch: the booster hint during a run only */
+  @media (hover: none) and (pointer: coarse) {
+    #panel:not(.hidden) ~ #help { display: none; }  /* the booster hint during a run only */
+    /* Stop goes up in the corner, out of reach of the thumbs on the booster. */
+    #panel.hidden ~ #go { top: 8px; left: 8px; bottom: auto; transform: none; font-size: 24px; padding: 9px 12px;
+      background: #0000b4; border: 1px solid rgba(255,255,255,0.35); }
+  }
   #music { position: fixed; top: 14px; right: 14px; display: flex; align-items: center; gap: 8px; padding: 6px 8px;
     background: #0000b4; border: 1px solid rgba(255,255,255,0.35); color: #fff; cursor: pointer;
     font: 13px "Helvetica Neue", Helvetica, Arial, sans-serif; }
@@ -61,6 +67,17 @@
     #music { right: 4px; gap: 4px; padding: 6px; }
     #music span { font-size: 0; }
     #music span::before { content: "♪"; font-size: 15px; }
+  }
+  @media (orientation: portrait) and (max-width: 900px) {  /* the car above, the panel below it, Start under the panel */
+    #panel { top: 42%; bottom: 80px; width: auto; right: 0; padding: 14px 16px; }
+    #levels, #sliders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 22px; }
+    #levels { gap: 8px; margin-bottom: 16px; }
+    #levels button { flex-direction: column; gap: 2px; min-height: 44px; }
+    .row { margin: 0; }
+    #sliders { margin-bottom: 10px; }
+    input[type=range] { height: 30px; }
+    #panel:not(.hidden) ~ #go { bottom: 9px; font-size: 60px; }
+    #panel:not(.hidden) ~ #help, #panel:not(.hidden) ~ #stats { display: none; }
   }
   #stats { position: fixed; right: 6px; bottom: 6px; padding: 2px 6px; background: rgba(0,0,0,0.25);
     font: 11px Menlo, Monaco, monospace; color: #fff; pointer-events: none; }
@@ -1307,15 +1324,20 @@ function syncBodies() {
 }
 
 const cam = { x: 0, y: 0 };
-function panelWorldWidth() {
-  const panel = document.getElementById("panel");
-  if (!panel || mode !== "garage") return 0;
-  return panel.getBoundingClientRect().right / innerWidth * (camera.right - camera.left);
+// In the garage the car stands in the middle of what the panel leaves free: beside it, or above it in a portrait window.
+function panelShift() {
+  const panel = document.getElementById("panel").getBoundingClientRect();
+  if (mode !== "garage" || !panel.width) return { x: 0, y: 0 };
+  const perPixel = (camera.right - camera.left) / innerWidth;
+  if (panel.top === 0) return { x: panel.right / 2 * perPixel, y: 0 };
+  const middle = (ui.caption.getBoundingClientRect().bottom + panel.top) / 2;
+  return { x: 0, y: (innerHeight / 2 - middle) * perPixel + 1 };  // 1 m up: the legs and wheels below are taller than the cargo
 }
 function updateCamera(dt, snap) {
   const s = sim.state();
-  const tx = mode === "garage" ? s.x - panelWorldWidth() / 2 : s.x + 2;
-  const ty = Math.max(s.y + 0.5, sim.geom.minY - 2);
+  const shift = panelShift();
+  const tx = mode === "garage" ? s.x - shift.x : s.x + 2;
+  const ty = Math.max(s.y + 0.5, sim.geom.minY - 2) - shift.y;
   if (snap) { cam.x = tx; cam.y = ty; }
   else { const k = 1 - Math.exp(-dt * 4); cam.x += (tx - cam.x) * k; cam.y += (ty - cam.y) * k; }
   camera.position.set(cam.x, cam.y, 5);

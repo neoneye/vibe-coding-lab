@@ -8,7 +8,8 @@ and if it passes the track.*
 - **Garage:** 11 sliders. Wheel sizes front and rear, wheel type (smooth, hex, gear, horse carriage, airless tire), motor speed and torque, leg length,
   chassis width and height, suspension, cargo, booster fuel.
 - **Run:** Space starts; Enter or a click starts and stops. Hold Space for the booster and use ← → to tilt.
-  On a touch screen, hold a finger anywhere on the picture for the booster.
+  On a touch screen, hold a finger anywhere on the picture for the booster; Stop is
+  then a small button in the corner. In a portrait window the panel lies below the car instead of beside it.
   The Music switch at the top right turns the music on or off and leaves the other sounds. M mutes sound
   and music (the help line then shows "muted"), F goes fullscreen (Esc or F leaves it), R restarts a run (also during the brief game-over
   pause), 1–7 picks a level. Stop and R keep the best score reached so far. Sound is suspended
