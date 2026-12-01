@@ -95,13 +95,13 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
       <div id="card">
         <h1>Camera Maze Horror</h1>
         <button id="btnMusic" title="Music in the menu, on or off">Music: on</button>
-        <p>Escape from a maze with your head. Sit in front of the camera as you normally do.</p>
+        <p>Fetch a rose from a maze with your head. Sit in front of the camera as you normally do.</p>
         <dl>
           <dt>Look</dt><dd>Turn or nod your head a little. The view moves about twice as far.</dd>
           <dt>Turn</dt><dd>Turn further and hold: you keep turning. The view stays where it is when your head comes back.</dd>
           <dt>Walk</dt><dd>Lean toward the screen. You walk where you look. Lean back to step back.</dd>
           <dt>Peek</dt><dd>Move your head sideways to look around a corner.</dd>
-          <dt>Escape</dt><dd>You are not alone. Find the way out before they find you.</dd>
+          <dt>Rose</dt><dd>Find the one rose in the maze and bring it back to the vending machines. You are not alone.</dd>
         </dl>
         <div class="btns">
           <button id="btnCamera">Use the camera</button>
@@ -217,13 +217,11 @@ const MazeCore = (() => {
     const m = { w, h, seed, open, P: PITCH, T: THICK, start: id(0, h - 1) };
     const dist = distances(m, m.start);
     const deadEnd = (i) => (open[i] & (open[i] - 1)) === 0;
-    m.exit = m.start;
-    for (let i = 0; i < w * h; i++) if (deadEnd(i) && (dist[i] > dist[m.exit] || m.exit === m.start)) m.exit = i;
-    if (m.exit === m.start) m.exit = dist.indexOf(Math.max(...dist));
-    m.deadEnds = [];
-    for (let i = 0; i < w * h; i++) if (deadEnd(i) && i !== m.start && i !== m.exit) m.deadEnds.push(i);
+    // Where the rose grows: far from the start, and in a dead end if there is one about as far.
+    const worth = (i) => dist[i] + (deadEnd(i) ? 3 : 0);
+    m.rose = dist.reduce((a, _, i) => (i !== m.start && (a === m.start || worth(i) > worth(a)) ? i : a), m.start);
     m.walls = wallBoxes(m);
-    m.boxes = m.walls.map((b) => ({ ...b }));   // what you bump into; the page adds the landmarks
+    m.boxes = m.walls.map((b) => ({ ...b }));   // what you bump into; the page adds the machines
     index(m);
     return m;
   }
@@ -243,6 +241,10 @@ const MazeCore = (() => {
     });
     return { ...at(-0.55, -0.3), yaw: Math.atan2(-d.dx, -d.dz) - k * 0.3, machines };
   }
+  const PICK_R = 0.8, HOME_R = 1.15;
+  // Where the rose stands: a little in from the middle of its cell, away from where you come in.
+  function roseSpot(m) { const c = centre(m, m.rose), d = DIRS.find((q) => m.open[m.rose] & q.b); return { x: c.x - d.dx * 0.35, z: c.z - d.dz * 0.35 }; }
+  const atMachines = (spot, p) => spot.machines.some(({ box: b }) => Math.hypot((b.x0 + b.x1) / 2 - p.x, (b.z0 + b.z1) / 2 - p.z) < HOME_R);
   function distances(m, from, parent) {
     const d = new Array(m.w * m.h).fill(-1); d[from] = 0;
     for (let q = [from], k = 0; k < q.length; k++) for (const s of DIRS) if (m.open[q[k]] & s.b) {
@@ -410,38 +412,38 @@ const MazeCore = (() => {
   const lensHalf = (fov, k) => Math.min(fov / 2 * DEG, lensLimit(k));
 
   // ---- Monsters ----
-  // The start is quiet. After a few turns something lies in wait (lurk), and the first meeting is an ambush: it comes
-  // when the player leans in toward the screen. The ambush itself does no harm. Then it hunts, more of its kind join,
-  // and being reached ends the run.
-  // Each kind has its own idea of where to go: straight after the player, to where the player is heading, or on its own
-  // rounds until the player is near. All of them lose interest for a while now and then.
-  const LOOPS = 0.2, MON_SPEED = 0.7, CATCH_R = 0.85, MON_R = 0.3, SCARE_T = 2.3, CAUGHT_T = 3.4, LEAN_IN = 0.65, STRIDE = 1.35;
-  const KINDS = [{ name: 'chaser', pace: 1, height: 3.05 }, { name: 'ambusher', pace: 0.94, height: 3.25 }, { name: 'prowler', pace: 1.12, height: 2.9 }];
-  const monsterCount = (m) => (m.w <= 5 ? 1 : m.w <= 8 ? 2 : m.w <= 12 ? 3 : 5);
+  // All is quiet until the rose is picked. On the way back something lies in wait (lurk), and the first meeting is an
+  // ambush: it comes when the player leans in toward the screen, and at the latest after a third of the way. The ambush
+  // itself does no harm. After it all of them are out, between the player and the machines, each around a post of its
+  // own. They come for a player who gets near, and lose interest after a while. Being reached ends the run.
+  // Each kind has its own way: straight after the player, to where the player is heading, or on long fast rounds with
+  // little attention to spare. sees: how near, in cells of path, the player can come before it takes notice.
+  const LOOPS = 0.35, MON_SPEED = 0.7, CATCH_R = 0.85, MON_R = 0.3, SCARE_T = 2.3, CAUGHT_T = 3.4, LEAN_IN = 0.65, STRIDE = 1.35;
+  const KINDS = [{ name: 'chaser', pace: 1, height: 3.05, sees: 3, round: 2 }, { name: 'ambusher', pace: 0.94, height: 3.25, sees: 4, round: 3 }, { name: 'prowler', pace: 1.12, height: 2.9, sees: 2, round: 5 }];
+  const monsterCount = (m) => (m.w <= 5 ? 2 : m.w <= 8 ? 3 : m.w <= 12 ? 5 : 8);
   class Hunt {
     constructor(m, seed = 1) {
       this.m = m; this.R = rng(seed * 31 + 7); this.max = monsterCount(m); this.monsters = []; this.events = [];
       this.phase = 'calm'; this.t = 0; this.turns = 0; this.dir = null; this.cell = m.start; this.leanT = 0; this.killer = null;
-      this.lurkAt = 3 + Math.floor(this.R() * 2); this.nextAt = 0; this.wait = 0;
-      this.fromStart = distances(m, m.start); this.toExit = distances(m, m.exit);
+      this.carrying = false; this.wait = 0; this.fromStart = distances(m, m.start); this.fromRose = distances(m, m.rose);
     }
     // player: { x, z, lean (0..1: how far in toward the screen), clear (free metres ahead) }. speed: the player's fastest walk.
-    // Returns what happened: 'rustle', 'scare', 'run', 'spawn', 'caught', 'over'.
+    // Returns what happened: 'rustle', 'scare', 'run', 'caught', 'over'.
     step(player, speed, dt) {
       this.events = []; this.t += dt;
       const cell = cellAt(this.m, player.x, player.z);
       if (cell !== this.cell) this.moved(cell);
-      if (this.phase === 'calm') { if (this.turns >= this.lurkAt) this.to('lurk', 0.8 + this.R() * 1.6, 'rustle'); }
+      if (this.phase === 'calm') { if (this.carrying && this.cell !== this.m.rose && (this.turns >= 1 || this.fromRose[this.cell] >= 2)) this.to('lurk', 0.8 + this.R() * 1.6, 'rustle'); }
       else if (this.phase === 'lurk') this.lurk(player, dt);
-      else if (this.phase === 'scare') { if (this.t > SCARE_T) { this.spawn(5, 8, 2.6); this.nextAt = this.turns + 4; this.to('hunt', 0, 'run'); } }
+      else if (this.phase === 'scare') { if (this.t > SCARE_T) { while (this.monsters.length < this.max) this.spawn(2.6); this.to('hunt', 0, 'run'); } }
       else if (this.phase === 'caught') { if (this.t > CAUGHT_T) this.to('over', 0, 'over'); }
       else if (this.phase === 'hunt') {
-        if (this.turns >= this.nextAt && this.monsters.length < this.max) { this.spawn(6, 99, 1); this.nextAt = this.turns + 5; this.events.push('spawn'); }
         for (const a of this.monsters) this.walk(a, player, speed, dt);
         for (const a of this.monsters) if (!(a.grace > 0) && Math.hypot(a.x - player.x, a.z - player.z) < CATCH_R) { this.killer = a; this.to('caught', 0, 'caught'); break; }
       }
       return this.events;
     }
+    take() { this.carrying = true; this.turns = 0; }   // the rose is picked
     to(phase, wait, event) { this.phase = phase; this.t = 0; this.wait = wait; this.leanT = 0; this.events.push(event); }
     moved(cell) {   // a turn is a change of direction from one cell to the next; going straight back is not one
       const d = DIRS.find((q) => this.cell + q.dz * this.m.w + q.dx === cell);
@@ -450,55 +452,55 @@ const MazeCore = (() => {
       this.cell = cell;
     }
     lurk(player, dt) {
-      const ready = player.lean >= LEAN_IN && player.clear > 1.1 && this.fromStart[this.cell] > 2;
-      this.leanT = ready ? this.leanT + dt : 0;
-      if (this.t > this.wait && this.leanT > 0.35) this.to('scare', 0, 'scare');
+      this.leanT = player.lean >= LEAN_IN && player.clear > 1.1 ? this.leanT + dt : 0;
+      if (this.t > this.wait && this.leanT > 0.35 || this.fromStart[this.cell] <= 0.65 * this.fromStart[this.m.rose]) this.to('scare', 0, 'scare');
     }
-    // A cell at a path distance from the player, away from the start and, if possible, not on the way out.
-    spawn(lo, hi, grace) {
-      const { m } = this, d = distances(m, this.cell), kind = KINDS[this.monsters.length % KINDS.length], all = [...d.keys()].filter((i) => i !== m.exit && i !== m.start);
-      const free = (i) => this.monsters.every((a) => a.cell !== i);
-      const tries = [(i) => d[i] >= lo && d[i] <= hi && this.fromStart[i] > 2 && this.toExit[i] > this.toExit[this.cell] - 2, (i) => d[i] >= lo && this.fromStart[i] > 2, (i) => d[i] >= lo];
-      let list = []; for (const f of tries) if (!list.length) list = all.filter((i) => free(i) && f(i));
-      if (!list.length) { const far = Math.max(...all.map((i) => d[i])); list = all.filter((i) => d[i] === far); }
-      const i = list[Math.floor(this.R() * list.length)], c = centre(m, i);
-      const a = { id: this.monsters.length, kind, height: kind.height, x: c.x, z: c.z, yaw: 0, cell: i, to: i, walked: 0, vel: 0, grace, mood: 'hunt', moodT: 24 + this.R() * 8, goal: i, dist: distances(m, i), seen: 0 };
+    // Between the player and the machines: the first one on the shortest way home, the others on it or near it, spread out.
+    spawn(grace) {
+      const { m, fromStart } = this, d = distances(m, this.cell), kind = KINDS[this.monsters.length % KINDS.length], home = d[m.start], slack = (i) => d[i] + fromStart[i] - home;
+      const fit = (near, off) => [...d.keys()].filter((i) => i !== m.start && d[i] >= near && fromStart[i] >= 2 && slack(i) <= off && this.monsters.every((a) => a.cell !== i));
+      let list = []; for (const [near, off] of [[4, this.monsters.length ? 4 : 0], [4, 8], [3, 99], [2, 99], [1, 999]]) if (!list.length) list = fit(near, off);
+      if (!list.length) { const all = [...d.keys()].filter((i) => i !== m.start && i !== this.cell), far = Math.max(...all.map((i) => d[i])); list = all.filter((i) => d[i] === far); }
+      const score = new Map(list.map((i) => [i, Math.min(6, ...this.monsters.map((a) => a.dist[i])) + 2 * this.R()])), i = list.reduce((a, b) => (score.get(b) > score.get(a) ? b : a)), c = centre(m, i);
+      const a = { id: this.monsters.length, kind, height: kind.height, x: c.x, z: c.z, yaw: 0, cell: i, to: i, walked: 0, vel: 0, grace, mood: 'wander', moodT: 0, goal: i, dist: distances(m, i), post: distances(m, i), seen: 0 };
       a.yaw = Math.atan2(centre(m, this.cell).x - a.x, centre(m, this.cell).z - a.z);
       this.monsters.push(a); return a;
     }
     target(a) {   // the cell it wants to be in
       const near = a.dist[this.cell];
       if (near <= 1) return this.cell;
-      if (a.mood === 'wander' || (a.kind.name === 'prowler' && near > 6)) { if (a.goal === a.cell) a.goal = this.away(a); return a.goal; }
+      if (a.mood === 'wander') { if (a.goal === a.cell || a.goal === this.m.start) a.goal = this.round(a); return a.goal; }
       if (a.kind.name === 'ambusher' && near > 3 && this.dir) {
         let i = this.cell; for (let k = 0; k < 3 && this.m.open[i] & this.dir.b; k++) i += this.dir.dz * this.m.w + this.dir.dx;
         return i;
       }
       return this.cell;
     }
-    away(a) { let i; do i = Math.floor(this.R() * this.m.w * this.m.h); while (i === this.m.exit || i === a.cell); return i; }
-    next(a) {   // the neighbour on the shortest way there; none of them goes into the exit
-      const { m } = this; let goal = this.target(a); if (goal === m.exit) goal = a.cell === this.cell ? a.cell : this.nearExit();
+    round(a) { const list = [...a.post.keys()].filter((i) => i !== a.cell && i !== this.m.start && a.post[i] <= a.kind.round); return list.length ? list[Math.floor(this.R() * list.length)] : a.cell; }
+    next(a) {   // the neighbour on the shortest way there; none of them goes into the start
+      const { m } = this; let goal = this.target(a); if (goal === m.start) goal = this.beside();
       const d = this.shut(goal); let best = a.cell;
       for (const s of DIRS) if (m.open[a.cell] & s.b) { const n = a.cell + s.dz * m.w + s.dx; if (d[n] >= 0 && (d[n] < d[best] || d[best] < 0)) best = n; }
       return best;
     }
-    nearExit() { const s = DIRS.find((q) => this.m.open[this.m.exit] & q.b); return this.m.exit + s.dz * this.m.w + s.dx; }
-    shut(from) {   // distances with the exit closed
-      const { m } = this, keep = m.open[m.exit], touch = DIRS.filter((s) => keep & s.b).map((s) => [m.exit + s.dz * m.w + s.dx, s.o]);
-      m.open[m.exit] = 0; for (const [i, b] of touch) m.open[i] &= ~b;
+    beside() { const s = DIRS.find((q) => this.m.open[this.m.start] & q.b); return this.m.start + s.dz * this.m.w + s.dx; }
+    shut(from) {   // distances with the start closed
+      const { m } = this, keep = m.open[m.start], touch = DIRS.filter((s) => keep & s.b).map((s) => [m.start + s.dz * m.w + s.dx, s.o]);
+      m.open[m.start] = 0; for (const [i, b] of touch) m.open[i] &= ~b;
       const d = distances(m, from);
-      m.open[m.exit] = keep; for (const [i, b] of touch) m.open[i] |= b;
+      m.open[m.start] = keep; for (const [i, b] of touch) m.open[i] |= b;
       return d;
     }
     walk(a, player, speed, dt) {
       const { m } = this, c = cellAt(m, a.x, a.z);
       if (c !== a.cell) { a.cell = c; a.dist = distances(m, c); }
       if (a.grace > 0) { a.grace -= dt; a.vel = 0; a.yaw += wrapPi(Math.atan2(player.x - a.x, player.z - a.z) - a.yaw) * Math.min(1, dt * 4); return; }
-      if ((a.moodT -= dt) < 0) { a.mood = a.mood === 'hunt' ? 'wander' : 'hunt'; a.moodT = a.mood === 'hunt' ? 20 + this.R() * 8 : 7 + this.R() * 3; a.goal = a.cell; }
+      const near = a.dist[this.cell]; a.moodT -= dt;
+      if (a.mood === 'wander') { if (near <= a.kind.sees && (a.moodT < 0 || near <= 1)) { a.mood = 'hunt'; a.moodT = 11 + this.R() * 5; } }
+      else if (a.moodT < 0 && near > 1 || near > a.kind.sees + 3) { a.mood = 'wander'; a.moodT = 5 + this.R() * 3; a.goal = a.cell; }
       let aim = centre(m, a.to);
       if (Math.hypot(aim.x - a.x, aim.z - a.z) < 0.15 || (a.to !== a.cell && a.dist[a.to] !== 1)) { a.to = this.next(a); aim = centre(m, a.to); }
-      const same = a.cell === this.cell && a.cell !== m.exit;
+      const same = a.cell === this.cell && a.cell !== m.start;
       if (same) { aim = player; a.to = a.cell; }
       let v = speed * a.kind.pace * (a.mood === 'wander' && !same ? 0.7 : 1);
       for (const b of this.monsters) if (b.id < a.id && Math.hypot(a.x - b.x, a.z - b.z) < 1.9) v *= 0.35;   // keep apart
@@ -511,16 +513,16 @@ const MazeCore = (() => {
         a.yaw += wrapPi(Math.atan2(dx, dz) - a.yaw) * (1 - Math.exp(-dt / 0.18));
       }
     }
-    // Where to go for someone who wants to get out alive: a way around them, or else away from them.
+    // Where to go for someone who wants to get home alive: a way around them, or else away from them.
     evade(here) {
-      const { m } = this, fear = (i) => Math.min(99, ...this.monsters.map((a) => a.dist[i]));
+      const { m } = this, home = m.start, fear = (i) => Math.min(99, ...this.monsters.map((a) => a.dist[i]));
       const n = m.w * m.h, cost = new Array(n).fill(Infinity), par = new Array(n).fill(-1), done = new Uint8Array(n); cost[here] = 0;
       for (;;) {
         let k = -1; for (let i = 0; i < n; i++) if (!done[i] && cost[i] < Infinity && (k < 0 || cost[i] < cost[k])) k = i;
-        if (k < 0 || k === m.exit) break; done[k] = 1;
+        if (k < 0 || k === home) break; done[k] = 1;
         for (const s of DIRS) if (m.open[k] & s.b) { const j = k + s.dz * m.w + s.dx, c = cost[k] + 1 + 60 * Math.exp(-0.8 * fear(j)); if (c < cost[j]) { cost[j] = c; par[j] = k; } }
       }
-      const out = [m.exit]; while (out[0] !== here) out.unshift(par[out[0]]);
+      const out = [home]; while (out[0] !== here) out.unshift(par[out[0]]);
       if (out.length > 1 && fear(out[1]) <= 1 && out.length > 2) {
         let best = here, f = -1; for (const s of DIRS) if (m.open[here] & s.b) { const j = here + s.dz * m.w + s.dx, q = fear(j) + (m.open[j] & (m.open[j] - 1) ? 0.5 : 0); if (q > f) { f = q; best = j; } }
         return [here, best];
@@ -529,12 +531,12 @@ const MazeCore = (() => {
     }
   }
 
-  // ---- Demo: a synthetic head that finds the way out through the same controls ----
+  // ---- Demo: a synthetic head that walks to a cell through the same controls ----
   class DemoHead {
     constructor(seed = 1) { this.R = rng(seed); this.h = { ...REST }; this.holdDir = 0; this.t = 0; }
-    step(m, rig, s, dt, hunt) {
+    step(m, rig, s, dt, hunt, goal = m.rose) {
       this.t += dt;
-      const here = cellAt(m, rig.x, rig.z), route = hunt?.monsters.length ? hunt.evade(here) : path(m, here, m.exit);
+      const here = cellAt(m, rig.x, rig.z), route = hunt?.monsters.length ? hunt.evade(here) : path(m, here, goal);
       let aim = centre(m, route[Math.min(1, route.length - 1)]);
       // Close to the corner: look at the cell after it already.
       if (route.length > 2 && Math.hypot(aim.x - rig.x, aim.z - rig.z) < 0.55) aim = centre(m, route[2]);
@@ -557,7 +559,7 @@ const MazeCore = (() => {
     }
   }
 
-  return { DEG, PITCH, THICK, DIRS, DEFAULTS, REST, CHANNELS, TURN_SPAN, BACK_START, BODY_R, HEAD_R, EYE, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, distances, path, index, moveCircle, clearance, headFromMatrix, meanHead, relative, OneEuro, HeadFilter, walkFromLean, lookOffset, turnFromYaw, lensK, lensRadius, lensAngle, lensLimit, lensHalf, LOOPS, MON_SPEED, CATCH_R, MON_R, SCARE_T, CAUGHT_T, LEAN_IN, STRIDE, KINDS, monsterCount, Hunt, Rig, DemoHead };
+  return { DEG, PITCH, THICK, DIRS, DEFAULTS, REST, CHANNELS, TURN_SPAN, BACK_START, BODY_R, HEAD_R, EYE, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, distances, path, index, moveCircle, clearance, headFromMatrix, meanHead, relative, OneEuro, HeadFilter, walkFromLean, lookOffset, turnFromYaw, lensK, lensRadius, lensAngle, lensLimit, lensHalf, LOOPS, MON_SPEED, CATCH_R, MON_R, SCARE_T, CAUGHT_T, LEAN_IN, STRIDE, KINDS, monsterCount, Hunt, Rig, DemoHead };
 })();
 
 const CMTests = {
@@ -573,10 +575,11 @@ const CMTests = {
       const w = 4 + seed % 9, h = 4 + (seed * 5) % 7, m = C.makeMaze(w, h, seed);
       check('connected', C.distances(m, m.start).every((d) => d >= 0), seed);
       for (let i = 0; i < w * h; i++) for (const d of C.DIRS) if (m.open[i] & d.b) check('symmetric', m.open[i + d.dz * w + d.dx] & d.o);
-      check('exit away from start', m.exit !== m.start);
+      check('rose away from start', m.rose !== m.start);
+      { const r = C.roseSpot(m); check('the rose is in its cell and free', C.cellAt(m, r.x, r.z) === m.rose && C.clearance(m, r.x, r.z) > 0.4, [seed]); }
       check('repeatable', C.makeMaze(w, h, seed).open.join() === m.open.join());
-      const p = C.path(m, m.start, m.exit);
-      check('path', p[0] === m.start && p[p.length - 1] === m.exit);
+      const p = C.path(m, m.start, m.rose);
+      check('path', p[0] === m.start && p[p.length - 1] === m.rose);
       for (let i = 0; i < w * h; i++) { const c = C.centre(m, i); check('cell centres are free', C.clearance(m, c.x, c.z) > 0.99, [seed, i]); }
     }
 
@@ -657,9 +660,9 @@ const CMTests = {
       check('eye stays out of walls', worstHead > C.HEAD_R - 0.02, worstHead);
     }
 
-    // The controls are enough to get out: a synthetic head, through the filter, solves mazes.
+    // The controls are enough to get around: a synthetic head, through the filter, finds the rose.
     for (let seed = 1; seed <= 25; seed++) {
-      const m = C.makeMaze(8, 8, seed), g = new C.Rig(), d = new C.DemoHead(seed), f = new C.HeadFilter(), c = C.centre(m, m.start), e = C.centre(m, m.exit);
+      const m = C.makeMaze(8, 8, seed), g = new C.Rig(), d = new C.DemoHead(seed), f = new C.HeadFilter(), c = C.centre(m, m.start), e = C.centre(m, m.rose);
       const R = C.rng(seed); g.place(c.x, c.z, 0);
       let t = 0; const st = { ...S, hold: seed % 5 !== 0 };
       let rel = C.REST, next = 0;
@@ -668,7 +671,7 @@ const CMTests = {
         if (t >= next) { next += 1 / 30; rel = f.filter({ ...raw, yaw: raw.yaw + (R() - 0.5), lean: raw.lean + (R() - 0.5) * 2 }, t); }   // 30 fps camera with noise
         g.step(m, rel, {}, st, dt); t += dt;
       }
-      check('demo head finds the exit', t < 400, `seed ${seed}`);
+      check('demo head finds the rose', t < 400, `seed ${seed}`);
     }
 
     // Vending machines at the start: inside the path, against a wall, not in the way.
@@ -680,9 +683,11 @@ const CMTests = {
       check('room at the start', C.clearance(m, p.x, p.z) > C.BODY_R && C.cellAt(m, p.x, p.z) === m.start, [size, seed]);
       for (let i = 0; i < size * size; i++) { const c = C.centre(m, i); check('the middle of the path is free', C.clearance(m, c.x, c.z) > C.BODY_R, [size, seed, i]); }
       if (size !== 8) continue;
-      const g = new C.Rig(), d = new C.DemoHead(seed), e = C.centre(m, m.exit); g.place(p.x, p.z, p.yaw);
-      let t = 0; for (; t < 300 && Math.hypot(g.x - e.x, g.z - e.z) > 0.6; t += dt) g.step(m, d.step(m, g, S, dt), {}, S, dt);
-      check('past the machines and out', t < 300, seed);
+      const g = new C.Rig(), d = new C.DemoHead(seed), e = C.roseSpot(m); g.place(p.x, p.z, p.yaw);
+      let t = 0; for (; t < 300 && Math.hypot(g.x - e.x, g.z - e.z) > C.PICK_R; t += dt) g.step(m, d.step(m, g, S, dt), {}, S, dt);
+      check('past the machines to the rose', t < 300, seed);
+      for (t = 0; t < 300 && !C.atMachines(p, g); t += dt) g.step(m, d.step(m, g, S, dt, null, m.start), {}, S, dt);
+      check('and back to the machines', t < 300, seed);
     }
 
     // Monsters.
@@ -696,40 +701,55 @@ const CMTests = {
     }
     for (let seed = 1; seed <= 20; seed++) {
       const m = C.makeMaze(8, 8, seed, LOOPS), h = new C.Hunt(m, seed), at = (i, o) => ({ ...C.centre(m, i), lean: 0, clear: 2, ...o });
-      for (let k = 0; k < 600; k++) h.step(at(m.start, { lean: 1 }), 1.3, dt);
-      check('quiet at the start', h.phase === 'calm' && h.monsters.length === 0);
-      const far = C.distances(m, m.start).findIndex((d) => d === 8);
-      h.turns = 9; h.cell = far; for (let k = 0; k < 900; k++) h.step(at(far, {}), 1.3, dt);
-      check('no ambush while leaning back', h.phase === 'lurk' && h.monsters.length === 0, h.phase);
-      const ev = []; for (let k = 0; k < 900 && h.phase !== 'hunt'; k++) { ev.push(...h.step(at(far, { lean: 1 }), 1.3, dt)); }
-      check('the first meeting is the ambush, then one monster', ev.join() === 'scare,run' && h.monsters.length === 1, ev.join());
-      const a = h.monsters[0], d0 = C.distances(m, far)[a.cell];
-      check('it starts some way off', d0 >= 4 && a.cell !== m.exit && a.cell !== m.start, d0);
-      let caught = 0, t = 0, worst = 9, inExit = false, g0 = 0;
-      for (; t < 120 && !caught; t += dt) { const e = h.step(at(far, {}), 1.3, dt); if (e.includes('caught')) caught = t; for (const b of h.monsters) { worst = Math.min(worst, C.clearance(m, b.x, b.z)); inExit ||= b.cell === m.exit; } if (t < 2) g0 = a.walked; }
-      check('it waits before it comes', g0 === 0); check('standing still gets you caught', caught > 3, [seed, caught]);
-      check('monsters stay out of walls and the exit', worst > C.MON_R - 0.02 && !inExit, worst);
+      const way = C.path(m, m.start, m.rose), back = [...way].reverse();
+      for (const i of way) for (let k = 0; k < 120; k++) h.step(at(i, { lean: 1 }), 1.3, dt);
+      check('quiet on the way to the rose', h.phase === 'calm' && h.monsters.length === 0);
+      h.take(); for (let k = 0; k < 600; k++) h.step(at(m.rose, { lean: 1 }), 1.3, dt);
+      check('quiet at the rose', h.phase === 'calm');
+      const ev = []; let n = 1; for (; n < back.length && !ev.includes('rustle'); n++) for (let k = 0; k < 30; k++) ev.push(...h.step(at(back[n], {}), 1.3, dt));
+      check('something stirs on the way back', ev.join() === 'rustle' && n < back.length / 2, [seed, ev.join(), n, back.length]);
+      const here = back[n - 1]; for (let k = 0; k < 900; k++) ev.push(...h.step(at(here, {}), 1.3, dt));
+      check('no ambush while leaning back', h.phase === 'lurk', h.phase);
+      const i2 = new C.Hunt(m, seed); i2.phase = 'lurk'; i2.carrying = true; const e2 = []; for (const i of back.slice(1)) for (let k = 0; k < 30; k++) e2.push(...i2.step(at(i, {}), 1.3, dt));
+      check('it comes anyway before home', e2[0] === 'scare', e2.join());
+      for (let k = 0; k < 900 && h.phase !== 'hunt'; k++) ev.push(...h.step(at(here, { lean: 1 }), 1.3, dt));
+      check('then the ambush and all of them', ev.join() === 'rustle,scare,run' && h.monsters.length === C.monsterCount(m), ev.join());
+      const d = C.distances(m, here), s = C.distances(m, m.start);
+      for (const a of h.monsters) check('it starts some way off, on the way home', d[a.cell] >= 3 && s[a.cell] >= 1 && d[a.cell] + s[a.cell] <= d[m.start] + 8, [seed, a.id, d[a.cell], s[a.cell], d[m.start]]);
+      check('one is on the shortest way', h.monsters.some((a) => d[a.cell] + s[a.cell] === d[m.start]), seed);
+      let t = 0, worst = 9, inStart = false, g0 = 0; const a = h.monsters[0];
+      for (; t < 60 && h.phase === 'hunt'; t += dt) { h.step(at(here, {}), 1.3, dt); for (const b of h.monsters) { worst = Math.min(worst, C.clearance(m, b.x, b.z)); inStart ||= b.cell === m.start; } if (t < 2) g0 = a.walked; }
+      check('it waits before it comes', g0 === 0);
+      check('monsters stay out of walls and the start', worst > C.MON_R - 0.02 && !inStart, worst);
+      const h3 = new C.Hunt(m, seed); h3.phase = 'hunt'; h3.cell = h3.m.rose; h3.spawn(0); const b = h3.monsters[0], by = [...C.distances(m, b.cell)].findIndex((q) => q === 2); let got = 0;
+      if (by !== m.start) { for (let q = 0; q < 60 && !got; q += dt) if (h3.step(at(by, {}), 1.3, dt).includes('caught')) got = q; check('standing near one gets you caught', got > 0.3, [seed, got]); }
     }
     for (let seed = 1; seed <= 6; seed++) {   // they keep moving
-      const m = C.makeMaze(12, 12, seed, LOOPS), h = new C.Hunt(m, seed); h.phase = 'hunt'; h.nextAt = 999; h.cell = m.start; for (let k = 0; k < 3; k++) h.spawn(6, 99, 0);
+      const m = C.makeMaze(12, 12, seed, LOOPS), h = new C.Hunt(m, seed); h.phase = 'hunt'; h.cell = m.rose; for (let k = 0; k < 3; k++) h.spawn(0);
       const seen = h.monsters.map(() => new Set());
       h.cell = -1;   // the player is nowhere
-      for (let t = 0; t < 90; t += dt) { for (const a of h.monsters) { a.mood = 'wander'; a.moodT = 9; h.walk(a, { x: -50, z: -50 }, 1.3, dt); seen[a.id].add(a.cell); } }
-      check('monsters get around', seen.every((q) => q.size > 12), seen.map((q) => q.size).join());
+      for (let t = 0; t < 90; t += dt) for (const a of h.monsters) { h.walk(a, { x: -50, z: -50 }, 1.3, dt); seen[a.id].add(a.cell); }
+      check('monsters go their rounds', seen.every((q) => q.size >= 3), seen.map((q) => q.size).join());
     }
-    let got = 0, scares = 0; const RUNS = 40;
-    for (let seed = 1; seed <= RUNS; seed++) {   // an attentive player usually gets out, through the same head control
-      const m = C.makeMaze(8, 8, seed, LOOPS), h = new C.Hunt(m, seed), g = new C.Rig(), d = new C.DemoHead(seed), c = C.centre(m, m.start), e = C.centre(m, m.exit);
-      g.place(c.x, c.z, 0); let t = 0, dead = false;
-      while (t < 300 && !dead && Math.hypot(g.x - e.x, g.z - e.z) > 0.6) {
-        const held = h.phase === 'scare'; if (!held) g.step(m, d.step(m, g, S, dt, h), {}, S, dt);
-        const ev = h.step({ x: g.x, z: g.z, lean: g.vel / S.speed, clear: 2 }, S.speed * C.MON_SPEED, dt);
-        if (ev.includes('scare')) scares++; dead = ev.includes('caught'); t += dt;
+    const RUNS = 40;
+    for (const size of [5, 8, 12]) {   // an attentive player usually gets home, through the same head control
+      let got = 0, late = 0, scares = 0, back = 0;
+      for (let seed = 1; seed <= RUNS; seed++) {
+        const m = C.makeMaze(size, size, seed, LOOPS), p = C.startSpot(m), r = C.roseSpot(m), h = new C.Hunt(m, seed), g = new C.Rig(), d = new C.DemoHead(seed);
+        m.boxes.push(...p.machines.map((q) => q.box)); C.index(m); g.place(p.x, p.z, p.yaw); let t = 0, dead = false, home = false;
+        while (t < 400 && !dead && !home) {
+          if (h.phase !== 'scare') g.step(m, d.step(m, g, S, dt, h, h.carrying ? m.start : m.rose), {}, S, dt);
+          if (!h.carrying && Math.hypot(g.x - r.x, g.z - r.z) < C.PICK_R) { h.take(); back++; }
+          const ev = h.step({ x: g.x, z: g.z, lean: g.vel / S.speed, clear: 2 }, S.speed * C.MON_SPEED, dt);
+          if (ev.includes('scare')) scares++; dead = ev.includes('caught'); t += dt;
+          home = h.carrying && C.atMachines(p, g);
+        }
+        if (home) got++; else if (!dead) late++;
+        if (home) check('nobody gets home without meeting them', h.phase === 'hunt', [size, seed, h.phase]);
       }
-      if (!dead && t < 300) got++;
+      console.log(`${size} x ${size}: home ${got} of ${RUNS}, ${late} out of time, ${scares} ambushed`);
+      check('every one reaches the rose and is ambushed', back === RUNS && scares === RUNS, [size, back, scares]); check('getting home is possible', got >= RUNS * 0.6, [size, got]);
     }
-    console.log(`escaped ${got} of ${RUNS}, ambushed ${scares}`);
-    check('escaping is possible', got >= RUNS * 0.6, got); check('the ambush usually comes', scares >= RUNS * 0.7, scares);
     console.log(ok ? `all ${n} checks passed` : 'FAILED');
     return ok;
   },
@@ -737,7 +757,7 @@ const CMTests = {
 </script>
 <script type="module">
 import * as THREE from 'three';
-const { DEG, THICK, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, index, clearance, Hunt, KINDS, monsterCount, LOOPS, MON_SPEED, SCARE_T, CAUGHT_T, STRIDE, headFromMatrix, meanHead, relative, HeadFilter, walkFromLean, turnFromYaw, lensK, lensRadius, lensAngle, lensHalf, Rig, DemoHead, DEFAULTS, REST, TURN_SPAN, BACK_START } = MazeCore;
+const { DEG, THICK, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, index, clearance, Hunt, KINDS, monsterCount, LOOPS, MON_SPEED, SCARE_T, CAUGHT_T, STRIDE, headFromMatrix, meanHead, relative, HeadFilter, walkFromLean, turnFromYaw, lensK, lensRadius, lensAngle, lensHalf, Rig, DemoHead, DEFAULTS, REST, TURN_SPAN, BACK_START } = MazeCore;
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const stage = $('stage'), video = $('video');
@@ -1051,7 +1071,7 @@ const cache = {};
 const once = (k, fn) => cache[k] || (cache[k] = fn());
 
 // ---- Building the maze ----
-// At the first scare in a maze the hedges are gone and tiled walls stand in their place, until the next maze.
+// At the scare on the way back the hedges are gone and tiled walls stand in their place, until the run is over.
 let walled = false, sets = null;
 function showWalls() {
   if (!sets) return;
@@ -1069,8 +1089,7 @@ const THEMES = {
   stone: { height: 2.5, tile: 2.4, exposure: 1.15 },
   grid: { height: 2.2, tile: 2.2, exposure: 1.0 },
 };
-let scene = null, maze = null, theme = null, lamp = null, lampTarget = null, exitPos = null;
-const landmarks = [];   // [{ cell, colour }]
+let scene = null, maze = null, theme = null, lamp = null, lampTarget = null;
 
 class Quads {   // merged quads with UVs in metres and a darker foot
   constructor() { this.p = []; this.n = []; this.u = []; this.c = []; this.i = []; }
@@ -1203,21 +1222,13 @@ function skyDome() {
   const o = new THREE.Mesh(new THREE.SphereGeometry(180, 48, 24), new THREE.MeshBasicMaterial({ map: t, side: THREE.BackSide, fog: false, depthWrite: false }));
   o.renderOrder = -1; return o;
 }
-const SHAPES = [
-  () => new THREE.SphereGeometry(0.24, 32, 20), () => new THREE.ConeGeometry(0.24, 0.5, 32), () => new THREE.BoxGeometry(0.36, 0.36, 0.36),
-  () => new THREE.TorusGeometry(0.19, 0.075, 18, 40), () => new THREE.IcosahedronGeometry(0.27), () => new THREE.CylinderGeometry(0.17, 0.17, 0.46, 32),
-  () => new THREE.TorusKnotGeometry(0.16, 0.055, 90, 12), () => new THREE.OctahedronGeometry(0.28), () => new THREE.CylinderGeometry(0.24, 0.24, 0.42, 3),
-];
-const COLOURS = [0xd84a3a, 0xe9b22f, 0x3d7fd6, 0xe77fb0, 0xf2efe4, 0x8d5bd0, 0x2fb3a4, 0xe5772b];
-// A dead end's opening: the side it is entered from.
-const openDir = (m, i) => MazeCore.DIRS.find((d) => m.open[i] & d.b);
 function build() {
   if (scene) scene.traverse((o) => { o.geometry?.dispose(); if (o.material && !Object.values(cache).includes(o.material)) { if (o.material.map && !Object.values(cache).some((c) => c === o.material.map || c.map === o.material.map)) o.material.map.dispose(); o.material.dispose(); } o.shadow?.map?.dispose(); if (o.isInstancedMesh) o.dispose(); });
   const name = opt.theme, T = { ...THEMES[name] }, m = maze;
   if (name === 'stone' && opt.monsters) T.height = 2.15;   // an open vault, with walls they look over
   theme = name; scene = new THREE.Scene(); sets = null; renderer.toneMappingExposure = T.exposure; lamp = null;
   const W = m.w * m.P, D = m.h * m.P;
-  let wallMat, stand;
+  let wallMat;
   if (name === 'hedge') {
     scene.background = new THREE.Color(0xd3e3ec); scene.fog = new THREE.Fog(0xc9dbe0, 14, 75);
     const sky = skyDome(), hemi = new THREE.HemisphereLight(0xd6e6ff, 0x8a8a58, 2.3); scene.add(sky, hemi);
@@ -1237,7 +1248,6 @@ function build() {
       for (let i = 0; i < uv.count; i++) uv.setXY(i, (at.position.getX(i) + W / 2) / (2 * m.P), (at.position.getZ(i) + D / 2) / (2 * m.P));   // a bulge in the middle of each cell
       sets = { posters, before: [sky, leaves, floor], after: [grey, slabs, tiles], hemi, sun, lawn: lawn.material };
     }
-    stand = new THREE.MeshStandardMaterial({ color: 0xb9b2a2, roughness: 0.9 });
   } else if (name === 'stone') {
     scene.background = new THREE.Color(0x030302); scene.fog = new THREE.FogExp2(0x030302, 0.09);
     scene.add(new THREE.HemisphereLight(0x8d9cb0, 0x3a3025, 0.4));
@@ -1246,56 +1256,88 @@ function build() {
     const fl = once('flag', flagstones);
     scene.add(plane(m, 0, 2.4, new THREE.MeshStandardMaterial({ ...fl, roughness: 0.85 })), plane(m, opt.monsters ? 5 : T.height, 2.4, new THREE.MeshStandardMaterial({ ...once('stone', stoneWall), color: 0xa09a90, roughness: 1 }), true));
     scene.add(contactShadow(m, 0.006, 0.8));
-    stand = new THREE.MeshStandardMaterial({ color: 0x8d8678, roughness: 0.9 });
   } else {
     scene.background = new THREE.Color(0x05030f); scene.fog = new THREE.FogExp2(0x05030f, 0.075);
     scene.add(new THREE.HemisphereLight(0xffffff, 0x8080ff, 1.2));
     wallMat = new THREE.MeshBasicMaterial({ map: once('gridWall', () => gridTexture('#4df3ff', '#07122a', 4)), vertexColors: true });
     scene.add(plane(m, 0, 2.4, new THREE.MeshBasicMaterial({ map: once('gridFloor', () => gridTexture('#ff5fd2', '#12061f', 2)) })));
-    stand = new THREE.MeshStandardMaterial({ color: 0x4a3f9a, roughness: 0.6, emissive: 0x1d1650 });
   }
   addMonsters();
   const walls = new THREE.Mesh(wallGeometry(m, T.height, T.tile, name === 'grid' ? 1 : 0.45), wallMat);
   walls.castShadow = walls.receiveShadow = true; scene.add(walls);
   if (sets) { sets.before.push(walls); showWalls(); }
 
-  // Something different in every dead end, to find your way by.
-  m.boxes = m.walls.map((b) => ({ ...b })); landmarks.length = 0;
-  const R = rng(m.seed * 13 + 1);
-  const ends = m.deadEnds.slice(0, 60);
-  ends.forEach((cell, i) => {
-    const c = centre(m, cell), d = openDir(m, cell), x = c.x - d.dx * 0.5, z = c.z - d.dz * 0.5, colour = COLOURS[(i * 3 + m.seed) % COLOURS.length];
-    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.27, 0.85, 8), stand); ped.position.set(x, 0.425, z);
-    const obj = new THREE.Mesh(SHAPES[(i * 2 + Math.floor(R() * 2)) % SHAPES.length](), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.35, emissive: colour, emissiveIntensity: name === 'hedge' ? 0.06 : 0.3 }));
-    obj.position.set(x, 1.15, z); obj.rotation.y = R() * 6.28;
-    for (const o of [ped, obj]) { o.castShadow = o.receiveShadow = true; scene.add(o); }
-    m.boxes.push({ x0: x - 0.2, x1: x + 0.2, z0: z - 0.2, z1: z + 0.2 });
-    landmarks.push({ cell, colour });
-  });
-
+  m.boxes = m.walls.map((b) => ({ ...b }));
   // Two vending machines where the player starts.
-  startSpot(m).machines.forEach((q, i) => { const v = vendingMachine(i); v.position.set(q.x, 0, q.z); v.rotation.y = q.yaw; scene.add(v); m.boxes.push(q.box); });
+  spot = startSpot(m); spot.machines.forEach((q, i) => { const v = vendingMachine(i); v.position.set(q.x, 0, q.z); v.rotation.y = q.yaw; scene.add(v); m.boxes.push(q.box); });
 
-  // The exit: an arch with a column of light.
-  exitPos = centre(m, m.exit);
-  const d = openDir(m, m.exit);
-  for (const s of [-0.72, 0.72]) { const x = exitPos.x + (d.dx ? 0 : s), z = exitPos.z + (d.dx ? s : 0); m.boxes.push({ x0: x - 0.09, x1: x + 0.09, z0: z - 0.09, z1: z + 0.09 }); }
   index(m);
-  const arch = new THREE.Group(); arch.position.set(exitPos.x, 0, exitPos.z); arch.rotation.y = d.dx ? Math.PI / 2 : 0;
-  const am = name === 'grid' ? new THREE.MeshBasicMaterial({ color: 0xf6ff8a }) : new THREE.MeshStandardMaterial({ color: name === 'hedge' ? 0xe9e2d0 : 0xb0a488, roughness: 0.8 });
-  for (const s of [-1, 1]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 1.75, 20), am); p.position.set(s * 0.72, 0.875, 0); arch.add(p); }
-  const bow = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.09, 14, 40, Math.PI), am); bow.position.y = 1.72; bow.scale.y = name === 'hedge' ? 1 : 0.8; arch.add(bow);
-  arch.traverse((o) => { o.castShadow = true; }); scene.add(arch);
-  // Soft column: brightest where the surface faces you, fading out at the rim and toward the top.
-  const tall = name === 'stone' ? T.height : 7, beam = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, tall, 48, 1, true), new THREE.ShaderMaterial({
-    uniforms: { k: { value: name === 'hedge' ? 0.5 : 0.42 } }, transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: 'varying vec2 v; varying vec3 n, p; void main() { v = uv; n = normal; p = (modelMatrix * vec4(position, 1.0)).xyz - cameraPosition; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: 'uniform float k; varying vec2 v; varying vec3 n, p; void main() { float f = pow(abs(dot(normalize(n.xz), normalize(p.xz))), 2.5); float e = pow(max(1.0 - v.y, 0.0), 0.7) * smoothstep(0.0, 0.03, v.y); gl_FragColor = vec4(vec3(1.0, 0.86, 0.45) * f * e * k, 1.0); }',
-  }));
-  beam.position.set(exitPos.x, tall / 2, exitPos.z); scene.add(beam);
-  if (name !== 'hedge') { const l = new THREE.PointLight(0xffe6a0, 5, 3.2, 1.6); l.position.set(exitPos.x, 1.4, exitPos.z); scene.add(l); }
+  // The one rose, growing out of the path, and the same rose in the player's hand.
+  rosePos = roseSpot(m); rose = roseModel(0.82, 3, 1.5); rose.position.set(rosePos.x, 0, rosePos.z); rose.rotation.y = m.seed; rose.traverse((o) => { o.castShadow = o.receiveShadow = true; });
+  if (name !== 'hedge') { const l = new THREE.PointLight(0xff8a8a, 1.6, 3, 1.5); l.position.set(0.25, 1.3, 0.25); rose.add(l); }
+  held = roseModel(HELD, 1, 1); scene.add(rose, held); showRose();
   warm = opt.monsters;
   renderer.shadowMap.enabled = name === 'hedge'; renderer.shadowMap.needsUpdate = true;
+}
+
+// ---- The rose ----
+let rose = null, held = null, rosePos = null, spot = null, carrying = false;
+const HELD = 0.3, BACK = ['You have the rose', 'Bring it back to the vending machines'];
+function showRose() { if (rose) { rose.visible = !carrying; held.visible = carrying; } }
+// One petal: a curved patch that starts at the middle and opens toward its rim. t is 0 for the innermost and 1 for the outermost.
+function petal(t, turn) {
+  const nu = 12, nv = 10, p = [], idx = [], c = [], wide = 1.9 - 1.05 * Math.pow(t, 0.6), tall = 0.058 - 0.01 * t, rim = 0.004 + 0.034 * Math.pow(t, 0.85), flare = 0.017 * t * t * t;
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
+    const u = i / nu * 2 - 1, v = j / nv, a = turn + u * wide * (0.55 + 0.45 * Math.sin(Math.min(1, v * 1.4) * Math.PI / 2)), round = 1 - 0.3 * Math.pow(Math.abs(u), 3);   // a rounded rim
+    const cup = Math.pow(Math.sin(Math.min(1, v * 1.25) * Math.PI / 2), 0.8), curl = Math.max(0, (v - 0.7) / 0.3);
+    const r = 0.002 + rim * cup * (1 + 0.1 * u * u) + flare * Math.pow(v, 4) - 0.005 * (1 - t) * curl, y = tall * Math.pow(v, 1.2) * round - 0.012 * t * t * curl * curl - 0.006 * t + 0.0012 * Math.sin(u * 4 + turn * 3) * curl;
+    p.push(r * Math.cos(a), y, r * Math.sin(a)); const k = (0.22 + 0.62 * v * v + 0.16 * t) * (0.94 + 0.06 * Math.cos(turn * 5)); c.push(0.72 * k, 0.012 * k, 0.035 * k);
+  }
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const k = j * (nu + 1) + i; idx.push(k, k + nu + 1, k + 1, k + 1, k + nu + 1, k + nu + 2); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(p.length / 3 * 2), 2)); g.setIndex(idx); g.computeVertexNormals(); return g;
+}
+function leaflet(len, wide) {   // in the plane y = 0 from the origin along x, folded a little at the middle rib
+  const n = 8, p = [], idx = [];
+  for (let i = 0; i <= n; i++) { const t = i / n, w = wide * Math.sin(Math.PI * Math.pow(t, 0.8)) * (1 + 0.1 * (i % 2)), x = t * len, y = -0.18 * len * t * t; p.push(x, y, 0, x, y + w * 0.35, w, x, y + w * 0.35, -w); }
+  for (let i = 0; i < n; i++) { const k = i * 3; idx.push(k, k + 1, k + 3, k + 1, k + 4, k + 3, k, k + 3, k + 2, k + 2, k + 3, k + 5); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(p.length / 3 * 2), 2)); g.setIndex(idx); g.computeVertexNormals(); return g;
+}
+// Standing on y = 0: a stem this tall with so many leaves, and the flower on it, size times the natural one.
+function roseModel(tall, leaves, size) {
+  const R = rng(19), M = new THREE.Matrix4(), green = col(0x2c5a22), dark = col(0x214a1c), thorn = col(0x5b4a2a), parts = [], flower = [];
+  const line = new THREE.CatmullRomCurve3([V3(0, 0, 0), V3(0.012, tall * 0.3, 0.008), V3(-0.012, tall * 0.65, -0.006), V3(0, tall, 0)]), thick = 0.0045 * (1 + size) / 2 + 0.001;
+  parts.push([new THREE.TubeGeometry(line, 24, thick, 8), null, green]);
+  for (let k = 0; k < tall * 16; k++) { const q = line.getPoint((k + 0.6) / (tall * 16 + 1)), a = k * 2.2; parts.push([new THREE.ConeGeometry(0.003 * size, 0.013 * size, 6).rotateZ(-Math.PI / 2).translate(thick + 0.004 * size, 0, 0), M.clone().makeRotationY(a).setPosition(q), thorn]); }
+  for (let k = 0; k < leaves; k++) {
+    const q = line.getPoint(0.32 + 0.5 * k / Math.max(1, leaves) + 0.12 * (leaves === 1)), a = k * 2.5 + 0.7, len = 0.07 * size, root = M.clone().makeRotationY(a).setPosition(q), up = M.clone().makeRotationZ(0.45);
+    parts.push([new THREE.CylinderGeometry(0.0016, 0.0022, len, 6).rotateZ(-Math.PI / 2).translate(len / 2, 0, 0), root.clone().multiply(up), green]);
+    for (const [x, turn, s] of [[1, 0, 1], [0.95, 1.15, 0.8], [0.95, -1.15, 0.8], [0.5, 1.25, 0.68], [0.5, -1.25, 0.68]]) parts.push([leaflet(0.062 * size * s, 0.021 * size * s), root.clone().multiply(up).multiply(M.clone().makeTranslation(len * x, 0, 0)).multiply(M.clone().makeRotationY(turn)), R() < 0.5 ? green : dark]);
+  }
+  const top = M.clone().makeScale(size, size, size).setPosition(0, tall, 0);
+  parts.push([new THREE.SphereGeometry(0.011, 12, 8), top.clone().multiply(M.clone().makeScale(1, 0.9, 1)), green]);
+  for (let k = 0; k < 5; k++) parts.push([leaflet(0.04, 0.007), top.clone().multiply(M.clone().makeRotationY(k * 1.257)), green]);   // sepals
+  const N = 28; for (let k = 0; k < N; k++) flower.push([petal(k / (N - 1), k * 2.4), top.clone(), null]);
+  const G = new THREE.Group(), glow = theme === 'grid' ? 0.4 : theme === 'stone' ? 0.1 : 0.03;
+  G.add(new THREE.Mesh(merged(parts), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, side: THREE.DoubleSide })), new THREE.Mesh(merged(flower), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, side: THREE.DoubleSide, emissive: 0xb00018, emissiveIntensity: glow })));
+  return G;
+}
+// The way out into the picture at a place on the screen (-1..1 each way), in the camera's frame, through either lens.
+function screenRay(sx, sy) {
+  if (!opt.fisheye) { const t = Math.tan(camera.fov * DEG / 2); return V3(sx * t * camera.aspect, sy * t, -1).normalize(); }
+  const U = lensMat.uniforms, px = sx * U.ext.value.x, py = sy * U.ext.value.y, r = Math.hypot(px, py), a = Math.min(lensAngle(r, U.k.value) || 1.2, 1.35), k = r > 1e-9 ? Math.sin(a) / r : 0;
+  return V3(px * k, py * k, -Math.cos(a));
+}
+function holdRose(now) {   // in the lower right of the picture, swaying with the steps
+  if (!held?.visible) return;
+  if (opt.fisheye && lens.stale) setupLens();
+  const tight = opt.fisheye && opt.circle ? 0.62 : 1, sway = Math.sin(rig.walked * 4.6) * 0.012, slow = Math.sin(now / 900) * 0.006;
+  held.quaternion.copy(camera.quaternion).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.5, 0.4, 0.14 + sway * 2)));
+  held.position.copy(screenRay(0.56 * tight, -0.5 * tight)).multiplyScalar(opt.fisheye ? 0.42 : 0.6).add(V3(sway, Math.abs(sway) * 0.7 + slow, 0)).applyQuaternion(camera.quaternion).add(camera.position).sub(V3(0, HELD + 0.02, 0).applyQuaternion(held.quaternion));   // the flower is at that place
+}
+function pickRose() {
+  carrying = true; showRose(); if (theme === 'hedge') renderer.shadowMap.needsUpdate = true;
+  hunt?.take(); flash(...BACK);
+  if (soundOn()) { const t = audio.currentTime; burst(audio.bus, t, 3200, 1.5, 0.09, 0.5); tone(audio.bus, t + 0.12, 659, 659, 0.7, 0.16); tone(audio.bus, t + 0.28, 988, 988, 1.1, 0.14); }
 }
 
 // ---- Monsters ----
@@ -1599,8 +1641,7 @@ function stepMonsters(dt) {
   for (const e of h.step({ x: rig.x, z: rig.z, lean, clear: h.phase === 'lurk' ? clearAhead() : 2 }, opt.speed * opt.monSpeed / 100, dt)) {
     if (e === 'rustle') rustle();
     else if (e === 'scare') { scream(1.35); shake = 1; shotN = 0; }
-    else if (e === 'run') { flash('Run', 'Watch for heads above the walls, and listen.'); roar(h.monsters[0]); }
-    else if (e === 'spawn') roar(h.monsters[h.monsters.length - 1]);
+    else if (e === 'run') { flash('Get the rose home', 'They stand in the way. Watch for heads above the walls, go around.'); roar(h.monsters[0]); }
     else if (e === 'caught') { scream(1.3, 0.85); shake = 1; flashMsg = null; shotN = 0; }
     else if (e === 'over') { restart(); return; }
   }
@@ -1725,7 +1766,7 @@ function pastePosters() {
     const id = i * 16 + d.b; if (m.open[i] & d.b) continue;
     if (big.has(id)) put(i, d, 0, 1.0, 0.56, turn++, (R() - 0.5) * 0.04);
     else if (sure.has(id) && !near.includes(i)) some(i, d);
-    else if (i !== m.start && i !== m.exit && !near.includes(i) && R() < 0.15) some(i, d);
+    else if (i !== m.start && !near.includes(i) && R() < 0.15) some(i, d);
   }
   o.geometry.dispose(); o.geometry = q.geometry();
 }
@@ -1740,8 +1781,11 @@ function newMaze(s) {
 function restart() {
   const p = startSpot(maze);
   rig.place(p.x, p.z, p.yaw); visited = new Set([maze.start]); won = 0; demo = new DemoHead(seed);
+  carrying = false; showRose(); if (walled) { walled = false; showWalls(); } renderer.shadowMap.needsUpdate = true;   // a new run starts between the hedges
   hunt = opt.monsters ? new Hunt(maze, seed + Math.floor(Math.random() * 1e6)) : null; shake = 0; flashMsg = null; silence(); setBanner();
+  if (mode !== 'none' && !gather) flash(...FIND);
 }
+const FIND = ['Find the rose', 'Bring it back to the vending machines'];
 const nextSeed = () => 1 + Math.floor(Math.random() * 999999);
 function setStatus(msg, cls = '') { const el = $('status'); if (el.textContent !== msg) el.textContent = msg; el.className = 'chip ' + cls; }
 let bannerText = null;
@@ -1774,7 +1818,7 @@ async function setMode(next) {
   $('intro').hidden = true; menuMusic(); $('panel').classList.remove('off');
   if (innerWidth < 900) $('panel').classList.add('off');
   stopCamera(); resetHead(); mode = next; paused = false; rig.mousePitch = 0; setStatus('');
-  if (next === 'demo') restart();
+  if (next === 'demo') restart(); else if (next === 'keys' && !carrying) flash(...FIND);
   apply();
   if (next !== 'camera') return;
   const token = camToken;
@@ -1811,7 +1855,7 @@ function detect(now) {
   if (gather) {
     if (gather.t0 === null) gather.t0 = rawT;
     if (rawT - gather.t0 > 1) gather.list.push(h);
-    if (rawT - gather.t0 > 2 && gather.list.length >= 5) { neutral = meanHead(gather.list); gather = null; filter = new HeadFilter(); target = null; flash('Lean toward the screen to walk', 'Press C to centre again'); }
+    if (rawT - gather.t0 > 2 && gather.list.length >= 5) { neutral = meanHead(gather.list); gather = null; filter = new HeadFilter(); target = null; flash(...(carrying ? BACK : ['Find the rose', 'Lean toward the screen to walk. Press C to centre again.'])); }
   }
   if (neutral && !gather) target = filter.filter(relative(h, neutral), rawT);
 }
@@ -2059,7 +2103,8 @@ function drawMap() {
   x.strokeStyle = C.text; x.lineWidth = Math.max(0.22, 1.5 / s); x.lineCap = 'round'; x.beginPath();
   for (const i of visited) { const c = centre(m, i), h = m.P / 2; for (const d of MazeCore.DIRS) if (!(m.open[i] & d.b)) { x.moveTo(c.x + d.dx * h - d.dz * h, c.z + d.dz * h - d.dx * h); x.lineTo(c.x + d.dx * h + d.dz * h, c.z + d.dz * h + d.dx * h); } }
   x.stroke();
-  for (const l of landmarks) if (visited.has(l.cell)) { const c = centre(m, l.cell); x.fillStyle = '#' + l.colour.toString(16).padStart(6, '0'); x.beginPath(); x.arc(c.x, c.z, 0.5, 0, 7); x.fill(); }
+  const mark = (p, colour) => { x.fillStyle = colour; x.beginPath(); x.arc(p.x, p.z, 0.5, 0, 7); x.fill(); };
+  for (const q of spot.machines) mark({ x: (q.box.x0 + q.box.x1) / 2, z: (q.box.z0 + q.box.z1) / 2 }, '#8fb4c4'); if (!carrying && visited.has(m.rose)) mark(rosePos, '#e0314a');
   x.translate(rig.x, rig.z); x.rotate(-rig.yaw); x.fillStyle = C.accent; const k = Math.max(0.8, 7 / s * (devicePixelRatio || 1) * 0.8);
   x.beginPath(); x.moveTo(0, -k * 1.1); x.lineTo(k * 0.75, k * 0.8); x.lineTo(0, k * 0.4); x.lineTo(-k * 0.75, k * 0.8); x.closePath(); x.fill(); x.restore();
 }
@@ -2074,7 +2119,7 @@ function resize() {
 function step(dt, now) {
   if (mode === 'camera') detect(now);
   let ctrl = null;
-  if (mode === 'demo' && !won) { if (!paused) { Object.assign(head, demo.step(maze, rig, opt, dt, hunt)); headOn = true; ctrl = head; } }
+  if (mode === 'demo' && !won) { if (!paused) { Object.assign(head, demo.step(maze, rig, opt, dt, hunt, carrying ? maze.start : maze.rose)); headOn = true; ctrl = head; } }
   else if (mode === 'camera') {
     const fresh = now / 1000 - rawT < 0.45;
     headOn = !!target && fresh;
@@ -2089,11 +2134,12 @@ function step(dt, now) {
   rig.step(maze, ctrl, keys, opt, dt);
   visited.add(cellAt(maze, rig.x, rig.z));
   if (rig.walked - stepAt > 0.68) { stepAt = rig.walked; footstep(0.6 + Math.random() * 0.4); } else if (rig.walked < stepAt) stepAt = rig.walked;
-  if (!won && Math.hypot(rig.x - exitPos.x, rig.z - exitPos.z) < 0.6) won = now;
+  if (!carrying && Math.hypot(rig.x - rosePos.x, rig.z - rosePos.z) < PICK_R) pickRose();
+  else if (!won && carrying && atMachines(spot, rig) && (!hunt || hunt.phase === 'hunt')) won = now;
   if (won && now - won > 5000) newMaze(nextSeed());
 }
 function messages(now) {
-  if (won) return setBanner('You found the way out', `A new maze in ${Math.max(1, Math.ceil((5000 - now + won) / 1000))}`);
+  if (won) return setBanner('You brought the rose home', `A new maze in ${Math.max(1, Math.ceil((5000 - now + won) / 1000))}`);
   if (hunt?.phase === 'caught') return hunt.t > 1.5 ? setBanner('It caught you', 'Back to the start') : setBanner();
   if (hunt?.phase === 'scare') return setBanner();
   if (paused && mode !== 'keys') return setBanner('Paused', 'Press P to go on');
@@ -2110,7 +2156,7 @@ function draw(dt, now = performance.now()) {
   shake = Math.max(0, shake - dt * (shake > 0.3 ? 0.55 : 0.5));
   if (shake > 0) { const k = shake * (opt.comfort ? 0.5 : 1), q = () => (Math.random() - 0.5) * k; camera.position.y += q() * 0.06; camera.rotation.x += q() * 0.06; camera.rotation.z += q() * 0.08; }
   camera.updateMatrixWorld();
-  drawMonsters(dt, now);
+  holdRose(now); drawMonsters(dt, now);
   if (warm) {   // draw them once, unseen, so that the first real sight does not stutter
     warm = false; if (sets) for (const o of [...sets.before, ...sets.after]) o.visible = true;
     views.forEach((v, i) => v.pose({ x: rig.x - Math.sin(rig.yaw) * 4, z: rig.z - Math.cos(rig.yaw) * 4, yaw: rig.yaw, walked: i, height: 3 }, 0, 0, null));
@@ -2133,7 +2179,7 @@ function frame(now) {
   step(dt, now); messages(now); draw(dt, now); updateSounds();
 }
 refresh(); apply(); newMaze(seed); menuMusic();
-window.__maze = { MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+window.__maze = { MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, carrying: () => carrying, rosePos: () => rosePos, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
 if (params.has('demo')) setMode('demo'); else if (params.has('keys')) setMode('keys');
 for (let i = 0; i < (+params.get('pump') || 0) * 60; i++) step(1 / 60, performance.now());
 renderer.setAnimationLoop(frame);
