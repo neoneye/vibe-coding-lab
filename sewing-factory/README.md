@@ -528,10 +528,11 @@ bare to the waist and edged with the same trim. Below is a long A-line skirt
 with two bands of eyelet. A new **eyelet** print draws the punched holes; the
 skirt bands are laid on top, not let in, so they are not see-through.
 
-The **pearl racer swimsuit** is the racer-back swimsuit with a pearl-finish
-front (a new iridescent cloth), zebra-print straps and back, a gold yoke where
-the straps meet, and a scroll of gold sequins on each side of the chest, up from
-under the bust to beside the neckline, after the owner's photo. The scroll is drawn
+The **pearl racer swimsuit** (`pearlracer`) is the fly-back swimsuit with its back
+in four parts a side (`splitBack`): a zebra seat, the pearl cloth of the front round
+the sides, a gold band over the opening and a zebra yoke that the zebra straps go
+on from. The front has a deep scoop, two small studs beside it, and a scroll of gold
+sequins on each side of the chest. The scroll is drawn
 from strokes (`SF.scrollMotif`): a print gives the rows of sequins that follow each
 stroke, and a mask (`mask` on a piece, an alpha map) cuts the piece out along the
 motif, whatever cloth it is given. It is bought ready made and sewn on by hand.

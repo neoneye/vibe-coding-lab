@@ -240,8 +240,8 @@
       fit: [{ key: 'length', label: 'Skirt length', min: 40, max: 105, def: 88, step: 1, unit: 'cm' }, { key: 'flare', label: 'Skirt flare', min: 0, max: 100, def: 55, step: 1, unit: '%' }, { key: 'ease', label: 'Ease', min: 0.6, max: 4, def: 1, step: 0.1, unit: 'cm' }],
       build: halterdress },
     metalsuit: { name: 'Pearl racer swimsuit', cloth: 'pearl', print: 'solid', colour: '#e6e8ee', thread: '#c9cdd6', stretch: [0.86, 0.94], usual: ['pearl', 'gloss', 'holofoil'],
-      fit: [{ key: 'leg', label: 'Leg cut height', min: -2, max: 18, def: 15, step: 0.5, unit: 'cm' }, { key: 'back', label: 'Back panel, above the waist', min: -2, max: 12, def: 3, step: 0.5, unit: 'cm' }],
-      build: (b, f) => racersuit(b, f, { back: { cloth: 'gloss', print: 'zebragrey', colour: '#dfe3ea' }, strap: { cloth: 'gloss', print: 'zebragrey', colour: '#dfe3ea' }, deco: true }) },
+      fit: [{ key: 'leg', label: 'Leg cut height', min: -2, max: 16, def: 14, step: 0.5, unit: 'cm' }, { key: 'neck', label: 'Neckline depth', min: 5, max: 20, def: 11, step: 0.5, unit: 'cm' }, { key: 'open', label: 'Width of the back opening', min: 40, max: 100, def: 92, step: 1, unit: '%' }, { key: 'low', label: 'Opening ends below the waist', min: -4, max: 8, def: 1, step: 0.5, unit: 'cm' }],
+      build: pearlracer },
     // Two two-piece sets after the owner's reference photos, without the print and the lettering on them.
     heartset: { name: 'White rib set, lace and hearts', cloth: 'finerib', print: 'solid', colour: '#f7f7f5', thread: '#e6e6e4', stretch: [0.86, 0.94], usual: ['finerib', 'tricot', 'jersey'],
       fit: [{ key: 'trim', label: 'Lace', choices: ['Pink', 'Lilac'], min: 0, max: 1, def: 0, step: 1 }, { key: 'gap', label: 'Gap in the middle', min: 1.6, max: 6, def: 3.4, step: 0.2, unit: 'cm' }, { key: 'hole', label: 'Roundness of the openings', min: 0, max: 3, def: 1.5, step: 0.1, unit: 'cm' }, { key: 'rise', label: 'Waist of the brief', min: -4, max: 6, def: 1.5, step: 0.5, unit: 'cm' }, { key: 'hips', label: 'Straps, rise over the hips', min: 0, max: 14, def: 6, step: 0.5, unit: 'cm' }],
