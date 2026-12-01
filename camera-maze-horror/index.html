@@ -59,6 +59,11 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
 #btnWalk { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); padding: 14px 26px; border-radius: 999px; background: rgba(10, 12, 8, .7); display: none; touch-action: none; user-select: none; -webkit-user-select: none; }
 @media (pointer: coarse) { #btnWalk.show { display: block; } }
 #intro { position: absolute; inset: 0; display: grid; place-items: center; padding: 18px; overflow: auto; background: rgba(8, 10, 6, .38); cursor: default; }
+#gate { position: absolute; inset: 0; display: grid; place-items: center; padding: 18px; background: rgba(8, 10, 6, .62); cursor: default; text-align: center; }
+#gate > div { background: var(--panel); border-radius: 16px; padding: 24px 32px 26px; }
+#gate p { margin: 0 0 14px; color: var(--dim); }
+#btnGate { background: var(--accent); color: #17190c; border-color: var(--accent); font-weight: 650; font-size: 17px; padding: 10px 22px; }
+#btnGate:hover { background: #e6f48a; }
 #card { width: min(520px, 100%); background: var(--panel); border-radius: 16px; padding: 24px 28px 22px; }
 #card { position: relative; }
 #card h1 { font-size: 26px; margin-bottom: 4px; padding-right: 110px; }
@@ -91,6 +96,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     <div id="banner"></div>
     <button id="btnWalk">Hold to walk</button>
     <button id="btnPanel" title="Show or hide the panel (H)">Panel</button>
+    <div id="gate" hidden><div><p id="gateText"></p><button id="btnGate">Full screen</button></div></div>
     <div id="intro">
       <div id="card">
         <h1>Camera Maze Horror</h1>
@@ -131,7 +137,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     <h2>Monster</h2>
     <label class="tog"><input type="checkbox" data-opt="monsters"><span>A monster that hunts you</span></label>
     <div id="monsterRows"></div>
-    <label class="tog" id="photoRow"><input type="checkbox" data-opt="photos"><span>Photos of you at a scare, on the tiled walls (kept in this page only)</span></label>
+    <label class="tog" id="photoRow"><input type="checkbox" data-opt="photos"><span>Photos of you at a scare, hung up by the vending machines (kept in this page only)</span></label>
     <div class="btns" id="photoBtns"><button id="btnPhotos" disabled title="Save the photos and their posters as one picture">Download the photos</button></div>
     <h2>Look</h2>
     <div id="lookRows"></div>
@@ -476,18 +482,18 @@ const MazeCore = (() => {
   const lensHalf = (fov, k) => Math.min(fov / 2 * DEG, lensLimit(k));
 
   // ---- Monsters ----
-  // All is quiet until the rose is picked. On the way back something lies in wait (lurk), and the first meeting is an
-  // ambush: it comes when the player leans in toward the screen, and at the latest after a third of the way. The ambush
+  // All is quiet until the rose is picked. On the way back something lies in wait (lurk): it rustles twice, and then comes
+  // the ambush, when the player leans in toward the screen, and at the latest after a third of the way. The ambush
   // itself does no harm. After it the one monster is out, between the player and the machines, going its rounds about a
   // post. It comes for a player who gets near, and loses interest after a while. Being reached ends the run.
   // sees: how near, in cells of path, the player can come before it takes notice. round: how far it strays from its post.
-  const LOOPS = 0.35, MON_SPEED = 0.7, CATCH_R = 0.85, MON_R = 0.3, SCARE_T = 2.3, CAUGHT_T = 3.4, LEAN_IN = 0.65, STRIDE = 1.35;
-  const KIND = { pace: 1, height: 3.05, sees: 5, round: 4 };
+  const LOOPS = 0.35, MON_SPEED = 0.7, CATCH_R = 0.85, MON_R = 0.3, SCARE_T = 2.3, CAUGHT_T = 3.4, LEAN_IN = 0.65, STRIDE = 1.9;
+  const KIND = { pace: 1, height: 1.62, sees: 5, round: 4 };
   class Hunt {
     constructor(m, seed = 1) {
       this.m = m; this.R = rng(seed * 31 + 7); this.monsters = []; this.events = [];
       this.phase = 'calm'; this.t = 0; this.turns = 0; this.dir = null; this.cell = m.start; this.leanT = 0; this.killer = null;
-      this.carrying = false; this.wait = 0; this.fromStart = distances(m, m.start); this.fromRose = distances(m, m.rose);
+      this.carrying = false; this.wait = 0; this.rustles = 0; this.fromStart = distances(m, m.start); this.fromRose = distances(m, m.rose);
     }
     // player: { x, z, lean (0..1: how far in toward the screen), clear (free metres ahead) }. speed: the player's fastest walk.
     // Returns what happened: 'rustle', 'scare', 'run', 'caught', 'over'.
@@ -495,7 +501,7 @@ const MazeCore = (() => {
       this.events = []; this.t += dt;
       const cell = cellAt(this.m, player.x, player.z);
       if (cell !== this.cell) this.moved(cell);
-      if (this.phase === 'calm') { if (this.carrying && this.cell !== this.m.rose && (this.turns >= 1 || this.fromRose[this.cell] >= 2)) this.to('lurk', 0.8 + this.R() * 1.6, 'rustle'); }
+      if (this.phase === 'calm') { if (this.carrying && this.cell !== this.m.rose && (this.turns >= 1 || this.fromRose[this.cell] >= 2)) { this.rustles = 1; this.to('lurk', 2 + this.R() * 1.5, 'rustle'); } }
       else if (this.phase === 'lurk') this.lurk(player, dt);
       else if (this.phase === 'scare') { if (this.t > SCARE_T) { this.spawn(2.6); this.to('hunt', 0, 'run'); } }
       else if (this.phase === 'caught') { if (this.t > CAUGHT_T) this.to('over', 0, 'over'); }
@@ -515,7 +521,9 @@ const MazeCore = (() => {
     }
     lurk(player, dt) {
       this.leanT = player.lean >= LEAN_IN && player.clear > 1.1 ? this.leanT + dt : 0;
-      if (this.t > this.wait && this.leanT > 0.35 || this.fromStart[this.cell] <= 0.65 * this.fromStart[this.m.rose]) this.to('scare', 0, 'scare');
+      const late = this.fromStart[this.cell] <= 0.65 * this.fromStart[this.m.rose];
+      if (this.rustles < 2) { if (this.t > this.wait || late) { this.rustles = 2; this.to('lurk', 1 + this.R() * 0.8, 'rustle'); } }
+      else if (this.t > this.wait && (this.leanT > 0.35 || late)) this.to('scare', 0, 'scare');
     }
     // Between the player and the machines, on the shortest way home.
     spawn(grace) {
@@ -756,7 +764,7 @@ const CMTests = {
     }
 
     // Monsters.
-    check('a little taller than the hedge', C.KIND.height > 2.15 + 0.6 && C.KIND.height < 2.15 + 1.2);
+    check('as tall as a person', C.KIND.height * 1.13 > 1.6 && C.KIND.height * 1.13 < 1.9);   // 1.13: up to the tips of the crown
     const LOOPS = C.LOOPS;
     {   // turns: only changes of direction count, not going back
       const m = C.makeMaze(8, 8, 4, 1), h = new C.Hunt(m, 1); h.cell = 9; h.dir = null;
@@ -774,11 +782,11 @@ const CMTests = {
       const ev = []; let n = 1; for (; n < back.length && !ev.includes('rustle'); n++) for (let k = 0; k < 30; k++) ev.push(...h.step(at(back[n], {}), 1.3, dt));
       check('something stirs on the way back', ev.join() === 'rustle' && n < back.length / 2, [seed, ev.join(), n, back.length]);
       const here = back[n - 1]; for (let k = 0; k < 900; k++) ev.push(...h.step(at(here, {}), 1.3, dt));
-      check('no ambush while leaning back', h.phase === 'lurk', h.phase);
-      const i2 = new C.Hunt(m, seed); i2.phase = 'lurk'; i2.carrying = true; const e2 = []; for (const i of back.slice(1)) for (let k = 0; k < 30; k++) e2.push(...i2.step(at(i, {}), 1.3, dt));
-      check('it comes anyway before home', e2[0] === 'scare', e2.join());
+      check('no ambush while leaning back, but it stirs again', h.phase === 'lurk' && ev.join() === 'rustle,rustle', h.phase + ' ' + ev.join());
+      const i2 = new C.Hunt(m, seed); i2.phase = 'lurk'; i2.rustles = 1; i2.carrying = true; const e2 = []; for (const i of back.slice(1)) for (let k = 0; k < 30; k++) e2.push(...i2.step(at(i, {}), 1.3, dt));
+      check('it comes anyway before home', e2.slice(0, 2).join() === 'rustle,scare', e2.join());
       for (let k = 0; k < 900 && h.phase !== 'hunt'; k++) ev.push(...h.step(at(here, { lean: 1 }), 1.3, dt));
-      check('then the ambush and one monster', ev.join() === 'rustle,scare,run' && h.monsters.length === 1, ev.join());
+      check('then the ambush and one monster', ev.join() === 'rustle,rustle,scare,run' && h.monsters.length === 1, ev.join());
       const d = C.distances(m, here), s = C.distances(m, m.start);
       for (const a of h.monsters) check('it starts some way off, on the way home', d[a.cell] >= 3 && s[a.cell] >= 1 && d[a.cell] + s[a.cell] <= d[m.start] + 8, [seed, a.id, d[a.cell], s[a.cell], d[m.start]]);
       check('one is on the shortest way', h.monsters.some((a) => d[a.cell] + s[a.cell] === d[m.start]), seed);
@@ -1093,35 +1101,6 @@ function bulgeFloor() {
   }
   return texture(c);
 }
-// The same checkerboard on the wall, laid by nobody sober: every tile is turned by up to TILES.turn and has slid off its
-// place, some of them far. n tiles across a cell, the middle of a bulge in row 5 from the floor; four cells wide, after
-// which it comes round again. 16 rows high, an even number, so that the checks go on in the tallest segments.
-const TILES = { n: 15, rows: 16, cells: 4, mid: 5.5, radius: 5.6, turn: 15, slide: 0.2, far: 0.42 };
-function crookedTiles() {
-  const { n, rows, cells, mid, radius, turn, slide, far } = TILES, t = 68, cols = n * cells, c = document.createElement('canvas'); c.width = cols * t; c.height = rows * t;
-  const x = c.getContext('2d'), R = rng(733), gauge = t * 0.92, s = t * 0.19, gap = t * 0.06, W = c.width;
-  x.fillStyle = '#5d5850'; x.fillRect(0, 0, W, c.height);   // mortar
-  for (let k = 0; k < 9000; k++) { const v = 60 + 60 * R(); x.fillStyle = `rgba(${v},${v * 0.95},${v * 0.87},.35)`; x.fillRect(R() * W, R() * c.height, 1 + 3 * R(), 1 + 3 * R()); }
-  const order = Array.from({ length: cols * rows }, (_, k) => k); for (let k = order.length - 1; k > 0; k--) { const j = Math.floor(R() * (k + 1)); [order[k], order[j]] = [order[j], order[k]]; }
-  for (const id of order) {
-    const i = id % cols, j = Math.floor(id / cols), black = (i + j) % 2 === 0, a = (R() * 2 - 1) * turn * DEG, d = t * (R() < 0.14 ? far : slide) * Math.sqrt(R()), w = R() * 6.28, px = (i + 0.5) * t + d * Math.cos(w), py = (j + 0.5) * t + d * Math.sin(w);
-    const v = black ? 20 + 9 * R() : 222 + 16 * R(), tilt = R() * 6.28, h = gauge / 2, sq = [];
-    if (black) for (const sx of [-1, 1]) for (const sy of [-1, 1]) {   // a small white square at the corners that lie along the line out from the middle
-      const dx = ((i + (sx > 0 ? 1 : 0)) % n) - n / 2, dy = j + (sy > 0 ? 1 : 0) - (rows - mid);
-      if (Math.hypot(dx, dy) <= radius && dx * dy * sx * sy > 0) sq.push([sx, sy]);
-    }
-    for (const ox of [0, -W, W]) {
-      if (px + ox < -t || px + ox > W + t) continue;
-      x.save(); x.translate(px + ox, py); x.rotate(a);
-      x.save(); x.shadowColor = 'rgba(0,0,0,.75)'; x.shadowBlur = 7; x.shadowOffsetX = 1.5; x.shadowOffsetY = 4; x.fillStyle = black ? `rgb(${v + 6},${v + 1},${v - 3})` : `rgb(${v - 2},${v},${v})`; x.fillRect(-h, -h, gauge, gauge); x.restore();
-      for (const [sx, sy] of sq) { x.fillStyle = '#e6eaea'; x.fillRect(sx > 0 ? h - gap - s : gap - h, sy > 0 ? h - gap - s : gap - h, s, s); }
-      const g = x.createLinearGradient(-h * Math.cos(tilt), -h * Math.sin(tilt), h * Math.cos(tilt), h * Math.sin(tilt)); g.addColorStop(0, 'rgba(255,255,255,.07)'); g.addColorStop(1, 'rgba(0,0,0,.16)'); x.fillStyle = g; x.fillRect(-h, -h, gauge, gauge);   // it does not lie flat
-      x.strokeStyle = black ? 'rgba(255,255,255,.2)' : 'rgba(255,255,255,.9)'; x.lineWidth = 1.5; x.beginPath(); x.moveTo(-h, h); x.lineTo(-h, -h); x.lineTo(h, -h); x.stroke();
-      x.strokeStyle = 'rgba(0,0,0,.45)'; x.beginPath(); x.moveTo(h, -h); x.lineTo(h, h); x.lineTo(-h, h); x.stroke(); x.restore();
-    }
-  }
-  return texture(c);
-}
 function gridTexture(line, back, cells) {
   const n = 512, c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d');
   x.fillStyle = back; x.fillRect(0, 0, n, n); x.strokeStyle = line;
@@ -1235,14 +1214,26 @@ function leafCards(m, height) {
   mesh.receiveShadow = true; mesh.frustumCulled = false;
   return mesh;
 }
-// The wall they stand behind: thin slabs, each of its own height, tiled all over. All are higher than the player can look.
+// The wall they stand behind: thin slabs, each of its own height, higher than the player can look.
+// They carry the tiles of the floor, 2.4 m square with a bulge in the middle, one after the other without a seam. Now and
+// then one is mounted askew, on top of the others and cut off where the wall ends.
 const SLAB = { w: 1.2, low: 2.02, high: 2.7, half: 0.12 };
+const ASKEW = { share: 0.16, turn: 15 };
+function clipped(poly, lo, hi, top) {   // a polygon of [s, y] cut to a piece of wall
+  for (const [k, v, sign] of [[0, lo, 1], [0, hi, -1], [1, 0, 1], [1, top, -1]]) {
+    const out = [], inside = (q) => (q[k] - v) * sign >= 0;
+    poly.forEach((a, n) => { const b = poly[(n + 1) % poly.length], A = inside(a), B = inside(b); if (A) out.push(a); if (A !== B) { const t = (v - a[k]) / (b[k] - a[k]); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); } });
+    poly = out;
+  }
+  return poly;
+}
 function tiledWalls(m) {
-  const G = new THREE.Group(), R = rng(m.seed * 11 + 3), add = (g, mat) => { const o = new THREE.Mesh(g, mat); o.castShadow = o.receiveShadow = true; G.add(o); return o; };
-  const q = new Quads(), tops = new Quads(), U = m.P * TILES.cells, V = m.P / TILES.n * TILES.rows, cut = THICK / 2;
+  const G = new THREE.Group(), R = rng(m.seed * 11 + 3), q = new Quads(), rims = new Quads(), T = m.P, U = T * 2, cut = THICK / 2, shade = (y) => 0.62 + 0.38 * Math.min(1, y / 0.5);
   const walls = m.walls.map((b) => { const along = b.x1 - b.x0 > b.z1 - b.z0; return { along, a0: (along ? b.x0 : b.z0) + cut, a1: (along ? b.x1 : b.z1) - cut, c: along ? (b.z0 + b.z1) / 2 : (b.x0 + b.x1) / 2 }; });   // from crossing to crossing
   for (const b of walls) {
     const meets = (a) => walls.some((o) => o.along !== b.along && Math.abs(o.c - a) < 0.1 && b.c > o.a0 - 0.1 && b.c < o.a1 + 0.1), n = Math.round((b.a1 - b.a0) / SLAB.w);
+    const askew = [];   // [side, tile, angle], the tile counted along the wall
+    for (let k = Math.ceil(b.a0 / T - 0.01); (k + 1) * T < b.a1 + 0.01; k++) for (const side of [1, -1]) if (R() < ASKEW.share) askew.push([side, k, (R() < 0.5 ? 1 : -1) * ASKEW.turn * DEG]);
     let last = 0;
     for (let k = 0; k < n; k++) {
       let h; do h = SLAB.low + (SLAB.high - SLAB.low) * R(); while (Math.abs(h - last) < 0.1); last = h;   // a step that shows
@@ -1250,15 +1241,25 @@ function tiledWalls(m) {
       const out = [0, 1].map((e) => (e ? k < n - 1 : k > 0) ? 0 : meets(e ? b.a1 : b.a0) ? SLAB.half - 0.004 : SLAB.half), lo = b.a0 + k * SLAB.w - out[0], hi = b.a0 + (k + 1) * SLAB.w + out[1];
       const box = b.along ? { x0: lo, x1: hi, z0: b.c - SLAB.half, z1: b.c + SLAB.half } : { x0: b.c - SLAB.half, x1: b.c + SLAB.half, z0: lo, z1: hi };
       for (const [ax, az, bx, bz, nx, nz] of sides(box)) {
-        const s0 = nx ? -az * nx : ax * nz, len = Math.abs(bx - ax) + Math.abs(bz - az);
-        for (const [y0, y1, c0] of [[0, 0.5, 0.62], [0.5, h, 1]]) q.add([[ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az]], [nx, 0, nz], [[s0 / U, y0 / V], [(s0 + len) / U, y0 / V], [(s0 + len) / U, y1 / V], [s0 / U, y1 / V]], [c0, c0, 1, 1]);
+        const s0 = nx ? -az * nx : ax * nz, len = Math.abs(bx - ax) + Math.abs(bz - az), ux = (bx - ax) / len, uz = (bz - az) / len;
+        for (const [y0, y1] of [[0, 0.5], [0.5, h]]) q.add([[ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az]], [nx, 0, nz], [[s0 / U, y0 / U], [(s0 + len) / U, y0 / U], [(s0 + len) / U, y1 / U], [s0 / U, y1 / U]], [shade(y0), shade(y0), shade(y1), shade(y1)]);
+        if (b.along ? nx : nz) continue;   // the long sides
+        const g = nz === 1 || nx === -1 ? 1 : -1;   // along the face, seen from outside, and along the wall
+        for (const [side, t, turn] of askew) {
+          if (side !== nx + nz) continue;
+          const sc = g * (t + 0.5) * T, yc = T / 2, co = Math.cos(turn), si = Math.sin(turn);
+          for (const [half, off, mesh] of [[T / 2 + 0.016, 0.005, rims], [T / 2, 0.009, q]]) {
+            const poly = clipped([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => [sc + (x * co - y * si) * half, yc + (x * si + y * co) * half]), s0, s0 + len, h), first = mesh.p.length / 3;
+            poly.forEach(([s, y], k) => { const x = s - sc, v = y - yc, c = shade(y); mesh.p.push(ax + ux * (s - s0) + nx * off, y, az + uz * (s - s0) + nz * off); mesh.n.push(nx, 0, nz); mesh.u.push((sc + x * co + v * si) / U, (yc - x * si + v * co) / U); mesh.c.push(c, c, c); if (k > 1) mesh.i.push(first, first + k - 1, first + k); });
+          }
+        }
       }
-      tops.add([[box.x0, h, box.z1], [box.x1, h, box.z1], [box.x1, h, box.z0], [box.x0, h, box.z0]], [0, 1, 0], [[box.x0, box.z1], [box.x1, box.z1], [box.x1, box.z0], [box.x0, box.z0]], [0.7, 0.7, 0.7, 0.7]);
+      q.add([[box.x0, h, box.z1], [box.x1, h, box.z1], [box.x1, h, box.z0], [box.x0, h, box.z0]], [0, 1, 0], [[box.x0 / U, box.z1 / U], [box.x1 / U, box.z1 / U], [box.x1 / U, box.z0 / U], [box.x0 / U, box.z0 / U]], [0.7, 0.7, 0.7, 0.7]);
     }
   }
-  const grain = once('concreteGrain', () => { const n1 = fbm(377, 8, 4), n2 = fbm(379, 30, 2); return surface(256, 2, (u, v) => { const k = 0.62 + 0.5 * n1(u, v) + 0.2 * (n2(u, v) - 0.5); return [235 * k, 235 * k, 230 * k, n2(u, v)]; }).map; });
-  add(q.geometry(), new THREE.MeshStandardMaterial({ map: once('crooked', crookedTiles), color: new THREE.Color().setScalar(2.1), vertexColors: true, roughness: 0.7 }));
-  add(tops.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, map: grain, roughness: 0.95 }));
+  const add = (g, mat) => { const o = new THREE.Mesh(g, mat); o.castShadow = o.receiveShadow = true; G.add(o); };
+  add(q.geometry(), new THREE.MeshStandardMaterial({ map: once('bulge', bulgeFloor), color: new THREE.Color().setScalar(2.1), vertexColors: true, roughness: 0.7 }));
+  if (rims.i.length) add(rims.geometry(), new THREE.MeshStandardMaterial({ color: 0x0c0b0a, roughness: 1 }));   // the edge of a tile that is askew
   return G;
 }
 function greyDome() {   // low cloud
@@ -1344,7 +1345,9 @@ function build() {
 // ---- The rose ----
 let rose = null, held = null, rosePos = null, spot = null, carrying = false;
 const HELD = 0.3, BACK = ['You have the rose', 'Bring it back to the vending machines'];
-function showRose() { if (rose) { rose.visible = !carrying; held.visible = carrying; } }
+// In the dark after the ambush the rose turns into the arm that the monster is missing from then on.
+const torn = () => carrying && !!hunt && (hunt.phase === 'hunt' || hunt.phase === 'caught' || hunt.phase === 'over' || hunt.phase === 'scare' && hunt.t > 1.5);
+function showRose() { if (rose) { const arm = torn(); rose.visible = !carrying; held.visible = carrying && !arm; for (const v of views) { v.severed.visible = arm; v.armless = arm; } } }
 // One petal: a curved patch that starts at the middle and opens toward its rim. t is 0 for the innermost and 1 for the outermost.
 function petal(t, turn) {
   const nu = 12, nv = 10, p = [], idx = [], c = [], wide = 1.9 - 1.05 * Math.pow(t, 0.6), tall = 0.058 - 0.01 * t, rim = 0.004 + 0.034 * Math.pow(t, 0.85), flare = 0.017 * t * t * t;
@@ -1389,11 +1392,12 @@ function screenRay(sx, sy) {
   return V3(px * k, py * k, -Math.cos(a));
 }
 function holdRose(now) {   // in the lower right of the picture, swaying with the steps
-  if (!held?.visible) return;
+  showRose(); if (!carrying) return;
   if (opt.fisheye && lens.stale) setupLens();
-  const tight = opt.fisheye && opt.circle ? 0.62 : 1, sway = Math.sin(rig.walked * 4.6) * 0.012, slow = Math.sin(now / 900) * 0.006;
-  held.quaternion.copy(camera.quaternion).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.5, 0.4, 0.14 + sway * 2)));
-  held.position.copy(screenRay(0.56 * tight, -0.5 * tight)).multiplyScalar(opt.fisheye ? 0.42 : 0.6).add(V3(sway, Math.abs(sway) * 0.7 + slow, 0)).applyQuaternion(camera.quaternion).add(camera.position).sub(V3(0, HELD + 0.02, 0).applyQuaternion(held.quaternion));   // the flower is at that place
+  const arm = torn(), o = arm ? views[0]?.severed : held; if (!o) return;
+  const tight = opt.fisheye && opt.circle ? 0.62 : 1, sway = Math.sin(rig.walked * 4.6) * 0.012, slow = Math.sin(now / 900) * 0.006, tw = now / 1000 % 5.3, twitch = arm && tw < 0.5 ? Math.sin(tw * 50) * (0.5 - tw) * 0.16 : 0;   // now and then the arm is not quite dead
+  o.quaternion.copy(camera.quaternion).multiply(new THREE.Quaternion().setFromEuler(arm ? new THREE.Euler(-0.5 + twitch, 0.5, 0.5 + sway * 2 + twitch) : new THREE.Euler(0.5, 0.4, 0.14 + sway * 2)));
+  o.position.copy(screenRay((arm ? 0.6 : 0.56) * tight, (arm ? -0.4 : -0.5) * tight)).multiplyScalar((opt.fisheye ? 0.42 : 0.6) * (arm ? 1.75 : 1)).add(V3(sway, Math.abs(sway) * 0.7 + slow, 0)).applyQuaternion(camera.quaternion).add(camera.position).sub((arm ? V3(0, 0.34, 0) : V3(0, HELD + 0.02, 0)).applyQuaternion(o.quaternion));   // the flower, or the elbow, is at that place
 }
 function pickRose() {
   carrying = true; showRose(); if (theme === 'hedge') renderer.shadowMap.needsUpdate = true;
@@ -1523,6 +1527,13 @@ function handGeometry(seed) {   // hangs from y 0
   for (let i = 0; i < 4; i++) { const x = (i - 1.5) * 0.07, a = V3(x, -0.04, 0), b = V3(x * 1.9, -0.36 - R() * 0.1, 0.06), e = V3(x * 2.1, -0.78 - R() * 0.16, 0.2); parts.push(thorn(a, V3(b.x, b.y, b.z - 0.12), e, 0.036, i % 2 ? c : k, 10)); }
   return merged(parts);
 }
+function woundGeometry(size) {   // torn flesh around a broken bone, opening toward +y
+  const R = rng(57), parts = [], flesh = [col(0x7d0d10), col(0x5a070b), col(0x9c1a1c)], g = new THREE.SphereGeometry(0.17 * size, 18, 12).scale(1, 0.55, 1), P = g.attributes.position;
+  for (let i = 0; i < P.count; i++) { const k = 1 + 0.14 * Math.sin(P.getX(i) * 60) * Math.cos(P.getZ(i) * 47); P.setXYZ(i, P.getX(i) * k, P.getY(i), P.getZ(i) * k); } g.computeVertexNormals(); parts.push([g, null, flesh[0]]);
+  for (let k = 0; k < 14; k++) { const a = k * 2.4, r = 0.13 * size * (0.8 + 0.4 * R()), h = (0.1 + 0.16 * R()) * size; parts.push([new THREE.ConeGeometry(0.04 * size, h, 6), new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler((R() - 0.5) * 1.4, 0, (R() - 0.5) * 1.4)).setPosition(r * Math.cos(a), 0.05 * size, r * Math.sin(a)), flesh[k % 3]]); }
+  parts.push([new THREE.CylinderGeometry(0.035 * size, 0.05 * size, 0.24 * size, 9), new THREE.Matrix4().makeTranslation(0.01, 0.12 * size, 0), col(0xe6dcc4)], [new THREE.ConeGeometry(0.035 * size, 0.1 * size, 5), new THREE.Matrix4().makeTranslation(0.02 * size, 0.28 * size, 0), col(0xcfc2a2)]);
+  return merged(parts);
+}
 function footGeometry() {
   const c = col(0x453b2b), k = col(0x1c160f), parts = [[new THREE.SphereGeometry(0.12, 12, 8), new THREE.Matrix4().makeTranslation(0, 0.1, 0), c]];
   for (const a of [-0.6, 0, 0.6, Math.PI]) { const l = a > 3 ? 0.3 : 0.52, d = V3(Math.sin(a), 0, Math.cos(a)), m = d.clone().multiplyScalar(l * 0.55).setY(0.1); parts.push(thorn(V3(0, 0.1, 0), m.setY(0.24), d.clone().multiplyScalar(l).setY(0.0), 0.06, k, 8)); }
@@ -1551,6 +1562,13 @@ class MonsterView {
     const e = add(h.eyes, new THREE.MeshBasicMaterial({ vertexColors: true, color: EYES[i % 3], toneMapped: false, fog: false }), this.head), p = add(h.pupils, new THREE.MeshBasicMaterial({ color: 0x050200 }), this.head);
     for (const o of [e, p]) o.castShadow = o.receiveShadow = false;
     this.lift = 0; this.crane = 0; this.gape = 0.1; this.torso.scale.set(THICK_SET, 1, THICK_SET); for (const L of [...this.legs, ...this.arms]) L.end.scale.setScalar(1.25); this.turn = new THREE.Quaternion();
+    // The arm it loses: the wound on its shoulder, and the arm itself for the player to hold, in metres with the wound at the origin.
+    this.armless = false; this.wound = add(woundGeometry(1.5), painted); this.wound.visible = false;
+    this.severed = new THREE.Group(); const S = KIND.height / 6, part = (g, m) => { const o = add(g, m, this.severed); o.castShadow = o.receiveShadow = false; return o; };
+    const elbow = V3(0.03, 0.33, -0.02), wrist = V3(-0.05, 0.63, 0.05), piece = (o, a, b) => { this.bone(o, a, b); o.scale.x *= S * 1.75; o.scale.z *= S * 1.75; };   // stouter than on the body, to be seen for what it is
+    piece(part(limbGeometry(0.055, 0.12, 8), skinned), elbow, V3(0, 0, 0)); piece(part(limbGeometry(0.04, 0.08, 9), skinned), wrist, elbow);
+    const claw = part(handGeometry(11 + i), painted); claw.position.copy(wrist); claw.scale.setScalar(0.95 * S); claw.scale.x *= 1.3; claw.scale.z *= 1.3; claw.rotation.set(Math.PI - 0.35, 0.5, 0.1);
+    const wound = part(woundGeometry(1), painted); wound.scale.setScalar(S * 1.7); wound.rotation.x = Math.PI; wound.position.y = 0.02; this.severed.visible = false;
   }
   bone(o, a, b) { const d = b.clone().sub(a), l = d.length(); o.position.copy(a).addScaledVector(d, 0.5); o.scale.set(THICK_SET, l, THICK_SET); o.quaternion.setFromUnitVectors(UP, d.divideScalar(l || 1)); }
   limb(L, a, c, l1, l2, pole) {   // two bones from a to c, bending toward the pole
@@ -1570,14 +1588,16 @@ class MonsterView {
       const foot = V3(L.s * 0.3, y + 0.1, z); this.limb(L, hip.clone().add(V3(L.s * 0.2, 0, 0)), foot, 1.72, 1.72, V3(0, 0.2, -1)); L.end.position.set(foot.x, y, z); L.end.rotation.x = swing ? Math.sin(q * Math.PI) * 0.5 : 0;
     }
     this.torso.position.copy(hip).add(V3(0, -0.15, 0)); this.torso.quaternion.setFromUnitVectors(UP, sho.clone().sub(hip).normalize());
+    this.wound.visible = this.armless;
     for (const A of this.arms) {
       const sw = Math.sin(ph * Math.PI + (A.s > 0 ? 0 : Math.PI)), top = sho.clone().add(V3(A.s * 0.5, -0.1, 0)), hand = at ? V3(A.s * 0.62, 2.3, 1.2) : V3(A.s * (0.55 - 0.1 * low), 2.05 + 0.1 * Math.sin(t * 1.3 + A.s), 0.35 + 0.35 * sw + 0.9 * low);
-      const end = this.limb(A, top, hand, 1.35, 1.35, V3(A.s * 0.5, 0.1, -1)); A.end.position.copy(end); A.end.rotation.set(at ? -0.9 : -0.2 - 0.5 * low + 0.15 * sw, 0, A.s * 0.1);
+      const end = this.limb(A, top, hand, 1.35, 1.35, V3(A.s * 0.5, 0.1, -1)); A.end.position.copy(end); const off = this.armless && A.s > 0; for (const o of [A.up, A.lo, A.end]) o.visible = !off; if (off) { this.wound.position.copy(top).add(V3(0.1, 0.02, 0.08)); this.wound.rotation.set(0.1, 0, -1.25); }
+      A.end.rotation.set(at ? -0.9 : -0.2 - 0.5 * low + 0.15 * sw, 0, A.s * 0.1);
     }
     const H = this.head; let pos, face;
     if (at) {
       pos = G.worldToLocal(at.pos.clone()); face = G.worldToLocal(look.clone());
-      H.scale.setScalar(1 / s);
+      H.scale.setScalar(1.967);   // a face to fill the picture
     } else {
       pos = V3(sway + 0.16 * Math.sin(t * 0.7), 5.5 + bob - 1.9 * low + 0.75 * this.crane + 0.06 * Math.sin(t * 1.9), 1.0 + 0.75 * low - 0.35 * this.crane); H.scale.setScalar(HEAD_SIZE);
       face = look ? G.worldToLocal(look.clone()) : V3(1.6 * Math.sin(t * 0.45), 4.4, 6);
@@ -1655,15 +1675,16 @@ function vendingMachine(kind) {
 let views = [], warm = false, scareLight = null, shake = 0, darkness = 0, hadMonsters = false;
 function addMonsters() {
   views = []; scareLight = null; if (!opt.monsters) return;
-  for (let i = 0; i < 1; i++) { const v = new MonsterView(i); views.push(v); scene.add(v.group); }
+  for (let i = 0; i < 1; i++) { const v = new MonsterView(i); views.push(v); scene.add(v.group, v.severed); }
   scareLight = new THREE.PointLight(0xffe2c0, 0, 3, 1.5); scene.add(scareLight);   // always there, so that no shader is built at the worst moment
 }
 const smooth01 = (t) => { const x = clamp(t, 0, 1); return x * x * (3 - 2 * x); };
-// The face comes down over the hedge and stops right in front of the eyes.
+// The face comes down from above and stops right in front of the eyes.
 function poseScare(v, who, t, dt, now) {
+  const k = who / 3.05;   // laid out for a monster of that height; nearer for a smaller one
   const f = camera.getWorldDirection(V3()), up = V3(0, 1, 0).applyQuaternion(camera.quaternion), drop = smooth01(t / 0.16), creep = clamp((t - 0.16) / 1.1, 0, 1);
-  const j = () => (Math.random() - 0.5) * 0.035 * drop, flatYaw = rig.yaw, pos = camera.position.clone().addScaledVector(f, (1.15 - 0.3 * drop - 0.17 * creep) * (opt.fisheye ? 0.82 : 1)).addScaledVector(up, 1.7 * (1 - drop) + 0.13).add(V3(j(), j(), j()));
-  const a = { x: camera.position.x - Math.sin(flatYaw) * 2.4, z: camera.position.z - Math.cos(flatYaw) * 2.4, yaw: flatYaw, walked: 0, height: who };
+  const j = () => (Math.random() - 0.5) * 0.035 * drop, flatYaw = rig.yaw, pos = camera.position.clone().addScaledVector(f, k * (1.15 - 0.3 * drop - 0.17 * creep) * (opt.fisheye ? 0.82 : 1)).addScaledVector(up, k * (1.7 * (1 - drop) + 0.13)).add(V3(j(), j(), j()).multiplyScalar(k));
+  const a = { x: camera.position.x - Math.sin(flatYaw) * 2.4 * k, z: camera.position.z - Math.cos(flatYaw) * 2.4 * k, yaw: flatYaw, walked: 0, height: who };
   v.pose(a, now, dt, camera.position, { near: 1, gape: t < 0.1 ? 0.05 : 0.95 + 0.1 * Math.sin(now * 43), at: { pos, roll: 0.12 * Math.sin(now * 9) + (Math.random() - 0.5) * 0.09 * drop } });
   scareLight.position.copy(camera.position).addScaledVector(up, -0.42).addScaledVector(f, 0.1); scareLight.intensity = theme === 'hedge' ? 1.3 : 0.5;
   if (lamp) lamp.intensity = 0.9;
@@ -1682,7 +1703,7 @@ function drawMonsters(dt, now) {
   else if (h.phase === 'caught' || h.phase === 'over') { const k = h.killer; if (h.t < 1.6 && h.phase === 'caught') poseScare(views[k.id], k.height, h.t, dt, t); dark = h.phase === 'over' ? 1 : smooth01((h.t - 1.2) / 0.25); }
   else if (h.phase === 'hunt') for (const a of h.monsters) {
     const d = Math.hypot(a.x - rig.x, a.z - rig.z), aware = a.mood === 'hunt' || a.dist[h.cell] <= 1, open = d < 14 && inSight(a, d);
-    views[a.id].pose(a, t + a.id * 7, dt, aware && d < 14 ? camera.position : null, { near: aware && open ? clamp((4.5 - d) / 3, 0, 1) : 0, over: aware && !open ? clamp((11 - d) / 4, 0, 1) : 0, gape: a.grace > 0 ? 0.75 : aware && d < 5 ? 0.45 + 0.1 * Math.sin(t * 6) : 0.1 + 0.05 * Math.sin(t * 2) });
+    views[a.id].pose(a, t + a.id * 7, dt, aware && d < 14 ? camera.position : null, { near: aware && open ? 0.3 * clamp((4.5 - d) / 3, 0, 1) : 0, gape: a.grace > 0 ? 0.75 : aware && d < 5 ? 0.45 + 0.1 * Math.sin(t * 6) : 0.1 + 0.05 * Math.sin(t * 2) });
   }
   darkness = dark; $('dark').style.opacity = dark.toFixed(3);
   const any = views.some((v) => v.group.visible);
@@ -1700,9 +1721,9 @@ function stepMonsters(dt) {
   const lean = mode === 'camera' && opt.leanWalk ? head.lean / opt.leanFull : rig.vel / opt.speed;
   const before = h.monsters.map((a) => Math.floor(a.walked / (a.height / 6) / STRIDE));
   for (const e of h.step({ x: rig.x, z: rig.z, lean, clear: h.phase === 'lurk' ? clearAhead() : 2 }, opt.speed * opt.monSpeed / 100, dt)) {
-    if (e === 'rustle') rustle();
+    if (e === 'rustle') rustle(h.rustles > 1);
     else if (e === 'scare') { scream(1.35); shake = 1; shotN = 0; }
-    else if (e === 'run') { flash('Get the rose home', 'It stands in the way. Watch for a head above the walls, go around.'); roar(h.monsters[0]); }
+    else if (e === 'run') flash('That is not a rose', 'It wants its arm back. Go around it, home to the machines.');
     else if (e === 'caught') { scream(1.3, 0.85); shake = 1; flashMsg = null; shotN = 0; }
     else if (e === 'over') { restart(); return; }
   }
@@ -1715,11 +1736,11 @@ function stepMonsters(dt) {
 
 // ---- Photos of the player ----
 // A camera picture is copied a few times while the face on the screen screams, cut to the player's face and printed as
-// posters on the tiles. Nothing is stored or sent. The walls lose them with the next maze; the last ones can be
+// posters by the vending machines. Nothing is stored or sent. The walls lose them with the next maze; the last ones can be
 // downloaded until new ones are taken, the photos are turned off or the page is closed.
 const POSTERS = 4, PW = 512, PH = 640, SHOOT = { scare: [0.25, 0.5, 0.8, 1.1], caught: [0.45] };
-let shots = [], shotN = 0, fresh = [], slot = 0, sheet = null, wake = null, album = [];
-function clearPhotos() { shots = []; fresh = []; slot = 0; wake = null; if (sets?.posters) sets.posters.visible = false; }
+let shots = [], shotN = 0, fresh = [], slot = 0, sheet = null, album = [];
+function clearPhotos() { shots = []; fresh = []; slot = 0; if (sets?.posters) sets.posters.visible = false; }
 function photoButton() { const n = album.length; $('btnPhotos').disabled = !n; $('btnPhotos').textContent = n ? `Download ${n === 1 ? 'the photo' : n + ' photos'}` : 'Download the photos'; }
 function album2canvas() {   // the photos in colour, and under each its poster
   const G = 32, n = album.length, c = document.createElement('canvas'); c.width = G + n * (PW + G); c.height = G + 2 * (PH + G);
@@ -1746,7 +1767,7 @@ function photograph(h) {
   if (fresh.length && h.t > 1.45) {   // develop them in the dark
     const p = fresh.shift(); printPoster(slot, p); shots[slot] = p; slot = (slot + 1) % POSTERS;   // one a frame
     if (fresh.length) return;
-    album = shots.map((q, i) => ({ q, i })); photoButton(); sheet.tex.needsUpdate = true; wake = { x: rig.x, z: rig.z, yaw: rig.yaw };
+    album = shots.map((q, i) => ({ q, i })); photoButton(); sheet.tex.needsUpdate = true;
     if (walled) pastePosters();
   }
 }
@@ -1806,28 +1827,19 @@ function pastePosters() {
   const have = [...shots.keys()].filter((i) => shots[i]); o.visible = have.length > 0; if (!have.length) return;
   const m = maze, R = rng(m.seed * 5 + 3), q = new Quads(); let turn = 0;
   const put = (i, d, off, y, half, slotI, tilt) => {
-    const c = centre(m, i), f = m.P / 2 - SLAB.half - 0.011, rx = -d.dz, rz = d.dx, hh = half * PH / PW, co = Math.cos(tilt), si = Math.sin(tilt), k = have[slotI % have.length];
+    const c = centre(m, i), f = m.P / 2 - SLAB.half - 0.016, rx = -d.dz, rz = d.dx, hh = half * PH / PW, co = Math.cos(tilt), si = Math.sin(tilt), k = have[slotI % have.length];
     const P = (a, b) => { const u = off + a * half * co - b * hh * si, v = y + a * half * si + b * hh * co; return [c.x + d.dx * f + rx * u, v, c.z + d.dz * f + rz * u]; };
     const U = (a, b) => [(k % 2 + 0.004 + 0.992 * a) / 2, 1 - (Math.floor(k / 2) + 0.996 - 0.992 * b) / 2], l = 0.96 + 0.1 * R();
     q.add([P(-1, -1), P(1, -1), P(1, 1), P(-1, 1)], [-d.dx, 0, -d.dz], [U(0, 0), U(1, 0), U(1, 1), U(0, 1)], [l * 0.85, l * 0.85, l, l]);
   };
   const some = (i, d) => { const n = R() < 0.4 ? 3 : R() < 0.5 ? 2 : 1; for (let k = 0; k < n; k++) put(i, d, (k - (n - 1) / 2) * 0.7 + (R() - 0.5) * 0.03, 1.17 + (R() - 0.5) * 0.12, 0.34, turn++, (R() - 0.5) * 0.1); };
-  // The wall the player faces when the light comes back gets a large one, the walls on the way there get some too.
-  const sure = new Set(), big = new Set();
-  if (wake) {
-    let i = cellAt(m, wake.x, wake.z); const fx = -Math.sin(wake.yaw), fz = -Math.cos(wake.yaw), by = [...MazeCore.DIRS].sort((a, b) => b.dx * fx + b.dz * fz - a.dx * fx - a.dz * fz), d = by[0];
-    for (const s of MazeCore.DIRS) sure.add(i * 16 + s.b);
-    let n = 0, close = null;
-    for (; n < 6 && m.open[i] & d.b; n++) { i += d.dz * m.w + d.dx; for (const s of by.slice(1, 3)) { const id = i * 16 + s.b; sure.add(id); if (!close && !(m.open[i] & s.b)) close = id; } }
-    if (!(m.open[i] & d.b)) big.add(i * 16 + d.b);
-    if (n > 2 && close !== null) big.add(close);   // the facing wall is far off: one along the way too
-  }
-  const near = startSpot(m).machines.map((v) => cellAt(m, v.x, v.z));
-  for (let i = 0; i < m.w * m.h; i++) for (const d of MazeCore.DIRS) {
-    const id = i * 16 + d.b; if (m.open[i] & d.b) continue;
-    if (big.has(id)) put(i, d, 0, 1.0, 0.56, turn++, (R() - 0.5) * 0.04);
-    else if (sure.has(id) && !near.includes(i)) some(i, d);
-    else if (i !== m.start && !near.includes(i) && R() < 0.15) some(i, d);
+  // Around the vending machines and nowhere else: a large one on the walls of the first cell, smaller ones nearby.
+  const far = MazeCore.distances(m, m.start);
+  for (let i = 0; i < m.w * m.h; i++) if (far[i] <= 2) for (const d of MazeCore.DIRS) {
+    if (m.open[i] & d.b) continue;
+    const c = centre(m, i), x = c.x + d.dx * (m.P / 2 - 0.4), z = c.z + d.dz * (m.P / 2 - 0.4), wide = (k) => (k ? m.P / 2 : 0.1);
+    if (spot.machines.some(({ box: b }) => b.x1 > x - wide(d.dz) && b.x0 < x + wide(d.dz) && b.z1 > z - wide(d.dx) && b.z0 < z + wide(d.dx))) continue;   // a machine stands there
+    if (i === m.start) put(i, d, 0, 1.0, 0.56, turn++, (R() - 0.5) * 0.04); else some(i, d);
   }
   o.geometry.dispose(); o.geometry = q.geometry();
 }
@@ -1875,13 +1887,27 @@ function loadModel() {
 }
 function stopCamera() { camToken++; if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; video.pause(); video.srcObject = null; }
 function resetHead() { raw = null; rawT = -9; neutral = null; gather = null; target = null; face = null; headOn = false; filter = new HeadFilter(); Object.assign(head, REST); rig.side = 0; rig.pitch = rig.roll = 0; rig.bodyYaw = rig.yaw; rig.off = 0; rig.latch = 0; rig.head.y = MazeCore.EYE; }
-async function setMode(next) {
-  $('intro').hidden = true; menuMusic(); $('panel').classList.remove('off');
-  if (innerWidth < 900) $('panel').classList.add('off');
-  stopCamera(); resetHead(); mode = next; paused = false; rig.mousePitch = 0; setStatus('');
-  if (next === 'demo') restart(); else if (next === 'keys' && !carrying) flash(...FIND);
+// The game starts in full screen and no other way, where the browser has it. The click that picks a mode asks for it; if it
+// did not come, or the question about the camera has thrown the page out of it, a button asks again before the start.
+let waiting = false, ready = false, gateTimer = 0;
+const canFull = () => !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+function enterFull() { const a = $('app'); if (!fullElement() && canFull()) Promise.resolve((a.requestFullscreen || a.webkitRequestFullscreen).call(a)).catch(() => showGate('The browser did not allow full screen.')); }
+function showGate(why = '') { clearTimeout(gateTimer); if (!waiting || !ready || fullElement()) return; $('gateText').textContent = (why ? why + ' ' : '') + 'The game is played in full screen.'; $('gate').hidden = false; }
+function tryStart() {
+  clearTimeout(gateTimer); if (!waiting || !ready) return;
+  if (canFull() && !fullElement()) { if ($('gate').hidden) gateTimer = setTimeout(showGate, 600); return; }
+  waiting = false; $('gate').hidden = true; down.clear();
+  if (mode === 'camera') startCentre(); else if (!carrying) flash(...FIND);
+}
+function stopWaiting() { waiting = ready = false; clearTimeout(gateTimer); $('gate').hidden = true; }
+function play(next) { enterFull(); setMode(next); }
+async function setMode(next, free = false) {   // free: from the address line, where there is no click to ask with
+  $('intro').hidden = true; menuMusic(); $('panel').classList.add('off');
+  stopWaiting(); waiting = !free; stopCamera(); resetHead(); mode = next; paused = false; rig.mousePitch = 0; setStatus('');
+  if (next === 'demo') restart();
+  if (free) flash(...FIND);
   apply();
-  if (next !== 'camera') return;
+  if (next !== 'camera') { ready = true; tryStart(); return; }
   const token = camToken;
   setStatus('Asking for the camera…');
   try {
@@ -1891,12 +1917,12 @@ async function setMode(next) {
     stream = s; video.srcObject = s; await video.play().catch(() => {});
     if (token === camToken && !landmarker) setStatus('Loading the face model…');
     await loadModel();
-    if (token === camToken) { setStatus(''); startCentre(); }
+    if (token === camToken) { setStatus(''); ready = true; tryStart(); }
   } catch (e) {
     if (token !== camToken) return;
     console.error(e); stopCamera(); mode = 'keys'; apply();
     const why = e.name === 'NotAllowedError' ? 'The camera was not allowed.' : e.name === 'NotFoundError' ? 'No camera was found.' : `The camera or face model did not start (${e.message || e}).`;
-    setStatus(why + ' Mouse and keyboard work.', 'err');
+    setStatus(why + ' Mouse and keyboard work.', 'err'); ready = true; tryStart();
   }
 }
 // Centre: average the pose over a second with a face in view, after a moment to settle.
@@ -1931,7 +1957,7 @@ addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (keyMap[k]) { down.add(keyMap[k]); e.preventDefault(); return; }
   if (k === 'f' && !e.repeat) { fullScreen(); return; }   // on the first card too
-  if (e.repeat || mode === 'none') return;
+  if (e.repeat || mode === 'none' || waiting) return;
   if (k === 'c') startCentre();
   else if (k === 'p') togglePause();
   else if (k === 'n') newMaze(nextSeed());
@@ -1942,7 +1968,7 @@ addEventListener('keydown', (e) => {
 addEventListener('keyup', (e) => { const k = keyMap[e.key.toLowerCase()]; if (k) down.delete(k); });
 addEventListener('blur', () => down.clear());
 let drag = null;
-stage.addEventListener('pointerdown', (e) => { if (e.target.closest('button, #intro')) return; drag = { id: e.pointerId, x: e.clientX, y: e.clientY }; stage.setPointerCapture(e.pointerId); stage.classList.add('drag'); });
+stage.addEventListener('pointerdown', (e) => { if (e.target.closest('button, #intro, #gate')) return; drag = { id: e.pointerId, x: e.clientX, y: e.clientY }; stage.setPointerCapture(e.pointerId); stage.classList.add('drag'); });
 stage.addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.id) return;
   rig.bodyYaw = wrapPi(rig.bodyYaw + (e.clientX - drag.x) * 0.0042); rig.mousePitch = clamp(rig.mousePitch + (e.clientY - drag.y) * 0.0035, -1.2, 1.2);
@@ -1959,7 +1985,7 @@ function togglePanel() { $('panel').classList.toggle('off'); }
 const fullElement = () => document.fullscreenElement || document.webkitFullscreenElement;
 function leaveFullScreen() { if (fullElement()) Promise.resolve((document.exitFullscreen || document.webkitExitFullscreen).call(document)).catch(() => {}); }
 function fullScreen() { const a = $('app'); if (fullElement()) leaveFullScreen(); else Promise.resolve((a.requestFullscreen || a.webkitRequestFullscreen)?.call(a)).catch(() => {}); }
-for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { $('btnFull').classList.toggle('active', !!fullElement()); });
+for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { $('btnFull').classList.toggle('active', !!fullElement()); tryStart(); });
 function refresh() { refreshers.forEach((f) => f()); }
 function apply() {
   for (const b of document.querySelectorAll('[data-mode]')) b.classList.toggle('active', b.dataset.mode === mode);
@@ -1970,8 +1996,8 @@ function apply() {
   $('monsterRows').hidden = $('photoRow').hidden = $('photoBtns').hidden = !opt.monsters; if (!opt.photos) { clearPhotos(); album = []; } photoButton(); $('normalBox').hidden = opt.fisheye; $('fisheyeBox').hidden = !opt.fisheye;
   camera.fov = opt.fov; camera.updateProjectionMatrix(); lens.stale = true;
 }
-$('btnCamera').onclick = () => setMode('camera'); $('btnKeys').onclick = () => setMode('keys'); $('btnDemo').onclick = () => setMode('demo');
-for (const b of document.querySelectorAll('[data-mode]')) b.onclick = () => { setMode(b.dataset.mode); $('panel').classList.remove('off'); };
+$('btnCamera').onclick = () => play('camera'); $('btnKeys').onclick = () => play('keys'); $('btnDemo').onclick = () => play('demo'); $('btnGate').onclick = enterFull;
+for (const b of document.querySelectorAll('[data-mode]')) b.onclick = () => play(b.dataset.mode);
 $('btnCentre').onclick = startCentre; $('btnPause').onclick = togglePause; $('btnFull').onclick = fullScreen; $('btnPhotos').onclick = downloadPhotos; $('btnPanel').onclick = togglePanel;
 $('btnNew').onclick = () => newMaze(nextSeed()); $('btnRestart').onclick = () => { resetHead(); restart(); startCentre(); };
 $('optSeed').onchange = () => newMaze(clamp(Math.round(+$('optSeed').value) || 1, 1, 999999));
@@ -1986,7 +2012,7 @@ $('panel').addEventListener('click', (e) => { if (e.target.closest('button, inpu
 
 // ---- Menu ----
 function openMenu() {
-  stopCamera(); resetHead(); mode = 'none'; paused = false; down.clear(); rig.mousePitch = 0; setStatus(''); newMaze(seed);
+  stopWaiting(); stopCamera(); resetHead(); mode = 'none'; paused = false; down.clear(); rig.mousePitch = 0; setStatus(''); newMaze(seed);
   $('intro').hidden = false; $('panel').classList.add('off'); apply(); menuMusic();
 }
 $('btnMenu').onclick = openMenu;
@@ -2031,8 +2057,9 @@ function footstep(strength) {
 }
 
 // ---- The sound of the monsters ----
-// Each one has a place in the stereo field (HRTF); hedges between it and you muffle it.
-const voices = new Map();
+// It has a place in the stereo field (HRTF); hedges between it and you muffle it, and it is heard only when it is near.
+const voices = new Map(), HEARD = 6;   // metres
+const loud = (a) => clamp((HEARD - Math.hypot(a.x - rig.x, a.z - rig.z)) / (HEARD * 0.6), 0, 1);   // nothing is heard of it from farther away
 function curve(k) { const c = new Float32Array(1024); for (let i = 0; i < 1024; i++) c[i] = Math.tanh((i / 512 - 1) * k); return c; }
 function place(ctx, x, y, z) {
   const p = ctx.createPanner(); p.panningModel = 'HRTF'; p.distanceModel = 'inverse'; p.refDistance = 2.5; p.rolloffFactor = 1.6; move(p, x, y, z); return p;
@@ -2041,7 +2068,7 @@ function move(p, x, y, z) { if (p.positionX) { p.positionX.value = x; p.position
 function env(g, t, pts) { g.gain.setValueAtTime(0.0001, t); for (const [d, v] of pts) g.gain.linearRampToValueAtTime(v, t + d); }
 function voice(a) {
   let v = voices.get(a); if (v) return v;
-  const ctx = audio, pan = place(ctx, a.x, 2.4, a.z), lp = ctx.createBiquadFilter(), breath = ctx.createGain(), growl = ctx.createGain();
+  const ctx = audio, pan = place(ctx, a.x, 1.6, a.z), lp = ctx.createBiquadFilter(), breath = ctx.createGain(), growl = ctx.createGain();
   lp.type = 'lowpass'; lp.frequency.value = 800; lp.connect(pan).connect(ctx.bus); breath.gain.value = growl.gain.value = 0;
   const src = ctx.createBufferSource(), bp = ctx.createBiquadFilter(); src.buffer = ctx.long; src.loop = true; bp.type = 'bandpass'; bp.frequency.value = 520 / a.kind.pace; bp.Q.value = 1.4; src.connect(bp).connect(breath).connect(lp); src.start(0, a.id * 0.7);
   const shape = ctx.createWaveShaper(), am = ctx.createGain(), lfo = ctx.createOscillator(), depth = ctx.createGain(); shape.curve = curve(5); am.gain.value = 0.5; depth.gain.value = 0.5; lfo.type = 'sawtooth'; lfo.frequency.value = 19 + a.id * 3; lfo.connect(depth).connect(am.gain);
@@ -2061,13 +2088,13 @@ function updateSounds() {
   let nearest = 99;
   for (const a of hunt.monsters) {
     const v = voice(a), d = Math.hypot(a.x - rig.x, a.z - rig.z), straight = Math.max(1, d / maze.P), open = clamp(1.6 - (a.dist[hunt.cell] / straight) * 0.6, 0, 1), still = mode === 'camera' && (!headOn || paused) || mode === 'demo' && paused;
-    nearest = Math.min(nearest, d); move(v.pan, a.x, 2.4, a.z);
+    nearest = Math.min(nearest, d); move(v.pan, a.x, 1.6, a.z);
     v.lp.frequency.setTargetAtTime(420 + 3600 * open * open, t, 0.15);
     const rate = a.mood === 'hunt' ? 3.4 : 2, br = Math.max(0, Math.sin(performance.now() / 1000 * rate + a.id * 2));
-    v.breath.gain.setTargetAtTime(still ? 0.05 : 0.5 * br * br, t, 0.06);
-    v.growl.gain.setTargetAtTime(still ? 0 : a.grace > 0 ? 0.35 : (a.mood === 'hunt' ? 0.2 : 0.07) * clamp(1.6 - d / 9, 0.15, 1), t, 0.2);
+    v.breath.gain.setTargetAtTime(loud(a) * (still ? 0.05 : 0.5 * br * br), t, 0.06);
+    v.growl.gain.setTargetAtTime(still ? 0 : loud(a) * (a.grace > 0 ? 0.35 : (a.mood === 'hunt' ? 0.2 : 0.07) * clamp(1.6 - d / 9, 0.15, 1)), t, 0.2);
   }
-  if (nearest < 7.5 && performance.now() > beatAt) { beatAt = performance.now() + 420 + 70 * nearest; heartbeat(0.5 * (1 - nearest / 9)); }
+  if (nearest < HEARD && performance.now() > beatAt) { beatAt = performance.now() + 420 + 70 * nearest; heartbeat(0.5 * (1 - nearest / 7)); }
 }
 function tone(out, t, f0, f1, dur, gain, type = 'sine') {
   const o = audio.createOscillator(), g = audio.createGain(); o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur * 0.8);
@@ -2080,18 +2107,14 @@ function burst(out, t, freq, q, dur, gain, type = 'bandpass') {
 function heartbeat(g) { const t = audio.currentTime; tone(audio.bus, t, 62, 38, 0.16, g); tone(audio.bus, t + 0.19, 52, 34, 0.18, g * 0.7); }
 function thump(a) {   // a foot comes down
   if (!soundOn()) return;
-  const v = voice(a), t = audio.currentTime; tone(v.pan, t, 110, 36, 0.24, 1.2); burst(v.lp, t, 1100, 0.8, 0.18, 0.5);
+  const k = loud(a); if (!k) return;
+  const v = voice(a), t = audio.currentTime; tone(v.pan, t, 110, 36, 0.24, 1.2 * k); burst(v.lp, t, 1100, 0.8, 0.18, 0.5 * k);
 }
-function rustle() {   // something moves behind the hedge
+let rustleSide = 1;
+function rustle(near) {   // something moves behind the hedge; the second time on the other side, and nearer
   if (!soundOn()) return;
-  const s = Math.random() < 0.5 ? -1 : 1, yaw = rig.yaw + s * 2.1, p = place(audio, rig.x - Math.sin(yaw) * 2.5, 2.5, rig.z - Math.cos(yaw) * 2.5); p.connect(audio.bus);
+  rustleSide = near ? -rustleSide : Math.random() < 0.5 ? -1 : 1; const r = near ? 1.6 : 2.8, yaw = rig.yaw + rustleSide * (near ? 1.5 : 2.2), p = place(audio, rig.x - Math.sin(yaw) * r, 1.6, rig.z - Math.cos(yaw) * r); p.connect(audio.bus);
   for (let i = 0; i < 9; i++) burst(p, audio.currentTime + 0.1 + i * 0.07 + Math.random() * 0.05, (walled ? 500 : 2400) + Math.random() * 2000, 0.8, 0.12, 0.5 * Math.random());
-}
-function roar(a) {
-  if (!soundOn()) return;
-  const t = audio.currentTime, p = place(audio, a.x, 2.6, a.z), g = audio.createGain(), sh = audio.createWaveShaper(); p.rolloffFactor = 0.8; sh.curve = curve(6); env(g, t, [[0.15, 0.8], [0.9, 1], [1.8, 0.0001]]); g.connect(p).connect(audio.bus);
-  for (const f of [320, 760, 1500]) { const b = audio.createBiquadFilter(); b.type = 'bandpass'; b.Q.value = 2.2; b.frequency.setValueAtTime(f * 0.7, t); b.frequency.linearRampToValueAtTime(f * 1.35, t + 0.6); b.frequency.linearRampToValueAtTime(f * 0.6, t + 1.8); sh.connect(b).connect(g); }
-  for (const f of [58, 87, 119]) { const o = audio.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(f * 0.8, t); o.frequency.linearRampToValueAtTime(f * 1.7, t + 0.5); o.frequency.linearRampToValueAtTime(f * 0.6, t + 1.8); const og = audio.createGain(); og.gain.value = 0.25; o.connect(og).connect(sh); o.start(t); o.stop(t + 1.9); }
 }
 function scream(dur, level = 1, ctx = audio, out = audio?.bus) {
   if (ctx === audio && !soundOn()) return;
@@ -2178,6 +2201,7 @@ function resize() {
   renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1)); renderer.setSize(w, h, false); lens.stale = true; camera.aspect = w / h; camera.updateProjectionMatrix();
 }
 function step(dt, now) {
+  if (waiting) return;
   if (mode === 'camera') detect(now);
   let ctrl = null;
   if (mode === 'demo' && !won) { if (!paused) { Object.assign(head, demo.step(maze, rig, opt, dt, hunt, carrying ? maze.start : maze.rose)); headOn = true; ctrl = head; } }
@@ -2200,7 +2224,8 @@ function step(dt, now) {
   if (won && now - won > 5000) newMaze(nextSeed());
 }
 function messages(now) {
-  if (won) return setBanner('You brought the rose home', `A new maze in ${Math.max(1, Math.ceil((5000 - now + won) / 1000))}`);
+  if (waiting) return setBanner();
+  if (won) return setBanner(hunt ? 'You made it back' : 'You brought the rose home', `A new maze in ${Math.max(1, Math.ceil((5000 - now + won) / 1000))}`);
   if (hunt?.phase === 'caught') return hunt.t > 1.5 ? setBanner('It caught you', 'Back to the start') : setBanner();
   if (hunt?.phase === 'scare') return setBanner();
   if (paused && mode !== 'keys') return setBanner('Paused', 'Press P to go on');
@@ -2241,7 +2266,7 @@ function frame(now) {
 }
 refresh(); apply(); newMaze(seed); menuMusic();
 window.__maze = { MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, carrying: () => carrying, rosePos: () => rosePos, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
-if (params.has('demo')) setMode('demo'); else if (params.has('keys')) setMode('keys');
+if (params.has('demo')) setMode('demo', true); else if (params.has('keys')) setMode('keys', true);
 for (let i = 0; i < (+params.get('pump') || 0) * 60; i++) step(1 / 60, performance.now());
 renderer.setAnimationLoop(frame);
 </script>
