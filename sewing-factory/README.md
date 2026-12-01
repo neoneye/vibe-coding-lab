@@ -60,7 +60,8 @@ Standard figures derive most of their shape from height, chest, waist and hip. T
 5. **Cloth.** Three subtabs. **Lab** draws a garment to make at random and **Categories** lists them all; the garment is drafted
    for the figure and shown on it. **Customize** is the cutting table: the pattern pieces of the chosen garment lie on a cutting table as a
    marker: grain arrows, cutting line, stitch line. Click a piece to give it its
-   own cloth, print or colour.
+   own cloth, print or colour. Beside the table stands the figure wearing the garment,
+   so every change is seen on it at once.
 6. **Finished.** The garment on the mannequin, with a clean PNG export. A
    **Sew** subtab on this page holds the sewing line: the operation list in factory order. Each operation goes to the
    machine a factory would use, and a close-up shows that machine forming its
@@ -235,12 +236,19 @@ card has **Randomize** and **Reset** for the garment's fit sliders and options
 **Randomize, sides alike** gives every piece its own but lets the left and the right one of a pair share it, and **Randomize each piece** picks a different one for every piece (about half the time the print is plain, so the cloth itself shows; a
 print that has its own ground colour, such as zebra, keeps it).
 
+The view on Customize is in two: the cutting table, and the garment on the figure
+(on a narrow screen the figure is below the table). Each part is turned and zoomed by
+itself. Both are drawn from the same pieces, so whatever is picked or
+randomized shows on the figure straight away. A chosen piece is tinted on
+the table only; on the figure it keeps its true colour.
+
 **F** fills the screen with the 3D view alone, without the header and the
 panel; **Esc** (or F again) brings them back.
 
 Switching tabs keeps the camera. The tabs that show the figure (Model, Pose,
 Shoes, Lab, Finished) share one view, so an orbit or zoom set on one carries
-over to the others. The cutting table (Customize) has its own view and comes
+over to the others. The preview on Customize is that same view, so
+it opens as the figure was left, and turning it there turns it on the other tabs too. The cutting table has its own view and comes
 back to where it was left, unless the garment changed. The sewing line (Sew)
 turns to face each seam as before.
 

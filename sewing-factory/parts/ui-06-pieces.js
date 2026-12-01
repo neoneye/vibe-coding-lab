@@ -55,6 +55,7 @@ function tableXZ(p, i) {
 }
 const shoulderSurf = {};   // per side: the skin surface from the shoulder on to the arm, set when the figure is built
 function buildPieces() {
+  for (const o of objs) if (o.worn) pendingDispose.push(o.worn);
   retire(cloth); objs = []; trimObjs = []; opLines = [];
   const firstOp = id => { const i = garment.ops.findIndex(o => o.used.includes(id)); return i < 0 ? 0 : i; };
   let tray = 0;
@@ -209,6 +210,28 @@ function targets() {
   };
   objs.forEach(set); trimObjs.forEach(set);
 }
+const selfGlow = o => o.p.spec.kind !== 'zip' && (SF.CLOTHS[fabOf(o.p.id).cloth] || {}).glow ? 0xffffff : 0;   // a cloth that shines by itself
+// The garment as worn, for the preview beside the cutting table: every piece, button and row of stitching is put on the
+// figure, draw() is called, and all of it goes back to the table. The cloth is the pieces' own, so the preview wears
+// whatever the table shows; only the tint of a chosen piece is left out, so that its colour is seen as it is.
+function asWorn(draw) {
+  const back = [], show = (o, v) => { const was = o.visible; back.push(() => { o.visible = was; }); o.visible = v; };
+  for (const o of objs) {
+    if (!o.worn) {
+      const own = o.mesh.geometry, g = o.worn = new THREE.BufferGeometry(); g.setIndex(own.index); g.setAttribute('uv', own.attributes.uv);
+      g.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(o.W), 3)); g.computeVertexNormals(); g.computeBoundingSphere();
+    }
+    const own = o.mesh.geometry; back.push(() => { o.mesh.geometry = own; }); o.mesh.geometry = o.worn;
+    const em = o.p.id === S.sel && o.mesh.material.emissive; if (em) { const was = em.getHex(); back.push(() => em.setHex(was)); em.setHex(selfGlow(o)); }
+    if (o.liner) show(o.liner, true);
+    if (o.decor) show(o.decor, false);
+  }
+  for (const o of trimObjs) { const at = o.mesh.position.clone(), q = o.mesh.quaternion.clone(); back.push(() => { o.mesh.position.copy(at); o.mesh.quaternion.copy(q); }); o.mesh.position.set(...o.W); o.mesh.quaternion.copy(o.q); }
+  opLines.forEach((L, i) => { const n = garment.ops[i].foldedBy ? 0 : L.n, was = L.geo.instanceCount; back.push(() => { L.geo.instanceCount = was; }); L.geo.instanceCount = n; show(L.mesh, n > 0); });
+  show(tableG, false); show(figure, true); show(cloth, true); show(head, false);
+  draw();
+  for (const f of back) f();
+}
 const ease = t => t * t * (3 - 2 * t);
 function movePieces(dt) {
   const step = (o, k) => {
@@ -252,8 +275,8 @@ function showStitches() {
 
 // -------- cameras
 let tween = null;
-function camFor(stage) {
-  const H = body.M.height, asp = camera.aspect, far = Math.max(1, 0.78 / asp) * Math.max(1, H / 190);   /* a very tall figure is looked at from further off, so it still fits */
+function camFor(stage, asp = camera.aspect) {
+  const H = body.M.height, far = Math.max(1, 0.78 / asp) * Math.max(1, H / 190);   /* a very tall figure is looked at from further off, so it still fits */
   if (stage === 5) { const len = marker.length + 34, cx = TX0 + 12 + len / 2 - 4, cz = -marker.width / 2 + marker.used / 2, d = Math.max(len / asp, marker.used + 26) * 1.78 + 40; return { pos: [cx - 0.001, TY + d, cz + d * 0.2], target: [cx, TY, cz] }; }
   if (stage === 6) return { pos: [150 * far, H * 0.66, 330 * far], target: [0, H * 0.5, 0] };
   return { pos: [70 * far, H * 0.6, 390 * far], target: [0, H * 0.5, 0] };

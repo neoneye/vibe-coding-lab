@@ -181,18 +181,20 @@ function setFab(patch) {
 }
 function select(id) {
   S.sel = id;
-  for (const o of objs) if (o.mesh.material.emissive) { o.mesh.material.emissive.set(o.p.id === id ? '#5a3c00' : '#000000'); }
+  for (const o of objs) if (o.mesh.material.emissive) { o.mesh.material.emissive.set(o.p.id === id ? '#5a3c00' : selfGlow(o)); }
   [...$('pieceList').children].forEach(li => (li.className = id && li.firstChild.textContent === garment.byId[id].name ? 'on' : ''));
   uiFabric();
 }
 // The camera is kept when switching tabs. Tabs fall into three views: the figure (Model, Pose, Shoes, Lab, Finished),
 // the cutting table (Customize) and the sewing line (Sew). Within a view the camera is left alone; each view
-// remembers where it was left and comes back to it. The table view is forgotten when the garment changes, since its
+// remembers where it was left and comes back to it. The preview beside the table is the figure's view, so
+// it opens as the figure was left. The table view is forgotten when the garment changes, since its
 // pieces are then laid out differently, and the sewing line always turns to face the seam being sewn.
 const camMem = {}, viewOf = s => s === 5 ? 'table' : s === 6 ? 'sew' : 'figure';
 function setStage(s, now) {
   const prev = S.stage;
   if (!now && garment && !tween) camMem[viewOf(prev)] = { pos: camera.position.toArray(), target: controls.target.toArray(), g: S.garment };
+  if (prev === 5 && s !== 5 && !now && garment) camMem.figure = { pos: pcam.position.toArray(), target: pcontrols.target.toArray() };   // the preview is the figure's view: turned on Customize, it stays turned
   S.stage = s; document.body.dataset.stage = s;
   for (const b of $('steps').children) b.className = +b.dataset.s === s || ((s === 6 || s === 8) && +b.dataset.s === 7) || (s === 5 && +b.dataset.s === 4) ? 'on' : '';   // Sew is a subtab of Finished, Customize of Cloth
   for (const b of [...$('subt').children, ...$('subtC').children]) b.className = +b.dataset.s === s && (s !== 4 || !!b.dataset.cat === !!S.cat) ? 'on' : '';
@@ -204,6 +206,7 @@ function setStage(s, now) {
   if (garment) {
     const v = viewOf(s), m = camMem[v];
     if (now || v !== viewOf(prev)) flyTo(v === 'sew' ? camForOp(S.op) : m && (v !== 'table' || m.g === S.garment) ? m : camFor(s), now);
+    if (s === 5 && prev !== 5 || s === 5 && now) { const p = camMem.figure || camFor(4, Math.max(0.55, pcam.aspect) / 0.55 * 0.78); pcam.position.set(...p.pos); pcontrols.target.set(...p.target); pcontrols.update(); }
     syncMachine(); uiOps();
   }
   if (s !== 7 && s !== 9 && s >= 5) turnG.rotation.y = 0;
@@ -309,7 +312,7 @@ function initUI() {
   canvas.addEventListener('pointerdown', e => (down = [e.clientX, e.clientY]));
   canvas.addEventListener('pointerup', e => {
     if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5 || S.stage !== 5) return;
-    const r = canvas.getBoundingClientRect(), ray = new THREE.Raycaster();
+    const r = labels.getBoundingClientRect(), ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), camera);
     const hit = ray.intersectObjects(objs.filter(o => o.p.spec.kind !== 'zip').map(o => o.mesh), false)[0];
     select(hit ? (S.sel === hit.object.userData.piece ? null : hit.object.userData.piece) : null);

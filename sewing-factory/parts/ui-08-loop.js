@@ -2,7 +2,9 @@
 function resize() {
   const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return;
   const pr = renderer.getPixelRatio();
-  if (canvas.width !== Math.round(w * pr) || canvas.height !== Math.round(h * pr)) { renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+  if (canvas.width !== Math.round(w * pr) || canvas.height !== Math.round(h * pr)) { renderer.setSize(w, h, false); }
+  const fit = (c, el) => { const a = el.clientWidth / el.clientHeight; if (a > 0 && a < Infinity && Math.abs(c.aspect - a) > 1e-6) { c.aspect = a; c.updateProjectionMatrix(); } };
+  fit(camera, labels); if (S.stage === 5) fit(pcam, $('preview'));   // #labels is the part of the canvas the main view has
   if (mv && S.stage === 6) mv.resize();
 }
 // Moving to a pose. The whole figure and the garment on it are rebuilt for every in-between pose, which is slow, so
@@ -32,7 +34,7 @@ function tick(dt) {
   movePieces(dt); showStitches();
   if ((S.stage === 7 || S.stage === 9 || S.stage < 5) && S.turn && !tween && !STILL) turnG.rotation.y += dt * 0.35;
   if (tween) { tween.t = Math.min(1, tween.t + dt / 0.9); const k = ease(tween.t); controls.target.lerpVectors(tween.t0, tween.t1, k); const a = tween.p0.clone().sub(tween.t0), b = tween.p1.clone().sub(tween.t1), sa = new THREE.Spherical().setFromVector3(a), sb = new THREE.Spherical().setFromVector3(b); let dth = sb.theta - sa.theta; dth -= TAU * Math.round(dth / TAU); sa.radius = lerp(sa.radius, sb.radius, k); sa.phi = lerp(sa.phi, sb.phi, k); sa.theta += dth * k; camera.position.setFromSpherical(sa).add(controls.target); if (tween.t >= 1) tween = null; }
-  controls.update();
+  controls.update(); if (S.stage === 5) pcontrols.update();
   if (mv && S.stage === 6) { mv.tick(dt); const ph = mv.phase(); if ($('phText').textContent !== ph.text) $('phText').textContent = ph.text; }
 }
 function applyXray() {
@@ -44,11 +46,20 @@ function applyXray() {
 function render() {
   applyXray();
   // seen from below, the floor and everything standing in for it get out of the way
-  const under = camera.position.y < 1; backdrop.visible = (S.stage === 9 || S.stage === 7 || S.stage < 5) && S.backdrop.style !== 'none'; floor.visible = !under && !backdrop.visible; blob.visible = !under && S.stage !== 5 && !backdrop.visible;   // the backdrop stands wherever the figure is shown in the studio (not at the cutting table or the sewing line); its own floor replaces the plain one
-  for (const o of figure.children) if (o.userData.floor) o.visible = !under && !backdrop.visible;   // on a backdrop the figure stands on the cloth itself, with no disc under it
-  if (backdrop.visible && bdBake.dirty) bdBake.run();   // repaint the cloth only when a setting changed
+  const ground = (cam, studio) => {
+    const under = cam.position.y < 1; backdrop.visible = studio && S.backdrop.style !== 'none'; floor.visible = !under && !backdrop.visible; blob.visible = !under && (studio || S.stage === 6) && !backdrop.visible;   // the backdrop stands wherever the figure is shown in the studio (not at the cutting table or the sewing line); its own floor replaces the plain one
+    for (const o of figure.children) if (o.userData.floor) o.visible = !under && !backdrop.visible;   // on a backdrop the figure stands on the cloth itself, with no disc under it
+    if (backdrop.visible && bdBake.dirty) bdBake.run();   // repaint the cloth only when a setting changed
+  };
   turnG.updateMatrixWorld();
-  renderer.render(scene, camera); flushDispose(); drawLabels();
+  const table = S.stage === 5, H = canvas.clientHeight, part = el => { const w = el.offsetWidth, h = el.offsetHeight, x = el.offsetLeft, y = H - el.offsetTop - h; renderer.setViewport(x, y, w, h); renderer.setScissor(x, y, w, h); };
+  if (table) { renderer.setScissorTest(true); part(labels); }
+  ground(camera, S.stage === 9 || S.stage === 7 || S.stage < 5); renderer.render(scene, camera);
+  if (table) {
+    ground(pcam, true); part($('preview')); asWorn(() => renderer.render(scene, pcam)); ground(camera, false);
+    renderer.setScissorTest(false); renderer.setViewport(0, 0, canvas.clientWidth, H);
+  }
+  flushDispose(); drawLabels();
   if (mv && S.stage === 6 && garment.ops[S.op].machine) mv.render();
 }
 const clock = new THREE.Clock();

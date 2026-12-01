@@ -56,6 +56,9 @@ const BG = new THREE.Color('#262a32'); scene.background = BG; scene.fog = new TH
 const camera = new THREE.PerspectiveCamera(32, 1, 5, 4000);
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true; controls.dampingFactor = 0.09; controls.minDistance = 40; controls.maxDistance = 1400;
+// Customize shows the figure beside the table: the same scene through a camera of its own, steered from its own part of the canvas.
+const pcam = new THREE.PerspectiveCamera(32, 1, 5, 4000), pcontrols = new OrbitControls(pcam, $('preview'));
+pcontrols.enableDamping = true; pcontrols.dampingFactor = 0.09; pcontrols.minDistance = 40; pcontrols.maxDistance = 1400;
 scene.add(new THREE.HemisphereLight('#f4f1ea', '#4a4640', 1.25));
 const sun = new THREE.DirectionalLight('#fff4e2', 2.1); sun.position.set(180, 420, 320); scene.add(sun);
 const fill = new THREE.DirectionalLight('#cfe0ff', 0.7); fill.position.set(-260, 200, -220); scene.add(fill);
@@ -131,23 +134,23 @@ const backdrop = (() => {
   for (let k = 0; k < P.count; k++) { const r = Math.hypot(P.getX(k), P.getZ(k)), y = P.getY(k), sLen = y <= 0 ? r : y < BD_CR - 1e-6 ? f + BD_CR * Math.atan2(r - f, BD_CR - y) : f + BD_CR * PI / 2 + y - BD_CR; U.setY(k, sLen / BD_LEN); }   // the picture runs along the cloth by length, as it was painted
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide, toneMapped: false,
-    uniforms: { uTex: { value: bdBake.rt.texture }, uG: { value: new THREE.Color() }, uGlow: { value: 0.3 }, uGsize: { value: 230 }, uGy: { value: 160 }, uVig: { value: 0.4 }, uFloor: { value: 0 }, uC: { value: new THREE.Vector3() }, uRes: { value: new THREE.Vector2(1, 1) } },
+    uniforms: { uTex: { value: bdBake.rt.texture }, uG: { value: new THREE.Color() }, uGlow: { value: 0.3 }, uGsize: { value: 230 }, uGy: { value: 160 }, uVig: { value: 0.4 }, uFloor: { value: 0 }, uOrg: { value: new THREE.Vector2() }, uC: { value: new THREE.Vector3() }, uRes: { value: new THREE.Vector2(1, 1) } },
     vertexShader: 'varying vec3 vP; varying vec2 vUv; void main() { vP = position; vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: `
-      varying vec3 vP; varying vec2 vUv; uniform sampler2D uTex; uniform vec3 uG, uC; uniform float uGlow, uGsize, uGy, uVig, uFloor; uniform vec2 uRes;
+      varying vec3 vP; varying vec2 vUv; uniform sampler2D uTex; uniform vec3 uG, uC; uniform float uGlow, uGsize, uGy, uVig, uFloor; uniform vec2 uRes, uOrg;
       void main() {
         vec4 t = texture2D(uTex, vUv); vec3 col = t.rgb;
         float gd = length(vP - uC) / uGsize, g = exp(-gd * gd) * t.a;   // the pool of light, broken up by the mottling
         col = mix(col, uG, clamp(g * uGlow, 0.0, 1.0));
         col *= 1.0 + uFloor * (1.0 - smoothstep(0.0, 110.0, vP.y));
-        vec2 sc = gl_FragCoord.xy / uRes - 0.5; col *= 1.0 - uVig * 0.85 * smoothstep(0.22, 0.78, length(sc));
+        vec2 sc = (gl_FragCoord.xy - uOrg) / uRes - 0.5; col *= 1.0 - uVig * 0.85 * smoothstep(0.22, 0.78, length(sc));
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
       }`,
   });
   const m = new THREE.Mesh(geo, mat); m.visible = false; m.frustumCulled = false;
-  const sz = new THREE.Vector2();
-  m.onBeforeRender = r => { const u = mat.uniforms; r.getDrawingBufferSize(sz); u.uRes.value.copy(sz); const az = Math.atan2(camera.position.x, camera.position.z) + PI; u.uC.value.set(BD_R * Math.sin(az), u.uGy.value, BD_R * Math.cos(az)); };   // the light pool sits on the wall straight behind the figure
+  const vp = new THREE.Vector4();
+  m.onBeforeRender = (r, sc, cam) => { const u = mat.uniforms; r.getCurrentViewport(vp); u.uOrg.value.set(vp.x, vp.y); u.uRes.value.set(vp.z, vp.w); const az = Math.atan2(cam.position.x, cam.position.z) + PI; u.uC.value.set(BD_R * Math.sin(az), u.uGy.value, BD_R * Math.cos(az)); };   // the light pool sits on the wall straight behind the figure
   scene.add(m); return m;
 })();
 function applyBackdrop() {
