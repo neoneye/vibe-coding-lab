@@ -1004,6 +1004,24 @@ function concrete() {
     return [196 * k * (1 - 0.06 * damp), 194 * k, 186 * k * (1 - 0.08 * damp), 0.6 * bevel + 0.3 * big(u, v) + 0.14 * fine(u, v) + board - 0.5 * holes - 0.35 * c - 0.2 * pores - 0.5 * chip];
   });
 }
+// The bulging checkerboard, after Akiyoshi Kitaoka's "A Bulge" (1998): every line is straight and every tile is the
+// same size. Where two black tiles touch at a corner, on a line out from the middle, each has a small white square
+// there; that tilts the edges for the eye, and the floor swells. One bulge in each cell of the maze. The number of
+// tiles across a cell is odd, so that a tile is in the middle; the picture is 2 x 2 cells, where the checks repeat.
+const BULGE = { n: 13, radius: 5.6 };
+function bulgeFloor() {
+  const { n, radius } = BULGE, N = n * 2, t = 80, size = N * t, c = document.createElement('canvas'); c.width = c.height = size;
+  const x = c.getContext('2d'), R = rng(611), mod = (a) => ((a % N) + N) % N, black = (i, j) => (mod(i) + mod(j)) % 2 === 0, s = Math.round(t * 0.2), gap = Math.round(t * 0.07);
+  x.fillStyle = '#16120f'; x.fillRect(0, 0, size, size);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = R(), v = black(i, j) ? 20 + 7 * k : 226 + 12 * k; x.fillStyle = black(i, j) ? `rgb(${v + 6},${v + 1},${v - 3})` : `rgb(${v - 2},${v},${v})`; x.fillRect(i * t + 1, j * t + 1, t - 2, t - 2); }
+  x.fillStyle = '#e6eaea';
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {   // the corner shared by the tiles (i, j) and (i - 1, j - 1)
+    const dx = i % n - n / 2, dy = j % n - n / 2, out = dx * dy > 0;
+    if (Math.hypot(dx, dy) > radius || black(i, j) !== out) continue;   // the black pair lies across the line from the middle
+    for (const e of [-1, 1]) { const ex = out ? e : -e; x.fillRect(i * t + (ex > 0 ? gap : -gap - s), j * t + (e > 0 ? gap : -gap - s), s, s); }
+  }
+  return texture(c);
+}
 // Graffiti, as a sheet of 4 x 2 pictures with transparent ground.
 const PAINTED = 8;
 function graffiti() {
@@ -1059,7 +1077,7 @@ function showWalls() {
   scene.background.set(walled ? 0x8f9391 : 0xd3e3ec); scene.fog.color.set(walled ? 0x888c8a : 0xc9dbe0); scene.fog.near = walled ? 7 : 14; scene.fog.far = walled ? 42 : 75;
   sets.hemi.color.set(walled ? 0xc3cacc : 0xd6e6ff); sets.hemi.groundColor.set(walled ? 0x6a6862 : 0x8a8a58); sets.hemi.intensity = walled ? 2.6 : 2.3;
   sets.sun.color.set(walled ? 0xd5dade : 0xfff0d0); sets.sun.intensity = walled ? 1.0 : 2.7;
-  sets.floor.color.set(walled ? 0x8c8c8a : 0xffffff); sets.lawn.color.set(walled ? 0x4a4a42 : 0x5d7a3a);
+  sets.lawn.color.set(walled ? 0x4a4a42 : 0x5d7a3a);
   if (walled) pastePosters();
   renderer.shadowMap.needsUpdate = true;
 }
@@ -1243,7 +1261,9 @@ function build() {
     const leaves = leafCards(m, T.height); scene.add(contactShadow(m, 0.006, 0.55), leaves);
     if (opt.monsters) {   // what it turns into at the first scare, ready beforehand
       const grey = greyDome(), slabs = concreteWalls(m), posters = posterMesh(); slabs.add(posters); scene.add(grey, slabs);
-      sets = { posters, painted: slabs.userData.painted, before: [sky, leaves], after: [grey, slabs], hemi, sun, floor: floor.material, lawn: lawn.material };
+      const tiles = plane(m, 0, 1, new THREE.MeshStandardMaterial({ map: once('bulge', bulgeFloor), roughness: 0.55 })), at = tiles.geometry.attributes, uv = at.uv; tiles.receiveShadow = true; scene.add(tiles);
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, (at.position.getX(i) + W / 2) / (2 * m.P), (at.position.getZ(i) + D / 2) / (2 * m.P));   // a bulge in the middle of each cell
+      sets = { posters, painted: slabs.userData.painted, before: [sky, leaves, floor], after: [grey, slabs, tiles], hemi, sun, lawn: lawn.material };
     }
     stand = new THREE.MeshStandardMaterial({ color: 0xb9b2a2, roughness: 0.9 });
   } else if (name === 'stone') {
