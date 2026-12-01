@@ -1022,6 +1022,16 @@ function bulgeFloor() {
   }
   return texture(c);
 }
+// The Hermann grid in its form with white discs at the crossings, the scintillating grid: dark spots flicker in the
+// discs you are not looking at. 8 x 8 crossings, with one in the middle of the picture.
+const GRID = { pitch: 0.15, bar: 0.24, disc: 0.34 };   // metres from crossing to crossing; the others are parts of that
+function hermannGrid() {
+  const n = 8, t = 128, c = document.createElement('canvas'); c.width = c.height = n * t; const x = c.getContext('2d'), b = GRID.bar * t;
+  x.fillStyle = '#030303'; x.fillRect(0, 0, n * t, n * t);
+  x.fillStyle = '#727272'; for (let i = 0; i <= n; i++) { x.fillRect(i * t - b / 2, 0, b, n * t); x.fillRect(0, i * t - b / 2, n * t, b); }
+  x.fillStyle = '#ffffff'; for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) { x.beginPath(); x.arc(i * t, j * t, GRID.disc * t / 2, 0, 7); x.fill(); }
+  return texture(c);
+}
 // Graffiti, as a sheet of 4 x 2 pictures with transparent ground.
 const PAINTED = 8;
 function graffiti() {
@@ -1170,6 +1180,34 @@ function leafCards(m, height) {
 }
 // The wall of the 1980s: thin slabs with a round pipe along the top, painted over here and there.
 const SLAB = { h: 1.98, half: 0.12, pipe: 0.19 };
+// Half of the wall, by length, for the grid. It goes by stretches, so that a wall in view is all grid or all concrete:
+// a stretch is the side of a wall that one passage runs along. Returns the faces, cell * 16 + direction bit.
+function gridFaces(m) {
+  const R = rng(m.seed * 13 + 9), list = [], out = new Set(); let total = 0, sum = 0;
+  for (const d of MazeCore.DIRS) {
+    const r = MazeCore.DIRS.find((q) => q.dx === Math.abs(d.dz) && q.dz === Math.abs(d.dx)), step = r.dz * m.w + r.dx;   // along the wall
+    for (let i = 0; i < m.w * m.h; i++) {
+      if (m.open[i] & d.b || (m.open[i] & r.o && !(m.open[i - step] & d.b))) continue;   // none here, or it began earlier
+      const s = [i * 16 + d.b]; for (let j = i; m.open[j] & r.b && !(m.open[j + step] & d.b);) { j += step; s.push(j * 16 + d.b); }
+      list.push(s); total += s.length;
+    }
+  }
+  for (let k = list.length - 1; k > 0; k--) { const j = Math.floor(R() * (k + 1)); [list[k], list[j]] = [list[j], list[k]]; }
+  for (const s of list) if (sum + s.length <= total / 2) { sum += s.length; for (const f of s) out.add(f); }
+  return out;
+}
+function gridWalls(m, faces) {
+  const q = new Quads(), y0 = 0, y1 = SLAB.h, size = GRID.pitch * 8, mid = y1 / 2;
+  for (let i = 0; i < m.w * m.h; i++) for (const d of MazeCore.DIRS) {
+    if (!faces.has(i * 16 + d.b)) continue;
+    const c = centre(m, i), f = m.P / 2 - SLAB.half - 0.003, rx = -d.dz, rz = d.dx;
+    const end = (k) => { const e = MazeCore.DIRS.find((o) => o.dx === rx * k && o.dz === rz * k); if (!(m.open[i] & e.b)) return k * (m.P / 2 - SLAB.half); return k * (m.P / 2 + (m.open[i + e.dz * m.w + e.dx] & d.b ? SLAB.half : 0)); };   // into a corner, round the end of the wall, or on to the next cell
+    const a = end(-1), b = end(1), P = (s, y) => [c.x + d.dx * f + rx * s, y, c.z + d.dz * f + rz * s], U = (s, y) => [s / size, (y - mid) / size];
+    q.add([P(a, y0), P(b, y0), P(b, y1), P(a, y1)], [-d.dx, 0, -d.dz], [U(a, y0), U(b, y0), U(b, y1), U(a, y1)], [0.8, 0.8, 1, 1]);
+  }
+  const o = new THREE.Mesh(q.geometry(), new THREE.MeshStandardMaterial({ map: once('hermann', hermannGrid), color: new THREE.Color().setScalar(2.6), vertexColors: true, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+  o.receiveShadow = true; return o;
+}
 function concreteWalls(m) {
   const G = new THREE.Group(), cut = THICK / 2 - SLAB.half, walls = m.walls.map((b) => ({ x0: b.x0 + cut, x1: b.x1 - cut, z0: b.z0 + cut, z1: b.z1 - cut }));
   const add = (g, mat) => { const o = new THREE.Mesh(g, mat); o.castShadow = o.receiveShadow = true; G.add(o); return o; }, tex = once('concrete', concrete);
@@ -1191,11 +1229,12 @@ function concreteWalls(m) {
     for (let a = a0 + 2.4; a < a1 - 1; a += 2.4) pipes.push([new THREE.CylinderGeometry(SLAB.pipe + 0.015, SLAB.pipe + 0.015, 0.12, 22).rotateZ(Math.PI / 2), turn(a - 1.2), col(0xaeaea7)]);   // sleeves
   }
   add(merged(pipes), new THREE.MeshStandardMaterial({ vertexColors: true, map: once('concreteGrain', () => { const n1 = fbm(377, 8, 4), n2 = fbm(379, 30, 2); return surface(256, 2, (u, v) => { const k = 0.62 + 0.5 * n1(u, v) + 0.2 * (n2(u, v) - 0.5); return [235 * k, 235 * k, 230 * k, n2(u, v)]; }).map; }), roughness: 0.95 }));
-  // Graffiti on some of the faces; every picture turns up once before any comes again.
+  const grid = gridFaces(m); G.add(gridWalls(m, grid)); G.userData.grid = grid;
+  // Graffiti on some of the concrete faces; every picture turns up once before any comes again.
   const R = rng(m.seed * 7 + 5), q = new Quads(); let bag = [];
   const reserved = new Set([m.start, m.exit]), painted = new Set();
   for (let i = 0; i < m.w * m.h; i++) for (const d of MazeCore.DIRS) {
-    if (m.open[i] & d.b || reserved.has(i) || R() > 0.5) continue;
+    if (m.open[i] & d.b || reserved.has(i) || grid.has(i * 16 + d.b) || R() > 0.5) continue;
     if (!bag.length) bag = Array.from({ length: PAINTED }, (_, n) => n);
     painted.add(i * 16 + d.b);
     const k = bag.splice(Math.floor(R() * bag.length), 1)[0];
@@ -1263,7 +1302,7 @@ function build() {
       const grey = greyDome(), slabs = concreteWalls(m), posters = posterMesh(); slabs.add(posters); scene.add(grey, slabs);
       const tiles = plane(m, 0, 1, new THREE.MeshStandardMaterial({ map: once('bulge', bulgeFloor), roughness: 0.55 })), at = tiles.geometry.attributes, uv = at.uv; tiles.receiveShadow = true; scene.add(tiles);
       for (let i = 0; i < uv.count; i++) uv.setXY(i, (at.position.getX(i) + W / 2) / (2 * m.P), (at.position.getZ(i) + D / 2) / (2 * m.P));   // a bulge in the middle of each cell
-      sets = { posters, painted: slabs.userData.painted, before: [sky, leaves, floor], after: [grey, slabs, tiles], hemi, sun, lawn: lawn.material };
+      sets = { posters, painted: slabs.userData.painted, grid: slabs.userData.grid, before: [sky, leaves, floor], after: [grey, slabs, tiles], hemi, sun, lawn: lawn.material };
     }
     stand = new THREE.MeshStandardMaterial({ color: 0xb9b2a2, roughness: 0.9 });
   } else if (name === 'stone') {
@@ -1753,7 +1792,7 @@ function pastePosters() {
     const id = i * 16 + d.b; if (m.open[i] & d.b) continue;
     if (big.has(id)) put(i, d, 0, 1.0, 0.56, turn++, (R() - 0.5) * 0.04);
     else if (sure.has(id) && !near.includes(i)) some(i, d);
-    else if (!sets.painted.has(id) && i !== m.start && i !== m.exit && !near.includes(i) && R() < 0.3) some(i, d);
+    else if (!sets.painted.has(id) && !sets.grid.has(id) && i !== m.start && i !== m.exit && !near.includes(i) && R() < 0.6) some(i, d);
   }
   o.geometry.dispose(); o.geometry = q.geometry();
 }
@@ -2161,7 +2200,7 @@ function frame(now) {
   step(dt, now); messages(now); draw(dt, now); updateSounds();
 }
 refresh(); apply(); newMaze(seed); menuMusic();
-window.__maze = { MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+window.__maze = { MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, grid: () => sets?.grid, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
 if (params.has('demo')) setMode('demo'); else if (params.has('keys')) setMode('keys');
 for (let i = 0; i < (+params.get('pump') || 0) * 60; i++) step(1 / 60, performance.now());
 renderer.setAnimationLoop(frame);
