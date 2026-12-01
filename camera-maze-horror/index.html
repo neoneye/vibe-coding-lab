@@ -108,7 +108,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
           <button id="btnKeys">Mouse and keyboard</button>
           <button id="btnDemo">Watch a demo</button>
         </div>
-        <p class="note" style="margin:12px 0 0">The video is analysed in this browser and is not sent anywhere. At a scare the game takes photos of you for its walls; they stay in this page and are gone when you close it, unless you download them. There are sudden, loud scares; the panel can turn the monsters and the photos off.</p>
+        <p class="note" style="margin:12px 0 0">The video is analysed in this browser and is not sent anywhere. At a scare the game takes photos of you for its walls; they stay in this page and are gone when you close it, unless you download them. There are sudden, loud scares; the panel can turn the monster and the photos off.</p>
       </div>
     </div>
   </div>
@@ -128,8 +128,8 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     <div class="row wide"><span>Size</span><select id="optSize"><option value="5">5 × 5</option><option value="8">8 × 8</option><option value="12">12 × 12</option><option value="18">18 × 18</option></select></div>
     <div class="row wide"><span>Number</span><input id="optSeed" type="number" min="1" max="999999" step="1"></div>
     <div class="btns"><button id="btnNew">New maze</button><button id="btnRestart">Back to start</button></div>
-    <h2>Monsters</h2>
-    <label class="tog"><input type="checkbox" data-opt="monsters"><span>Monsters that hunt you</span></label>
+    <h2>Monster</h2>
+    <label class="tog"><input type="checkbox" data-opt="monsters"><span>A monster that hunts you</span></label>
     <div id="monsterRows"></div>
     <label class="tog" id="photoRow"><input type="checkbox" data-opt="photos"><span>Photos of you at a scare, on the tiled walls (kept in this page only)</span></label>
     <div class="btns" id="photoBtns"><button id="btnPhotos" disabled title="Save the photos and their posters as one picture">Download the photos</button></div>
@@ -150,7 +150,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     <label class="tog"><input type="checkbox" data-opt="video"><span>Camera picture</span></label>
     <label class="tog"><input type="checkbox" data-opt="minimap"><span>Minimap of where you have been</span></label>
     <label class="tog"><input type="checkbox" data-opt="comfort"><span>Darken the edges while turning, against motion sickness</span></label>
-    <label class="tog"><input type="checkbox" data-opt="sound"><span>Sound: footsteps and monsters</span></label>
+    <label class="tog"><input type="checkbox" data-opt="sound"><span>Sound: footsteps and the monster</span></label>
     <div class="btns"><button id="btnDefaults">Reset the settings</button></div>
     <h2>Keys</h2>
     <div class="keys">
@@ -195,26 +195,81 @@ const MazeCore = (() => {
   // ---- Maze ----
   // open[i] is a bit mask of open sides: 1 = north (-z), 2 = east (+x), 4 = south (+z), 8 = west (-x).
   const DIRS = [{ b: 1, o: 4, dx: 0, dz: -1 }, { b: 2, o: 8, dx: 1, dz: 0 }, { b: 4, o: 1, dx: 0, dz: 1 }, { b: 8, o: 2, dx: -1, dz: 0 }];
+  // There are no long straight lines. Passages turn after RUN cells where they can, and where one can still see farther than
+  // SIGHT, in metres, along the outer wall or slantwise, half of an opening is walled up: a stub juts out into the path, and
+  // the way goes round its end. stubs holds for every cell its opening to the east and to the south: 0 is wide open, in 1
+  // the first half is walled up (counted along x or z), in 2 the second.
+  const RUN = 3, SIGHT = 10, THIN = 0.12, RAYS = [];
+  for (let k = 0; k < 48; k++) { const a = (k + 0.5) / 48 * Math.PI - Math.PI / 2; RAYS.push([Math.cos(a), Math.sin(a)]); }   // [along the way through, across it]
+  const stubAt = (m, i, d) => (d.b === 2 ? m.stubs[i * 2] : d.b === 4 ? m.stubs[i * 2 + 1] : d.b === 8 ? m.stubs[(i - 1) * 2] : m.stubs[(i - m.w) * 2 + 1]);
+  function setStub(m, i, d, v) { m.stubs[d.b === 2 ? i * 2 : d.b === 4 ? i * 2 + 1 : d.b === 8 ? (i - 1) * 2 : (i - m.w) * 2 + 1] = v; }
+  function ray(m, x, z, px, pz, dx, dz, seen) {   // free metres from a point on the edge of a cell, between walls 2 * THIN thick
+    for (;;) {
+      const tx = dx > 0 ? ((x + 1) * PITCH - px) / dx : dx < 0 ? (x * PITCH - px) / dx : Infinity, tz = dz > 0 ? ((z + 1) * PITCH - pz) / dz : dz < 0 ? (z * PITCH - pz) / dz : Infinity, i = z * m.w + x;
+      const a = tx < tz, d = a ? (dx > 0 ? DIRS[1] : DIRS[3]) : dz > 0 ? DIRS[2] : DIRS[0], t = a ? tx : tz, c = a ? pz + dz * t - z * PITCH : px + dx * t - x * PITCH;
+      if (!(m.open[i] & d.b)) return t - THIN / Math.abs(a ? dx : dz);
+      const v = stubAt(m, i, d); if (c < THIN + (v === 1 ? PITCH / 2 : 0) || c > PITCH - THIN - (v === 2 ? PITCH / 2 : 0)) return t;   // into the end of a wall
+      seen?.push([i, d, t]); x += d.dx; z += d.dz;
+    }
+  }
+  function view(m, i, d, line) {   // the farthest one can see through this opening, and if asked for that line: [cell, side, where on it]
+    const x = i % m.w, z = Math.floor(i / m.w), v = stubAt(m, i, d), lo = THIN + (v === 1 ? PITCH / 2 : 0) + 0.01, hi = PITCH - THIN - (v === 2 ? PITCH / 2 : 0) - 0.01; let far = 0, best = null;
+    for (let k = 0; k <= 4; k++) {
+      const c = lo + (hi - lo) * k / 4, px = d.dx ? (x + (d.dx > 0 ? 1 : 0)) * PITCH : x * PITCH + c, pz = d.dx ? z * PITCH + c : (z + (d.dz > 0 ? 1 : 0)) * PITCH;
+      for (const [f, s] of RAYS) { const dx = d.dx * f - d.dz * s, dz = d.dz * f + d.dx * s; const a = ray(m, x + d.dx, z + d.dz, px, pz, dx, dz), b = ray(m, x, z, px, pz, -dx, -dz); if (a + b > far) { far = a + b; best = [px, pz, dx, dz, a, b]; } }
+    }
+    if (line && best) {
+      const [px, pz, dx, dz, a, b] = best, there = [], back = []; ray(m, x + d.dx, z + d.dz, px, pz, dx, dz, there); ray(m, x, z, px, pz, -dx, -dz, back);
+      line.push([i, d, Math.abs(a - b) / 2], ...there.map(([j, e, t]) => [j, e, Math.abs((a - b) / 2 - t)]), ...back.map(([j, e, t]) => [j, e, Math.abs((a - b) / 2 + t)]));   // how far from the middle of the line
+    }
+    return far;
+  }
   function makeMaze(w, h, seed, loops = 0.06) {
-    const R = rng(seed), open = new Uint8Array(w * h), seen = new Uint8Array(w * h);
-    const id = (x, z) => z * w + x, inside = (x, z) => x >= 0 && z >= 0 && x < w && z < h;
-    const stack = [[Math.floor(R() * w), Math.floor(R() * h)]];
-    seen[id(...stack[0])] = 1;
-    while (stack.length) {   // depth-first carving
-      const [x, z] = stack[stack.length - 1];
-      const opts = DIRS.filter((d) => inside(x + d.dx, z + d.dz) && !seen[id(x + d.dx, z + d.dz)]);
-      if (!opts.length) { stack.pop(); continue; }
-      const d = opts[Math.floor(R() * opts.length)], nx = x + d.dx, nz = z + d.dz;
-      open[id(x, z)] |= d.b; open[id(nx, nz)] |= d.o; seen[id(nx, nz)] = 1;
-      stack.push([nx, nz]);
+    const R = rng(seed), open = new Uint8Array(w * h), seen = new Uint8Array(w * h), m = { w, h, seed, open, stubs: new Uint8Array(w * h * 2), P: PITCH, T: THICK, start: (h - 1) * w };
+    const id = (x, z) => z * w + x, inside = (x, z) => x >= 0 && z >= 0 && x < w && z < h, back = (d) => DIRS.find((q) => q.b === d.o);
+    const reach = (x, z, d) => { let n = 0; while (open[id(x, z)] & d.b) { x += d.dx; z += d.dz; n++; } return n; }, run = (x, z, d) => 2 + reach(x, z, back(d)) + reach(x + d.dx, z + d.dz, d);   // cells in a line, with this opening
+    const carve = (x, z, d) => { open[id(x, z)] |= d.b; open[id(x + d.dx, z + d.dz)] |= d.o; };
+    const shuffled = (a) => { for (let k = a.length - 1; k > 0; k--) { const j = Math.floor(R() * (k + 1)); [a[k], a[j]] = [a[j], a[k]]; } return a; };
+    const edges = []; for (let z = 0; z < h; z++) for (let x = 0; x < w; x++) for (const d of [DIRS[1], DIRS[2]]) if (inside(x + d.dx, z + d.dz)) edges.push([x, z, d]);
+    const stack = [[Math.floor(R() * w), Math.floor(R() * h)]]; seen[id(...stack[0])] = 1;
+    for (let left = w * h - 1; left;) {   // depth-first carving
+      const add = (x, z, d) => { carve(x, z, d); seen[id(x + d.dx, z + d.dz)] = 1; left--; stack.push([x + d.dx, z + d.dz]); };
+      while (stack.length) {
+        const [x, z] = stack[stack.length - 1], d = shuffled(DIRS.filter((q) => inside(x + q.dx, z + q.dz) && !seen[id(x + q.dx, z + q.dz)])).find((q) => run(x, z, q) <= RUN);
+        if (d) add(x, z, d); else stack.pop();
+      }
+      if (left) {   // a cell that cannot be had that way: the opening that makes the shortest line
+        let best = null; for (let i = 0; i < w * h; i++) if (seen[i]) for (const d of DIRS) { const x = i % w, z = Math.floor(i / w); if (inside(x + d.dx, z + d.dz) && !seen[id(x + d.dx, z + d.dz)]) { const n = run(x, z, d); if (!best || n < best.n) best = { n, x, z, d }; } }
+        add(best.x, best.z, best.d);
+      }
     }
-    // A few extra openings, so that there is more than one way round.
-    for (let k = Math.round(w * h * loops), tries = 0; k > 0 && tries < 1000; tries++) {
-      const x = Math.floor(R() * w), z = Math.floor(R() * h), d = DIRS[1 + Math.floor(R() * 2)];
-      if (!inside(x + d.dx, z + d.dz) || open[id(x, z)] & d.b) continue;
-      open[id(x, z)] |= d.b; open[id(x + d.dx, z + d.dz)] |= d.o; k--;
+    // Some extra openings, so that there is more than one way round, with no open square of four cells.
+    const square = (x, z) => inside(x, z) && inside(x + 1, z + 1) && (open[id(x, z)] & 6) === 6 && (open[id(x + 1, z + 1)] & 9) === 9;
+    let more = Math.round(w * h * loops);
+    for (const limit of [RUN, RUN + 1]) for (const [x, z, d] of shuffled(edges)) {
+      if (!more) break;
+      if (open[id(x, z)] & d.b || run(x, z, d) > limit) continue;
+      carve(x, z, d);
+      if (square(x, z) || square(x - (d.dx ? 0 : 1), z - (d.dx ? 1 : 0))) { open[id(x, z)] &= ~d.b; open[id(x + d.dx, z + d.dz)] &= ~d.o; } else more--;
     }
-    const m = { w, h, seed, open, P: PITCH, T: THICK, start: id(0, h - 1) };
+    // Stubs, one at a time: in the farthest view, at the opening nearest to the middle of it. None beside the machines.
+    const first = DIRS.find((q) => open[m.start] & q.b), keep = new Set([m.start * 16 + first.b, (m.start + first.dz * w + first.dx) * 16 + first.o]), dull = new Set();
+    let far = edges.filter(([x, z, d]) => open[id(x, z)] & d.b).map(([x, z, d]) => ({ i: id(x, z), d, v: 99 }));
+    for (let round = 0; round < 40; round++) {
+      for (const e of far) if (!dull.has(e)) e.v = view(m, e.i, e.d);
+      const list = far.filter((e) => e.v > SIGHT && !dull.has(e)).sort((a, b) => b.v - a.v); if (!list.length) break;
+      for (const e of list) {
+        const line = []; if (!(open[e.i] & e.d.b) || view(m, e.i, e.d, line) <= SIGHT) continue;
+        const at = line.filter(([i, d]) => !stubAt(m, i, d) && !keep.has(i * 16 + d.b)).sort((a, b) => a[2] - b[2])[0];
+        if (!at) {   // stubs all along it: turn one over, or else wall up one that is not needed
+          const here = () => Math.max(...line.map(([i, d]) => view(m, i, d))), was = here(); let done = false;
+          for (const [i, d] of line) { const v = stubAt(m, i, d); if (!v || done) continue; setStub(m, i, d, 3 - v); if (here() < was - 0.3) done = true; else setStub(m, i, d, v); }
+          for (const [i, d] of line) { if (done || keep.has(i * 16 + d.b)) continue; const n = i + d.dz * w + d.dx, v = stubAt(m, i, d); open[i] &= ~d.b; open[n] &= ~d.o; if (distances(m, i)[n] >= 0) { setStub(m, i, d, 0); done = true; far = far.filter((q) => !(q.i === i && q.d === d || q.i === n && q.d.b === d.o)); } else { open[i] |= d.b; open[n] |= d.o; } }
+          if (!done) dull.add(e); continue;
+        }
+        const [i, d] = at, v = [1, 2].map((k) => { setStub(m, i, d, k); return view(m, i, d) + view(m, e.i, e.d); }); setStub(m, i, d, Math.abs(v[0] - v[1]) < 0.4 ? 1 + Math.floor(R() * 2) : v[0] < v[1] ? 1 : 2);
+      }
+    }
     const dist = distances(m, m.start);
     const deadEnd = (i) => (open[i] & (open[i] - 1)) === 0;
     // Where the rose grows: far from the start, and in a dead end if there is one about as far.
@@ -227,6 +282,13 @@ const MazeCore = (() => {
   }
   const centre = (m, i) => ({ x: (i % m.w + 0.5) * m.P, z: (Math.floor(i / m.w) + 0.5) * m.P });
   const cellAt = (m, x, z) => clamp(Math.floor(z / m.P), 0, m.h - 1) * m.w + clamp(Math.floor(x / m.P), 0, m.w - 1);
+  // The point to walk to from p, in cell i, to get into its neighbour on that side: through the gap if there is a stub.
+  function lead(m, p, i, d) {
+    const n = i + d.dz * m.w + d.dx, v = stubAt(m, i, d); if (!v) return centre(m, n);
+    const c = centre(m, i), side = v === 1 ? 0.6 : -0.6, gx = c.x + d.dx * m.P / 2 + (d.dx ? 0 : side), gz = c.z + d.dz * m.P / 2 + (d.dx ? side : 0), k = Math.abs(d.dx ? p.z - gz : p.x - gx) > 0.15 ? -0.7 : 0.5;
+    return { x: gx + d.dx * k, z: gz + d.dz * k };   // first in front of it, then through
+  }
+  const between = (m, i, j) => DIRS.find((q) => m.open[i] & q.b && i + q.dz * m.w + q.dx === j);
   // Where the player starts, and two vending machines side by side against the outer wall just ahead.
   // The wall on that side goes on past the next cell, and the machines leave the middle of the path free.
   const VEND = { w: 0.86, d: 0.55, h: 1.86, at: [0.4, 1.3] };
@@ -262,10 +324,12 @@ const MazeCore = (() => {
   function wallBoxes(m) {
     const out = [], { w, h, open, P, T } = m, t = T / 2;
     const runs = (n, has, make) => { for (let a = 0, s = -1; a <= n; a++) { const on = a < n && has(a); if (on && s < 0) s = a; if (!on && s >= 0) { make(s, a); s = -1; } } };
-    for (let z = 0; z <= h; z++) runs(w, (x) => z === 0 || z === h || !(open[z * w + x] & 1),
-      (a, b) => out.push({ x0: a * P - t, x1: b * P + t, z0: z * P - t, z1: z * P + t }));
-    for (let x = 0; x <= w; x++) runs(h, (z) => x === 0 || x === w || !(open[z * w + x] & 8),
-      (a, b) => out.push({ x0: x * P - t, x1: x * P + t, z0: a * P - t, z1: b * P + t }));
+    // In steps of half a cell, for the stubs.
+    const solid = (i, d, half) => !(open[i] & d.b) || m.stubs[i * 2 + (d.b === 2 ? 0 : 1)] === 1 + half, H = P / 2;
+    for (let z = 0; z <= h; z++) runs(w * 2, (k) => z === 0 || z === h || solid((z - 1) * w + (k >> 1), DIRS[2], k & 1),
+      (a, b) => out.push({ x0: a * H - t, x1: b * H + t, z0: z * P - t, z1: z * P + t }));
+    for (let x = 0; x <= w; x++) runs(h * 2, (k) => x === 0 || x === w || solid((k >> 1) * w + x - 1, DIRS[1], k & 1),
+      (a, b) => out.push({ x0: x * P - t, x1: x * P + t, z0: a * H - t, z1: b * H + t }));
     return out;
   }
   function index(m) {   // boxes near each cell
@@ -414,16 +478,14 @@ const MazeCore = (() => {
   // ---- Monsters ----
   // All is quiet until the rose is picked. On the way back something lies in wait (lurk), and the first meeting is an
   // ambush: it comes when the player leans in toward the screen, and at the latest after a third of the way. The ambush
-  // itself does no harm. After it all of them are out, between the player and the machines, each around a post of its
-  // own. They come for a player who gets near, and lose interest after a while. Being reached ends the run.
-  // Each kind has its own way: straight after the player, to where the player is heading, or on long fast rounds with
-  // little attention to spare. sees: how near, in cells of path, the player can come before it takes notice.
+  // itself does no harm. After it the one monster is out, between the player and the machines, going its rounds about a
+  // post. It comes for a player who gets near, and loses interest after a while. Being reached ends the run.
+  // sees: how near, in cells of path, the player can come before it takes notice. round: how far it strays from its post.
   const LOOPS = 0.35, MON_SPEED = 0.7, CATCH_R = 0.85, MON_R = 0.3, SCARE_T = 2.3, CAUGHT_T = 3.4, LEAN_IN = 0.65, STRIDE = 1.35;
-  const KINDS = [{ name: 'chaser', pace: 1, height: 3.05, sees: 3, round: 2 }, { name: 'ambusher', pace: 0.94, height: 3.25, sees: 4, round: 3 }, { name: 'prowler', pace: 1.12, height: 2.9, sees: 2, round: 5 }];
-  const monsterCount = (m) => (m.w <= 5 ? 2 : m.w <= 8 ? 3 : m.w <= 12 ? 5 : 8);
+  const KIND = { pace: 1, height: 3.05, sees: 5, round: 4 };
   class Hunt {
     constructor(m, seed = 1) {
-      this.m = m; this.R = rng(seed * 31 + 7); this.max = monsterCount(m); this.monsters = []; this.events = [];
+      this.m = m; this.R = rng(seed * 31 + 7); this.monsters = []; this.events = [];
       this.phase = 'calm'; this.t = 0; this.turns = 0; this.dir = null; this.cell = m.start; this.leanT = 0; this.killer = null;
       this.carrying = false; this.wait = 0; this.fromStart = distances(m, m.start); this.fromRose = distances(m, m.rose);
     }
@@ -435,7 +497,7 @@ const MazeCore = (() => {
       if (cell !== this.cell) this.moved(cell);
       if (this.phase === 'calm') { if (this.carrying && this.cell !== this.m.rose && (this.turns >= 1 || this.fromRose[this.cell] >= 2)) this.to('lurk', 0.8 + this.R() * 1.6, 'rustle'); }
       else if (this.phase === 'lurk') this.lurk(player, dt);
-      else if (this.phase === 'scare') { if (this.t > SCARE_T) { while (this.monsters.length < this.max) this.spawn(2.6); this.to('hunt', 0, 'run'); } }
+      else if (this.phase === 'scare') { if (this.t > SCARE_T) { this.spawn(2.6); this.to('hunt', 0, 'run'); } }
       else if (this.phase === 'caught') { if (this.t > CAUGHT_T) this.to('over', 0, 'over'); }
       else if (this.phase === 'hunt') {
         for (const a of this.monsters) this.walk(a, player, speed, dt);
@@ -455,14 +517,14 @@ const MazeCore = (() => {
       this.leanT = player.lean >= LEAN_IN && player.clear > 1.1 ? this.leanT + dt : 0;
       if (this.t > this.wait && this.leanT > 0.35 || this.fromStart[this.cell] <= 0.65 * this.fromStart[this.m.rose]) this.to('scare', 0, 'scare');
     }
-    // Between the player and the machines: the first one on the shortest way home, the others on it or near it, spread out.
+    // Between the player and the machines, on the shortest way home.
     spawn(grace) {
-      const { m, fromStart } = this, d = distances(m, this.cell), kind = KINDS[this.monsters.length % KINDS.length], home = d[m.start], slack = (i) => d[i] + fromStart[i] - home;
-      const fit = (near, off) => [...d.keys()].filter((i) => i !== m.start && d[i] >= near && fromStart[i] >= 2 && slack(i) <= off && this.monsters.every((a) => a.cell !== i));
-      let list = []; for (const [near, off] of [[4, this.monsters.length ? 4 : 0], [4, 8], [3, 99], [2, 99], [1, 999]]) if (!list.length) list = fit(near, off);
-      if (!list.length) { const all = [...d.keys()].filter((i) => i !== m.start && i !== this.cell), far = Math.max(...all.map((i) => d[i])); list = all.filter((i) => d[i] === far); }
-      const score = new Map(list.map((i) => [i, Math.min(6, ...this.monsters.map((a) => a.dist[i])) + 2 * this.R()])), i = list.reduce((a, b) => (score.get(b) > score.get(a) ? b : a)), c = centre(m, i);
-      const a = { id: this.monsters.length, kind, height: kind.height, x: c.x, z: c.z, yaw: 0, cell: i, to: i, walked: 0, vel: 0, grace, mood: 'wander', moodT: 0, goal: i, dist: distances(m, i), post: distances(m, i), seen: 0 };
+      const { m, fromStart } = this, d = distances(m, this.cell), home = d[m.start];
+      const fit = (near, off) => [...d.keys()].filter((i) => i !== m.start && d[i] >= near && fromStart[i] >= 2 && d[i] + fromStart[i] - home <= off);
+      let list = []; for (const [near, off] of [[4, 0], [4, 4], [3, 99], [2, 99], [1, 999]]) if (!list.length) list = fit(near, off);
+      if (!list.length) list = [...d.keys()].filter((i) => i !== m.start && i !== this.cell);
+      const i = list[Math.floor(this.R() * list.length)], c = centre(m, i);
+      const a = { id: this.monsters.length, kind: KIND, height: KIND.height, x: c.x, z: c.z, yaw: 0, cell: i, to: i, walked: 0, vel: 0, grace, mood: 'wander', moodT: 0, goal: i, dist: distances(m, i), post: distances(m, i) };
       a.yaw = Math.atan2(centre(m, this.cell).x - a.x, centre(m, this.cell).z - a.z);
       this.monsters.push(a); return a;
     }
@@ -470,10 +532,6 @@ const MazeCore = (() => {
       const near = a.dist[this.cell];
       if (near <= 1) return this.cell;
       if (a.mood === 'wander') { if (a.goal === a.cell || a.goal === this.m.start) a.goal = this.round(a); return a.goal; }
-      if (a.kind.name === 'ambusher' && near > 3 && this.dir) {
-        let i = this.cell; for (let k = 0; k < 3 && this.m.open[i] & this.dir.b; k++) i += this.dir.dz * this.m.w + this.dir.dx;
-        return i;
-      }
       return this.cell;
     }
     round(a) { const list = [...a.post.keys()].filter((i) => i !== a.cell && i !== this.m.start && a.post[i] <= a.kind.round); return list.length ? list[Math.floor(this.R() * list.length)] : a.cell; }
@@ -498,13 +556,13 @@ const MazeCore = (() => {
       const near = a.dist[this.cell]; a.moodT -= dt;
       if (a.mood === 'wander') { if (near <= a.kind.sees && (a.moodT < 0 || near <= 1)) { a.mood = 'hunt'; a.moodT = 11 + this.R() * 5; } }
       else if (a.moodT < 0 && near > 1 || near > a.kind.sees + 3) { a.mood = 'wander'; a.moodT = 5 + this.R() * 3; a.goal = a.cell; }
-      let aim = centre(m, a.to);
+      let aim = centre(m, a.to); const hop = () => { const d = between(m, a.cell, a.to); if (d) aim = lead(m, a, a.cell, d); };
       if (Math.hypot(aim.x - a.x, aim.z - a.z) < 0.15 || (a.to !== a.cell && a.dist[a.to] !== 1)) { a.to = this.next(a); aim = centre(m, a.to); }
+      hop();
       const same = a.cell === this.cell && a.cell !== m.start;
       if (same) { aim = player; a.to = a.cell; }
       let v = speed * a.kind.pace * (a.mood === 'wander' && !same ? 0.7 : 1);
-      for (const b of this.monsters) if (b.id < a.id && Math.hypot(a.x - b.x, a.z - b.z) < 1.9) v *= 0.35;   // keep apart
-      const dx = aim.x - a.x, dz = aim.z - a.z, d = Math.hypot(dx, dz);
+            const dx = aim.x - a.x, dz = aim.z - a.z, d = Math.hypot(dx, dz);
       a.vel += (Math.min(v, d / dt) - a.vel) * (1 - Math.exp(-dt / 0.2));
       const go = Math.min(a.vel * dt, d);
       if (d > 1e-4) {
@@ -537,9 +595,9 @@ const MazeCore = (() => {
     step(m, rig, s, dt, hunt, goal = m.rose) {
       this.t += dt;
       const here = cellAt(m, rig.x, rig.z), route = hunt?.monsters.length ? hunt.evade(here) : path(m, here, goal);
-      let aim = centre(m, route[Math.min(1, route.length - 1)]);
+      const go = route.length > 1 && between(m, here, route[1]); let aim = go ? lead(m, rig, here, go) : centre(m, here);
       // Close to the corner: look at the cell after it already.
-      if (route.length > 2 && Math.hypot(aim.x - rig.x, aim.z - rig.z) < 0.55) aim = centre(m, route[2]);
+      if (route.length > 2 && !stubAt(m, here, go) && !stubAt(m, route[1], between(m, route[1], route[2])) && Math.hypot(aim.x - rig.x, aim.z - rig.z) < 0.55) aim = centre(m, route[2]);
       const c = centre(m, here);
       // Coming out of the wrong part of a cell, go through its middle first.
       const want = Math.atan2(-(aim.x - rig.x), -(aim.z - rig.z));
@@ -559,7 +617,7 @@ const MazeCore = (() => {
     }
   }
 
-  return { DEG, PITCH, THICK, DIRS, DEFAULTS, REST, CHANNELS, TURN_SPAN, BACK_START, BODY_R, HEAD_R, EYE, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, distances, path, index, moveCircle, clearance, headFromMatrix, meanHead, relative, OneEuro, HeadFilter, walkFromLean, lookOffset, turnFromYaw, lensK, lensRadius, lensAngle, lensLimit, lensHalf, LOOPS, MON_SPEED, CATCH_R, MON_R, SCARE_T, CAUGHT_T, LEAN_IN, STRIDE, KINDS, monsterCount, Hunt, Rig, DemoHead };
+  return { DEG, PITCH, THICK, DIRS, DEFAULTS, REST, CHANNELS, TURN_SPAN, BACK_START, BODY_R, HEAD_R, EYE, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, distances, path, index, moveCircle, clearance, headFromMatrix, meanHead, relative, OneEuro, HeadFilter, walkFromLean, lookOffset, turnFromYaw, lensK, lensRadius, lensAngle, lensLimit, lensHalf, LOOPS, MON_SPEED, CATCH_R, MON_R, SCARE_T, CAUGHT_T, LEAN_IN, STRIDE, KIND, SIGHT, view, stubAt, Hunt, Rig, DemoHead };
 })();
 
 const CMTests = {
@@ -575,12 +633,19 @@ const CMTests = {
       const w = 4 + seed % 9, h = 4 + (seed * 5) % 7, m = C.makeMaze(w, h, seed);
       check('connected', C.distances(m, m.start).every((d) => d >= 0), seed);
       for (let i = 0; i < w * h; i++) for (const d of C.DIRS) if (m.open[i] & d.b) check('symmetric', m.open[i + d.dz * w + d.dx] & d.o);
+      for (let i = 0; i < w * h; i++) for (const d of C.DIRS) if (m.open[i] & d.b && i !== m.start) { let n = 2, j = i + d.dz * w + d.dx; while (m.open[j] & d.b) { j += d.dz * w + d.dx; n++; } check('no long line', n <= 5, [seed, i, n]); }
       check('rose away from start', m.rose !== m.start);
       { const r = C.roseSpot(m); check('the rose is in its cell and free', C.cellAt(m, r.x, r.z) === m.rose && C.clearance(m, r.x, r.z) > 0.4, [seed]); }
       check('repeatable', C.makeMaze(w, h, seed).open.join() === m.open.join());
       const p = C.path(m, m.start, m.rose);
       check('path', p[0] === m.start && p[p.length - 1] === m.rose);
       for (let i = 0; i < w * h; i++) { const c = C.centre(m, i); check('cell centres are free', C.clearance(m, c.x, c.z) > 0.99, [seed, i]); }
+    }
+
+    for (const size of [5, 8, 12, 18]) for (let seed = 1; seed <= 10; seed++) {   // nowhere can one see far
+      const m = C.makeMaze(size, size, seed, C.LOOPS); let far = 0, over = 0, n = 0;
+      for (let i = 0; i < size * size; i++) for (const d of [C.DIRS[1], C.DIRS[2]]) if (m.open[i] & d.b) { const v = C.view(m, i, d); far = Math.max(far, v); n++; if (v > C.SIGHT) over++; }
+      check('no long view', far < C.SIGHT * 1.1 && over <= 4, [size, seed, far, over, n]);
     }
 
     // Head pose from the matrix. Columns are the face's axes in camera space, unmirrored image.
@@ -691,7 +756,7 @@ const CMTests = {
     }
 
     // Monsters.
-    check('a little taller than the hedge', C.KINDS.every((k) => k.height > 2.15 + 0.6 && k.height < 2.15 + 1.2));
+    check('a little taller than the hedge', C.KIND.height > 2.15 + 0.6 && C.KIND.height < 2.15 + 1.2);
     const LOOPS = C.LOOPS;
     {   // turns: only changes of direction count, not going back
       const m = C.makeMaze(8, 8, 4, 1), h = new C.Hunt(m, 1); h.cell = 9; h.dir = null;
@@ -713,7 +778,7 @@ const CMTests = {
       const i2 = new C.Hunt(m, seed); i2.phase = 'lurk'; i2.carrying = true; const e2 = []; for (const i of back.slice(1)) for (let k = 0; k < 30; k++) e2.push(...i2.step(at(i, {}), 1.3, dt));
       check('it comes anyway before home', e2[0] === 'scare', e2.join());
       for (let k = 0; k < 900 && h.phase !== 'hunt'; k++) ev.push(...h.step(at(here, { lean: 1 }), 1.3, dt));
-      check('then the ambush and all of them', ev.join() === 'rustle,scare,run' && h.monsters.length === C.monsterCount(m), ev.join());
+      check('then the ambush and one monster', ev.join() === 'rustle,scare,run' && h.monsters.length === 1, ev.join());
       const d = C.distances(m, here), s = C.distances(m, m.start);
       for (const a of h.monsters) check('it starts some way off, on the way home', d[a.cell] >= 3 && s[a.cell] >= 1 && d[a.cell] + s[a.cell] <= d[m.start] + 8, [seed, a.id, d[a.cell], s[a.cell], d[m.start]]);
       check('one is on the shortest way', h.monsters.some((a) => d[a.cell] + s[a.cell] === d[m.start]), seed);
@@ -725,11 +790,11 @@ const CMTests = {
       if (by !== m.start) { for (let q = 0; q < 60 && !got; q += dt) if (h3.step(at(by, {}), 1.3, dt).includes('caught')) got = q; check('standing near one gets you caught', got > 0.3, [seed, got]); }
     }
     for (let seed = 1; seed <= 6; seed++) {   // they keep moving
-      const m = C.makeMaze(12, 12, seed, LOOPS), h = new C.Hunt(m, seed); h.phase = 'hunt'; h.cell = m.rose; for (let k = 0; k < 3; k++) h.spawn(0);
+      const m = C.makeMaze(12, 12, seed, LOOPS), h = new C.Hunt(m, seed); h.phase = 'hunt'; h.cell = m.rose; h.spawn(0);
       const seen = h.monsters.map(() => new Set());
       h.cell = -1;   // the player is nowhere
       for (let t = 0; t < 90; t += dt) for (const a of h.monsters) { h.walk(a, { x: -50, z: -50 }, 1.3, dt); seen[a.id].add(a.cell); }
-      check('monsters go their rounds', seen.every((q) => q.size >= 3), seen.map((q) => q.size).join());
+      check('monsters go their rounds', seen.every((q) => q.size >= 5), seen.map((q) => q.size).join());
     }
     const RUNS = 40;
     for (const size of [5, 8, 12]) {   // an attentive player usually gets home, through the same head control
@@ -757,7 +822,7 @@ const CMTests = {
 </script>
 <script type="module">
 import * as THREE from 'three';
-const { DEG, THICK, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, index, clearance, Hunt, KINDS, monsterCount, LOOPS, MON_SPEED, SCARE_T, CAUGHT_T, STRIDE, headFromMatrix, meanHead, relative, HeadFilter, walkFromLean, turnFromYaw, lensK, lensRadius, lensAngle, lensHalf, Rig, DemoHead, DEFAULTS, REST, TURN_SPAN, BACK_START } = MazeCore;
+const { DEG, THICK, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, index, clearance, Hunt, KIND, stubAt, LOOPS, MON_SPEED, SCARE_T, CAUGHT_T, STRIDE, headFromMatrix, meanHead, relative, HeadFilter, walkFromLean, turnFromYaw, lensK, lensRadius, lensAngle, lensHalf, Rig, DemoHead, DEFAULTS, REST, TURN_SPAN, BACK_START } = MazeCore;
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const stage = $('stage'), video = $('video');
@@ -1170,11 +1235,11 @@ function leafCards(m, height) {
   mesh.receiveShadow = true; mesh.frustumCulled = false;
   return mesh;
 }
-// The wall they stand behind: thin slabs, each of its own height, with a length of round pipe on top, and tiled all over.
-const SLAB = { w: 1.2, low: 1.72, high: 2.5, half: 0.12, pipe: 0.19 };
+// The wall they stand behind: thin slabs, each of its own height, tiled all over. All are higher than the player can look.
+const SLAB = { w: 1.2, low: 2.02, high: 2.7, half: 0.12 };
 function tiledWalls(m) {
   const G = new THREE.Group(), R = rng(m.seed * 11 + 3), add = (g, mat) => { const o = new THREE.Mesh(g, mat); o.castShadow = o.receiveShadow = true; G.add(o); return o; };
-  const q = new Quads(), tops = new Quads(), pipes = [], grey = col(0xc9c9c2), hole = col(0x161616), U = m.P * TILES.cells, V = m.P / TILES.n * TILES.rows, cut = THICK / 2;
+  const q = new Quads(), tops = new Quads(), U = m.P * TILES.cells, V = m.P / TILES.n * TILES.rows, cut = THICK / 2;
   const walls = m.walls.map((b) => { const along = b.x1 - b.x0 > b.z1 - b.z0; return { along, a0: (along ? b.x0 : b.z0) + cut, a1: (along ? b.x1 : b.z1) - cut, c: along ? (b.z0 + b.z1) / 2 : (b.x0 + b.x1) / 2 }; });   // from crossing to crossing
   for (const b of walls) {
     const meets = (a) => walls.some((o) => o.along !== b.along && Math.abs(o.c - a) < 0.1 && b.c > o.a0 - 0.1 && b.c < o.a1 + 0.1), n = Math.round((b.a1 - b.a0) / SLAB.w);
@@ -1189,15 +1254,11 @@ function tiledWalls(m) {
         for (const [y0, y1, c0] of [[0, 0.5, 0.62], [0.5, h, 1]]) q.add([[ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az]], [nx, 0, nz], [[s0 / U, y0 / V], [(s0 + len) / U, y0 / V], [(s0 + len) / U, y1 / V], [s0 / U, y1 / V]], [c0, c0, 1, 1]);
       }
       tops.add([[box.x0, h, box.z1], [box.x1, h, box.z1], [box.x1, h, box.z0], [box.x0, h, box.z0]], [0, 1, 0], [[box.x0, box.z1], [box.x1, box.z1], [box.x1, box.z0], [box.x0, box.z0]], [0.7, 0.7, 0.7, 0.7]);
-      const turn = (a) => new THREE.Matrix4().makeRotationY(b.along ? 0 : -Math.PI / 2).setPosition(b.along ? a : b.c, h + 0.02, b.along ? b.c : a), len = hi - lo;
-      const g = new THREE.CylinderGeometry(SLAB.pipe, SLAB.pipe, len, 22, 1, true).rotateZ(Math.PI / 2), uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 0.5, 0.5 + 0.02 * uv.getY(i) * len);
-      pipes.push([g, turn((lo + hi) / 2), grey]);
-      for (const [e, s] of [[lo, -1], [hi, 1]]) pipes.push([new THREE.TorusGeometry(SLAB.pipe - 0.02, 0.022, 4, 18).rotateY(Math.PI / 2), turn(e), grey], [new THREE.CircleGeometry(SLAB.pipe - 0.02, 18).rotateY(s * Math.PI / 2), turn(e + s * 0.004), hole]);   // open ends
     }
   }
   const grain = once('concreteGrain', () => { const n1 = fbm(377, 8, 4), n2 = fbm(379, 30, 2); return surface(256, 2, (u, v) => { const k = 0.62 + 0.5 * n1(u, v) + 0.2 * (n2(u, v) - 0.5); return [235 * k, 235 * k, 230 * k, n2(u, v)]; }).map; });
   add(q.geometry(), new THREE.MeshStandardMaterial({ map: once('crooked', crookedTiles), color: new THREE.Color().setScalar(2.1), vertexColors: true, roughness: 0.7 }));
-  add(tops.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, map: grain, roughness: 0.95 })); add(merged(pipes), new THREE.MeshStandardMaterial({ vertexColors: true, map: grain, roughness: 0.95 }));
+  add(tops.geometry(), new THREE.MeshStandardMaterial({ vertexColors: true, map: grain, roughness: 0.95 }));
   return G;
 }
 function greyDome() {   // low cloud
@@ -1594,7 +1655,7 @@ function vendingMachine(kind) {
 let views = [], warm = false, scareLight = null, shake = 0, darkness = 0, hadMonsters = false;
 function addMonsters() {
   views = []; scareLight = null; if (!opt.monsters) return;
-  for (let i = 0; i < monsterCount(maze); i++) { const v = new MonsterView(i); views.push(v); scene.add(v.group); }
+  for (let i = 0; i < 1; i++) { const v = new MonsterView(i); views.push(v); scene.add(v.group); }
   scareLight = new THREE.PointLight(0xffe2c0, 0, 3, 1.5); scene.add(scareLight);   // always there, so that no shader is built at the worst moment
 }
 const smooth01 = (t) => { const x = clamp(t, 0, 1); return x * x * (3 - 2 * x); };
@@ -1617,7 +1678,7 @@ function drawMonsters(dt, now) {
   for (const v of views) v.group.visible = false;
   if (!hunt) { $('dark').style.opacity = 0; return; }
   const t = now / 1000, h = hunt; let dark = 0;
-  if (h.phase === 'scare') { if (h.t < 1.45) poseScare(views[0], KINDS[0].height, h.t, dt, t); dark = smooth01((h.t - 1.28) / 0.14) * (1 - smooth01((h.t - 1.75) / 0.5)); }
+  if (h.phase === 'scare') { if (h.t < 1.45) poseScare(views[0], KIND.height, h.t, dt, t); dark = smooth01((h.t - 1.28) / 0.14) * (1 - smooth01((h.t - 1.75) / 0.5)); }
   else if (h.phase === 'caught' || h.phase === 'over') { const k = h.killer; if (h.t < 1.6 && h.phase === 'caught') poseScare(views[k.id], k.height, h.t, dt, t); dark = h.phase === 'over' ? 1 : smooth01((h.t - 1.2) / 0.25); }
   else if (h.phase === 'hunt') for (const a of h.monsters) {
     const d = Math.hypot(a.x - rig.x, a.z - rig.z), aware = a.mood === 'hunt' || a.dist[h.cell] <= 1, open = d < 14 && inSight(a, d);
@@ -1641,7 +1702,7 @@ function stepMonsters(dt) {
   for (const e of h.step({ x: rig.x, z: rig.z, lean, clear: h.phase === 'lurk' ? clearAhead() : 2 }, opt.speed * opt.monSpeed / 100, dt)) {
     if (e === 'rustle') rustle();
     else if (e === 'scare') { scream(1.35); shake = 1; shotN = 0; }
-    else if (e === 'run') { flash('Get the rose home', 'They stand in the way. Watch for heads above the walls, go around.'); roar(h.monsters[0]); }
+    else if (e === 'run') { flash('Get the rose home', 'It stands in the way. Watch for a head above the walls, go around.'); roar(h.monsters[0]); }
     else if (e === 'caught') { scream(1.3, 0.85); shake = 1; flashMsg = null; shotN = 0; }
     else if (e === 'over') { restart(); return; }
   }
@@ -2101,7 +2162,7 @@ function drawMap() {
   x.strokeStyle = 'rgba(236,238,228,.22)'; x.lineWidth = 1.2 / s; x.strokeRect(0, 0, m.w * m.P, m.h * m.P);
   x.fillStyle = 'rgba(236,238,228,.13)'; for (const i of visited) { const c = centre(m, i); x.fillRect(c.x - m.P / 2, c.z - m.P / 2, m.P, m.P); }
   x.strokeStyle = C.text; x.lineWidth = Math.max(0.22, 1.5 / s); x.lineCap = 'round'; x.beginPath();
-  for (const i of visited) { const c = centre(m, i), h = m.P / 2; for (const d of MazeCore.DIRS) if (!(m.open[i] & d.b)) { x.moveTo(c.x + d.dx * h - d.dz * h, c.z + d.dz * h - d.dx * h); x.lineTo(c.x + d.dx * h + d.dz * h, c.z + d.dz * h + d.dx * h); } }
+  for (const i of visited) { const c = centre(m, i), h = m.P / 2; for (const d of MazeCore.DIRS) { const v = m.open[i] & d.b ? stubAt(m, i, d) : 3, a = v === 2 ? 0 : -h, b = v === 1 ? 0 : h; if (v) { x.moveTo(c.x + d.dx * h + (d.dx ? 0 : a), c.z + d.dz * h + (d.dx ? a : 0)); x.lineTo(c.x + d.dx * h + (d.dx ? 0 : b), c.z + d.dz * h + (d.dx ? b : 0)); } } }
   x.stroke();
   const mark = (p, colour) => { x.fillStyle = colour; x.beginPath(); x.arc(p.x, p.z, 0.5, 0, 7); x.fill(); };
   for (const q of spot.machines) mark({ x: (q.box.x0 + q.box.x1) / 2, z: (q.box.z0 + q.box.z1) / 2 }, '#8fb4c4'); if (!carrying && visited.has(m.rose)) mark(rosePos, '#e0314a');
