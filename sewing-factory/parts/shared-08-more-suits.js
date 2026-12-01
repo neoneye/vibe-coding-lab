@@ -168,13 +168,20 @@
       const GOLD = { cloth: 'foil', print: 'solid', colour: '#d9ab3c' }, w = 0.42;
       // the tongue of the racer back, faced in gold
       decoIds.push('tongue'); pieces.push({ id: 'tongue', name: 'Gold back yoke', chart: tc, grain: PI, nu: 40, nv: 16, layer: 1, fab: GOLD, B: lin([PI - w, top(PI - w) - 0.2], [PI + w, top(PI + w) - 0.2]), T: fnp(PI - w, PI + w, th => top(th) - 0.15), L: lin([PI - w, top(PI - w) - 0.2], [PI - w, top(PI - w) - 0.15]), R: lin([PI + w, top(PI + w) - 0.2], [PI + w, top(PI + w) - 0.15]) });
-      // two scroll-shaped appliqués on the chest: each a pair of curved leaves
-      for (const sgn of [1, -1]) for (const [k, a0, q0, a1, q1, bow] of [[1, 0.2, y.bust + 1, 0.78, y.bust + 7.5, 3], [2, 0.3, y.bust - 2.5, 0.85, y.bust + 2.5, -2.6]]) {
-        const id = 'scroll' + (sgn > 0 ? 'L' : 'R') + k, P0 = sgn > 0 ? [a0, q0] : [-a1, q1], P1 = sgn > 0 ? [a1, q1] : [-a0, q0],   /* left to right in the chart on both sides, or the mirrored piece is inside out */ arc = d => u => [lerp(P0[0], P1[0], u), lerp(P0[1], P1[1], u) + d * Math.sin(PI * u)];
-        decoIds.push(id); pieces.push({ id, name: `Gold appliqué, ${sgn > 0 ? 'left' : 'right'} ${k}`, chart: tc, grain: sgn * 0.5, nu: 10, nv: 4, layer: 1.2, small: true, fab: GOLD, B: arc(Math.min(bow, 0) - 0.2), T: arc(Math.max(bow, 0) + 0.2), L: () => P0, R: () => P1 });
-      }
+      // a scroll of gold sequins on each side of the chest, up from under the bust to beside the neckline. Across a piece runs the
+      // distance from the middle over the cloth, so the motif keeps its shape round the bust; its outline is a mask.
+      const K = clamp(body.M.chest / 92, 0.85, 1.35), W = 13.5 * K, Hm = 19.5 * K, q0 = y.bust - 6.4 * K, q1 = q0 + Hm, s0 = 3.1 * K, rows = new Map();
+      const row = j => { let T = rows.get(j); if (T) return T; T = [0]; let p = shell(0, j / 4); for (let i = 1; i <= 120; i++) { const c = shell(2 * i / 120, j / 4); T.push(T[i - 1] + dist(p, c)); p = c; } rows.set(j, T); return T; };
+      const angR = (j, d) => { const T = row(j); let i = 1; while (i < 120 && T[i] < d) i++; return 2 * (i - 1 + clamp((d - T[i - 1]) / ((T[i] - T[i - 1]) || 1), 0, 1.5)) / 120; }, ang = (d, q) => { const j = Math.floor(q * 4), t = q * 4 - j; return lerp(angR(j, d), angR(j + 1, d), t); };
+      const arcCh = { orient: 1, yq: true, f: (d, q) => shell((d < 0 ? -1 : 1) * ang(Math.abs(d), q), q), f0: (d, q) => [d, q, 0] };
+      // it has to stay on the cloth: where the armhole comes in, the whole motif moves towards the middle
+      let shift = 0; for (const [fx, fy] of [[0.86, 0.02], [0.74, 0.12], [0.86, 0.45], [1, 0.55], [0.9, 0.75]]) { const q = lerp(q1, q0, fy), th = lcF(q) - sc(q), j = Math.round(q * 4), T = row(j), k = clamp(th / 2 * 120, 0, 119.99), arc = lerp(T[Math.floor(k)], T[Math.floor(k) + 1], k % 1); shift = Math.max(shift, s0 + fx * W + 1.3 - arc); }
+      const a0 = Math.max(0.8, s0 - shift), a1 = a0 + W;
+      for (const sgn of [1, -1]) { const id = 'scroll' + (sgn > 0 ? 'L' : 'R'), x0 = sgn > 0 ? a0 : -a1, x1 = sgn > 0 ? a1 : -a0; decoIds.push(id);
+        pieces.push({ id, name: `Gold sequin scroll, ${sgn > 0 ? 'left' : 'right'}`, chart: arcCh, grain: (x0 + x1) / 2, nu: 44, nv: 60, layer: 1.1, place: true, mask: 'scroll', flip: sgn < 0, free: true, fab: { cloth: 'satinlycra', print: sgn > 0 ? 'goldscroll' : 'goldscroll2', colour: '#f0b53a' }, B: lin([x0, q0], [x1, q0]), T: lin([x0, q1], [x1, q1]), L: lin([x0, q0], [x0, q1]), R: lin([x1, q0], [x1, q1]) }); }
     }
-    if (o.deco) ops.push({ name: 'Stitch on the gold appliqués', machine: 'zigzag', seam: 'topstitch', bring: decoIds, stitch: decoIds.map(d => ({ e: d + '.t', in: 0.15, zig: true })), note: 'The gold pieces are cut from foil-coated cloth and zigzagged flat on to the suit round their edges. On the real suit the chest pieces are embroidered scrollwork; here each is a pair of plain curved leaves.' });
+    if (o.deco) ops.push({ name: 'Stitch on the gold back yoke', machine: 'zigzag', seam: 'topstitch', thread: '#c08f2c', bring: ['tongue'], stitch: [{ e: 'tongue.t', in: 0.15, zig: true }], note: 'The gold piece is cut from foil-coated cloth and zigzagged flat on to the suit round its edges.' },
+      { name: 'Sew on the sequin scrolls', machine: null, seam: 'topstitch', lay: true, bring: ['scrollL', 'scrollR'], how: () => ['Lay the suit on a board or a dress form, stretched as it will be worn, so that the scrolls do not pucker it later.', 'Lay the two scrolls as the drawing shows, mirror images of each other and the same distance from the middle, and hold them with a few basting stitches.', 'Sew each one down by hand along its edge and down the middle of every curl, with gold-coloured thread and small, loose stitches. A machine needle would break the sequins.', 'Take out the basting. The cloth has to be able to stretch between the curls.'], note: 'The scrolls are bought ready made: sequins on a thin felt or net, cut out along the edge. The pattern piece shows the rectangle that one fills.' });
     return { pieces, trims: [], ops };
   }
 

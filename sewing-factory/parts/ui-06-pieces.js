@@ -45,6 +45,12 @@ function zipTexture(style) {
   for (let i = 0; i < 4; i++) { const wide = black || /silver/.test(k); g.fillRect(wide ? 18 : 24, i * 8 + 1, wide ? 16 : 10, 3); g.fillRect(30, i * 8 + 5, wide ? 16 : 10, 3); }
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO; return zipTexs[k] = t;
 }
+const masks = {};
+function maskTex(flip) {
+  if (masks[flip]) return masks[flip];
+  const M = SF.scrollMotif(), d = new Uint8Array(M.S * M.S * 4); for (let j = 0; j < M.S; j++) for (let i = 0; i < M.S; i++) { const k = 4 * (j * M.S + i); d[k] = d[k + 1] = d[k + 2] = 255 * M.cov[(M.S - 1 - j) * M.S + (flip ? M.S - 1 - i : i)]; d[k + 3] = 255; }   // the picture's first row is at the top
+  const t = new THREE.DataTexture(d, M.S, M.S); t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = MAX_ANISO; t.needsUpdate = true; return masks[flip] = t;
+}
 const fabOf = id => S.over[id] || (garment && garment.byId[id] && garment.byId[id].spec.fab ? { ...S.fabric, ...garment.byId[id].spec.fab } : S.fabric);   // a piece may come with its own print (the mesh panels)
 
 // -------- pieces as meshes with three placements: table, floating, worn
@@ -89,6 +95,7 @@ function buildPieces() {
     const f = fabOf(p.id), cl = SF.CLOTHS[f.cloth];
     const mat = zip ? new THREE.MeshStandardMaterial({ ...(p.spec.hidden ? { color: p.spec.zipColour || '#121215' } : { map: zipTexture(p.spec.zipStyle || (p.spec.black ? 'black' : 'metal')) }), roughness: 0.6, metalness: 0.2, side: THREE.DoubleSide })
       : new THREE.MeshPhysicalMaterial({ iridescence: cl.irid || 0, iridescenceIOR: cl.metal ? 1.6 : 2.3, iridescenceThicknessRange: cl.metal ? [240, 520] : [250, 620], iridescenceThicknessMap: cl.irid && (!cl.metal || cl.flat) ? iridMap() : null, map: fabTex(f), roughness: cl.rough, metalness: cl.metal || 0, envMap: clothEnv(cl), envMapIntensity: 1.3, normalMap: clothRelief(cl), normalScale: FOIL_N, side: THREE.DoubleSide });
+    if (p.spec.mask) mat.alphaMap = maskTex(p.spec.flip);   // a motif that is cut out along its own outline
     if (!zip) { photoCloth(mat, cl); clothGlow(mat, cl); }
     const mesh = new THREE.Mesh(g, mat); mesh.userData.piece = p.id; cloth.add(mesh);
     const o = { p, mesh, T, F, W: p.pos, f: 0, w: 0, tf: 0, tw: 0, first: firstOp(p.id), dirty: true, decor: null };
@@ -257,7 +264,7 @@ function movePieces(dt) {
   }
   // pieces still waiting for their operation are ghosted, so they do not hide the work
   for (const o of objs) {
-    const sheer = o.p.spec.kind === 'zip' ? 1 : (SF.CLOTHS[fabOf(o.p.id).cloth] || {}).sheer || 1, op = (S.stage === 6 ? lerp(0.34, 1, ease(o.w)) : 1) * sheer, m = o.mesh.material, open = !!(m.map && m.map.userData.open);   /* a sheer cloth is drawn half see-through; a cloth with holes shows whatever is behind them */
+    const sheer = o.p.spec.kind === 'zip' ? 1 : (SF.CLOTHS[fabOf(o.p.id).cloth] || {}).sheer || 1, op = (S.stage === 6 ? lerp(0.34, 1, ease(o.w)) : 1) * sheer, m = o.mesh.material, open = !!(m.map && m.map.userData.open) || !!m.alphaMap;   /* a sheer cloth is drawn half see-through; a cloth with holes shows whatever is behind them */
     { const t = op < 1 || open; if (m.transparent !== t) { m.transparent = t; m.depthWrite = !t || !!(SF.CLOTHS[fabOf(o.p.id).cloth] || {}).layered; /* layered: fine cloth in many folds, which has to hide its own far side */ m.needsUpdate = true; } if (m.opacity !== op) m.opacity = op; if (m.alphaTest !== (open ? 0.04 : 0)) { m.alphaTest = open ? 0.04 : 0; m.needsUpdate = true; } o.mesh.renderOrder = t ? 2 : 0; }
   }
   for (const o of trimObjs) {

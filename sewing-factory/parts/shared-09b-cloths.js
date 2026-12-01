@@ -84,6 +84,8 @@
     tiers: { name: 'Narrow tiers' },
     ladder: { name: 'Ladder stitch lines' },
     sheerv: { name: 'Sheer V panel (placement print)', place: true },
+    goldscroll: { name: 'Sequin scroll, left (placement print)', place: true },
+    goldscroll2: { name: 'Sequin scroll, right (placement print)', place: true },
     vestsuit: { name: 'Waistcoat, shirt and tie (placement print)', place: true },
     yokeblock: { name: 'Yoke and side stripes (placement print)', place: true },
     heartlace: { name: 'Heart lace' },

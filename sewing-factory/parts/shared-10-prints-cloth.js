@@ -134,6 +134,32 @@
     const lo = b(k), hi = b(k + 1), t = (v - lo) / Math.max(0.05, hi - lo), c = 0.5 + 0.5 * Math.cos(TAU * (u + ((((k % 2) + 2) % 2) + 1) * 0.5));   // c: 1 in the middle of a bead, 0 where it is pinched
     return [((k % R) + R) % R, Math.sin(Math.PI * clamp(t, 0, 1)) * (0.25 + 0.75 * c), t, u];
   };
+  // A scrollwork motif of sequins, for an appliqué: strokes that curl up at their ends, each filled with rows of small discs that follow
+  // it. Drawn once into a picture S across, 13.5 by 21 cm of cloth: how far inside the motif each point is, and how light it is.
+  const SCROLL = [   // [widest half width in cm, points], measured off the owner's photo (its pixels, 250 x 391 of them)
+    [0.36, [[848, 680], [826, 702], [815, 730], [818, 775], [833, 825], [850, 870], [864, 915], [868, 958], [850, 1005], [812, 1040], [765, 1052], [722, 1050], [698, 1062]]], [0.3, [[818, 728], [829, 708], [850, 705], [861, 724], [850, 742], [838, 733]]], [0.3, [[834, 818], [826, 782], [800, 759], [774, 762], [767, 784], [783, 799], [797, 788]]], [0.22, [[836, 812], [851, 795], [838, 758]]],
+    [0.32, [[862, 905], [845, 880], [815, 866], [788, 876], [781, 898], [797, 915], [812, 905]]], [0.24, [[786, 884], [768, 897], [747, 900]]], [0.28, [[854, 880], [874, 872], [883, 853], [868, 838], [852, 850]]], [0.28, [[866, 935], [889, 922], [902, 898], [888, 880], [872, 892]]], [0.2, [[868, 960], [885, 972], [884, 958]]], [0.28, [[864, 940], [842, 918], [820, 926], [820, 947], [836, 948]]],
+    [0.34, [[703, 1052], [691, 1018], [698, 980], [722, 952], [752, 948]]], [0.24, [[730, 950], [750, 950], [768, 933]]], [0.34, [[735, 1046], [777, 1036], [803, 1008], [805, 972], [782, 953], [763, 965], [766, 984]]], [0.34, [[700, 1012], [690, 996], [674, 990], [659, 998], [657, 1014], [668, 1024], [681, 1018], [679, 1008]]], [0.26, [[780, 1034], [762, 1022], [756, 1004], [766, 990]]], [0.2, [[702, 1048], [716, 1062], [722, 1050]]],
+  ];
+  let scrollPic = null;
+  SF.scrollMotif = function () {
+    if (scrollPic) return scrollPic;
+    const S = 768, W = 13.5, H = 21, cov = new Float32Array(S * S), lum = new Float32Array(S * S).fill(0.35), best = new Float32Array(S * S).fill(9), rnd = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
+    SCROLL.forEach(([hw, raw], si) => {
+      const pt = raw.map(([a, b]) => [(a - 646) * 13.5 / 268, (b - 670) * 21 / 404]), line = [];   // a smooth line through the points
+      for (let i = 0; i + 1 < pt.length; i++) { const p0 = pt[Math.max(0, i - 1)], p1 = pt[i], p2 = pt[i + 1], p3 = pt[Math.min(pt.length - 1, i + 2)]; for (let k = 0; k < 14; k++) { const t = k / 14; line.push([0, 1].map(c => 0.5 * (2 * p1[c] + (p2[c] - p0[c]) * t + (2 * p0[c] - 5 * p1[c] + 4 * p2[c] - p3[c]) * t * t + (3 * p1[c] - p0[c] - 3 * p2[c] + p3[c]) * t * t * t))); } } line.push(pt[pt.length - 1]);
+      const cum = [0]; for (let i = 1; i < line.length; i++) cum.push(cum[i - 1] + Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1])); const L = cum[cum.length - 1];
+      const half = s => 1.22 * hw * (0.3 + 0.7 * Math.min(1, s / 1.2)) * (0.4 + 0.6 * Math.min(1, (L - s) / 0.9)) + 0.09 * Math.exp(-Math.pow((L - s - 0.3) / 0.35, 2));   // slim at its root, rounded off where it curls up
+      for (let i = 1; i < line.length; i++) { const A = line[i - 1], B = line[i], dx = B[0] - A[0], dy = B[1] - A[1], l = Math.hypot(dx, dy) || 1e-6, R = 1.22 * hw + 0.3;
+        for (let y = Math.max(0, Math.floor((Math.min(A[1], B[1]) - R) / H * S)); y <= Math.min(S - 1, Math.ceil((Math.max(A[1], B[1]) + R) / H * S)); y++) for (let x = Math.max(0, Math.floor((Math.min(A[0], B[0]) - R) / W * S)); x <= Math.min(S - 1, Math.ceil((Math.max(A[0], B[0]) + R) / W * S)); x++) {
+          const X = (x + 0.5) / S * W, Y = (y + 0.5) / S * H, t = Math.min(1, Math.max(0, ((X - A[0]) * dx + (Y - A[1]) * dy) / (l * l))), qx = A[0] + t * dx, qy = A[1] + t * dy, d = Math.hypot(X - qx, Y - qy), s = cum[i - 1] + t * l, h2 = half(s), k = y * S + x, e = d - h2; if (e >= best[k]) continue; best[k] = e;
+          cov[k] = Math.min(1, Math.max(0, 0.5 - e / 0.03));
+          // discs in rows along the stroke, one row where it is slim and two where it is wide
+          const side = ((X - qx) * dy - (Y - qy) * dx) >= 0 ? d : -d, two = h2 > 0.25, row = two ? (side >= 0 ? 0.19 : -0.19) : 0, n = Math.floor(s / 0.3 + (two && side < 0 ? 0.5 : 0)), c = (n + 0.5 - (two && side < 0 ? 0.5 : 0)) * 0.3, r = Math.hypot(s - c, side - row) / 0.185, v = rnd(n, si * 7 + (side >= 0 ? 1 : 2));
+          lum[k] = e > -0.07 ? 0.62 + 0.14 * rnd(Math.floor(s / 0.09), si) : r < 0.2 ? 0.4 : r < 1 ? (0.82 + 0.6 * v * v) * (1.08 - 0.26 * r) + 0.22 * Math.max(0, (s - c + (side - row)) / 0.185) * (v - 0.2) : 0.5; } }
+    });
+    return scrollPic = { S, cov, lum };
+  };
   function printAt(print, x, y, g) {
     switch (print) {
       case 'dragon': return dragonAt(x, y, g);
@@ -265,6 +291,7 @@
         const dot = ((Math.floor(x * 90) + Math.floor(y * 130)) & 1) ? 0.5 : 0.3; return mix(g, mix(SKIN, g, dot), band); }
       case 'ladder': { const u = x * 4, fx = Math.abs(u - Math.floor(u) - 0.5), v = y * 26, fy = v - Math.floor(v); return fx < 0.035 && fy < 0.62 ? SKIN : fx < 0.06 ? mix(g, [0, 0, 0], 0.12) : g; }   // lines of small slots, like the rungs of a ladder; the skin shows through
       case 'sheerv': { const X = Math.abs(x - 0.5), w = 0.005 + 0.132 * Math.max(0, 1 - y * 1.1); return mix(mix(SKIN, g, 0.4 + 0.07 * Math.sin(TAU * x * 128) * Math.sin(TAU * y * 170)), g, smooth(w - 0.0015, w + 0.0015, X)); }   // one picture for a whole front: a V of sheer mesh from the neck to a point at the crotch
+      case 'goldscroll': case 'goldscroll2': { const M = SF.scrollMotif(), X = print === 'goldscroll' ? x : 1 - x, k = Math.min(M.S - 1, Math.floor(y * M.S)) * M.S + Math.min(M.S - 1, Math.max(0, Math.floor(X * M.S))), l = M.lum[k]; return [g[0] * l, g[1] * l, g[2] * l]; }
       case 'vestsuit': {   // one picture for a whole front: a waistcoat with buttons, open at the top over a white shirt and a dark tie
         const X = x - 0.5, AX = Math.abs(X), open = y < 0.34 && AX < 0.17 * (1 - y / 0.34) + 0.004;
         if (open) return AX < 0.022 + 0.012 * Math.sin(y * 9) ? [26, 26, 32] : [247, 247, 245];

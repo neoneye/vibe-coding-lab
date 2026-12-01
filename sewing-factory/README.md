@@ -530,8 +530,11 @@ skirt bands are laid on top, not let in, so they are not see-through.
 
 The **pearl racer swimsuit** is the racer-back swimsuit with a pearl-finish
 front (a new iridescent cloth), zebra-print straps and back, a gold yoke where
-the straps meet, and two gold appliqués on the chest. The appliqués are plain
-curved leaves, not the embroidered scrollwork of the real suit.
+the straps meet, and a scroll of gold sequins on each side of the chest, up from
+under the bust to beside the neckline, after the owner's photo. The scroll is drawn
+from strokes (`SF.scrollMotif`): a print gives the rows of sequins that follow each
+stroke, and a mask (`mask` on a piece, an alpha map) cuts the piece out along the
+motif, whatever cloth it is given. It is bought ready made and sewn on by hand.
 
 ### More swimwear
 
