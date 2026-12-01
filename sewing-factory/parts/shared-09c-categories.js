@@ -59,7 +59,7 @@
     knitshorts: 'crochet/crochetstripe ribknit/melange', suedeshorts: 'suede/solid satin/solid', meshbrief: 'tricot/solid tulle/solid', fishnets: 'net/fishnet2 net/solid',
     lacestockings: 'net/floralnet net/lace', meshleggings: 'tricot/solid tricot/mesh', flarepants: 'jersey/boho jersey/solid', satinshirt: 'silksatin/mintfront silksatin/mintback tulle/mintspray silksatin/mintdense',
     lasersuit: 'tricot/lasercut tricot/solid', catswim: 'tricot/yincats tricot/yincats2 tricot/solid', goldsuit: 'gloss/solid foil/solid', tutu: 'jersey/solid tricot/solid softtulle/solid',
-    wingcorset: 'rainbowfoil/solid tricot/solid', halterdress: 'linen/solid linen/eyelet', metalsuit: 'pearl/solid gloss/zebragrey foil/solid satinlycra/goldscroll satinlycra/goldscroll2', heartset: 'finerib/solid tricot/edgelace',
+    wingcorset: 'rainbowfoil/solid tricot/solid', halterdress: 'linen/solid linen/eyelet', racersuit: 'gloss/solid metallycra/solid tricot/solid', metalsuit: 'pearl/solid gloss/zebragrey foil/solid satinlycra/goldscroll satinlycra/goldscroll2', heartset: 'finerib/solid tricot/edgelace',
     chainsuit: 'tricot/solid chainmail/solid', goldlace: 'foil/solid tricot/solid', leopardblock: 'tricot/leopard tricot/solid', colorbands: 'gloss/slantbands gloss/solid',
     hourglass: 'tricot/hourglass tricot/solid', sequinchains: 'sequin/solid chainmail/solid', neonholo: 'holofoil/solid tricot/solid', cherrysuit: 'tricot/cherries tricot/solid',
     meshzip: 'dotfoil/solid net/fishnet4 tricot/solid', pythongold: 'tricot/python foil/solid', zipgold: 'smoothfoil/solid tricot/solid', zipsilver: 'champfoil/solid tricot/solid',

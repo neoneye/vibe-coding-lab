@@ -428,9 +428,10 @@ side, and a black band at the neck. The centre panels narrow in a curve from
 the underarm to the neck, and a black band along that edge carries on over the
 shoulder as the strap, so each armhole is a rounded opening. Each side panel has
 a tall narrow slit up from the hem (a slider sets its height; 0 closes it). The **racer-back
-swimsuit** has a high-necked black front, a short silver back panel with a
-tongue rising up the spine, and two blue straps from the front's top corners
-over the shoulders to the top of the tongue; between them the back is open.
+swimsuit** (`racersuit`) is the fly-back swimsuit in three colours: a black middle
+front that narrows at the waist, silver sides with a blue tape over each seam, a
+black panel round each hip, a silver seat with black tape up its middle, and a black
+yoke. The straps are silver in front and black behind.
 
 ### Three more one-piece suits
 
@@ -1286,8 +1287,8 @@ them into one self-contained page when it builds the site. The parts, in the ord
 | `parts/shared-05-swim.js` | swimwear: monokini, panel suit, wrap, swimsuit, rash suit, cut-out suit |
 | `parts/shared-06-suits.js` | catsuit, hazmat suit, plunge dress, halter top |
 | `parts/shared-07-qipao-uniforms.js` | the qipao block that jackets, coats and uniforms are cut from; crew suit, striped suit, patrol uniform, long dress |
-| `parts/shared-08-more-suits.js` | halter bodysuit, sequin and tailored jumpsuits, racer suit, bikini |
-| `parts/shared-08b-bodysuits.js` | open-back bodysuit, mesh zip bodysuit, fly-back swimsuit, tank suits (python, gold and silver zip), lace-up swimsuit, swimsuit with mesh insets |
+| `parts/shared-08-more-suits.js` | halter bodysuit, sequin and tailored jumpsuits, sequin scrolls, bikini |
+| `parts/shared-08b-bodysuits.js` | open-back bodysuit, mesh zip bodysuit, fly-back, pearl racer and racer-back swimsuits, tank suits (python, gold and silver zip), lace-up swimsuit, swimsuit with mesh insets |
 | `parts/shared-08c-tops.js` | halter ties, folds, and six tops: V-neck halters, crossed halter, wrap-front tee, wide-band halter, lace-back bralette |
 | `parts/shared-08d-shorts.js` | suede shorts with zip pockets, high-waisted faux-leather shorts, mesh-panel brief |
 | `parts/shared-08e-ladder.js` | folds at ankles and wrists, two ladder-back catsuits, silver leggings |
