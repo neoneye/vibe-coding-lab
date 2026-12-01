@@ -50,7 +50,8 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
 #status:empty { display: none; }
 #status.err { color: var(--err); }
 #btnPanel { position: absolute; right: 14px; top: 14px; background: rgba(10, 12, 8, .68); border-color: transparent; }
-#hud { left: 14px; bottom: 14px; padding: 8px; pointer-events: none; }
+#hud { left: 14px; bottom: 14px; padding: 8px; pointer-events: none; transition: opacity .2s; }
+#hud.gone { opacity: 0; transition: opacity 1.2s; }
 #hudCanvas { display: block; width: 232px; height: 184px; }
 #map { right: 14px; bottom: 14px; padding: 8px; pointer-events: none; }
 #mapCanvas { display: block; width: 168px; height: 168px; }
@@ -615,6 +616,23 @@ const MazeCore = (() => {
     }
   }
 
+  // ---- The camera view: there when it is needed ----
+  // It goes after a few seconds of play, and comes back as long as nobody is seen, the face is about to leave the picture,
+  // or the settings are open or the head control is paused. A face that is missing for a moment, as in a blink of the
+  // tracker, does not count, and neither does one that is missing during a scare: it is in the way then, and expected.
+  class Glance {
+    constructor() { this.begin(); }
+    begin() { this.left = 5; this.missing = 0; }   // after the calibration
+    step({ seen, leaving, frozen, held }, dt) {
+      if (frozen) { this.missing = 0; return this.left > 0; }
+      this.missing = seen && !leaving ? 0 : this.missing + dt;
+      if (held) this.left = Math.max(this.left, 1);
+      else if (this.missing > 0.4) this.left = Math.max(this.left, 2.5);
+      else if (seen) this.left = Math.max(0, this.left - dt);   // only play counts
+      return this.left > 0;
+    }
+  }
+
   // ---- Demo: a synthetic head that walks to a cell through the same controls ----
   class DemoHead {
     constructor(seed = 1) { this.R = rng(seed); this.h = { ...REST }; this.holdDir = 0; this.t = 0; }
@@ -643,7 +661,7 @@ const MazeCore = (() => {
     }
   }
 
-  return { DEG, PITCH, THICK, DIRS, DEFAULTS, REST, CHANNELS, TURN_SPAN, BACK_START, BODY_R, HEAD_R, EYE, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, distances, path, index, moveCircle, clearance, headFromMatrix, PLACE, placeHint, meanHead, relative, OneEuro, HeadFilter, walkFromLean, lookOffset, turnFromYaw, lensK, lensRadius, lensAngle, lensLimit, lensHalf, LOOPS, MON_SPEED, CATCH_R, MON_R, SCARE_T, CAUGHT_T, LEAN_IN, STRIDE, KIND, SIGHT, view, stubAt, Hunt, Rig, DemoHead };
+  return { DEG, PITCH, THICK, DIRS, DEFAULTS, REST, CHANNELS, TURN_SPAN, BACK_START, BODY_R, HEAD_R, EYE, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, distances, path, index, moveCircle, clearance, headFromMatrix, PLACE, placeHint, meanHead, relative, OneEuro, HeadFilter, walkFromLean, lookOffset, turnFromYaw, lensK, lensRadius, lensAngle, lensLimit, lensHalf, LOOPS, MON_SPEED, CATCH_R, MON_R, SCARE_T, CAUGHT_T, LEAN_IN, STRIDE, KIND, SIGHT, view, stubAt, Hunt, Glance, Rig, DemoHead };
 })();
 
 const CMTests = {
@@ -703,6 +721,19 @@ const CMTests = {
     check('too near and too far', /back/.test(sit({ h: 0.6 })) && /closer/.test(sit({ h: 0.15 })));
     check('to the side', /left/.test(sit({ x: 0.3 })) && /right/.test(sit({ x: -0.3 })));
     check('up and down', /Sit up/.test(sit({ y: 0.8 })) && /lower/.test(sit({ y: 0.2 }))); check('looking away', /Look/.test(sit({}, { yaw: 30 })));
+
+    // The camera view comes and goes.
+    {
+      const g = new C.Glance(), run = (o, t) => { let v; for (let k = 0; k < t * 60; k++) v = g.step({ seen: true, leaving: false, frozen: false, held: false, ...o }, 1 / 60); return v; };
+      check('there at first, gone after five seconds of play', run({}, 4.8) && !run({}, 0.4));
+      check('a lost frame does not bring it back', !run({ seen: false }, 0.3) && !run({}, 1));
+      check('nobody there brings it back and keeps it', run({ seen: false }, 0.6) && run({ seen: false }, 60));
+      check('it stays a moment when the face is back', run({}, 2) && !run({}, 1));
+      check('not during a scare', !run({ seen: false, frozen: true }, 3) && !run({}, 1));
+      check('a face leaving the picture', run({ leaving: true }, 1)); run({}, 4);
+      check('open settings keep it', run({ held: true }, 9) && !run({}, 1.2));
+      g.begin(); run({ seen: false }, 20); check('waiting is not play', run({}, 2)); g.begin(); check('calibrated again', run({}, 4));
+    }
 
     // Lean to walk.
     check('dead zone', C.walkFromLean(4, 0, S) === 0 && C.walkFromLean(-8, 0, S) === 0);
@@ -855,7 +886,7 @@ const CMTests = {
 </script>
 <script type="module">
 import * as THREE from 'three';
-const { DEG, THICK, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, index, clearance, Hunt, KIND, stubAt, LOOPS, MON_SPEED, SCARE_T, CAUGHT_T, STRIDE, headFromMatrix, PLACE, placeHint, meanHead, relative, HeadFilter, walkFromLean, turnFromYaw, lensK, lensRadius, lensAngle, lensHalf, Rig, DemoHead, DEFAULTS, REST, TURN_SPAN, BACK_START } = MazeCore;
+const { DEG, THICK, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, index, clearance, Hunt, Glance, KIND, stubAt, LOOPS, MON_SPEED, SCARE_T, CAUGHT_T, STRIDE, headFromMatrix, PLACE, placeHint, meanHead, relative, HeadFilter, walkFromLean, turnFromYaw, lensK, lensRadius, lensAngle, lensHalf, Rig, DemoHead, DEFAULTS, REST, TURN_SPAN, BACK_START } = MazeCore;
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const stage = $('stage'), video = $('video');
@@ -1116,8 +1147,8 @@ const BULGE = { n: 13, radius: 5.6 };
 function bulgeFloor() {
   const { n, radius } = BULGE, N = n * 2, t = 80, size = N * t, c = document.createElement('canvas'); c.width = c.height = size;
   const x = c.getContext('2d'), R = rng(611), mod = (a) => ((a % N) + N) % N, black = (i, j) => (mod(i) + mod(j)) % 2 === 0, s = Math.round(t * 0.2), gap = Math.round(t * 0.07);
-  x.fillStyle = '#16120f'; x.fillRect(0, 0, size, size);
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = R(), v = black(i, j) ? 20 + 7 * k : 226 + 12 * k; x.fillStyle = black(i, j) ? `rgb(${v + 6},${v + 1},${v - 3})` : `rgb(${v - 2},${v},${v})`; x.fillRect(i * t + 1, j * t + 1, t - 2, t - 2); }
+  x.fillStyle = '#080707'; x.fillRect(0, 0, size, size);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = R(), v = black(i, j) ? 5 + 4 * k : 226 + 12 * k; x.fillStyle = black(i, j) ? `rgb(${v + 1},${v},${v - 1})` : `rgb(${v - 2},${v},${v})`; x.fillRect(i * t + 1, j * t + 1, t - 2, t - 2); }
   x.fillStyle = '#e6eaea';
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {   // the corner shared by the tiles (i, j) and (i - 1, j - 1)
     const dx = i % n - n / 2, dy = j % n - n / 2, out = dx * dy > 0;
@@ -1244,6 +1275,7 @@ function leafCards(m, height) {
 // then one is mounted askew, on top of the others and cut off where the wall ends. TALL.share of the wall, in pieces one
 // cell wide, has no end upward that could be seen: it fades into the cloud.
 const SLAB = { w: 1.2, low: 2.02, high: 2.7, half: 0.12 };
+const FLOOR = 1.4;   // as white as the walls; matt, for a shine turns its black grey
 const TALL = { share: 0.6, h: 130 }, ASKEW = { share: 0.16, turn: 15 };
 function clipped(poly, lo, hi, top) {   // a polygon of [s, y] cut to a piece of wall
   for (const [k, v, sign] of [[0, lo, 1], [0, hi, -1], [1, 0, 1], [1, top, -1]]) {
@@ -1340,7 +1372,7 @@ function build() {
     const leaves = leafCards(m, T.height); scene.add(contactShadow(m, 0.006, 0.55), leaves);
     if (opt.monsters) {   // what it turns into at the first scare, ready beforehand
       const grey = greyDome(), slabs = tiledWalls(m), posters = posterMesh(); slabs.add(posters); scene.add(grey, slabs);
-      const tiles = plane(m, 0, 1, new THREE.MeshStandardMaterial({ map: once('bulge', bulgeFloor), roughness: 0.55 })), at = tiles.geometry.attributes, uv = at.uv; tiles.receiveShadow = true; scene.add(tiles);
+      const tiles = plane(m, 0, 1, new THREE.MeshLambertMaterial({ map: once('bulge', bulgeFloor), color: new THREE.Color().setScalar(FLOOR) })), at = tiles.geometry.attributes, uv = at.uv; tiles.receiveShadow = true; scene.add(tiles);
       for (let i = 0; i < uv.count; i++) uv.setXY(i, (at.position.getX(i) + W / 2) / (2 * m.P), (at.position.getZ(i) + D / 2) / (2 * m.P));   // a bulge in the middle of each cell
       sets = { posters, before: [sky, leaves, floor], after: [grey, slabs, tiles], hemi, sun, lawn: lawn.material };
     }
@@ -1937,7 +1969,7 @@ function stopWaiting() { waiting = ready = false; clearTimeout(gateTimer); $('ga
 function play(next) { enterFull(); setMode(next); }
 async function setMode(next, free = false) {   // free: from the address line, where there is no click to ask with
   $('intro').hidden = true; menuMusic(); $('panel').classList.add('off'); stir();
-  stopWaiting(); waiting = !free; stopCamera(); resetHead(); mode = next; paused = false; rig.mousePitch = 0; setStatus('');
+  stopWaiting(); waiting = !free; glance.begin(); stopCamera(); resetHead(); mode = next; paused = false; rig.mousePitch = 0; setStatus('');
   if (next === 'demo') restart();
   if (free) flash(...FIND);
   apply();
@@ -1948,6 +1980,7 @@ async function setMode(next, free = false) {   // free: from the address line, w
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('no camera access in this browser');
     const s = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 }, facingMode: 'user' }, audio: false });
     if (token !== camToken) { s.getTracks().forEach((t) => t.stop()); return; }
+    for (const t of s.getVideoTracks()) t.onended = () => { if (token === camToken) setStatus('The camera has stopped. Choose Camera in the panel to start it again.', 'err'); };   // unplugged, or taken away
     stream = s; video.srcObject = s; await video.play().catch(() => {});
     if (token === camToken && !landmarker) setStatus('Loading the face model…');
     await loadModel();
@@ -1982,7 +2015,7 @@ function detect(now) {
     gather.hint = gather.any ? '' : placeHint(faceBox(), h);
     if (gather.hint) { gather.bad ??= rawT; if (rawT - gather.bad > 0.35) { gather.ok = null; gather.list.length = 0; } }
     else { gather.bad = null; gather.ok ??= rawT; if (rawT - gather.ok > 0.4) gather.list.push(h); }
-    if (gather.ok !== null && rawT - gather.ok > HOLD && gather.list.length >= 5) { neutral = meanHead(gather.list); gather = null; filter = new HeadFilter(); target = null; flash(...(carrying ? BACK : ['Find the rose', 'Lean toward the screen to walk. Press C to centre again.'])); }
+    if (gather.ok !== null && rawT - gather.ok > HOLD && gather.list.length >= 5) { neutral = meanHead(gather.list); gather = null; glance.begin(); filter = new HeadFilter(); target = null; flash(...(carrying ? BACK : ['Find the rose', 'Lean toward the screen to walk. Press C to centre again.'])); }
   }
   if (neutral && !gather) target = filter.filter(relative(h, neutral), rawT);
 }
@@ -2212,6 +2245,17 @@ function drawPlace(now) {
   if ($('placeHint').textContent !== say) $('placeHint').textContent = say; $('placeHint').style.color = colour;
   $('btnPlace').classList.toggle('on', here && !good && performance.now() / 1000 - gather.since > 8);
 }
+const glance = new Glance(); let hudGone = 0;
+function fadeHud(dt, now) {   // with the camera only: the demo's head is there to be watched
+  let on = true;
+  if (mode === 'camera') {
+    const n = face && face[1], leaving = headOn && !!n && (n.x < 0.1 || n.x > 0.9 || n.y < 0.1 || n.y > 0.92);
+    if (gather || waiting || !stream) on = $('place').hidden;   // the large picture is there instead
+    else on = glance.step({ seen: headOn, leaving, frozen: !!hunt && (hunt.phase === 'scare' || hunt.phase === 'caught'), held: paused || !$('panel').classList.contains('off') }, dt);
+  }
+  hudGone = on ? 0 : hudGone + dt; $('hud').classList.toggle('gone', !on);
+  if (hudGone < 1.4) drawHud();   // until it has faded
+}
 function drawHud() {
   const x = fit($('hudCanvas')), W = 232, H = 184; x.setTransform($('hudCanvas').width / W, 0, 0, $('hudCanvas').height / H, 0, 0);
   x.clearRect(0, 0, W, H); x.font = '11px system-ui, sans-serif'; x.textBaseline = 'middle';
@@ -2331,7 +2375,7 @@ function draw(dt, now = performance.now()) {
   if (opt.fisheye) renderFisheye(); else renderer.render(scene, camera);
   const want = opt.comfort && mode !== 'none' ? clamp((Math.abs(rig.turn) / DEG - 12) / 70, 0, 1) * 0.75 : 0;
   comfort += (want - comfort) * (1 - Math.exp(-dt / 0.2)); $('comfort').style.opacity = comfort.toFixed(3);
-  drawPlace(now); if (!$('hud').hidden) drawHud();
+  drawPlace(now); if (!$('hud').hidden) fadeHud(dt, now);
   if (!$('map').hidden) drawMap();
 }
 function frame(now) {
