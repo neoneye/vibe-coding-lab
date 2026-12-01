@@ -57,7 +57,8 @@
     assert(b.seat(Math.PI, b.seatY) < 2, 'a cleft between the cheeks'); assertNear(b.seat(-(Math.PI - 0.46), b.seatY), 6, 1e-9, 'both cheeks'); assert(b.legBack(0.75, b.y.crotch - 2) > 2 && b.legBack(0.25, b.y.crotch - 2) === 0, 'the cheek runs on to the back of the thigh only');
     assertNear(b.legGirth(b.yMidThigh) / a.legGirth(a.yMidThigh), 1.3, 0.01, 'thigh'); assertNear(b.legGirth(b.y.calf) / a.legGirth(a.y.calf), 0.8, 0.01, 'calf');
     const ja = SF.buildGarment('jeans', a, {}), jb = SF.buildGarment('jeans', b, {});
-    assert(jb.byId.frontL.w > ja.byId.frontL.w + 2, 'wider thighs make a wider trouser leg');
+    const across = g => { const A = g.byId.frontL.flatAt(0, 0.6), B = g.byId.frontL.flatAt(1, 0.6); return Math.abs(B[0] - A[0]); };   /* halfway up the thigh: the whole width of the piece is that of its fork */
+    assert(across(jb) > across(ja) + 5 && jb.byId.frontL.w > ja.byId.frontL.w + 1, 'wider thighs make a wider trouser leg');
   });
   SewTests.add('swimwear: front and back meet under the crotch, with no gap', () => {
     const figs = Object.values(SF.FORMS).concat(Object.values(SF.EXTREMES), [{ ...SF.FORMS.w, inseam: 96 }, { ...SF.FORMS.m, height: 171, inseam: 77.3 }]);   // the last two put the crotch line off the half-centimetre grid
@@ -211,6 +212,13 @@
     const j = SF.buildGarment('crossdress', SF.makeBody({ ...SF.FORMS.w }), {}), A = SF.audit(j, () => ({}));
     if (A.counts.unverified && A.status === 'ready') throw new Error('an unverified check was counted as a pass');
   }, true);
+  SewTests.add('audit: a part that a step calls for and nobody has drafted is found; one given by size is listed', () => {
+    const g = SF.buildGarment('riderpants', SF.makeBody({ ...SF.FORMS.m }), {}), A = SF.audit(g, () => SF.CLOTHS.nappa);
+    for (const n of ['Fly facing', 'Pocket bag, folded in two', 'Flap behind the ankle zip']) assert(A.parts.some(q => q.name === n && q.w > 3 && q.h > 3), n + ' is not listed');
+    if (A.status !== 'ready') throw new Error('the trousers should be ready, not ' + A.status);
+    const z = A.checks.filter(c => c.kind === 'zip'); assert(z.length === 3 && z.every(c => c.verdict === 'pass' && c.zip < 25), 'every zip is checked on its own');
+    for (const o of g.ops) delete o.parts; const B = SF.audit(g, () => SF.CLOTHS.nappa); assert(B.status === 'review' && B.checks.some(c => c.kind === 'part' && /pocket bag/.test(c.name)), 'a missing pocket bag is not found');
+  });
   SewTests.add('audit: garments broken on purpose are caught (a seam that does not match, a collar too long, a hem nobody sews)', () => {
     const body = SF.makeBody({ ...SF.FORMS.w }), cloth = () => SF.CLOTHS.poplin || {}, fresh = id => SF.buildGarment(id, body, {});
     const ok = SF.audit(fresh('zebraleggings'), cloth); if (ok.status !== 'ready' || ok.coverage.open.length) throw new Error(`the leggings should be ready as drafted, not ${ok.status}`);

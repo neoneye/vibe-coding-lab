@@ -48,13 +48,13 @@
         const S = legG(Math.min(q, yc));
         // the cloth follows the thigh in to the centre line under the crotch, as the body does
         const pe = worn ? body.pEff(p, q) : p, cs = Math.cos(TAU * pe), lx = body.ringX(S, cs, Math.min(q, yc), -0.5), sn = Math.sin(TAU * pe);
-        const L = [sgn * lx, q, body.hipBack(lx, S.cz + S.rz * sn - body.legBack(p, q), sn, q, S.ease + 0.3, S.sharp || 9)];   // the cheek runs down on to the back of the thigh, and the cloth with it
+        const L = [sgn * lx, q, body.hipBack(lx, S.cz + S.rz * sn - body.legBack(p, q), sn, q, S.ease + 0.3, S.sharp || 9, S.cx + S.rx)];   // the cheek runs down on to the back of the thigh, and the cloth with it
         if (q <= yc) return L;
         const T = shell(sgn * body.thOf(p, q), q), s = (q - yc) / BZ;
         if (s >= 1) return T;
-        const B = lerp3(L, T, body.blendB(p, s));
-        if (sn < 0) B[2] = lerp(B[2], Math.min(B[2], body.backOutline(B[0], q) - S.ease - 0.3), Math.min(1, -sn * 9));   // still outside the cheek at the place the blend has moved it to
-        else B[2] = lerp(B[2], Math.max(B[2], body.frontOutline(B[0], q) + S.ease + 0.3), Math.min(1, sn * 9));
+        const B = lerp3(L, T, body.blendB(p, s)), half = lerp(S.cx + S.rx, shell(PI / 2, q)[0], body.blendB(0.5, s));
+        if (sn < 0) B[2] = lerp(B[2], Math.min(B[2], body.backOutline(B[0], q, half, S.ease + 0.3)), Math.min(1, -sn * 9));   // still outside the cheek at the place the blend has moved it to
+        else B[2] = lerp(B[2], Math.max(B[2], body.frontOutline(B[0], q, half, S.ease + 0.3)), Math.min(1, sn * 9));
         return B;
     };
     // f0 is the drafted surface at rest, which the flat pattern is unrolled from; f is the worn surface in the figure's pose

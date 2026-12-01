@@ -762,6 +762,20 @@
       if (/pocket|cargo/i.test(p.id)) for (const e of mine) if (e.disposition === 'unassigned') e.disposition = 'opening'; }
     return out;
   };
+  // The meaning audit. A step's own words can call for a part that nobody has drafted: a facing, a pocket bag, a lining. A step can
+  // say what such parts are and what size to cut them (op.parts); a facing along edges that the step stitches is a strip as long as
+  // those edges. Anything else it names is a part without a pattern, and the garment is not ready to cut until that is settled.
+  const PART_WORDS = [['facing', /\bfac(ing|ings|ed)\b/i, /facing|faced|collarIn|placket/i], ['pocket bag', /\b(pocket bags?|bags? hangs?|the bag inside)\b/i, /bag/i], ['lining', /\b(lining|lined)\b/i, /lining|gusset|collarIn/i], ['gusset', /\bgussets?\b/i, /gusset/i], ['interlining', /\b(interlining|interfacing)\b/i, /interlining|interfacing/i]];
+  SF.undrafted = function (g) {
+    const out = [], seen = new Set();
+    for (const o of g.ops) {
+      for (const q of o.parts || []) out.push({ step: o.n, ...q });
+      if (o.parts) continue;
+      for (const [name, word, has] of PART_WORDS) { if (!word.test(o.note || '') || seen.has(name) || o.used.some(id => g.byId[id] && (has.test(id) || has.test(g.byId[id].name)))) continue; seen.add(name);
+        const edges = name === 'facing' ? [...(o.stitch || []).filter(st => st.e).map(st => st.e), ...(o.joins || []).flatMap(j => j.a.map(e => e.join('.')))] : [], len = [...new Set(edges)].reduce((a, e) => { const [id, sg] = e.split('.'); return a + (g.byId[id] ? g.byId[id].edgeLen(sg) : 0); }, 0);
+        out.push(len > 3 ? { step: o.n, name: 'Facing', n: 1, w: 5, h: len + 2, shaped: true } : { step: o.n, name }); } }
+    return out;
+  };
   SF.VERDICTS = ['pass', 'ease', 'warning', 'unverified', 'fault'];
   // Every garment on every standard figure, in its own cloth, through the audit. Returns how many came out ready, to
   // review and on hold, and which ones are held. The tests keep the number held from growing.
@@ -797,24 +811,29 @@
       for (const bj of bands) if (bj.step === o.n) { if (bj.to.length) pair(bj.kind, o, side([bj.band]), side(bj.to), true, bj.lap); else checks.push({ kind: bj.kind, step: o.n, name: o.name, verdict: 'unverified', ids: [bj.band[0]] }); }
       // A zip is checked against the stitching that holds it, one row down each tape. Where the two disagree the opening is
       // not fully drafted (a zip that runs on over a second piece, a fly with a curved row): unverified, not a fault.
-      const all = o.used.map(id => garment.byId[id]).filter(p => p && p.spec.kind === 'zip'), zip = all[0], halves = all.length > 1 && all.every(p => / half$/.test(p.name));   // several zips in one step: all their lengths; of a zip shown as two halves each has one row
-      if (zip || o.seam === 'zip') { const zl = all.reduce((a, p) => a + Math.max(p.w, p.h), 0) * (halves ? 0.5 : 1); let run = 0;
-        for (const ln of o.lines || []) { const p = garment.byId[ln.piece]; if (!p || p.spec.kind === 'zip') continue; try { const pts = ln.uv.map(c => p.flatAt(c[0], c[1])); for (let i = 1; i < pts.length; i++) run += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); } catch (e) { /* not laid flat */ } }
+      const zips = o.used.map(id => garment.byId[id]).filter(p => p && p.spec.kind === 'zip'), rowsOn = (o.lines || []).filter(ln => garment.byId[ln.piece] && garment.byId[ln.piece].spec.kind !== 'zip'), runOf = ls => { let run = 0; for (const ln of ls) { const p = garment.byId[ln.piece]; try { const pts = ln.uv.map(c => p.flatAt(c[0], c[1])); for (let i = 1; i < pts.length; i++) run += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); } catch (e) { /* not laid flat */ } } return run; };
+      if (zips.length > 1) {   // several zips in one step: each row of stitching belongs to the zip it lies nearest to, and every zip is checked on its own
+        const mine = new Map(zips.map(z => [z, []])), midZ = new Map(zips.map(z => [z, [...Array(13)].map((_, i) => z.at(0.5, i / 12))]));
+        for (const ln of rowsOn) { const p = garment.byId[ln.piece], at = [0.1, 0.5, 0.9].map(k => p.at(...ln.uv[Math.round(k * (ln.uv.length - 1))])); let best = null, bd = 1e9; for (const z of zips) { const Z = midZ.get(z), d = at.reduce((a, P) => a + Math.min(...Z.map(Q => dist(P, Q))), 0) / 3; if (d < bd) { bd = d; best = z; } } if (best && bd < Math.max(4, 0.4 * Math.max(best.w, best.h))) mine.get(best).push(ln); }
+        for (const z of zips) { const zl = Math.max(z.w, z.h), open = runOf(mine.get(z)) / (z.spec.tapes || 2); checks.push(open < 3 ? { kind: 'zip', step: o.n, name: o.name, verdict: 'unverified', ids: [z.id], zip: zl } : { kind: 'zip', step: o.n, name: o.name, verdict: Math.abs(zl - open) > Math.max(2.5, open * 0.08) ? 'unverified' : 'pass', ids: [z.id], zip: zl, open }); }
+      } else if (zips.length || o.seam === 'zip') { const zip = zips[0], zl = zip ? Math.max(zip.w, zip.h) : 0, run = runOf(o.lines ? o.lines.filter(ln => garment.byId[ln.piece] && garment.byId[ln.piece].spec.kind !== 'zip') : []);
         // A fly is different: one J-shaped row on one front, running down beside the zip and round below its end. Its opening
         // is how far that row reaches down the piece, less the turn below the zip; half its length means nothing.
-        const zl2 = (o.lines || []).filter(ln => garment.byId[ln.piece] && garment.byId[ln.piece].spec.kind !== 'zip'), onePiece = zl2.length > 0 && new Set(zl2.map(ln => ln.piece)).size === 1 && /fly/i.test(o.name);
-        let open = run / 2;
-        if (onePiece) { try { const P = zl2.flatMap(ln => ln.uv.map(c => garment.byId[ln.piece].flatAt(c[0], c[1]))), ex = [0, 1].map(k => Math.max(...P.map(q => q[k])) - Math.min(...P.map(q => q[k]))); open = Math.max(ex[0], ex[1]) - 2.5; } catch (e) { /* not laid flat */ } }
+        const onePiece = rowsOn.length > 0 && new Set(rowsOn.map(ln => ln.piece)).size === 1 && /fly/i.test(o.name);
+        let open = run / ((zip && zip.spec.tapes) || 2);   /* tapes: 1 for the half of an open-ended zip, which has one row */
+        if (onePiece) { try { const P = rowsOn.flatMap(ln => ln.uv.map(c => garment.byId[ln.piece].flatAt(c[0], c[1]))), ex = [0, 1].map(k => Math.max(...P.map(q => q[k])) - Math.min(...P.map(q => q[k]))); open = Math.max(ex[0], ex[1]) - 2.5; } catch (e) { /* not laid flat */ } }
         checks.push(!zl || open < 3 ? { kind: 'zip', step: o.n, name: o.name, verdict: 'unverified', ids: zip ? [zip.id] : [], zip: zl } : { kind: 'zip', step: o.n, name: o.name, verdict: Math.abs(zl - open) > Math.max(2.5, open * 0.08) ? 'unverified' : 'pass', ids: [zip.id], zip: zl, open }); }
       if (o.seam === 'superimposed' && !o.lay && checks.length === n0) checks.push({ kind: 'attach', step: o.n, name: o.name, verdict: 'unverified', ids: o.used.filter(id => garment.byId[id]) });
     }
     for (const p of garment.pieces) if (p.spec.kind !== 'zip' && cl(p.id).kind !== 'leather' && Math.min(p.w, p.spec.ribbon ? p.h : p.w) + 2 > width) checks.push({ kind: 'width', step: 0, name: p.name, verdict: 'fault', ids: [p.id], w: p.w });
     for (const p of garment.pieces) if (p.fitted) checks.push({ kind: 'drafted', why: 'neck', step: 0, name: p.name, verdict: 'pass', ids: [p.id], from: p.fitted.from, to: p.fitted.to });
     for (const p of garment.pieces) for (const sg in p.trued || {}) if (Math.abs(p.trued[sg].to - p.trued[sg].from) > 0.05) checks.push({ kind: 'drafted', why: 'trued', step: 0, name: p.name, verdict: 'pass', ids: [p.id], seg: sg, from: p.trued[sg].from, to: p.trued[sg].to });
+    // the parts the steps speak of that have no pattern piece: cut by size where a size can be given, unverified where it cannot
+    const parts = SF.undrafted(garment); for (const q of parts) if (!q.w) checks.push({ kind: 'part', step: q.step, name: q.name, verdict: 'unverified', ids: [] });
     const counts = Object.fromEntries(SF.VERDICTS.map(v => [v, 0])); for (const c of checks) if (c.kind !== 'drafted') counts[c.verdict]++;
     // and the edges nobody does anything with: an unassigned edge keeps the garment from being ready, whatever the seams say
     const edges = SF.coverage(garment), open = edges.filter(e => e.disposition === 'unassigned'), by = {}; for (const e of edges) by[e.disposition] = (by[e.disposition] || 0) + 1;
-    return { checks, counts, total: checks.filter(c => c.kind !== 'drafted').length, coverage: { edges, total: edges.length, open, by }, status: counts.fault ? 'hold' : counts.unverified || counts.warning || open.length ? 'review' : 'ready' };
+    return { checks, counts, total: checks.filter(c => c.kind !== 'drafted').length, parts, coverage: { edges, total: edges.length, open, by }, status: counts.fault ? 'hold' : counts.unverified || counts.warning || open.length ? 'review' : 'ready' };
   };
 
   // Seam walk: flat length of both sides of a join, for the tests and the operation list.

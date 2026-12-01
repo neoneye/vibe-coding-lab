@@ -85,7 +85,13 @@ Markdown, or saved as JSON for another program to read. It holds:
   cut, review first, or hold. A step with a fault is marked blocked and says
   what to correct before its instructions apply. How much a seam may ease
   follows the cloth: 2.5 % where nothing stretches, 8 % round a sleeve head,
-  and up to 10 % in stretch cloth;
+  and up to 10 % in stretch cloth. A step that sets several zips has each of them
+  checked on its own, against the rows of stitching nearest to it;
+- a meaning audit (`SF.undrafted`): a step's words can call for a part that has no pattern
+  piece (a facing, a pocket bag, a lining, a gusset). A step can give such parts by size
+  (`parts` on an operation; a facing along a stitched edge is sized from that edge), and
+  they are listed under the cutting table and counted in the leather to buy. One that
+  nobody has sized is an unverified check;
 - edge coverage (`SF.coverage`): passing seams are not enough, so every edge
   of every piece must also have something done to it: sewn to another edge,
   hemmed, elasticated, closed, stitched down, caught in a seam, the fold or

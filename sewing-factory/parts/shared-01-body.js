@@ -303,26 +303,22 @@ const SF = {};
     // buttock and thigh are one surface instead of the torso ending in a ledge above the legs. Back only: the
     // front keeps the plain thigh, which the crotch seam and gusset are fitted to. `e` is a garment's ease.
     // depth of the hip's back outline (cheeks included) at sideways position x
-    const backOutline = (x, yy) => {
-      const F = sect(Math.max(yy, y.crotch), true), ax = clamp(Math.abs(x) / F.a, 0, 1);
-      return -(F.db * Math.pow(Math.max(0, 1 - Math.pow(ax, 2 / E)), E / 2) + seat(PI - Math.asin(Math.pow(ax, 1 / E)), yy));
-    };
-    const frontOutline = (x, yy) => {
-      const F = sect(Math.max(yy, y.crotch), true), ax = clamp(Math.abs(x) / F.a, 0, 1);
-      return F.df * Math.pow(Math.max(0, 1 - Math.pow(ax, 2 / E)), E / 2);
-    };
+    // half: for cloth that stands further out at the side than the body, how far. The outline is then spread over that width, and
+    // its ease (e) dies out towards the side, where the cloth turns the corner; or it ended in a flat step beside the side seam.
+    const outline = (x, yy, half, e) => { const F = sect(Math.max(yy, y.crotch), true), ax = clamp(Math.abs(x) / Math.max(F.a, half), 0, 1), kx = Math.pow(Math.max(0, 1 - Math.pow(ax, 2 / E)), E / 2); return [F, kx, ax, half ? e * Math.min(1, 2.5 * kx) : e]; };
+    const backOutline = (x, yy, half = 0, e = 0) => { const [F, kx, ax, ee] = outline(x, yy, half, e); return -(F.db * kx + seat(PI - Math.asin(Math.pow(ax, 1 / E)), yy)) - ee; };
+    const frontOutline = (x, yy, half = 0, e = 0) => { const [F, kx, , ee] = outline(x, yy, half, e); return F.df * kx + ee; };
     // `sharp` is how quickly the filling-out starts beside the centre line: the body starts gently, cloth starts at
     // once, so the cloth's valley along the centre seam is always narrower than the body's and never lets it through.
-    const hipBack = (x, z, sn, yy, e = 0, sharp = 1.5) => {
+    const hipBack = (x, z, sn, yy, e = 0, sharp = 1.5, half = 0) => {
       if (sn >= 0) {   // the front, the same way: the thigh fills out to the belly's outline, so there is no ledge above the legs
         const w = smooth(y.crotch - 9, y.crotch + 1, yy) * Math.min(1, sn * sharp);
-        return w <= 0 ? z : lerp(z, Math.max(z, frontOutline(x, yy) + e), w);
+        return w <= 0 ? z : lerp(z, Math.max(z, frontOutline(x, yy, half, e)), w);
       }
       const w = smooth(y.crotch - 9, y.crotch + 1, yy) * Math.min(1, -sn * sharp); if (w <= 0) return z;
-      const F = sect(Math.max(yy, y.crotch), true), ax = clamp(Math.abs(x) / F.a, 0, 1), kx = Math.pow(Math.max(0, 1 - Math.pow(ax, 2 / E)), E / 2);
       // Take the hip outline itself, not whichever sticks out further: the thigh's own cheek is a little fuller than
       // the hip's, and where the leg ended under the torso that difference showed as a flat top on the buttock.
-      return lerp(z, -(F.db * kx + seat(PI - Math.asin(Math.pow(ax, 1 / E)), yy)) - e, w);
+      return lerp(z, backOutline(x, yy, half, e), w);
     };
     // The lower body is one surface on each side, not a leg pushed into a torso. Up to the crotch line it is the
     // thigh (p: 0 = inside, 0.25 = front, 0.5 = outside, 0.75 = back); over the next CAPH centimetres the same ring
