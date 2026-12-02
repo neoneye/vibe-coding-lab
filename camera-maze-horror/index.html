@@ -1997,7 +1997,7 @@ function stepMonsters(dt) {
   const before = h.monsters.map((a) => Math.floor(a.walked / (a.height / 6) / STRIDE));
   for (const e of h.step({ x: rig.x, z: rig.z, lean, clear: h.phase === 'lurk' ? clearAhead() : 2 }, opt.speed * opt.monSpeed / 100, dt)) {
     if (e === 'rustle') rustle(h.rustles > 1);
-    else if (e === 'scare') { scream(1.35); shake = 1; shotN = 0; }
+    else if (e === 'scare') { shriek(); shake = 1; shotN = 0; }
     else if (e === 'run') flash('That is not a rose', 'It wants its leg back. Go around it, home to the machines.');
     else if (e === 'threat') { const a = h.monsters.find((q) => q.threat > 0); if (a) hiss(a); shake = Math.max(shake, 0.55); flash('It rears up', 'Get away from it. Next time it strikes.'); }
     else if (e === 'caught') { attack = nextAttack(); scream(1.3, 0.85); shake = 1; flashMsg = null; shotN = 0; }
@@ -2342,7 +2342,7 @@ function noiseBuffer(ctx, sec, seed) { const b = ctx.createBuffer(1, Math.round(
 function wakeAudio() {
   const A = window.AudioContext || window.webkitAudioContext; if (!A) return;
   if (!audio) {
-    audio = new A(); audio.noise = noiseBuffer(audio, 0.4, 2); audio.long = noiseBuffer(audio, 3, 3); loadSteps();
+    audio = new A(); audio.noise = noiseBuffer(audio, 0.4, 2); audio.long = noiseBuffer(audio, 3, 3); loadSteps(); loadSamples();
     audio.bus = audio.createDynamicsCompressor(); audio.bus.threshold.value = -14; audio.bus.ratio.value = 8; audio.bus.attack.value = 0.002; const master = audio.createGain(); master.gain.value = 0.62; audio.bus.connect(master).connect(audio.destination);
   }
   audio.resume();
@@ -2495,10 +2495,30 @@ function hiss(a) {   // it rears up at you: a long hiss through the venom claws
   const v = voice(a), t = audio.currentTime; burst(v.wlp, t, 3600, 0.5, 1.4, 1.2); burst(v.wlp, t + 0.04, 1700, 1.4, 1.1, 0.6); burst(v.wlp, t, 7200, 0.7, 0.9, 0.5);
 }
 let rustleSide = 1;
+// The owner's recordings: monster2.mp3 is what stirs behind the hedge before the ambush, monster3.mp3 the ambush itself.
+// Decoded where the page is served; where it is opened as a file, an <audio> element plays it, without a place.
+const SAMPLES = { stir: 'monster2.mp3', shriek: 'monster3.mp3' }, samples = {};
+function loadSamples() {
+  for (const [k, url] of Object.entries(SAMPLES)) if (!(k in samples)) {
+    samples[k] = null;
+    fetch(url).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then((b) => audio.decodeAudioData(b))
+      .then((buf) => { samples[k] = buf; }).catch(() => { const el = new Audio(url); el.preload = 'auto'; samples[k] = el; });
+  }
+}
+function playSample(k, out, gain = 1, t = audio.currentTime) {   // false if it is not there yet
+  const s = samples[k]; if (!s) return false;
+  if (s instanceof AudioBuffer) { const src = audio.createBufferSource(), g = audio.createGain(); src.buffer = s; g.gain.value = gain; src.connect(g).connect(out); src.start(t); return true; }
+  s.currentTime = 0; s.volume = clamp(gain / 2, 0, 1); s.play().catch(() => {}); return true;
+}
 function rustle(near) {   // something moves behind the hedge; the second time on the other side, and nearer
   if (!soundOn()) return;
   rustleSide = near ? -rustleSide : Math.random() < 0.5 ? -1 : 1; const r = near ? 1.6 : 2.8, yaw = rig.yaw + rustleSide * (near ? 1.5 : 2.2), p = place(audio, rig.x - Math.sin(yaw) * r, 1.6, rig.z - Math.cos(yaw) * r); p.connect(audio.bus);
+  if (playSample('stir', p, near ? 2.4 : 2)) return;
   for (let i = 0; i < 9; i++) burst(p, audio.currentTime + 0.1 + i * 0.07 + Math.random() * 0.05, (walled ? 500 : 2400) + Math.random() * 2000, 0.8, 0.12, 0.5 * Math.random());
+}
+function shriek() {   // the ambush
+  if (!soundOn()) return;
+  silence(); if (!playSample('shriek', audio.bus, 1.8)) scream(1.35);
 }
 function scream(dur, level = 1, ctx = audio, out = audio?.bus) {
   if (ctx === audio && !soundOn()) return;
@@ -2685,7 +2705,7 @@ function frame(now) {
   step(dt, now); messages(now); draw(dt, now); updateSounds(dt);
 }
 refresh(); apply(); newMaze(seed); menuMusic();
-window.__maze = { attack: (how) => (how ? (attack = how) : attack), audio: () => audio, hearFeet, preview: () => preview, walkers, steps: () => steps, stepsByElement: () => { quietFeet(); steps = { el: true, end: 9 }; }, MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, fade: () => xfade, tall: () => sets?.after[1].userData.tall, bridges: () => sets?.after[1].userData.bridges, carrying: () => carrying, rosePos: () => rosePos, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+window.__maze = { samples, rustle, shriek, attack: (how) => (how ? (attack = how) : attack), audio: () => audio, hearFeet, preview: () => preview, walkers, steps: () => steps, stepsByElement: () => { quietFeet(); steps = { el: true, end: 9 }; }, MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, fade: () => xfade, tall: () => sets?.after[1].userData.tall, bridges: () => sets?.after[1].userData.bridges, carrying: () => carrying, rosePos: () => rosePos, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
 if (params.has('demo')) setMode('demo', true); else if (params.has('keys')) setMode('keys', true);
 for (let i = 0; i < (+params.get('pump') || 0) * 60; i++) step(1 / 60, performance.now());
 renderer.setAnimationLoop(frame);
