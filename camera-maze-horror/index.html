@@ -539,18 +539,21 @@ const MazeCore = (() => {
   // All is quiet until the rose is picked. On the way back something lies in wait (lurk): it rustles twice, and then comes
   // the ambush, when the player leans in toward the screen, and at the latest after a third of the way. The ambush
   // itself does no harm. After it the one monster is out, between the player and the machines, going its rounds about a
-  // post. It comes for a player who gets near, and loses interest after a while. Being reached ends the run.
+  // post. It comes for a player who gets near, and loses interest after a while. The first time it reaches the player it
+  // only rears up and threatens (THREAT_T, standing still), then comes on, and for SPARE_T more it cannot strike: room to
+  // run, and the chase. Being reached after that ends the run.
   // sees: how near, in cells of path, the player can come before it takes notice. round: how far it strays from its post.
+  const THREAT_T = 2.2, SPARE_T = 1.8;
   const LOOPS = 0.35, MON_SPEED = 0.7, CATCH_R = 0.85, MON_R = 0.3, SCARE_T = 2.3, CAUGHT_T = 3.4, LEAN_IN = 0.65, STRIDE = 1.9;
   const KIND = { pace: 1, height: 1.62, sees: 5, round: 4 };
   class Hunt {
     constructor(m, seed = 1) {
       this.m = m; this.R = rng(seed * 31 + 7); this.monsters = []; this.events = [];
       this.phase = 'calm'; this.t = 0; this.turns = 0; this.dir = null; this.cell = m.start; this.leanT = 0; this.killer = null;
-      this.carrying = false; this.wait = 0; this.rustles = 0; this.fromStart = distances(m, m.start); this.fromRose = distances(m, m.rose);
+      this.carrying = false; this.wait = 0; this.rustles = 0; this.warned = false; this.fromStart = distances(m, m.start); this.fromRose = distances(m, m.rose);
     }
     // player: { x, z, lean (0..1: how far in toward the screen), clear (free metres ahead) }. speed: the player's fastest walk.
-    // Returns what happened: 'rustle', 'scare', 'run', 'caught', 'over'.
+    // Returns what happened: 'rustle', 'scare', 'run', 'threat', 'caught', 'over'.
     step(player, speed, dt) {
       this.events = []; this.t += dt;
       const cell = cellAt(this.m, player.x, player.z);
@@ -561,7 +564,10 @@ const MazeCore = (() => {
       else if (this.phase === 'caught') { if (this.t > CAUGHT_T) this.to('over', 0, 'over'); }
       else if (this.phase === 'hunt') {
         for (const a of this.monsters) this.walk(a, player, speed, dt);
-        for (const a of this.monsters) if (!(a.grace > 0) && Math.hypot(a.x - player.x, a.z - player.z) < CATCH_R) { this.killer = a; this.to('caught', 0, 'caught'); break; }
+        for (const a of this.monsters) if (!(a.grace > 0) && !(a.spare > 0) && Math.hypot(a.x - player.x, a.z - player.z) < CATCH_R) {
+          if (!this.warned) { this.warned = true; a.threat = THREAT_T; a.spare = THREAT_T + SPARE_T; this.events.push('threat'); continue; }
+          this.killer = a; this.to('caught', 0, 'caught'); break;
+        }
       }
       return this.events;
     }
@@ -614,7 +620,11 @@ const MazeCore = (() => {
     walk(a, player, speed, dt) {
       const { m } = this, c = cellAt(m, a.x, a.z);
       if (c !== a.cell) { a.cell = c; a.dist = distances(m, c); }
-      if (a.grace > 0) { a.grace -= dt; a.vel = 0; a.yaw += wrapPi(Math.atan2(player.x - a.x, player.z - a.z) - a.yaw) * Math.min(1, dt * 4); return; }
+      if (a.spare > 0) a.spare -= dt;
+      if (a.grace > 0 || a.threat > 0) {   // standing, turned toward the player
+        if (a.grace > 0) a.grace -= dt; else if ((a.threat -= dt) <= 0) { a.mood = 'hunt'; a.moodT = 11 + this.R() * 5; }   // after the threat, the chase
+        a.vel = 0; a.yaw += wrapPi(Math.atan2(player.x - a.x, player.z - a.z) - a.yaw) * Math.min(1, dt * 4); return;
+      }
       const near = a.dist[this.cell]; a.moodT -= dt;
       if (a.mood === 'wander') { if (near <= a.kind.sees && (a.moodT < 0 || near <= 1)) { a.mood = 'hunt'; a.moodT = 11 + this.R() * 5; } }
       else if (a.moodT < 0 && near > 1 || near > a.kind.sees + 3) { a.mood = 'wander'; a.moodT = 5 + this.R() * 3; a.goal = a.cell; }
@@ -696,7 +706,7 @@ const MazeCore = (() => {
     }
   }
 
-  return { DEG, PITCH, THICK, DIRS, DEFAULTS, REST, CHANNELS, TURN_SPAN, BACK_START, BODY_R, HEAD_R, EYE, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, distances, path, index, moveCircle, clearance, headFromMatrix, PLACE, placeHint, meanHead, relative, OneEuro, HeadFilter, walkFromLean, lookOffset, turnFromYaw, lensK, lensRadius, lensAngle, lensLimit, lensHalf, LOOPS, MON_SPEED, CATCH_R, MON_R, SCARE_T, CAUGHT_T, LEAN_IN, STRIDE, KIND, SIGHT, view, stubAt, Hunt, Glance, Rig, DemoHead };
+  return { DEG, PITCH, THICK, DIRS, DEFAULTS, REST, CHANNELS, TURN_SPAN, BACK_START, BODY_R, HEAD_R, EYE, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, distances, path, index, moveCircle, clearance, headFromMatrix, PLACE, placeHint, meanHead, relative, OneEuro, HeadFilter, walkFromLean, lookOffset, turnFromYaw, lensK, lensRadius, lensAngle, lensLimit, lensHalf, LOOPS, MON_SPEED, CATCH_R, MON_R, THREAT_T, SPARE_T, SCARE_T, CAUGHT_T, LEAN_IN, STRIDE, KIND, SIGHT, view, stubAt, Hunt, Glance, Rig, DemoHead };
 })();
 
 const CMTests = {
@@ -888,7 +898,11 @@ const CMTests = {
       check('it waits before it comes', g0 === 0);
       check('monsters stay out of walls and the start', worst > C.MON_R - 0.02 && !inStart, worst);
       const h3 = new C.Hunt(m, seed); h3.phase = 'hunt'; h3.cell = h3.m.rose; h3.spawn(0); const b = h3.monsters[0], by = [...C.distances(m, b.cell)].findIndex((q) => q === 2); let got = 0;
-      if (by !== m.start) { for (let q = 0; q < 60 && !got; q += dt) if (h3.step(at(by, {}), 1.3, dt).includes('caught')) got = q; check('standing near one gets you caught', got > 0.3, [seed, got]); }
+      if (by !== m.start) {
+        let warn = 0, w0 = 0, still = true; for (let q = 0; q < 60 && !got; q += dt) { const e = h3.step(at(by, {}), 1.3, dt); if (e.includes('threat')) { warn = q; w0 = b.walked; } if (warn && q < warn + C.THREAT_T - dt && b.walked !== w0) still = false; if (e.includes('caught')) got = q; }
+        check('the first time it reaches you it only threatens, standing still', warn > 0.3 && still, [seed, warn, still]);
+        check('standing near one gets you caught after that, not before it could strike again', got >= warn + C.THREAT_T + C.SPARE_T - dt, [seed, warn, got]);
+      }
     }
     for (let seed = 1; seed <= 6; seed++) {   // they keep moving
       const m = C.makeMaze(12, 12, seed, LOOPS), h = new C.Hunt(m, seed); h.phase = 'hunt'; h.cell = m.rose; h.spawn(0);
@@ -1761,7 +1775,7 @@ const Centipede = (() => {
         J = this.J.map((q) => q.slice());
         const Au = P.undul * 0.55 * P.width * clamp(this.v / CENTI_V, 0, 1), lam = Math.max(4, N * 0.6);   // a travelling side wave with the legs
         if (Au > 0) for (let i = 1; i <= N; i++) J[i] = madd(J[i], norm(cross(sub(this.J[i - 1], this.J[i]), UPA)), Au * sm(0, 0.35, i / N) * Math.sin(2 * Math.PI * (i / lam - this.phase * 0.5)));
-        const rear = clamp(this.lift / 0.3, 0, 1) * 55 * DEG, p = 6;   // near the player it rears up, from the seventh joint
+        const tall = clamp((this.lift - 0.3) / 0.7, 0, 1), rear = (clamp(this.lift / 0.3, 0, 1) * 55 + 27 * tall) * DEG, p = 6 + Math.round(4 * tall);   // near the player it rears up, from the seventh joint; threatening, higher and from further back
         if (rear > 0.01) { for (let k = p - 1; k >= 0; k--) { const f = flat(sub(this.J[k], this.J[k + 1])), ph = rear * (p - k) / p; J[k] = madd(J[k + 1], add(mul(f, Math.cos(ph)), mul(UPA, Math.sin(ph))), L); } rearN = p; }
         for (let i = 1; i <= N; i++) J[i] = pushOut(J[i]);   // the side wave does not swing it into a wall
         back = flat(sub(J[N], J[0]));
@@ -1930,15 +1944,25 @@ function renderFade(dt, now) {
   if (xfade.t >= FADE_T) xfade = null;
 }
 // The face comes down from above and stops right in front of the eyes, and after FADE_AT pulls back up.
-function poseScare(v, who, t, dt, now) {
+// how: the kind of attack. 'drop' comes down from above (also the ambush), 'lunge' shoots up from the floor in front,
+// 'side' swings in from the left or right (how.side).
+function poseScare(v, who, t, dt, now, how = { kind: 'drop', side: 1 }) {
   const k = who / 3.05;   // laid out for a monster of that height; nearer for a smaller one
-  const f = camera.getWorldDirection(V3()), up = V3(0, 1, 0).applyQuaternion(camera.quaternion), back = smooth01((t - FADE_AT) / 1.2), drop = smooth01(t / 0.16) * (1 - back), creep = clamp((t - 0.16) / 1.1, 0, 1);
-  const j = () => (Math.random() - 0.5) * 0.035 * drop, flatYaw = rig.yaw, pos = camera.position.clone().addScaledVector(f, k * (1.15 - 0.3 * drop - 0.17 * creep + 1.8 * back) * (opt.fisheye ? 0.82 : 1)).addScaledVector(up, k * (1.7 * (1 - drop) + 0.13)).add(V3(j(), j(), j()).multiplyScalar(k));
+  const f = camera.getWorldDirection(V3()), up = V3(0, 1, 0).applyQuaternion(camera.quaternion), right = V3(1, 0, 0).applyQuaternion(camera.quaternion), back = smooth01((t - FADE_AT) / 1.2), creep = clamp((t - 0.16) / 1.1, 0, 1);
+  let drop, fw, hi, sd = 0;
+  if (how.kind === 'lunge') { drop = smooth01(t / 0.2); fw = 2.3 - 1.4 * drop - 0.15 * creep; hi = -1.15 * (1 - drop) + 0.08; }
+  else if (how.kind === 'side') { drop = smooth01(t / 0.26); fw = 0.95 + 0.55 * (1 - drop) - 0.15 * creep; hi = 0.06 + 0.35 * (1 - drop); sd = how.side * 2.1 * (1 - drop); }
+  else { drop = smooth01(t / 0.16) * (1 - back); fw = 1.15 - 0.3 * drop - 0.17 * creep + 1.8 * back; hi = 1.7 * (1 - drop) + 0.13; }
+  const j = () => (Math.random() - 0.5) * 0.035 * drop, flatYaw = rig.yaw, pos = camera.position.clone().addScaledVector(f, k * fw * (opt.fisheye ? 0.82 : 1)).addScaledVector(up, k * hi).addScaledVector(right, k * sd).add(V3(j(), j(), j()).multiplyScalar(k));
   const a = { x: camera.position.x - Math.sin(flatYaw) * 2.4 * k, z: camera.position.z - Math.cos(flatYaw) * 2.4 * k, yaw: flatYaw, walked: 0, height: who };
   v.pose(a, now, dt, camera.position, { near: 1, gape: t < 0.1 ? 0.05 : 0.95 + 0.1 * Math.sin(now * 43), at: { pos, roll: 0.12 * Math.sin(now * 9) + (Math.random() - 0.5) * 0.09 * drop } });
   scareLight.position.copy(camera.position).addScaledVector(up, -0.42).addScaledVector(f, 0.1); scareLight.intensity = (theme === 'hedge' ? 1.3 : 0.5) * (1 - back);
   if (lamp) lamp.intensity = 0.9;
 }
+// The attacks when it catches you, never the same twice running.
+const ATTACKS = ['drop', 'lunge', 'side'];
+let attack = { kind: 'drop', side: 1 };
+function nextAttack() { const list = ATTACKS.filter((q) => q !== attack.kind); return { kind: list[Math.floor(Math.random() * list.length)], side: Math.random() < 0.5 ? -1 : 1 }; }
 function inSight(a, d) {   // no hedge between it and the player
   for (let t = 0.1; t < d; t += 0.1) if (clearance(maze, rig.x + (a.x - rig.x) * t / d, rig.z + (a.z - rig.z) * t / d) < 0.01) return false;
   return true;
@@ -1951,10 +1975,10 @@ function drawMonsters(dt, now) {
   if (!hunt) { $('dark').style.opacity = 0; return; }
   const t = now / 1000, h = hunt; let dark = 0;
   if (h.phase === 'scare') { if (h.t < FADE_AT && ghost) poseScare(ghost, KIND.height, h.t, dt, t); }   // after that it is drawn in the crossfade
-  else if (h.phase === 'caught' || h.phase === 'over') { const k = h.killer; if (h.t < 1.6 && h.phase === 'caught') poseScare(views[k.id], k.height, h.t, dt, t); dark = h.phase === 'over' ? 1 : smooth01((h.t - 1.2) / 0.25); }
+  else if (h.phase === 'caught' || h.phase === 'over') { const k = h.killer; if (h.t < 1.6 && h.phase === 'caught') poseScare(views[k.id], k.height, h.t, dt, t, attack); dark = h.phase === 'over' ? 1 : smooth01((h.t - 1.2) / 0.25); }
   else if (h.phase === 'hunt') for (const a of h.monsters) {
     const d = Math.hypot(a.x - rig.x, a.z - rig.z), aware = a.mood === 'hunt' || a.dist[h.cell] <= 1, open = d < 14 && inSight(a, d);
-    views[a.id].pose(a, t + a.id * 7, dt, aware && d < 14 ? camera.position : null, { near: aware && open ? 0.3 * clamp((4.5 - d) / 3, 0, 1) : 0, gape: a.grace > 0 ? 0.75 : aware && d < 5 ? 0.45 + 0.1 * Math.sin(t * 6) : 0.1 + 0.05 * Math.sin(t * 2) });
+    views[a.id].pose(a, t + a.id * 7, dt, aware && d < 14 ? camera.position : null, { near: a.threat > 0 ? 1 : aware && open ? 0.3 * clamp((4.5 - d) / 3, 0, 1) : 0, gape: a.threat > 0 ? 0.9 + 0.1 * Math.sin(t * 31) : a.grace > 0 ? 0.75 : aware && d < 5 ? 0.45 + 0.1 * Math.sin(t * 6) : 0.1 + 0.05 * Math.sin(t * 2) });
   }
   darkness = dark; $('dark').style.opacity = dark.toFixed(3);
   const any = views.some((v) => v.group.visible) || !!ghost?.group.visible;
@@ -1975,7 +1999,8 @@ function stepMonsters(dt) {
     if (e === 'rustle') rustle(h.rustles > 1);
     else if (e === 'scare') { scream(1.35); shake = 1; shotN = 0; }
     else if (e === 'run') flash('That is not a rose', 'It wants its leg back. Go around it, home to the machines.');
-    else if (e === 'caught') { scream(1.3, 0.85); shake = 1; flashMsg = null; shotN = 0; }
+    else if (e === 'threat') { const a = h.monsters.find((q) => q.threat > 0); if (a) hiss(a); shake = Math.max(shake, 0.55); flash('It rears up', 'Get away from it. Next time it strikes.'); }
+    else if (e === 'caught') { attack = nextAttack(); scream(1.3, 0.85); shake = 1; flashMsg = null; shotN = 0; }
     else if (e === 'over') { restart(); return; }
   }
   if (h.phase === 'scare' || h.phase === 'caught') photograph(h);
@@ -2264,7 +2289,7 @@ $('btnNightmare').onclick = () => {
   if (mode === 'none') setMode('keys', true);   // no full screen for a check
   const h = hunt; if (!h || won) return;
   if (!carrying) { carrying = true; h.take(); }
-  h.cell = cellAt(maze, rig.x, rig.z); h.monsters = []; h.killer = null; h.rustles = 2; h.spawn(2.6); h.to('hunt', 0, 'run');
+  h.cell = cellAt(maze, rig.x, rig.z); h.monsters = []; h.killer = null; h.rustles = 2; h.warned = false; h.spawn(2.6); h.to('hunt', 0, 'run');
   if (!walled) startFade(false);
   showRose(); renderer.shadowMap.needsUpdate = true; shake = 0; silence(); setBanner(); $('panel').classList.add('off');
   flash('That is not a rose', 'It wants its leg back. Go around it, home to the machines.');
@@ -2374,7 +2399,7 @@ function updateSounds(dt = 1 / 60) {
     feet(a, v.walk, a.x, a.z, a.walked, dt);   // standing still it fades out
     const rate = a.mood === 'hunt' ? 3.4 : 2, br = Math.max(0, Math.sin(performance.now() / 1000 * rate + a.id * 2));
     v.breath.gain.setTargetAtTime(loud(a) * (still ? 0.05 : 0.5 * br * br), t, 0.06);
-    v.growl.gain.setTargetAtTime(still ? 0 : loud(a) * (a.grace > 0 ? 0.35 : (a.mood === 'hunt' ? 0.2 : 0.07) * clamp(1.6 - d / 9, 0.15, 1)), t, 0.2);
+    v.growl.gain.setTargetAtTime(still ? 0 : loud(a) * (a.threat > 0 ? 0.5 : a.grace > 0 ? 0.35 : (a.mood === 'hunt' ? 0.2 : 0.07) * clamp(1.6 - d / 9, 0.15, 1)), t, 0.2);
   }
   if (opt.heartbeat && nearest < HEARD && performance.now() > beatAt) { beatAt = performance.now() + 420 + 70 * nearest; heartbeat(0.5 * (1 - nearest / 7)); }
 }
@@ -2464,6 +2489,10 @@ function stepPreview(dt) {
   const x = p.x + fx * 2.2 + rx * across, z = p.z + fz * 2.2 + rz * across; move(p.pan, x, 1.2, z);
   p.walked += v * dt;
   feet(p.key, p.out, x, z, p.walked, dt);
+}
+function hiss(a) {   // it rears up at you: a long hiss through the venom claws
+  if (!soundOn()) return;
+  const v = voice(a), t = audio.currentTime; burst(v.wlp, t, 3600, 0.5, 1.4, 1.2); burst(v.wlp, t + 0.04, 1700, 1.4, 1.1, 0.6); burst(v.wlp, t, 7200, 0.7, 0.9, 0.5);
 }
 let rustleSide = 1;
 function rustle(near) {   // something moves behind the hedge; the second time on the other side, and nearer
@@ -2656,7 +2685,7 @@ function frame(now) {
   step(dt, now); messages(now); draw(dt, now); updateSounds(dt);
 }
 refresh(); apply(); newMaze(seed); menuMusic();
-window.__maze = { audio: () => audio, hearFeet, preview: () => preview, walkers, steps: () => steps, stepsByElement: () => { quietFeet(); steps = { el: true, end: 9 }; }, MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, fade: () => xfade, tall: () => sets?.after[1].userData.tall, bridges: () => sets?.after[1].userData.bridges, carrying: () => carrying, rosePos: () => rosePos, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+window.__maze = { attack: (how) => (how ? (attack = how) : attack), audio: () => audio, hearFeet, preview: () => preview, walkers, steps: () => steps, stepsByElement: () => { quietFeet(); steps = { el: true, end: 9 }; }, MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, fade: () => xfade, tall: () => sets?.after[1].userData.tall, bridges: () => sets?.after[1].userData.bridges, carrying: () => carrying, rosePos: () => rosePos, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
 if (params.has('demo')) setMode('demo', true); else if (params.has('keys')) setMode('keys', true);
 for (let i = 0; i < (+params.get('pump') || 0) * 60; i++) step(1 / 60, performance.now());
 renderer.setAnimationLoop(frame);
