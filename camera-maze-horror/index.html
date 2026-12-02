@@ -46,6 +46,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
 .keys { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: 12.5px; color: var(--dim); align-items: baseline; }
 .chip { position: absolute; background: rgba(10, 12, 8, .68); border-radius: 9px; }
 #dark { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: #000; }
+#oobFlash { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: #fff; }
 #status { left: 14px; top: 14px; max-width: calc(100% - 110px); padding: 7px 12px; color: var(--text); pointer-events: none; }
 #status:empty { display: none; }
 #status.err { color: var(--err); }
@@ -97,6 +98,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     <canvas id="gl"></canvas>
     <div id="comfort"></div>
     <div id="dark"></div>
+    <div id="oobFlash"></div>
     <div id="status" class="chip"></div>
     <div id="hud" class="chip"><canvas id="hudCanvas"></canvas></div>
     <div id="map" class="chip"><canvas id="mapCanvas"></canvas></div>
@@ -538,29 +540,32 @@ const MazeCore = (() => {
   const lensHalf = (fov, k) => Math.min(fov / 2 * DEG, lensLimit(k));
 
   // ---- Monsters ----
-  // All is quiet until the rose is picked. On the way back something lies in wait (lurk): it rustles twice, and then comes
-  // the ambush, when the player leans in toward the screen, and at the latest after a third of the way. The ambush
+  // Near the rose something rustles, one to three times, at least STIR_GAP seconds apart. On the way back something lies in
+  // wait (lurk): it rustles once or twice, never knowable which, and then comes the ambush, when the player leans in toward the screen, and at the latest after a third of the way. The ambush
   // itself does no harm. After it the one monster is out, between the player and the machines, going its rounds about a
   // post. It comes for a player who gets near, and loses interest after a while. The first time it reaches the player it
   // only rears up and threatens (THREAT_T, standing still), then comes on, and for SPARE_T more it cannot strike: room to
   // run, and the chase. Being reached after that ends the run.
   // sees: how near, in cells of path, the player can come before it takes notice. round: how far it strays from its post.
   const THREAT_T = 2.2, SPARE_T = 1.8, NOSE = 0.5, CHASE = 1.4;   // CHASE: how much faster it runs once it has reared up at you   // NOSE: it comes no nearer to the player than this; the player is pushed off its body further out
-  const LOOPS = 0.35, MON_SPEED = 0.7, CATCH_R = 0.85, MON_R = 0.3, SCARE_T = 2.3, CAUGHT_T = 3.4, LEAN_IN = 0.65, STRIDE = 1.9;
+  const STIR_NEAR = 2, STIR_GAP = 5;   // cells of path from the rose; seconds
+  const LOOPS = 0.35, MON_SPEED = 0.7, CATCH_R = 0.85, MON_R = 0.3, SCARE_T = 2.3, CAUGHT_T = 8, LEAN_IN = 0.65, STRIDE = 1.9;
   const KIND = { pace: 1, height: 1.62, sees: 5, round: 4 };
   class Hunt {
     constructor(m, seed = 1) {
       this.m = m; this.R = rng(seed * 31 + 7); this.monsters = []; this.events = [];
       this.phase = 'calm'; this.t = 0; this.turns = 0; this.dir = null; this.cell = m.start; this.leanT = 0; this.killer = null;
-      this.carrying = false; this.wait = 0; this.rustles = 0; this.warned = false; this.fromStart = distances(m, m.start); this.fromRose = distances(m, m.rose);
+      this.carrying = false; this.wait = 0; this.rustles = 0; this.warned = false; this.Rs = rng(seed * 53 + 11); this.clock = 0;
+      this.stirs = 1 + Math.floor(this.Rs() * 3); this.stirAt = -1; this.rustleN = 1 + Math.floor(this.Rs() * 2);   // its own dice, so the rest stays as it was
+      this.fromStart = distances(m, m.start); this.fromRose = distances(m, m.rose);
     }
     // player: { x, z, lean (0..1: how far in toward the screen), clear (free metres ahead) }. speed: the player's fastest walk.
-    // Returns what happened: 'rustle', 'scare', 'run', 'threat', 'caught', 'over'.
+    // Returns what happened: 'stir' (near the rose), 'rustle', 'scare', 'run', 'threat', 'caught', 'over'.
     step(player, speed, dt, chase = CHASE) {
-      this.events = []; this.t += dt; if (this.warned) speed *= chase;
+      this.events = []; this.t += dt; this.clock += dt; if (this.warned) speed *= chase;
       const cell = cellAt(this.m, player.x, player.z);
       if (cell !== this.cell) this.moved(cell);
-      if (this.phase === 'calm') { if (this.carrying && this.cell !== this.m.rose && (this.turns >= 1 || this.fromRose[this.cell] >= 2)) { this.rustles = 1; this.to('lurk', 2 + this.R() * 1.5, 'rustle'); } }
+      if (this.phase === 'calm') { if (!this.carrying) this.stir(); if (this.carrying && this.cell !== this.m.rose && (this.turns >= 1 || this.fromRose[this.cell] >= 2)) { this.rustles = 1; this.to('lurk', 2 + this.R() * 1.5, 'rustle'); } }
       else if (this.phase === 'lurk') this.lurk(player, dt);
       else if (this.phase === 'scare') { if (this.t > SCARE_T) { this.spawn(2.6); this.to('hunt', 0, 'run'); } }
       else if (this.phase === 'caught') { if (this.t > CAUGHT_T) this.to('over', 0, 'over'); }
@@ -574,6 +579,11 @@ const MazeCore = (() => {
       return this.events;
     }
     take() { this.carrying = true; this.turns = 0; }   // the rose is picked
+    stir() {   // near the rose, before it is picked: 1 to 3 rustles, the first soon after coming near, then STIR_GAP s and more apart
+      if (this.stirs <= 0 || this.fromRose[this.cell] > STIR_NEAR) return;
+      if (this.stirAt < 0) this.stirAt = this.clock + 0.4 + this.Rs() * 0.8;
+      else if (this.clock >= this.stirAt) { this.stirs--; this.stirAt = this.clock + STIR_GAP + this.Rs() * 4; this.events.push('stir'); }
+    }
     to(phase, wait, event) { this.phase = phase; this.t = 0; this.wait = wait; this.leanT = 0; this.events.push(event); }
     moved(cell) {   // a turn is a change of direction from one cell to the next; going straight back is not one
       const d = DIRS.find((q) => this.cell + q.dz * this.m.w + q.dx === cell);
@@ -584,8 +594,8 @@ const MazeCore = (() => {
     lurk(player, dt) {
       this.leanT = player.lean >= LEAN_IN && player.clear > 1.1 ? this.leanT + dt : 0;
       const late = this.fromStart[this.cell] <= 0.65 * this.fromStart[this.m.rose];
-      if (this.rustles < 2) { if (this.t > this.wait || late) { this.rustles = 2; this.to('lurk', 1 + this.R() * 0.8, 'rustle'); } }
-      else if (this.t > this.wait && (this.leanT > 0.35 || late)) this.to('scare', 0, 'scare');
+      if (this.rustles < this.rustleN) { if (this.t > this.wait || late) { this.rustles++; this.to('lurk', 1 + this.R() * 0.8, 'rustle'); } }
+      else if ((this.t > this.wait || late && this.t > 1) && (this.leanT > 0.35 || late)) this.to('scare', 0, 'scare');   // late: a second after the last rustle
     }
     // Between the player and the machines, on the shortest way home.
     spawn(grace) {
@@ -709,7 +719,7 @@ const MazeCore = (() => {
     }
   }
 
-  return { DEG, PITCH, THICK, DIRS, DEFAULTS, REST, CHANNELS, TURN_SPAN, BACK_START, BODY_R, HEAD_R, EYE, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, distances, path, index, moveCircle, clearance, headFromMatrix, PLACE, placeHint, meanHead, relative, OneEuro, HeadFilter, walkFromLean, lookOffset, turnFromYaw, lensK, lensRadius, lensAngle, lensLimit, lensHalf, LOOPS, MON_SPEED, CATCH_R, MON_R, THREAT_T, SPARE_T, NOSE, CHASE, SCARE_T, CAUGHT_T, LEAN_IN, STRIDE, KIND, SIGHT, view, stubAt, Hunt, Glance, Rig, DemoHead };
+  return { DEG, PITCH, THICK, DIRS, DEFAULTS, REST, CHANNELS, TURN_SPAN, BACK_START, BODY_R, HEAD_R, EYE, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, distances, path, index, moveCircle, clearance, headFromMatrix, PLACE, placeHint, meanHead, relative, OneEuro, HeadFilter, walkFromLean, lookOffset, turnFromYaw, lensK, lensRadius, lensAngle, lensLimit, lensHalf, LOOPS, STIR_NEAR, STIR_GAP, MON_SPEED, CATCH_R, MON_R, THREAT_T, SPARE_T, NOSE, CHASE, SCARE_T, CAUGHT_T, LEAN_IN, STRIDE, KIND, SIGHT, view, stubAt, Hunt, Glance, Rig, DemoHead };
 })();
 
 const CMTests = {
@@ -878,19 +888,27 @@ const CMTests = {
       h.moved(19); check('a corner is a turn', h.turns === 1); h.moved(11); check('going back is no turn', h.turns === 1);
       h.moved(10); check('another corner', h.turns === 2);
     }
+    const stirsSeen = new Set(), rustlesSeen = new Set();
     for (let seed = 1; seed <= 20; seed++) {
       const m = C.makeMaze(8, 8, seed, LOOPS), h = new C.Hunt(m, seed), at = (i, o) => ({ ...C.centre(m, i), lean: 0, clear: 2, ...o });
-      const way = C.path(m, m.start, m.rose), back = [...way].reverse();
-      for (const i of way) for (let k = 0; k < 120; k++) h.step(at(i, { lean: 1 }), 1.3, dt);
+      const way = C.path(m, m.start, m.rose), back = [...way].reverse(), n0 = h.stirs, stirT = []; let far = 0, q = 0; h.rustleN = 2;
+      for (const i of way) for (let k = 0; k < 120; k++) { if (h.step(at(i, { lean: 1 }), 1.3, dt).includes('stir')) { stirT.push(q); if (C.distances(m, i)[m.rose] > C.STIR_NEAR) far++; } q += dt; }
       check('quiet on the way to the rose', h.phase === 'calm' && h.monsters.length === 0);
+      for (let k = 0; k < 40 / dt; k++) { if (h.step(at(m.rose, {}), 1.3, dt).includes('stir')) stirT.push(q); q += dt; }
+      check('near the rose it rustles one to three times, five seconds and more apart, and not further off', n0 >= 1 && n0 <= 3 && stirT.length === n0 && far === 0 && stirT.every((t, k) => !k || t - stirT[k - 1] >= C.STIR_GAP - 1e-9), [seed, n0, stirT, far]);
+      stirsSeen.add(n0); rustlesSeen.add(new C.Hunt(m, seed).rustleN);
       h.take(); for (let k = 0; k < 600; k++) h.step(at(m.rose, { lean: 1 }), 1.3, dt);
       check('quiet at the rose', h.phase === 'calm');
       const ev = []; let n = 1; for (; n < back.length && !ev.includes('rustle'); n++) for (let k = 0; k < 30; k++) ev.push(...h.step(at(back[n], {}), 1.3, dt));
       check('something stirs on the way back', ev.join() === 'rustle' && n < back.length / 2, [seed, ev.join(), n, back.length]);
       const here = back[n - 1]; for (let k = 0; k < 900; k++) ev.push(...h.step(at(here, {}), 1.3, dt));
       check('no ambush while leaning back, but it stirs again', h.phase === 'lurk' && ev.join() === 'rustle,rustle', h.phase + ' ' + ev.join());
-      const i2 = new C.Hunt(m, seed); i2.phase = 'lurk'; i2.rustles = 1; i2.carrying = true; const e2 = []; for (const i of back.slice(1)) for (let k = 0; k < 30; k++) e2.push(...i2.step(at(i, {}), 1.3, dt));
+      const i2 = new C.Hunt(m, seed); i2.phase = 'lurk'; i2.rustles = 1; i2.rustleN = 2; i2.carrying = true; const e2 = []; for (const i of back.slice(1)) for (let k = 0; k < 30; k++) e2.push(...i2.step(at(i, {}), 1.3, dt));
       check('it comes anyway before home', e2.slice(0, 2).join() === 'rustle,scare', e2.join());
+      const i3 = new C.Hunt(m, seed); i3.phase = 'lurk'; i3.rustles = 1; i3.rustleN = 1; i3.carrying = true; i3.cell = here; const e3 = [];
+      for (let k = 0; k < 900; k++) e3.push(...i3.step(at(here, {}), 1.3, dt)); const quiet3 = e3.length === 0;
+      for (let k = 0; k < 900 && i3.phase === 'lurk'; k++) e3.push(...i3.step(at(here, { lean: 1 }), 1.3, dt));
+      check('when it rustles only once, the ambush comes after that one', quiet3 && e3.join() === 'scare', e3.join());
       for (let k = 0; k < 900 && h.phase !== 'hunt'; k++) ev.push(...h.step(at(here, { lean: 1 }), 1.3, dt));
       check('then the ambush and one monster', ev.join() === 'rustle,rustle,scare,run' && h.monsters.length === 1, ev.join());
       const d = C.distances(m, here), s = C.distances(m, m.start);
@@ -913,6 +931,8 @@ const CMTests = {
         check('once it has reared up at you it runs faster', Math.abs(runs(true) / runs(false) - C.CHASE) < 0.05, [seed, runs(true), runs(false)]);
       }
     }
+    check('near the rose it may rustle once, twice or three times', stirsSeen.size === 3, [...stirsSeen]);
+    check('on the way back it may rustle once or twice before the ambush', rustlesSeen.size === 2, [...rustlesSeen]);
     for (let seed = 1; seed <= 6; seed++) {   // they keep moving
       const m = C.makeMaze(12, 12, seed, LOOPS), h = new C.Hunt(m, seed); h.phase = 'hunt'; h.cell = m.rose; h.spawn(0);
       const seen = h.monsters.map(() => new Set());
@@ -1163,7 +1183,7 @@ function renderBlurred() {
   renderer.setRenderTarget(null); renderer.render(dofScene, flat);
 }
 function focusWant() {   // 0..1: how near the nearest one is
-  if (!opt.dof || !opt.monsters || !hunt || won || !(hunt.phase === 'hunt' || hunt.phase === 'caught')) return 0;
+  if (!opt.dof || !opt.monsters || !hunt || won || !(hunt.phase === 'hunt' || hunt.phase === 'caught') || inOob()) return 0;
   let d = 99; for (const a of hunt.monsters) d = Math.min(d, Math.hypot(a.x - rig.x, a.z - rig.z));
   return smooth01((DOF.FROM - d) / (DOF.FROM - DOF.TO));
 }
@@ -2032,6 +2052,85 @@ function poseScare(v, who, t, dt, now, how = { kind: 'drop', side: 1 }) {
 }
 // The attacks when it catches you, never the same twice running.
 const ATTACKS = ['drop', 'lunge', 'side'];
+// ---- Out of the body ----
+// When it catches you: the strike in front of the eyes, then a white flash, and you float up out of yourself and look
+// down on your own body, a stick figure, falling back and being eaten. makeBody() is the shape and layBody() poses it,
+// so another shape can take its place later.
+const OOB = { AT: 1.15, UP: 2.7, BACK: 0.8, RISE: 3.2, BITE: 0.75, FALL: 0.5, CROWN: 1.72, HIPS: 0.8 };   // seconds into 'caught'; metres: the eye's height, how far beyond the crown it hangs; where it bites, from the feet   // seconds into 'caught'; metres above the floor
+let body = null, oob = null;
+function makeBody() {
+  const mat = new THREE.MeshStandardMaterial({ color: 0xe8d2b8, roughness: 0.65 }), g = new THREE.Group(), R = 0.034;
+  const stick = new THREE.CylinderGeometry(R, R, 1, 10), knob = new THREE.SphereGeometry(R * 1.12, 10, 8), add = (geo) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; g.add(m); return m; };
+  const stain = new THREE.Mesh(new THREE.CircleGeometry(1, 40), new THREE.MeshStandardMaterial({ color: 0x4a0606, roughness: 0.35, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+  stain.rotation.x = -Math.PI / 2; stain.visible = false;
+  return { group: g, sticks: Array.from({ length: 9 }, () => add(stick)), knobs: Array.from({ length: 10 }, () => add(knob)), head: add(new THREE.SphereGeometry(0.115, 20, 16)), stain };
+}
+const L3 = (x, y, z) => new THREE.Vector3(x, y, z);
+function setStick(m, a, b) { const d = b.clone().sub(a), n = d.length(); m.position.copy(a).addScaledVector(d, 0.5); m.scale.set(1, Math.max(n, 1e-3), 1); m.quaternion.setFromUnitVectors(L3(0, 1, 0), d.divideScalar(n || 1)); }
+// In the body's own frame: x to its right, y up from the feet, -z the way it faces. fall 0 standing, 1 on its back.
+// kick: how hard the limbs thrash; t the time, for the thrashing.
+function layBody(B, fall, kick, t) {
+  const hip = L3(0, 0.95, 0), neck = L3(0, 1.45, 0), sh = L3(0, 1.39, 0), w = (k, f) => Math.sin(t * f + k);
+  const limb = (from, s, ang, bend, out, l1, l2, k) => {
+    const a = ang + kick * 0.9 * w(k, 13 + k), b = bend + kick * 0.8 * w(k * 2, 17), lift = kick * 0.25 * (0.5 + 0.5 * w(k * 3, 11));
+    const e = from.clone().add(L3(s * Math.sin(a) * l1, -Math.cos(a) * l1 * Math.cos(out), -l1 * Math.sin(out) - lift * l1));
+    const h = e.clone().add(L3(s * Math.sin(a + b) * l2, -Math.cos(a + b) * l2, -l2 * Math.sin(out * 0.6) - lift * l2 * 1.4));
+    return [e, h];
+  };
+  const lie = fall, arms = [-1, 1].map((s, k) => limb(sh, s, 0.25 + lie * (0.9 + 0.5 * k), 0.35 + 0.4 * lie, 0.1, 0.3, 0.28, k * 3 + 1));
+  const legs = [-1, 1].map((s, k) => limb(hip, s, 0.12 + lie * 0.22, -0.05 - 0.4 * lie * (k ? 0.3 : 1), 0.35 * lie, 0.47, 0.46, k * 5 + 2));
+  const P = [[hip, neck], [sh, arms[0][0]], [arms[0][0], arms[0][1]], [sh, arms[1][0]], [arms[1][0], arms[1][1]], [hip, legs[0][0]], [legs[0][0], legs[0][1]], [hip, legs[1][0]], [legs[1][0], legs[1][1]]];
+  P.forEach(([a, b], i) => setStick(B.sticks[i], a, b));
+  [hip, neck, ...arms.flat(), ...legs.flat()].forEach((q, i) => B.knobs[i].position.copy(q));
+  B.head.position.set(0, 1.6 + kick * 0.03 * w(9, 19), 0);
+}
+// Where it lies: knocked over away from it, or turned until it is clear of the walls. It eats from the feet up.
+function startOob(h) {
+  if (!body) body = makeBody();
+  if (body.group.parent !== scene) { scene.add(body.group, body.stain); }
+  const k = h.killer, side = Math.atan2(k.x - rig.x, k.z - rig.z); let yaw = side + Math.PI;
+  const fits = (y) => { for (let d = 0; d <= OOB.CROWN; d += 0.15) if (clearance(maze, rig.x + Math.sin(y) * d, rig.z + Math.cos(y) * d) < 0.14) return false; return true; };   // lying from the feet to the crown
+  for (const turn of [0, 0.5, -0.5, 1, -1, 1.57, -1.57, 2.2, -2.2, 3.14]) if (fits(side + Math.PI + turn)) { yaw = side + Math.PI + turn; break; }
+  oob = { h, x: rig.x, z: rig.z, yaw, eye: { x: rig.head.x, y: rig.head.y, z: rig.head.z }, from: camera.quaternion.clone(), side, bites: 0, drag: 0, jerk: 0, off: [0, 0] };
+  // The eye hangs beyond the crown, looking down along the body at the one that eats it; nearer if a wall is in the way.
+  let far = 0; while (far < OOB.CROWN + OOB.BACK && clearance(maze, rig.x + Math.sin(yaw) * (far + 0.1), rig.z + Math.cos(yaw) * (far + 0.1)) > 0.3) far += 0.1;
+  oob.off = [Math.sin(yaw) * far, Math.cos(yaw) * far];
+  body.group.rotation.order = 'YXZ'; dof.s = 0; shake = 0;
+}
+function torsoAt(o, fall) { const d = OOB.HIPS * Math.sin(fall * Math.PI / 2); return { x: o.x + Math.sin(o.yaw) * d + Math.sin(o.side) * o.drag, z: o.z + Math.cos(o.yaw) * d + Math.cos(o.side) * o.drag }; }   // dragged toward it
+// Each frame of it: the body, the stain, the one that eats, and the eye that hangs above.
+function poseOob(h, dt, now) {
+  if (!oob || oob.h !== h) startOob(h);
+  const o = oob, te = h.t - OOB.AT, fall = smooth01(te / OOB.FALL) ** 1.6, eat = te - OOB.FALL - 0.25, n = eat > 0 ? Math.floor(eat / OOB.BITE) + 1 : 0;
+  if (n > o.bites) { o.bites = n; o.jerk = 1; o.drag = Math.min(0.55, o.drag + 0.07); crunch(); }
+  o.jerk = Math.max(0, o.jerk - dt * 3.5);
+  const kick = fall < 1 ? 0.4 * fall : clamp(1.15 - eat / 3.2, 0.12, 1) * (0.7 + 0.6 * o.jerk), c = torsoAt(o, fall);
+  const tx = Math.sin(o.side), tz = Math.cos(o.side), pull = o.drag + o.jerk * 0.05;
+  body.group.visible = true; body.group.position.set(o.x + tx * pull, 0.04 * fall, o.z + tz * pull);
+  body.group.rotation.set(fall * Math.PI / 2 * 0.985, o.yaw, o.jerk * 0.12);   // it falls on its back, the head away from the feet
+  layBody(body, fall, kick, now / 1000);
+  const r = eat > 0 ? Math.min(0.55, 0.12 + eat * 0.09) : 0; body.stain.visible = r > 0; body.stain.scale.setScalar(r); body.stain.position.set(c.x, 0.004, c.z);
+  // It stands over the torso and bites down, again and again, from the side it came.
+  if (lamp) lamp.intensity = 40;
+  const k = h.killer, v = views[k.id], u = eat > 0 ? (eat % OOB.BITE) / OOB.BITE : 0, dip = eat > 0 ? Math.exp(-((u - 0.3) ** 2) / 0.012) : 0;
+  const hx = c.x + tx * (0.34 - 0.08 * dip), hz = c.z + tz * (0.34 - 0.08 * dip), hy = (eat > 0 ? 0.62 - 0.42 * dip : 0.9 - 0.25 * fall);
+  v.pose(k, now / 1000, dt, { x: c.x, y: 0.05, z: c.z }, { near: 1, gape: eat > 0 ? (u < 0.22 || u > 0.55 ? 1 : 0.15) : 0.9, at: { pos: { x: hx, y: hy, z: hz }, roll: 0.25 * Math.sin(now / 1000 * 7) * (1 - dip) } });
+}
+// The eye: out of the head, up and over the torso, looking down.
+function oobCamera(h) {
+  const o = oob, te = h.t - OOB.AT, up = smooth01((te - 0.1) / OOB.RISE), turn = smooth01(te / 1.1), c = torsoAt(o, 1), x = o.x + o.off[0], z = o.z + o.off[1];
+  camera.position.set(o.eye.x + (x - o.eye.x) * up, o.eye.y + (OOB.UP - o.eye.y) * up + 0.1 * Math.max(0, te - OOB.RISE), o.eye.z + (z - o.eye.z) * up);
+  const look = new THREE.Matrix4().lookAt(camera.position, V3(c.x + Math.sin(o.yaw) * 0.25, 0.15, c.z + Math.cos(o.yaw) * 0.25), V3(0, 1, 0));
+  camera.quaternion.copy(o.from).slerp(new THREE.Quaternion().setFromRotationMatrix(look), turn);
+  if (lamp) { lamp.position.copy(camera.position); lampTarget.position.set(c.x, 0, c.z); lamp.angle = 1.2; }
+}
+const inOob = () => !!hunt && hunt.phase === 'caught' && hunt.t >= OOB.AT;
+function crunch() {
+  if (!soundOn()) return;
+  const t = audio.currentTime;
+  for (let i = 0; i < 4; i++) burst(audio.bus, t + i * 0.035 + Math.random() * 0.02, 380 + Math.random() * 900, 1.4, 0.07 + Math.random() * 0.05, 0.55 * (1 - i * 0.18), 'bandpass');
+  tone(audio.bus, t, 110, 55, 0.18, 0.18);
+}
 let attack = { kind: 'drop', side: 1 };
 function nextAttack() { const list = ATTACKS.filter((q) => q !== attack.kind); return { kind: list[Math.floor(Math.random() * list.length)], side: Math.random() < 0.5 ? -1 : 1 }; }
 function inSight(a, d) {   // no hedge between it and the player
@@ -2043,10 +2142,15 @@ function drawMonsters(dt, now) {
   if (lamp) lamp.intensity = 24;
   for (const v of views) v.group.visible = false;
   if (ghost) ghost.group.visible = false;
+  if (body) body.group.visible = body.stain.visible = false;
+  const fl = hunt?.phase === 'caught' ? clamp((hunt.t - OOB.AT + 0.12) / 0.12, 0, 1) * (1 - smooth01((hunt.t - OOB.AT - 0.1) / 0.8)) : 0; $('oobFlash').style.opacity = fl.toFixed(3);   // out of the body
   if (!hunt) { $('dark').style.opacity = 0; return; }
   const t = now / 1000, h = hunt; let dark = 0;
   if (h.phase === 'scare') { if (h.t < FADE_AT && ghost) poseScare(ghost, KIND.height, h.t, dt, t); }   // after that it is drawn in the crossfade
-  else if (h.phase === 'caught' || h.phase === 'over') { const k = h.killer; if (h.t < 1.6 && h.phase === 'caught') poseScare(views[k.id], k.height, h.t, dt, t, attack); dark = h.phase === 'over' ? 1 : smooth01((h.t - 1.2) / 0.25); }
+  else if (h.phase === 'caught' || h.phase === 'over') {
+    const k = h.killer; if (h.phase === 'caught') { if (h.t < OOB.AT) poseScare(views[k.id], k.height, h.t, dt, t, attack); else poseOob(h, dt, now); }
+    dark = h.phase === 'over' ? 1 : smooth01((h.t - (CAUGHT_T - 0.9)) / 0.7);
+  }
   else if (h.phase === 'hunt') for (const a of h.monsters) {
     const d = Math.hypot(a.x - rig.x, a.z - rig.z), aware = a.mood === 'hunt' || a.dist[h.cell] <= 1, open = d < 14 && inSight(a, d);
     views[a.id].pose(a, t + a.id * 7, dt, aware && d < 14 ? camera.position : null, { near: a.threat > 0 ? 1 : aware && open ? 0.3 * clamp((4.5 - d) / 3, 0, 1) : 0, gape: a.threat > 0 ? 0.9 + 0.1 * Math.sin(t * 31) : a.grace > 0 ? 0.75 : aware && d < 5 ? 0.45 + 0.1 * Math.sin(t * 6) : 0.1 + 0.05 * Math.sin(t * 2) });
@@ -2098,6 +2202,7 @@ function stepMonsters(dt) {
   const before = h.monsters.map((a) => Math.floor(a.walked / (a.height / 6) / STRIDE));
   for (const e of h.step({ x: rig.x, z: rig.z, lean, clear: h.phase === 'lurk' ? clearAhead() : 2 }, opt.speed * opt.monSpeed / 100, dt, opt.chaseAt / 100)) {
     if (e === 'rustle') rustle(h.rustles > 1);
+    else if (e === 'stir') rustle(false);
     else if (e === 'scare') { shriek(); shake = 1; shotN = 0; }
     else if (e === 'run') flash('That is not a rose', 'It wants its leg back. Go around it, home to the machines.');
     else if (e === 'threat') { const a = h.monsters.find((q) => q.threat > 0); if (a) hiss(a); shake = Math.max(shake, 0.55); flash('It rears up', 'Get away from it. Next time it strikes.'); }
@@ -2809,7 +2914,7 @@ function step(dt, now) {
 function messages(now) {
   if (waiting) return setBanner();
   if (won) return setBanner(hunt ? 'You made it back' : 'You brought the rose home', `A new maze in ${Math.max(1, Math.ceil((5000 - now + won) / 1000))}`);
-  if (hunt?.phase === 'caught') return hunt.t > 1.5 ? setBanner('It caught you', 'Back to the start') : setBanner();
+  if (hunt?.phase === 'caught') return hunt.t > CAUGHT_T - 2.4 ? setBanner('It caught you', 'Back to the start') : setBanner();
   if (hunt?.phase === 'scare') return setBanner();
   if (paused && mode !== 'keys') return setBanner('Paused', 'Press P to go on');
   if (mode === 'camera' && landmarker && stream) {
@@ -2823,16 +2928,18 @@ function draw(dt, now = performance.now()) {
   resize();
   camera.position.set(rig.head.x, rig.head.y, rig.head.z); camera.rotation.set(rig.viewPitch, rig.yaw, rig.roll);
   shake = Math.max(0, shake - dt * (shake > 0.3 ? 0.55 : 0.5));
-  if (shake > 0) { const k = shake * (opt.comfort ? 0.5 : 1), q = () => (Math.random() - 0.5) * k; camera.position.y += q() * 0.06; camera.rotation.x += q() * 0.06; camera.rotation.z += q() * 0.08; }
+  if (shake > 0 && !inOob()) { const k = shake * (opt.comfort ? 0.5 : 1), q = () => (Math.random() - 0.5) * k; camera.position.y += q() * 0.06; camera.rotation.x += q() * 0.06; camera.rotation.z += q() * 0.08; }
+  if (inOob()) { if (!oob || oob.h !== hunt) startOob(hunt); oobCamera(hunt); }
   camera.updateMatrixWorld();
-  holdRose(now); drawMonsters(dt, now);
+  holdRose(now); if (inOob()) { if (held) held.visible = false; for (const v of views) v.severed.visible = false; }
+  drawMonsters(dt, now);
   if (warm) {   // draw them once, unseen, so that the first real sight does not stutter
     warm = false; if (sets) for (const o of [...sets.before, ...sets.after]) o.visible = true;
     views.forEach((v, i) => { v.pose({ x: rig.x - Math.sin(rig.yaw) * 4, z: rig.z - Math.cos(rig.yaw) * 4, yaw: rig.yaw, walked: i, height: 3 }, 0, 0, null); v.J = null; });
     if (opt.fisheye) renderFisheye(); else renderer.render(scene, camera);
     showWalls(); drawMonsters(dt, now); if (theme === 'hedge') renderer.shadowMap.needsUpdate = true;
   }
-  if (lamp) {
+  if (lamp && !inOob()) {
     lamp.position.set(rig.head.x, rig.head.y + 0.12, rig.head.z);
     lamp.angle = opt.fisheye ? 1.4 : 0.85;
     const c = Math.cos(rig.viewPitch); lampTarget.position.set(rig.head.x - Math.sin(rig.yaw) * c * 4, rig.head.y + Math.sin(rig.viewPitch) * 4, rig.head.z - Math.cos(rig.yaw) * c * 4);
@@ -2849,7 +2956,7 @@ function frame(now) {
   step(dt, now); messages(now); draw(dt, now); updateSounds(dt);
 }
 refresh(); apply(); newMaze(seed); menuMusic();
-window.__maze = { footstep, walk: () => walk, setWalk: (w) => { walk = w; }, dof, DOF, samples, rustle, shriek, attack: (how) => (how ? (attack = how) : attack), audio: () => audio, hearFeet, preview: () => preview, walkers, steps: () => steps, stepsByElement: () => { quietFeet(); steps = { el: true, end: 9 }; }, MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, fade: () => xfade, tall: () => sets?.after[1].userData.tall, bridges: () => sets?.after[1].userData.bridges, carrying: () => carrying, rosePos: () => rosePos, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+window.__maze = { oob: () => oob, OOB, body: () => body, catchMe: () => { const h = hunt, a = h.monsters[0]; a.x = rig.x - Math.sin(rig.yaw) * 0.8; a.z = rig.z - Math.cos(rig.yaw) * 0.8; h.killer = a; h.to('caught', 0, 'caught'); attack = nextAttack(); }, footstep, walk: () => walk, setWalk: (w) => { walk = w; }, dof, DOF, samples, rustle, shriek, attack: (how) => (how ? (attack = how) : attack), audio: () => audio, hearFeet, preview: () => preview, walkers, steps: () => steps, stepsByElement: () => { quietFeet(); steps = { el: true, end: 9 }; }, MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, fade: () => xfade, tall: () => sets?.after[1].userData.tall, bridges: () => sets?.after[1].userData.bridges, carrying: () => carrying, rosePos: () => rosePos, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
 if (params.has('demo')) setMode('demo', true); else if (params.has('keys')) setMode('keys', true);
 for (let i = 0; i < (+params.get('pump') || 0) * 60; i++) step(1 / 60, performance.now());
 renderer.setAnimationLoop(frame);
