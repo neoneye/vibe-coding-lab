@@ -171,6 +171,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     <label class="tog"><input type="checkbox" data-opt="video"><span>Camera picture</span></label>
     <label class="tog"><input type="checkbox" data-opt="hideCam"><span>Hide camera after a few seconds of play (uncheck to keep your face in view when recording)</span></label>
     <label class="tog"><input type="checkbox" data-opt="minimap"><span>Minimap of where you have been</span></label>
+    <label class="tog"><input type="checkbox" data-opt="heatmap"><span>A board by the machines with a map of your last run, hot where you passed again and again</span></label>
     <label class="tog"><input type="checkbox" data-opt="comfort"><span>Darken the edges while turning, against motion sickness</span></label>
     <label class="tog"><input type="checkbox" data-opt="sound"><span>Sound: footsteps and the monster</span></label>
     <div class="btns"><button id="btnDefaults">Reset the settings</button></div>
@@ -345,6 +346,9 @@ const MazeCore = (() => {
   // Where the player starts, and two vending machines side by side against the outer wall just ahead.
   // The wall on that side goes on past the next cell, and the machines leave the middle of the path free.
   const VEND = { w: 0.86, d: 0.55, h: 1.86, at: [0.4, 1.3] };
+  // A lit board with a map of your last run on the end wall behind the start, which is always an outer wall, beside the
+  // machines but not behind them: seen down the way home, and from the spot a step ahead where you come back after a death.
+  const BOARD = { w: 0.8, h: 0.95, y: 0.85, d: 0.06, at: -0.2, view: -0.15 };
   function startSpot(m) {
     const d = DIRS.find((q) => m.open[m.start] & q.b), next = m.start + d.dz * m.w + d.dx, c = centre(m, m.start), right = { x: -d.dz, z: d.dx };
     const shut = (k) => DIRS.some((q) => q.dx === right.x * k && q.dz === right.z * k && !((m.open[m.start] | m.open[next]) & q.b));
@@ -354,7 +358,9 @@ const MazeCore = (() => {
       const a = at(f - VEND.w / 2, back), b = at(f + VEND.w / 2, back - VEND.d);
       return { ...at(f, back), yaw: Math.atan2(-side.x, -side.z), box: { x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), z0: Math.min(a.z, b.z), z1: Math.max(a.z, b.z) } };
     });
-    return { ...at(-0.55, -0.3), yaw: Math.atan2(-d.dx, -d.dz) - k * 0.3, machines };
+    const a = at(-back, BOARD.at - BOARD.w / 2), b = at(BOARD.d - back, BOARD.at + BOARD.w / 2), face = Math.atan2(d.dx, d.dz);
+    const board = { ...at(-back, BOARD.at), yaw: face, into: { x: -d.dx, z: -d.dz }, view: { ...at(BOARD.view, BOARD.at), yaw: face }, box: { x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), z0: Math.min(a.z, b.z), z1: Math.max(a.z, b.z) } };
+    return { ...at(-0.55, -0.3), yaw: Math.atan2(-d.dx, -d.dz) - k * 0.3, machines, board };
   }
   const PICK_R = 0.8, HOME_R = 1.15;
   // Where the rose stands: a little in from the middle of its cell, away from where you come in.
@@ -719,7 +725,7 @@ const MazeCore = (() => {
     }
   }
 
-  return { DEG, PITCH, THICK, DIRS, DEFAULTS, REST, CHANNELS, TURN_SPAN, BACK_START, BODY_R, HEAD_R, EYE, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, distances, path, index, moveCircle, clearance, headFromMatrix, PLACE, placeHint, meanHead, relative, OneEuro, HeadFilter, walkFromLean, lookOffset, turnFromYaw, lensK, lensRadius, lensAngle, lensLimit, lensHalf, LOOPS, STIR_NEAR, STIR_GAP, MON_SPEED, CATCH_R, MON_R, THREAT_T, SPARE_T, NOSE, CHASE, SCARE_T, CAUGHT_T, LEAN_IN, STRIDE, KIND, SIGHT, view, stubAt, Hunt, Glance, Rig, DemoHead };
+  return { DEG, PITCH, THICK, DIRS, DEFAULTS, REST, CHANNELS, TURN_SPAN, BACK_START, BODY_R, HEAD_R, EYE, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, BOARD, startSpot, PICK_R, roseSpot, atMachines, distances, path, index, moveCircle, clearance, headFromMatrix, PLACE, placeHint, meanHead, relative, OneEuro, HeadFilter, walkFromLean, lookOffset, turnFromYaw, lensK, lensRadius, lensAngle, lensLimit, lensHalf, LOOPS, STIR_NEAR, STIR_GAP, MON_SPEED, CATCH_R, MON_R, THREAT_T, SPARE_T, NOSE, CHASE, SCARE_T, CAUGHT_T, LEAN_IN, STRIDE, KIND, SIGHT, view, stubAt, Hunt, Glance, Rig, DemoHead };
 })();
 
 const CMTests = {
@@ -868,8 +874,12 @@ const CMTests = {
       const m = C.makeMaze(size, size, seed, C.LOOPS), p = C.startSpot(m);
       check('two machines', p.machines.length === 2);
       for (const q of p.machines) { const mid = { x: (q.box.x0 + q.box.x1) / 2, z: (q.box.z0 + q.box.z1) / 2 }, w = C.clearance(m, mid.x, mid.z); check('a machine stands with its back to a wall', w > 0.2 && w < 0.33, [size, seed, w]); }
-      m.boxes.push(...p.machines.map((q) => q.box)); C.index(m);
+      { const b = p.board.box, mid = { x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2 }, w = C.clearance(m, mid.x, mid.z), o = (q) => q.x0 < b.x1 && q.x1 > b.x0 && q.z0 < b.z1 && q.z1 > b.z0;
+        check('the board hangs on a wall of the first cell', w > 0.01 && w < 0.06 && C.cellAt(m, mid.x, mid.z) === m.start, [size, seed, w]);
+        check('the board is clear of the machines and the walls', !p.machines.some((q) => o(q.box)) && C.clearance(m, b.x0 + 0.01, b.z0 + 0.01) > 0 && C.clearance(m, b.x1 - 0.01, b.z1 - 0.01) > 0, [size, seed]); }
+      m.boxes.push(...p.machines.map((q) => q.box), p.board.box); C.index(m);
       check('room at the start', C.clearance(m, p.x, p.z) > C.BODY_R && C.cellAt(m, p.x, p.z) === m.start, [size, seed]);
+      check('room in front of the board', C.clearance(m, p.board.view.x, p.board.view.z) > C.BODY_R + 0.2, [size, seed]);
       for (let i = 0; i < size * size; i++) { const c = C.centre(m, i); check('the middle of the path is free', C.clearance(m, c.x, c.z) > C.BODY_R, [size, seed, i]); }
       if (size !== 8) continue;
       const g = new C.Rig(), d = new C.DemoHead(seed), e = C.roseSpot(m); g.place(p.x, p.z, p.yaw);
@@ -973,7 +983,7 @@ const stage = $('stage'), video = $('video');
 
 // ---- Settings ----
 const KEY = 'camera-maze-horror.v1';
-const BASE = { ...DEFAULTS, fov: 75, fisheye: true, feFov: 150, curve: 50, circle: false, smooth: 45, hud: true, video: true, hideCam: true, minimap: false, monsters: true, photos: true, music: true, monSpeed: 100 * MON_SPEED, chaseAt: 100 * CHASE, heartbeat: false, stirFile: false, dof: true, comfort: true, sound: true, theme: 'hedge', size: 8 };
+const BASE = { ...DEFAULTS, fov: 75, fisheye: true, feFov: 150, curve: 50, circle: false, smooth: 45, hud: true, video: true, hideCam: true, minimap: false, heatmap: true, monsters: true, photos: true, music: true, monSpeed: 100 * MON_SPEED, chaseAt: 100 * CHASE, heartbeat: false, stirFile: false, dof: true, comfort: true, sound: true, theme: 'hedge', size: 8 };
 const opt = { ...BASE };
 try {
   const o = JSON.parse(localStorage.getItem(KEY) || '{}');
@@ -1390,7 +1400,8 @@ function contactShadow(m, y, strength) {   // darker floor (or ceiling) along th
   o.position.set(m.w * m.P / 2, y, m.h * m.P / 2); return o;
 }
 function leafCards(m, height) {
-  const R = rng(m.seed + 4), faces = [];
+  const R = rng(m.seed + 4), faces = [], { box: bb } = MazeCore.startSpot(m).board, B = MazeCore.BOARD, e = 0.12;
+  const behind = (x, y, z) => y > B.y - e && y < B.y + B.h + e && x > bb.x0 - e && x < bb.x1 + e && z > bb.z0 - e && z < bb.z1 + e;   // none over the board
   let area = 0;
   for (const b of m.walls) {
     for (const f of sides(b)) {
@@ -1405,7 +1416,7 @@ function leafCards(m, height) {
     const n = Math.round(len * (top ? 0.6 : height) * density * (top ? 2.6 : 1));
     for (let i = 0; i < n; i++) {
       if (top) list.push({ x: top.x0 + R() * (top.x1 - top.x0), y: height - 0.03 + R() * 0.09, z: top.z0 + R() * (top.z1 - top.z0), n: [0, 1, 0] });
-      else { const t = R(), o = 0.005 + R() * 0.05; list.push({ x: f[0] + (f[2] - f[0]) * t + f[4] * o, y: 0.06 + R() * (height - 0.04), z: f[1] + (f[3] - f[1]) * t + f[5] * o, n: [f[4], 0, f[5]] }); }
+      else { const t = R(), o = 0.005 + R() * 0.05, q = { x: f[0] + (f[2] - f[0]) * t + f[4] * o, y: 0.06 + R() * (height - 0.04), z: f[1] + (f[3] - f[1]) * t + f[5] * o }; if (!behind(q.x, q.y, q.z)) list.push({ ...q, n: [f[4], 0, f[5]] }); }
     }
   }
   const mat = new THREE.MeshStandardMaterial({ map: once('card', leafCard), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.75, metalness: 0 });
@@ -1562,6 +1573,7 @@ function build() {
   m.boxes = m.walls.map((b) => ({ ...b }));
   // Two vending machines where the player starts.
   spot = startSpot(m); spot.machines.forEach((q, i) => { const v = vendingMachine(i); v.position.set(q.x, 0, q.z); v.rotation.y = q.yaw; scene.add(v); m.boxes.push(q.box); });
+  board = heatBoard(); board.position.set(spot.board.x, 0, spot.board.z); board.rotation.y = spot.board.yaw; scene.add(board); m.boxes.push(spot.board.box); paintBoard();
 
   index(m);
   // The one rose, growing out of the path, and the same rose in the player's hand.
@@ -2228,7 +2240,7 @@ function stepMonsters(dt) {
     else if (e === 'scare') { shriek(); shake = 1; shotN = 0; }
     else if (e === 'run') flash('That is not a rose', 'It wants its leg back. Go around it, home to the machines.');
     else if (e === 'threat') { const a = h.monsters.find((q) => q.threat > 0); if (a) hiss(a); shake = Math.max(shake, 0.55); flash('It rears up', 'Get away from it. Next time it strikes.'); }
-    else if (e === 'caught') { oob = null; catchTrail = views[h.killer.id]?.J?.map((q) => q.slice()) || null; attack = nextAttack(); scream(1.3, 0.85); shake = 1; flashMsg = null; shotN = 0; }
+    else if (e === 'caught') { caughtAt = { x: rig.x, z: rig.z }; oob = null; catchTrail = views[h.killer.id]?.J?.map((q) => q.slice()) || null; attack = nextAttack(); scream(1.3, 0.85); shake = 1; flashMsg = null; shotN = 0; }
     else if (e === 'over') { restart(); return; }
   }
   if (h.phase === 'scare' || h.phase === 'caught') photograph(h);
@@ -2337,15 +2349,90 @@ function pastePosters() {
     q.add([P(-1, -1), P(1, -1), P(1, 1), P(-1, 1)], [-d.dx, 0, -d.dz], [U(0, 0), U(1, 0), U(1, 1), U(0, 1)], [l * 0.85, l * 0.85, l, l]);
   };
   const some = (i, d) => { const n = R() < 0.4 ? 3 : R() < 0.5 ? 2 : 1; for (let k = 0; k < n; k++) put(i, d, (k - (n - 1) / 2) * 0.7 + (R() - 0.5) * 0.03, 1.17 + (R() - 0.5) * 0.12, 0.34, turn++, (R() - 0.5) * 0.1); };
-  // Around the vending machines and nowhere else: a large one on the walls of the first cell, smaller ones nearby.
+  // Around the vending machines and nowhere else: a large one on the walls of the first cell, smaller ones nearby. None where the board hangs.
   const far = MazeCore.distances(m, m.start);
   for (let i = 0; i < m.w * m.h; i++) if (far[i] <= 2) for (const d of MazeCore.DIRS) {
     if (m.open[i] & d.b) continue;
     const c = centre(m, i), x = c.x + d.dx * (m.P / 2 - 0.4), z = c.z + d.dz * (m.P / 2 - 0.4), wide = (k) => (k ? m.P / 2 : 0.1);
-    if (spot.machines.some(({ box: b }) => b.x1 > x - wide(d.dz) && b.x0 < x + wide(d.dz) && b.z1 > z - wide(d.dx) && b.z0 < z + wide(d.dx))) continue;   // a machine stands there
+    if ([...spot.machines, spot.board].some(({ box: b }) => b.x1 > x - wide(d.dz) && b.x0 < x + wide(d.dz) && b.z1 > z - wide(d.dx) && b.z0 < z + wide(d.dx))) continue;   // a machine stands there
     if (i === m.start) put(i, d, 0, 1.0, 0.56, turn++, (R() - 0.5) * 0.04); else some(i, d);
   }
   o.geometry.dispose(); o.geometry = q.geometry();
+}
+
+// ---- Where you walked ----
+// Each run keeps the way you walked, a point every TRACK metres. The board beside the machines shows the last run in this
+// maze as a heatmap of how many times you passed each place, so going round and round in the same part shows up hot.
+// Standing still adds nothing. Walls are drawn only where you went, so the board gives away no more than you have seen.
+const TRACK = 0.1, HEAT = { cell: 0.1, sigma: 0.3, full: 4 };
+let track = [], trackMaze = null, caughtAt = null, lastRun = null, board = null;
+function trackTo(x, z) {
+  let p = track[track.length - 1]; if (!p) { track.push({ x, z }); return; }
+  for (let d = Math.hypot(x - p.x, z - p.z); d >= TRACK; d = Math.hypot(x - p.x, z - p.z)) { p = { x: p.x + (x - p.x) / d * TRACK, z: p.z + (z - p.z) / d * TRACK }; track.push(p); }
+}
+function endRun(home) {
+  if (trackMaze === maze && track.length > 10) lastRun = { maze, track, cells: new Set(visited), rose: visited.has(maze.rose), caught: caughtAt, home };
+  else if (trackMaze !== maze) lastRun = null;
+  track = []; trackMaze = maze; caughtAt = null; paintBoard();
+}
+// Passes through each place: a gaussian stamped at every point of the track, scaled so one straight pass peaks at 1.
+function heatGrid(m, pts) {
+  const { cell, sigma } = HEAT, gw = Math.ceil(m.w * m.P / cell), gh = Math.ceil(m.h * m.P / cell), g = new Float32Array(gw * gh), r = Math.ceil(3 * sigma / cell);
+  const k = [], w = TRACK / (Math.sqrt(2 * Math.PI) * sigma);
+  for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) k.push(i, j, w * Math.exp(-((i * cell) ** 2 + (j * cell) ** 2) / (2 * sigma * sigma)));
+  for (const p of pts) {
+    const ci = Math.floor(p.x / cell), cj = Math.floor(p.z / cell);
+    for (let q = 0; q < k.length; q += 3) { const i = ci + k[q], j = cj + k[q + 1]; if (i >= 0 && j >= 0 && i < gw && j < gh) g[j * gw + i] += k[q + 2]; }
+  }
+  return { g, gw, gh };
+}
+const HEAT_RAMP = [[0.2, [70, 20, 120, 0]], [0.6, [90, 30, 140, 1]], [1, [150, 40, 130, 1]], [2, [232, 82, 50, 1]], [3, [250, 170, 40, 1]], [4.5, [255, 246, 190, 1]]];
+function heatColour(v) {
+  const R = HEAT_RAMP; if (v <= R[0][0]) return [0, 0, 0, 0]; if (v >= R[R.length - 1][0]) return R[R.length - 1][1];
+  let i = 1; while (R[i][0] < v) i++;
+  const [a, A] = R[i - 1], [b, B] = R[i], f = (v - a) / (b - a); return A.map((c, n) => c + (B[n] - c) * f);
+}
+const BOARD_PX = [1024, Math.round(1024 * MazeCore.BOARD.h / MazeCore.BOARD.w)];
+function heatBoard() {   // a dark frame on the wall and a lit screen in it, facing +z like the machines
+  const { w, h, y, d } = MazeCore.BOARD, G = new THREE.Group(), cv = document.createElement('canvas'); [cv.width, cv.height] = BOARD_PX;
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color: 0x24272b, roughness: 0.5, metalness: 0.3 })); frame.position.set(0, y + h / 2, d / 2); frame.castShadow = frame.receiveShadow = true;
+  const t = texture(cv); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.anisotropy = 8;
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.05, h - 0.05), new THREE.MeshBasicMaterial({ map: t, toneMapped: false })); screen.position.set(0, y + h / 2, d + 0.002);
+  G.add(frame, screen); G.userData = { canvas: cv, tex: t }; G.visible = false; return G;
+}
+const boardOn = () => lastRun?.maze === maze && opt.heatmap;
+function paintBoard() {
+  if (!board) return; board.visible = boardOn(); if (!board.visible) return;
+  const { canvas: cv, tex } = board.userData, x = cv.getContext('2d'), [W, H] = BOARD_PX, m = maze, r = lastRun, sd = spot.board.into, U = { x: -sd.z, z: sd.x };
+  x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = '#101317'; x.fillRect(0, 0, W, H);
+  x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#eceee4'; x.font = '700 76px system-ui, sans-serif'; x.fillText('Where you walked', W / 2, 72);
+  x.fillStyle = r.home ? '#9fe0a8' : r.caught ? '#ff8a7a' : '#aab2ba'; x.font = '500 44px system-ui, sans-serif'; x.fillText(r.home ? 'Last run: you made it back' : r.caught ? 'Last run: it caught you at the cross' : 'Last run', W / 2, 140);
+  // The map turned so that up on the board is the way the board faces away from you, into the wall.
+  // Fitted to the cells you went through, at least four cells across.
+  const top = 178, size = H - top - 118, pad = 0.4, us = [], vs = [];
+  for (const i of r.cells) { const c = centre(m, i), h = m.P / 2 + pad; for (const [cx, cz] of [[c.x - h, c.z - h], [c.x + h, c.z + h]]) { us.push(U.x * cx + U.z * cz); vs.push(sd.x * cx + sd.z * cz); } }
+  const span = (a) => { const lo = Math.min(...a), hi = Math.max(...a), mid = (lo + hi) / 2, half = Math.max(hi - lo, 4 * m.P) / 2; return [mid - half, mid + half]; };
+  const [u0, u1] = span(us), [v0, v1] = span(vs), s = Math.min((W - 80) / (u1 - u0), size / (v1 - v0)), ox = (W - s * (u1 - u0)) / 2, oy = top + (size - s * (v1 - v0)) / 2;
+  x.save(); x.setTransform(s * U.x, -s * sd.x, s * U.z, -s * sd.z, ox - s * u0, oy + s * v1);
+  x.fillStyle = '#1c2128'; for (const i of r.cells) { const c = centre(m, i); x.fillRect(c.x - m.P / 2, c.z - m.P / 2, m.P, m.P); }
+  const { g, gw, gh } = heatGrid(m, r.track), hc = document.createElement('canvas'); hc.width = gw; hc.height = gh;
+  const hx = hc.getContext('2d'), img = hx.createImageData(gw, gh);
+  for (let i = 0; i < g.length; i++) { const c = heatColour(g[i]); img.data[i * 4] = c[0]; img.data[i * 4 + 1] = c[1]; img.data[i * 4 + 2] = c[2]; img.data[i * 4 + 3] = c[3] * 255; }
+  hx.putImageData(img, 0, 0); x.imageSmoothingEnabled = true; x.drawImage(hc, 0, 0, gw * HEAT.cell, gh * HEAT.cell);
+  x.strokeStyle = '#c9ced2'; x.lineWidth = 0.16; x.lineCap = 'round'; x.beginPath();
+  for (const i of r.cells) { const c = centre(m, i), h = m.P / 2; for (const d of MazeCore.DIRS) { const v = m.open[i] & d.b ? stubAt(m, i, d) : 3, a = v === 2 ? 0 : -h, b = v === 1 ? 0 : h; if (v) { x.moveTo(c.x + d.dx * h + (d.dx ? 0 : a), c.z + d.dz * h + (d.dx ? a : 0)); x.lineTo(c.x + d.dx * h + (d.dx ? 0 : b), c.z + d.dz * h + (d.dx ? b : 0)); } } }
+  x.stroke();
+  spot.machines.forEach((q, i) => { const b = q.box; x.fillStyle = i ? '#2f8fb0' : '#d8332e'; x.fillRect(b.x0, b.z0, b.x1 - b.x0, b.z1 - b.z0); });
+  { const b = spot.board.box; x.fillStyle = '#eceee4'; x.fillRect(b.x0, b.z0, b.x1 - b.x0, b.z1 - b.z0); }   // this board
+  if (r.rose) { x.fillStyle = '#e0314a'; x.strokeStyle = '#fff'; x.lineWidth = 0.08; x.beginPath(); x.arc(rosePos.x, rosePos.z, 0.32, 0, 7); x.fill(); x.stroke(); }
+  if (r.caught) { const { x: cx, z: cz } = r.caught, k = 0.42; x.lineCap = 'round'; for (const [lw, c] of [[0.34, '#101317'], [0.18, '#ff3b30']]) { x.strokeStyle = c; x.lineWidth = lw; x.beginPath(); x.moveTo(cx - k, cz - k); x.lineTo(cx + k, cz + k); x.moveTo(cx + k, cz - k); x.lineTo(cx - k, cz + k); x.stroke(); } }
+  x.restore();
+  // How many times: once, twice, three times, four and more.
+  const lx = 150, lw = W - 300, ly = H - 92, at = (v) => lx + lw * (v - 1) / 3;
+  for (let i = 0; i < lw; i++) { const c = heatColour(1 + 3 * i / (lw - 1)); x.fillStyle = `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})`; x.fillRect(lx + i, ly, 1.5, 26); }
+  x.fillStyle = '#aab2ba'; x.font = '500 34px system-ui, sans-serif';
+  [[1, 'once'], [2, 'twice'], [3, '3 times'], [4, '4 or more']].forEach(([v, t]) => x.fillText(t, at(v), ly + 60));
+  tex.needsUpdate = true;
 }
 
 // ---- Game state ----
@@ -2356,8 +2443,9 @@ function newMaze(s) {
   seed = s; $('optSeed').value = s; maze = makeMaze(opt.size, opt.size, seed, opt.monsters ? LOOPS : undefined); build(); restart();
 }
 function restart() {
-  const p = startSpot(maze);
-  rig.place(p.x, p.z, p.yaw); visited = new Set([maze.start]); won = 0; demo = new DemoHead(seed);
+  const p = startSpot(maze); endRun(false);
+  const q = lastRun?.caught && boardOn() ? p.board.view : p;   // caught: back at the start in front of the board
+  rig.place(q.x, q.z, q.yaw); visited = new Set([maze.start]); won = 0; demo = new DemoHead(seed);
   carrying = false; xfade = null; showRose(); if (walled) { walled = false; showWalls(); } renderer.shadowMap.needsUpdate = true;   // a new run starts between the hedges
   hunt = opt.monsters ? new Hunt(maze, seed + Math.floor(Math.random() * 1e6)) : null; shake = 0; flashMsg = null; silence(); setBanner();
   if (mode !== 'none' && !gather) flash(...FIND);
@@ -2502,7 +2590,7 @@ function apply() {
   for (const b of document.querySelectorAll('[data-mode]')) b.classList.toggle('active', b.dataset.mode === mode);
   $('btnPause').classList.toggle('active', paused); $('btnPause').textContent = paused ? 'Resume' : 'Pause';
   $('btnPause').disabled = mode === 'keys'; $('btnCentre').disabled = mode === 'demo';
-  $('hud').hidden = !opt.hud || mode === 'keys' || mode === 'none'; $('map').hidden = !opt.minimap || mode === 'none';
+  $('hud').hidden = !opt.hud || mode === 'keys' || mode === 'none'; $('map').hidden = !opt.minimap || mode === 'none'; if (board && board.visible !== boardOn()) paintBoard();
   $('btnWalk').classList.toggle('show', mode === 'keys' || (mode === 'camera' && !opt.leanWalk));
   $('monsterRows').hidden = $('dofRow').hidden = $('stirRow').hidden = $('heartRow').hidden = $('feetBtns').hidden = $('photoRow').hidden = $('photoBtns').hidden = !opt.monsters; if (!opt.photos) { clearPhotos(); album = []; } photoButton(); $('normalBox').hidden = opt.fisheye; $('fisheyeBox').hidden = !opt.fisheye;
   camera.fov = opt.fov; camera.updateProjectionMatrix(); lens.stale = true;
@@ -2903,6 +2991,7 @@ function drawMap() {
 
 // ---- Frame ----
 let last = performance.now(), comfort = 0;
+const WON_MS = 10000;   // after a win: time to walk up to the board and look at it before the next maze
 function resize() {
   const r = stage.getBoundingClientRect(), w = Math.max(1, Math.round(r.width)), h = Math.max(1, Math.round(r.height));
   if (w === W && h === H) return; W = w; H = h;
@@ -2920,22 +3009,21 @@ function step(dt, now) {
     if (headOn && !paused) ctrl = head;
   }
   const b = (k) => (down.has(k) ? 1 : 0), keys = { walk: b('f') - b('b'), strafe: b('r') - b('l'), turn: b('tl') - b('tr') };
-  if (won) { keys.walk = keys.strafe = 0; if (ctrl) ctrl = { ...ctrl, lean: 0 }; }
   if (mode === 'none') return;
   if (hunt) stepMonsters(dt);
   if (hunt && (hunt.phase === 'scare' || hunt.phase === 'caught')) { rig.vel = rig.strafe = rig.turn = 0; return; }   // frozen with fright
   const before = { x: rig.x, z: rig.z, hx: rig.head.x, hz: rig.head.z, walked: rig.walked };
   rig.step(maze, ctrl, keys, opt, dt);
   if (hunt?.phase === 'hunt') shove(before);
-  visited.add(cellAt(maze, rig.x, rig.z));
+  visited.add(cellAt(maze, rig.x, rig.z)); if (!won) trackTo(rig.x, rig.z);
   if (rig.walked - stepAt > 0.68) { stepAt = rig.walked; footstep(0.6 + Math.random() * 0.4); } else if (rig.walked < stepAt) stepAt = rig.walked;
   if (!carrying && Math.hypot(rig.x - rosePos.x, rig.z - rosePos.z) < PICK_R) pickRose();
-  else if (!won && carrying && atMachines(spot, rig) && (!hunt || hunt.phase === 'hunt')) won = now;
-  if (won && now - won > 5000) newMaze(nextSeed());
+  else if (!won && carrying && atMachines(spot, rig) && (!hunt || hunt.phase === 'hunt')) { won = now; endRun(true); }
+  if (won && now - won > WON_MS) newMaze(nextSeed());
 }
 function messages(now) {
   if (waiting) return setBanner();
-  if (won) return setBanner(hunt ? 'You made it back' : 'You brought the rose home', `A new maze in ${Math.max(1, Math.ceil((5000 - now + won) / 1000))}`);
+  if (won) return setBanner(hunt ? 'You made it back' : 'You brought the rose home', `A new maze in ${Math.max(1, Math.ceil((WON_MS - now + won) / 1000))}`);
   if (hunt?.phase === 'caught') return hunt.t > CAUGHT_T - 2.4 ? setBanner('It caught you', 'Back to the start') : setBanner();
   if (hunt?.phase === 'scare') return setBanner();
   if (paused && mode !== 'keys') return setBanner('Paused', 'Press P to go on');
@@ -2978,7 +3066,7 @@ function frame(now) {
   step(dt, now); messages(now); draw(dt, now); updateSounds(dt);
 }
 refresh(); apply(); newMaze(seed); menuMusic();
-window.__maze = { oob: () => oob, OOB, body: () => body, catchMe: () => { const h = hunt, a = h.monsters[0]; oob = null; catchTrail = views[a.id]?.J?.map((q) => q.slice()) || null; a.x = rig.x - Math.sin(rig.yaw) * 0.8; a.z = rig.z - Math.cos(rig.yaw) * 0.8; h.killer = a; h.to('caught', 0, 'caught'); attack = nextAttack(); }, footstep, walk: () => walk, setWalk: (w) => { walk = w; }, dof, DOF, samples, rustle, shriek, attack: (how) => (how ? (attack = how) : attack), audio: () => audio, hearFeet, preview: () => preview, walkers, steps: () => steps, stepsByElement: () => { quietFeet(); steps = { el: true, end: 9 }; }, MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, fade: () => xfade, tall: () => sets?.after[1].userData.tall, bridges: () => sets?.after[1].userData.bridges, carrying: () => carrying, rosePos: () => rosePos, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+window.__maze = { lastRun: () => lastRun, track: () => track, paintBoard, board: () => board, oob: () => oob, OOB, body: () => body, catchMe: () => { const h = hunt, a = h.monsters[0]; oob = null; catchTrail = views[a.id]?.J?.map((q) => q.slice()) || null; a.x = rig.x - Math.sin(rig.yaw) * 0.8; a.z = rig.z - Math.cos(rig.yaw) * 0.8; h.killer = a; h.to('caught', 0, 'caught'); attack = nextAttack(); }, footstep, walk: () => walk, setWalk: (w) => { walk = w; }, dof, DOF, samples, rustle, shriek, attack: (how) => (how ? (attack = how) : attack), audio: () => audio, hearFeet, preview: () => preview, walkers, steps: () => steps, stepsByElement: () => { quietFeet(); steps = { el: true, end: 9 }; }, MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, fade: () => xfade, tall: () => sets?.after[1].userData.tall, bridges: () => sets?.after[1].userData.bridges, carrying: () => carrying, rosePos: () => rosePos, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
 if (params.has('demo')) setMode('demo', true); else if (params.has('keys')) setMode('keys', true);
 for (let i = 0; i < (+params.get('pump') || 0) * 60; i++) step(1 / 60, performance.now());
 renderer.setAnimationLoop(frame);
