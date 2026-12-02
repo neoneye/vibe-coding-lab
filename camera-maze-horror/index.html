@@ -1842,7 +1842,8 @@ const Centipede = (() => {
       T.length = Math.min(T.length, k + 2);
     }
     // a: { x, z, yaw }, where the head is and where it faces. look: what it looks at (world). at: { pos, roll } puts the
-    // head there, for a scare: the body rears up from the floor and comes down at the face.
+    // head there, for a scare: the body rears up from the floor and comes down at the face. at.trail: floor points the
+    // rest of the body lies along, from the one it rears up from (else it lies straight back from there).
     pose(a, t, dt, look, { near = 0, gape = 0.12, at = null } = {}) {
       const P = CENTI, A = this.A, N = A.N, L = A.L; this.group.visible = true;
       this.lift += (near - this.lift) * (1 - Math.exp(-dt / 0.25)); this.gape += (gape - this.gape) * (1 - Math.exp(-dt / 0.08)); this.t = t;
@@ -1850,12 +1851,13 @@ const Centipede = (() => {
       let J, hd, back, stretch = 1, rearN = 0;
       if (at) {
         const p = [at.pos.x, at.pos.y, at.pos.z]; hd = norm(sub(eye, p));
-        const away = flat(sub(p, eye)), pivot = [eye[0] + away[0] * 1.35, A.ride, eye[2] + away[2] * 1.35], j0 = madd(p, hd, -A.Lh * 0.5);
+        const tr = at.trail, away = tr ? flat(sub([tr[0][0], 0, tr[0][2]], eye)) : flat(sub(p, eye)), pivot = tr ? [tr[0][0], A.ride, tr[0][2]] : [eye[0] + away[0] * 1.35, A.ride, eye[2] + away[2] * 1.35], j0 = madd(p, hd, -A.Lh * 0.5);
         const B = [pivot, madd(pivot, UPA, 1.3), madd(j0, hd, -0.8), j0], at3 = (s) => { const u = 1 - s; return add(add(mul(B[0], u * u * u), mul(B[1], 3 * u * u * s)), add(mul(B[2], 3 * u * s * s), mul(B[3], s * s * s))); };
         const pts = [], acc = [0]; for (let k = 0; k <= 48; k++) { pts.push(at3(k / 48)); if (k) acc.push(acc[k - 1] + len(sub(pts[k], pts[k - 1]))); }
         const S = acc[48], n = clamp(Math.round(S / L), 6, N - 3), along = (s) => { let k = 1; while (k < 48 && acc[k] < s) k++; return mix(pts[k - 1], pts[k], clamp((s - acc[k - 1]) / (acc[k] - acc[k - 1] || 1), 0, 1)); };
-        J = []; for (let k = 0; k <= n; k++) J.push(along(S * (n - k) / n));
-        for (let i = n + 1; i <= N; i++) J.push(pushOut(madd(pivot, away, (i - n) * L)));
+        J = []; for (let k = 0; k <= n; k++) { const q = along(S * (n - k) / n); J.push(tr && k >= 2 ? pushOut(q) : q); }   // eating, along its way: the arc does not lean into a wall either
+        for (let i = n + 1; i <= N; i++) { const q = tr?.[i - n]; if (q) { J.push([q[0], A.ride, q[2]]); continue; } if (!tr) { J.push(pushOut(madd(pivot, away, (i - n) * L))); continue; }
+          const d = flat(sub(J[i - 1], J[i - 2])), s = maze ? moveCircle(maze, { x: J[i - 1][0], z: J[i - 1][2] }, d[0] * L, d[2] * L, BODY_GAP) : { x: J[i - 1][0] + d[0] * L, z: J[i - 1][2] + d[2] * L }; J.push([s.x, A.ride, s.z]); }   // past its way's end: on, sliding along a wall, never through it
         this.J = null; this.v = 0; stretch = S / (n * L); rearN = n; back = away;
         const u = orthoUp(UPA, hd), r = norm(cross(hd, u)); this.hu = norm(add(mul(u, Math.cos(at.roll)), mul(r, Math.sin(at.roll))));
       } else {
@@ -2057,7 +2059,7 @@ const ATTACKS = ['drop', 'lunge', 'side'];
 // down on your own body, a stick figure, falling back and being eaten. makeBody() is the shape and layBody() poses it,
 // so another shape can take its place later.
 const OOB = { AT: 1.15, UP: 2.7, BACK: 0.8, RISE: 3.2, BITE: 0.75, FALL: 0.5, CROWN: 1.72, HIPS: 0.8 };   // seconds into 'caught'; metres: the eye's height, how far beyond the crown it hangs; where it bites, from the feet   // seconds into 'caught'; metres above the floor
-let body = null, oob = null;
+let body = null, oob = null, catchTrail = null;   // catchTrail: where its body lay on the floor when it caught you
 function makeBody() {
   const mat = new THREE.MeshStandardMaterial({ color: 0xe8d2b8, roughness: 0.65 }), g = new THREE.Group(), R = 0.034;
   const stick = new THREE.CylinderGeometry(R, R, 1, 10), knob = new THREE.SphereGeometry(R * 1.12, 10, 8), add = (geo) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; g.add(m); return m; };
@@ -2069,31 +2071,51 @@ const L3 = (x, y, z) => new THREE.Vector3(x, y, z);
 function setStick(m, a, b) { const d = b.clone().sub(a), n = d.length(); m.position.copy(a).addScaledVector(d, 0.5); m.scale.set(1, Math.max(n, 1e-3), 1); m.quaternion.setFromUnitVectors(L3(0, 1, 0), d.divideScalar(n || 1)); }
 // In the body's own frame: x to its right, y up from the feet, -z the way it faces. fall 0 standing, 1 on its back.
 // kick: how hard the limbs thrash; t the time, for the thrashing.
-function layBody(B, fall, kick, t) {
+function layBody(B, fall, kick, t, spread = 1) {
   const hip = L3(0, 0.95, 0), neck = L3(0, 1.45, 0), sh = L3(0, 1.39, 0), w = (k, f) => Math.sin(t * f + k);
-  const limb = (from, s, ang, bend, out, l1, l2, k) => {
-    const a = ang + kick * 0.9 * w(k, 13 + k), b = bend + kick * 0.8 * w(k * 2, 17), lift = kick * 0.25 * (0.5 + 0.5 * w(k * 3, 11));
+  const limb = (from, s, ang, bend, out, l1, l2, k, sw = 1) => {
+    const a = ang + kick * 0.9 * w(k, 13 + k) * sw, b = bend + kick * 0.8 * w(k * 2, 17) * sw, lift = kick * 0.25 * (0.5 + 0.5 * w(k * 3, 11));
     const e = from.clone().add(L3(s * Math.sin(a) * l1, -Math.cos(a) * l1 * Math.cos(out), -l1 * Math.sin(out) - lift * l1));
     const h = e.clone().add(L3(s * Math.sin(a + b) * l2, -Math.cos(a + b) * l2, -l2 * Math.sin(out * 0.6) - lift * l2 * 1.4));
     return [e, h];
   };
-  const lie = fall, arms = [-1, 1].map((s, k) => limb(sh, s, 0.25 + lie * (0.9 + 0.5 * k), 0.35 + 0.4 * lie, 0.1, 0.3, 0.28, k * 3 + 1));
-  const legs = [-1, 1].map((s, k) => limb(hip, s, 0.12 + lie * 0.22, -0.05 - 0.4 * lie * (k ? 0.3 : 1), 0.35 * lie, 0.47, 0.46, k * 5 + 2));
+  const lie = fall, arms = [-1, 1].map((s, k) => limb(sh, s, (0.25 + lie * (0.9 + 0.5 * k)) * spread, (0.35 + 0.4 * lie) * spread, 0.1, 0.3, 0.28, k * 3 + 1, spread * spread));   // spread: room for them, 1 all
+  const legs = [-1, 1].map((s, k) => limb(hip, s, (0.12 + lie * 0.22) * spread, -0.05 - 0.4 * lie * (k ? 0.3 : 1), 0.35 * lie, 0.47, 0.46, k * 5 + 2, 0.45 * spread * spread));
   const P = [[hip, neck], [sh, arms[0][0]], [arms[0][0], arms[0][1]], [sh, arms[1][0]], [arms[1][0], arms[1][1]], [hip, legs[0][0]], [legs[0][0], legs[0][1]], [hip, legs[1][0]], [legs[1][0], legs[1][1]]];
   P.forEach(([a, b], i) => setStick(B.sticks[i], a, b));
   [hip, neck, ...arms.flat(), ...legs.flat()].forEach((q, i) => B.knobs[i].position.copy(q));
   B.head.position.set(0, 1.6 + kick * 0.03 * w(9, 19), 0);
 }
-// Where it lies: knocked over away from it, or turned until it is clear of the walls. It eats from the feet up.
+// Where it lies: knocked over away from it, or turned, or moved a little, until it is clear of the walls. It eats from
+// the feet up.
 function startOob(h) {
   if (!body) body = makeBody();
   if (body.group.parent !== scene) { scene.add(body.group, body.stain); }
-  const k = h.killer, side = Math.atan2(k.x - rig.x, k.z - rig.z); let yaw = side + Math.PI;
-  const fits = (y) => { for (let d = 0; d <= OOB.CROWN; d += 0.15) if (clearance(maze, rig.x + Math.sin(y) * d, rig.z + Math.cos(y) * d) < 0.14) return false; return true; };   // lying from the feet to the crown
-  for (const turn of [0, 0.5, -0.5, 1, -1, 1.57, -1.57, 2.2, -2.2, 3.14]) if (fits(side + Math.PI + turn)) { yaw = side + Math.PI + turn; break; }
-  oob = { h, x: rig.x, z: rig.z, yaw, eye: { x: rig.head.x, y: rig.head.y, z: rig.head.z }, from: camera.quaternion.clone(), side, bites: 0, drag: 0, jerk: 0, off: [0, 0] };
+  const k = h.killer, side = Math.atan2(k.x - rig.x, k.z - rig.z); let yaw = side + Math.PI, fx = rig.x, fz = rig.z, best = -9;
+  // How much room it has, lying from the feet (x, z) to the crown, shifted d along (sx, sz): the legs want a little,
+  // the shoulders room for the arms. Below 0 something would be in a wall.
+  const need = (r) => r <= OOB.CROWN ? 0.72 : 0.3;   // the legs kick and the arms reach out; past the crown: the hands, thrown up over the head
+  const room = (x, z, y, d = 0, sx = 0, sz = 0) => { let w = 9; for (let r = 0; r <= 2.04; r += 0.12) w = Math.min(w, clearance(maze, x + Math.sin(y) * r + sx * d, z + Math.cos(y) * r + sz * d) - need(r)); return w; };
+  search: for (const [ox, oz] of [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3], [0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5], [0.4, 0.4], [-0.4, 0.4], [0.4, -0.4], [-0.4, -0.4], [0.8, 0], [-0.8, 0], [0, 0.8], [0, -0.8], [0.6, 0.6], [-0.6, 0.6], [0.6, -0.6], [-0.6, -0.6]]) {
+    if (clearance(maze, rig.x + ox, rig.z + oz) < 0.25) continue;
+    for (const turn of [0, 0.5, -0.5, 1, -1, 1.57, -1.57, 2.2, -2.2, 3.14]) {
+      const w = room(rig.x + ox, rig.z + oz, side + Math.PI + turn) - 0.05 * Math.hypot(ox, oz);   // as near as it can be to where you stood
+      if (w > best + 1e-6) { best = w; yaw = side + Math.PI + turn; fx = rig.x + ox; fz = rig.z + oz; }
+      if (w >= 0) break search;
+    }
+  }
+  oob = { h, x: fx, z: fz, yaw, spread: clamp(1 + Math.min(0, best) / 0.5, 0.05, 1), eye: { x: rig.head.x, y: rig.head.y, z: rig.head.z }, from: camera.quaternion.clone(), side, bites: 0, drag: 0, jerk: 0, off: [0, 0], trail: null };
+  const c = torsoAt(oob, 1), seen = (q) => { const d = Math.hypot(q[0] - c.x, q[2] - c.z); for (let t = 0.1; t < 1; t += 0.1) if (clearance(maze, c.x + (q[0] - c.x) * t, c.z + (q[2] - c.z) * t) < 0.3) return false; return d > 0.5; };
+  if (catchTrail) {   // it rears up from where its body was, in sight of the body (the arc cuts no corner); the rest lies along its way
+    let m = 0; while (m < catchTrail.length - 2 && Math.hypot(catchTrail[m][0] - c.x, catchTrail[m][2] - c.z) < 1.2 && seen(catchTrail[m + 1])) m++;
+    while (m > 0 && !seen(catchTrail[m])) m--;
+    oob.trail = catchTrail.slice(m); oob.side = Math.atan2(oob.trail[0][0] - c.x, oob.trail[0][2] - c.z);
+  }
+  // It drags the body toward itself, but not into a wall: the body keeps its room and its own head stays clear.
+  const sx = Math.sin(oob.side), sz = Math.cos(oob.side), clear = (d) => room(fx, fz, yaw, d, sx, sz) >= Math.min(0, best) - 1e-6 && clearance(maze, c.x + sx * (d + 0.5), c.z + sz * (d + 0.5)) > 0.25;
+  oob.maxDrag = 0; while (oob.maxDrag < 0.55 && clear(oob.maxDrag + 0.05)) oob.maxDrag += 0.05;
   // The eye hangs beyond the crown, looking down along the body at the one that eats it; nearer if a wall is in the way.
-  let far = 0; while (far < OOB.CROWN + OOB.BACK && clearance(maze, rig.x + Math.sin(yaw) * (far + 0.1), rig.z + Math.cos(yaw) * (far + 0.1)) > 0.3) far += 0.1;
+  let far = 0; while (far < OOB.CROWN + OOB.BACK && clearance(maze, fx + Math.sin(yaw) * (far + 0.1), fz + Math.cos(yaw) * (far + 0.1)) > 0.3) far += 0.1;
   oob.off = [Math.sin(yaw) * far, Math.cos(yaw) * far];
   body.group.rotation.order = 'YXZ'; dof.s = 0; shake = 0;
 }
@@ -2102,19 +2124,19 @@ function torsoAt(o, fall) { const d = OOB.HIPS * Math.sin(fall * Math.PI / 2); r
 function poseOob(h, dt, now) {
   if (!oob || oob.h !== h) startOob(h);
   const o = oob, te = h.t - OOB.AT, fall = smooth01(te / OOB.FALL) ** 1.6, eat = te - OOB.FALL - 0.25, n = eat > 0 ? Math.floor(eat / OOB.BITE) + 1 : 0;
-  if (n > o.bites) { o.bites = n; o.jerk = 1; o.drag = Math.min(0.55, o.drag + 0.07); crunch(); }
+  if (n > o.bites) { o.bites = n; o.jerk = 1; o.drag = Math.min(o.maxDrag, o.drag + 0.07); crunch(); }
   o.jerk = Math.max(0, o.jerk - dt * 3.5);
   const kick = fall < 1 ? 0.4 * fall : clamp(1.15 - eat / 3.2, 0.12, 1) * (0.7 + 0.6 * o.jerk), c = torsoAt(o, fall);
-  const tx = Math.sin(o.side), tz = Math.cos(o.side), pull = o.drag + o.jerk * 0.05;
+  const tx = Math.sin(o.side), tz = Math.cos(o.side), pull = o.drag + o.jerk * Math.min(0.05, o.maxDrag - o.drag + 0.02);
   body.group.visible = true; body.group.position.set(o.x + tx * pull, 0.04 * fall, o.z + tz * pull);
-  body.group.rotation.set(fall * Math.PI / 2 * 0.985, o.yaw, o.jerk * 0.12);   // it falls on its back, the head away from the feet
-  layBody(body, fall, kick, now / 1000);
+  body.group.rotation.set(fall * Math.PI / 2 * 0.985, o.yaw, o.jerk * 0.12 * o.spread);   // it falls on its back, the head away from the feet
+  layBody(body, fall, kick, now / 1000, o.spread);
   const r = eat > 0 ? Math.min(0.55, 0.12 + eat * 0.09) : 0; body.stain.visible = r > 0; body.stain.scale.setScalar(r); body.stain.position.set(c.x, 0.004, c.z);
   // It stands over the torso and bites down, again and again, from the side it came.
   if (lamp) lamp.intensity = 40;
   const k = h.killer, v = views[k.id], u = eat > 0 ? (eat % OOB.BITE) / OOB.BITE : 0, dip = eat > 0 ? Math.exp(-((u - 0.3) ** 2) / 0.012) : 0;
   const hx = c.x + tx * (0.34 - 0.08 * dip), hz = c.z + tz * (0.34 - 0.08 * dip), hy = (eat > 0 ? 0.62 - 0.42 * dip : 0.9 - 0.25 * fall);
-  v.pose(k, now / 1000, dt, { x: c.x, y: 0.05, z: c.z }, { near: 1, gape: eat > 0 ? (u < 0.22 || u > 0.55 ? 1 : 0.15) : 0.9, at: { pos: { x: hx, y: hy, z: hz }, roll: 0.25 * Math.sin(now / 1000 * 7) * (1 - dip) } });
+  v.pose(k, now / 1000, dt, { x: c.x, y: 0.05, z: c.z }, { near: 1, gape: eat > 0 ? (u < 0.22 || u > 0.55 ? 1 : 0.15) : 0.9, at: { pos: { x: hx, y: hy, z: hz }, roll: 0.25 * Math.sin(now / 1000 * 7) * (1 - dip), trail: o.trail } });
 }
 // The eye: out of the head, up and over the torso, looking down.
 function oobCamera(h) {
@@ -2206,7 +2228,7 @@ function stepMonsters(dt) {
     else if (e === 'scare') { shriek(); shake = 1; shotN = 0; }
     else if (e === 'run') flash('That is not a rose', 'It wants its leg back. Go around it, home to the machines.');
     else if (e === 'threat') { const a = h.monsters.find((q) => q.threat > 0); if (a) hiss(a); shake = Math.max(shake, 0.55); flash('It rears up', 'Get away from it. Next time it strikes.'); }
-    else if (e === 'caught') { attack = nextAttack(); scream(1.3, 0.85); shake = 1; flashMsg = null; shotN = 0; }
+    else if (e === 'caught') { oob = null; catchTrail = views[h.killer.id]?.J?.map((q) => q.slice()) || null; attack = nextAttack(); scream(1.3, 0.85); shake = 1; flashMsg = null; shotN = 0; }
     else if (e === 'over') { restart(); return; }
   }
   if (h.phase === 'scare' || h.phase === 'caught') photograph(h);
@@ -2956,7 +2978,7 @@ function frame(now) {
   step(dt, now); messages(now); draw(dt, now); updateSounds(dt);
 }
 refresh(); apply(); newMaze(seed); menuMusic();
-window.__maze = { oob: () => oob, OOB, body: () => body, catchMe: () => { const h = hunt, a = h.monsters[0]; a.x = rig.x - Math.sin(rig.yaw) * 0.8; a.z = rig.z - Math.cos(rig.yaw) * 0.8; h.killer = a; h.to('caught', 0, 'caught'); attack = nextAttack(); }, footstep, walk: () => walk, setWalk: (w) => { walk = w; }, dof, DOF, samples, rustle, shriek, attack: (how) => (how ? (attack = how) : attack), audio: () => audio, hearFeet, preview: () => preview, walkers, steps: () => steps, stepsByElement: () => { quietFeet(); steps = { el: true, end: 9 }; }, MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, fade: () => xfade, tall: () => sets?.after[1].userData.tall, bridges: () => sets?.after[1].userData.bridges, carrying: () => carrying, rosePos: () => rosePos, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+window.__maze = { oob: () => oob, OOB, body: () => body, catchMe: () => { const h = hunt, a = h.monsters[0]; oob = null; catchTrail = views[a.id]?.J?.map((q) => q.slice()) || null; a.x = rig.x - Math.sin(rig.yaw) * 0.8; a.z = rig.z - Math.cos(rig.yaw) * 0.8; h.killer = a; h.to('caught', 0, 'caught'); attack = nextAttack(); }, footstep, walk: () => walk, setWalk: (w) => { walk = w; }, dof, DOF, samples, rustle, shriek, attack: (how) => (how ? (attack = how) : attack), audio: () => audio, hearFeet, preview: () => preview, walkers, steps: () => steps, stepsByElement: () => { quietFeet(); steps = { el: true, end: 9 }; }, MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, fade: () => xfade, tall: () => sets?.after[1].userData.tall, bridges: () => sets?.after[1].userData.bridges, carrying: () => carrying, rosePos: () => rosePos, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
 if (params.has('demo')) setMode('demo', true); else if (params.has('keys')) setMode('keys', true);
 for (let i = 0; i < (+params.get('pump') || 0) * 60; i++) step(1 / 60, performance.now());
 renderer.setAnimationLoop(frame);
