@@ -1531,9 +1531,9 @@ function pickRose() {
 }
 
 // ---- Monsters ----
-// A stone centipede, Lithobius forficatus, built and walked as in ../centipede/ and grown 140 times: 3.6 m long, half a
-// metre wide, 15 pairs of legs, venom claws under the head. It runs low along the floor, rears up when it is near, and
-// strikes from above. Everything in metres, in the world frame.
+// A stone centipede, Lithobius forficatus, built and walked as in ../centipede/, grown 140 times and to twice its
+// length: 7.3 m long, half a metre wide, 31 pairs of legs, venom claws under the head. It runs low along the floor,
+// rears up when it is near, and strikes from above. Everything in metres, in the world frame.
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 function merged(parts) {   // [geometry, matrix or null, colour or null]
   const out = { position: [], normal: [], uv: [], color: [] };
@@ -1556,8 +1556,8 @@ function woundGeometry(size) {   // torn flesh around a broken bone, opening tow
   return merged(parts);
 }
 const GROW = 0.14;   // metres per millimetre of the real animal
-// The stone centipede preset of ../centipede/, lengths times GROW.
-const CENTI = { segments: 16, length: 26 * GROW, width: 3.6 * GROW, flat: 0.42, legLen: 1.9, legGrow: 1.35, legThick: 0.05, ultimate: 1.25, antenna: 3.6, yawLim: 18, step: 0.55, duty: 0.5, wave: 5, undul: 0.35, taper: 0.25, bulge: 0.05, gap: 0.12, headLen: 1.3, margin: 0.1, gloss: 0.8, colBody: '#6a3417', colHead: '#5a2c13', colLeg: '#a8693a', colMargin: '#3d1d0c' };
+// The stone centipede preset of ../centipede/, lengths times GROW, and twice as many segments: twice as long.
+const CENTI = { segments: 32, length: 52 * GROW, width: 3.6 * GROW, flat: 0.42, legLen: 1.9, legGrow: 1.35, legThick: 0.05, ultimate: 1.25, antenna: 3.6, yawLim: 18, step: 0.55, duty: 0.5, wave: 5, undul: 0.35, taper: 0.25, bulge: 0.05, gap: 0.12, headLen: 1.3, margin: 0.1, gloss: 0.8, colBody: '#6a3417', colHead: '#5a2c13', colLeg: '#a8693a', colMargin: '#3d1d0c' };
 const CENTI_V = 1.3;   // m/s: a run at this speed or more swings the body fully
 const Centipede = (() => {
   const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
@@ -1704,14 +1704,35 @@ const Centipede = (() => {
         a = best; this.J.push(at(a));
       }
       for (const l of this.legs) { l.foot = null; l.settled = true; l.swing = false; } this.hd = fw;
+      this.trail = this.J.map((q) => q.slice());
     }
-    follow(h) {   // the head leads, each joint follows at its own distance and bends at most yawLim from the one before
-      const J = this.J, A = this.A, lim = CENTI.yawLim * DEG; J[0] = h; let back = null;
-      for (let i = 1; i <= A.N; i++) {
-        let d = flat(sub(J[i], J[i - 1]));
-        if (back) { const a0 = Math.atan2(back[0], back[2]), e = wrapPi(Math.atan2(d[0], d[2]) - a0), c = clamp(e, -lim, lim); if (c !== e) d = [Math.sin(a0 + c), 0, Math.cos(a0 + c)]; }
-        J[i] = pushOut([J[i - 1][0] + d[0] * A.L, A.ride, J[i - 1][2] + d[2] * A.L]); back = d;
+    // Follow the leader: the head leaves a trail where it went, which is free floor, and each joint lies on it, a segment
+    // from the one before. So the body goes round corners the way the head did, and not through the hedge between.
+    follow(h) {
+      const J = this.J, A = this.A, L = A.L, T = this.trail, d2 = (p, q) => Math.hypot(p[0] - q[0], p[2] - q[2]);
+      while (T.length > 2 && d2(h, T[2]) < d2(T[1], T[2])) T.splice(1, 1);   // backing up along its own trail
+      T[0] = h.slice(); if (d2(T[0], T[1]) > 0.06) T.unshift(h.slice());
+      let total = 0; for (let k = 1; k < T.length; k++) total += d2(T[k - 1], T[k]);
+      if (total < (A.N + 2) * L) {   // too short behind (backing up): straight on behind the tail
+        const e = T[T.length - 1], f = T[T.length - 2], u = flat(sub(e, f)), n = Math.hypot(u[0], u[2]) || 1;
+        T.push(pushOut(madd(e, [u[0] / n, 0, u[2] / n], (A.N + 2) * L - total + 0.1)));
       }
+      J[0] = h; let a = h, k = 1;
+      for (let i = 1; i <= A.N; i++) {
+        const p = J[i - 1]; let q = null;
+        while (k < T.length) {
+          const b = T[k];
+          if (d2(p, b) >= L) {   // where the trail from a to b is L from p
+            const w = [a[0] - p[0], a[2] - p[2]], u = [b[0] - a[0], b[2] - a[2]], uu = u[0] * u[0] + u[1] * u[1], wu = w[0] * u[0] + w[1] * u[1], ww = w[0] * w[0] + w[1] * w[1];
+            const t = uu > 1e-12 ? clamp((-wu + Math.sqrt(Math.max(0, wu * wu - uu * (ww - L * L)))) / uu, 0, 1) : 1;
+            q = [a[0] + u[0] * t, A.ride, a[2] + u[1] * t]; a = q; break;
+          }
+          a = b; k++;
+        }
+        if (!q) { const f = flat(sub(p, J[i - 2] || T[0])), n = Math.hypot(f[0], f[2]) || 1; q = [p[0] + f[0] / n * L, A.ride, p[2] + f[2] / n * L]; }
+        J[i] = pushOut(q);
+      }
+      T.length = Math.min(T.length, k + 2);
     }
     // a: { x, z, yaw }, where the head is and where it faces. look: what it looks at (world). at: { pos, roll } puts the
     // head there, for a scare: the body rears up from the floor and comes down at the face.
