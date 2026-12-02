@@ -145,6 +145,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     <h2>Monster</h2>
     <label class="tog"><input type="checkbox" data-opt="monsters"><span>A monster that hunts you</span></label>
     <div id="monsterRows"></div>
+    <div class="btns"><button id="btnNightmare" title="To check it: you hold the leg, the walls have changed and the centipede is out">Skip to the nightmare</button></div>
     <label class="tog" id="photoRow"><input type="checkbox" data-opt="photos"><span>Photos of you at a scare, hung up by the vending machines (kept in this page only)</span></label>
     <div class="btns" id="photoBtns"><button id="btnPhotos" disabled title="Save the photos and their posters as one picture">Download the photos</button></div>
     <h2>Look</h2>
@@ -1431,7 +1432,7 @@ function build() {
 // ---- The rose ----
 let rose = null, held = null, rosePos = null, spot = null, carrying = false;
 const HELD = 0.3, BACK = ['You have the rose', 'Bring it back to the vending machines'];
-// In the dark after the ambush the rose turns into the arm that the monster is missing from then on.
+// In the dark after the ambush the rose turns into the leg that the monster is missing from then on.
 const torn = () => carrying && !!hunt && (hunt.phase === 'hunt' || hunt.phase === 'caught' || hunt.phase === 'over' || hunt.phase === 'scare' && hunt.t > 1.5);
 function showRose() { if (rose) { const arm = torn(); rose.visible = !carrying; held.visible = carrying && !arm; for (const v of views) { v.severed.visible = arm; v.armless = arm; } } }
 // One petal: a curved patch that starts at the middle and opens toward its rim. t is 0 for the innermost and 1 for the outermost.
@@ -1481,9 +1482,9 @@ function holdRose(now) {   // in the lower right of the picture, swaying with th
   showRose(); if (!carrying) return;
   if (opt.fisheye && lens.stale) setupLens();
   const arm = torn(), o = arm ? views[0]?.severed : held; if (!o) return;
-  const tight = opt.fisheye && opt.circle ? 0.62 : 1, sway = Math.sin(rig.walked * 4.6) * 0.012, slow = Math.sin(now / 900) * 0.006, tw = now / 1000 % 5.3, twitch = arm && tw < 0.5 ? Math.sin(tw * 50) * (0.5 - tw) * 0.16 : 0;   // now and then the arm is not quite dead
+  const tight = opt.fisheye && opt.circle ? 0.62 : 1, sway = Math.sin(rig.walked * 4.6) * 0.012, slow = Math.sin(now / 900) * 0.006, tw = now / 1000 % 5.3, twitch = arm && tw < 0.5 ? Math.sin(tw * 50) * (0.5 - tw) * 0.16 : 0;   // now and then the leg is not quite dead
   o.quaternion.copy(camera.quaternion).multiply(new THREE.Quaternion().setFromEuler(arm ? new THREE.Euler(-0.5 + twitch, 0.5, 0.5 + sway * 2 + twitch) : new THREE.Euler(0.5, 0.4, 0.14 + sway * 2)));
-  o.position.copy(screenRay((arm ? 0.6 : 0.56) * tight, (arm ? -0.4 : -0.5) * tight)).multiplyScalar((opt.fisheye ? 0.42 : 0.6) * (arm ? 1.75 : 1)).add(V3(sway, Math.abs(sway) * 0.7 + slow, 0)).applyQuaternion(camera.quaternion).add(camera.position).sub((arm ? V3(0, 0.34, 0) : V3(0, HELD + 0.02, 0)).applyQuaternion(o.quaternion));   // the flower, or the elbow, is at that place
+  o.position.copy(screenRay((arm ? 0.6 : 0.56) * tight, (arm ? -0.4 : -0.5) * tight)).multiplyScalar((opt.fisheye ? 0.42 : 0.6) * (arm ? 1.75 : 1)).add(V3(sway, Math.abs(sway) * 0.7 + slow, 0)).applyQuaternion(camera.quaternion).add(camera.position).sub((arm ? V3(0, o.userData.grip, 0) : V3(0, HELD + 0.02, 0)).applyQuaternion(o.quaternion));   // the flower, or the knee, is at that place
 }
 function pickRose() {
   carrying = true; showRose(); if (theme === 'hedge') renderer.shadowMap.needsUpdate = true;
@@ -1492,9 +1493,9 @@ function pickRose() {
 }
 
 // ---- Monsters ----
-// Stilt-legged things that have grown into the hedge: long limbs, a ragged mantle, a bone face with a crown of thorns.
-// Local frame: feet on y = 0, facing +z, modelled 6 units tall and scaled to a little more than the hedge.
-const EYES = [0xffa51f, 0xff3524, 0xb8ff5c];
+// A stone centipede, Lithobius forficatus, built and walked as in ../centipede/ and grown 140 times: 3.6 m long, half a
+// metre wide, 15 pairs of legs, venom claws under the head. It runs low along the floor, rears up when it is near, and
+// strikes from above. Everything in metres, in the world frame.
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 function merged(parts) {   // [geometry, matrix or null, colour or null]
   const out = { position: [], normal: [], uv: [], color: [] };
@@ -1508,111 +1509,7 @@ function merged(parts) {   // [geometry, matrix or null, colour or null]
   for (const k in out) g.setAttribute(k, new THREE.Float32BufferAttribute(out[k], k === 'uv' ? 2 : 3));
   return g;
 }
-// A cone from a to b, as [geometry, matrix, colour].
-function spike(a, b, r, colour, seg = 7) {
-  const d = b.clone().sub(a), l = d.length(), m = new THREE.Matrix4().compose(a.clone().addScaledVector(d, 0.5), new THREE.Quaternion().setFromUnitVectors(V3(0, 1, 0), d.normalize()), V3(1, 1, 1));
-  return [new THREE.ConeGeometry(r, l, seg), m, colour];
-}
-// A bent thorn through a and b to the point c.
-function thorn(a, b, c, r, colour, n = 7) {
-  const q = new THREE.QuadraticBezierCurve3(a, b, c), g = new THREE.TubeGeometry(q, n, r, 6), P = g.attributes.position, v = V3();
-  for (let i = 0; i <= n; i++) { const m = q.getPointAt(i / n); for (let j = 0; j <= 6; j++) { v.fromBufferAttribute(P, i * 7 + j).sub(m).multiplyScalar(1 - Math.pow(i / n, 1.4)).add(m); P.setXYZ(i * 7 + j, v.x, v.y, v.z); } }
-  return [g, null, colour];
-}
 const col = (h, k = 1) => new THREE.Color(h).multiplyScalar(k);
-const bump = (x, y, cx, cy, rx, ry) => Math.exp(-(((x - cx) / rx) ** 2) - ((y - cy) / ry) ** 2);
-function sculpt(g, fn) {   // fn(v, u, w) moves the vertex and returns its colour
-  g.rotateY(-Math.PI / 2);   // seam to the back
-  const P = g.attributes.position, U = g.attributes.uv, v = V3(), c = [];
-  for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i); const q = fn(v, U.getX(i), U.getY(i)); P.setXYZ(i, v.x, v.y, v.z); c.push(q.r, q.g, q.b); }
-  g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); g.computeVertexNormals(); return g;
-}
-function headParts(seed) {
-  const R = rng(seed), n1 = fbm(seed + 3, 7, 4), n2 = fbm(seed + 9, 30, 2), bone = col(0xcdbf9f), stain = col(0x4a3420), black = col(0x050302), gum = col(0x4e0f0d), tooth = col(0xd9cb9c), root = col(0x7a5c34);
-  const q = new THREE.Color();
-  const skull = sculpt(new THREE.SphereGeometry(1, 128, 96), (v, u, w) => {
-    const d = v.clone(), front = clamp(d.z * 1.6, 0, 1);
-    v.set(d.x * 0.33, d.y * 0.5, d.z * 0.4);
-    if (d.z < 0) v.z *= 1 + 0.35 * clamp(d.y + 0.4, 0, 1);                    // long back of the head
-    v.x *= 1 - 0.14 * clamp(-d.y * 1.4, 0, 1);
-    const muzzle = bump(d.x, d.y, 0, -0.36, 0.55, 0.3) * front, brow = bump(Math.abs(d.x), d.y, 0.34, 0.42, 0.3, 0.1) * front;
-    const socket = Math.min(1, 1.25 * bump(Math.abs(d.x), d.y, 0.42, 0.14, 0.2, 0.2)) * front, cheek = bump(Math.abs(d.x), d.y, 0.72, -0.3, 0.22, 0.28), nose = bump(Math.abs(d.x), d.y, 0.1, -0.2, 0.055, 0.11) * front;
-    v.z += 0.07 * muzzle + 0.085 * brow - 0.19 * socket - 0.09 * nose; v.x *= 1 - 0.28 * cheek; v.y += 0.02 * brow;
-    const a = n1(u, w), b = n2(u, w); v.multiplyScalar(1 + 0.05 * (a - 0.5) + 0.018 * (b - 0.5));
-    const crack = clamp(1 - Math.abs(a - 0.5) * 26, 0, 1);
-    q.copy(bone).multiplyScalar(0.72 + 0.5 * (b - 0.3)).lerp(stain, clamp((a - 0.42) * 2.4, 0, 0.75)).lerp(stain, crack * 0.6).lerp(stain, cheek * 0.8 + 0.5 * muzzle * clamp(-d.y * 2 - 0.9, 0, 1)).lerp(black, clamp(socket * 1.25, 0, 1)).lerp(black, nose);
-    if (v.y < -0.17) {   // the roof of the mouth
-      const in_ = clamp((-0.17 - v.y) * 14, 0, 1); v.y = -0.17 + 0.1 * in_ * clamp(1.1 - Math.hypot(d.x, d.z) * 1.1, 0, 1); q.lerp(gum, in_);
-    }
-    return q;
-  });
-  const parts = [[skull, null, null]];
-  // Teeth along the edge of the mouth: a = -1..1 from side to side.
-  const arc = (a) => V3(0.262 * Math.sin(a * 1.5), 0, 0.42 * Math.cos(a * 1.5));
-  for (let i = 0; i < 21; i++) {
-    const a = (i - 10) / 10.4 + (R() - 0.5) * 0.05, p = arc(a), l = (0.09 + R() * 0.11) * (1.1 - 0.3 * Math.abs(a)) * (i === 6 || i === 14 ? 1.75 : 1);
-    const t = p.clone().setY(-0.15), e = V3(p.x * 0.97 + (R() - 0.5) * 0.04, -0.15 - l, p.z * 0.97 - 0.02 + (R() - 0.5) * 0.03); parts.push(thorn(t, V3(p.x * 1.1, -0.15 - l * 0.5, p.z * 1.09), e, 0.023, R() < 0.35 ? root : tooth));
-    parts.push([new THREE.SphereGeometry(0.03, 10, 8), new THREE.Matrix4().makeTranslation(p.x * 0.97, -0.152, p.z * 0.97), gum]);
-  }
-  // A crown of thorns, denser toward the back.
-  const horn = col(0x2b2013), tip = col(0x6b5230);
-  for (let i = 0; i < 26; i++) {
-    const a = (i / 26) * Math.PI * 2 + R() * 0.2, b = 0.45 + R() * 0.5, d = V3(Math.cos(a) * Math.cos(b), Math.sin(b), Math.sin(a) * Math.cos(b)), base = V3(d.x * 0.28, d.y * 0.42, d.z * 0.34 - 0.04);
-    const l = (0.16 + R() * 0.34) * (d.z > 0.3 ? 0.55 : 1), mid = base.clone().addScaledVector(d, l * 0.55).add(V3(0, 0.03, -0.02)), end = mid.clone().addScaledVector(d, l * 0.6).add(V3((R() - 0.5) * 0.12, 0.14, -0.08));
-    parts.push(thorn(base, mid, end, 0.034, R() < 0.5 ? horn : tip));
-  }
-  // The throat, and sinews from the upper to the lower jaw.
-  parts.push([new THREE.SphereGeometry(1, 20, 14), new THREE.Matrix4().compose(V3(0, -0.33, -0.02), new THREE.Quaternion(), V3(0.21, 0.26, 0.13)), col(0x160303)]);
-  for (let i = 0; i < 12; i++) { const a = (i % 2 ? 1 : -1) * (0.55 + R() * 0.45), p = arc(a); parts.push(spike(V3(p.x * 0.85, -0.5 - R() * 0.12, p.z * 0.6), V3(p.x * 0.92, -0.14, p.z * 0.85), 0.009 + R() * 0.008, R() < 0.5 ? gum : col(0x8a5a48), 5)); }
-  // Strands of dead vine hanging round the face.
-  for (let i = 0; i < 22; i++) { const a = (i % 2 ? 1 : -1) * (0.5 + R() * 2.2), p = V3(Math.sin(a) * 0.31, 0.22 - R() * 0.3, Math.cos(a) * 0.3 - 0.06); parts.push(spike(p, V3(p.x * 1.25, p.y - 0.35 - R() * 0.5, p.z * 1.1 - 0.06), 0.016, col(0x1d1c10, 1 + R()), 5)); }
-  const jaw = sculpt(new THREE.SphereGeometry(1, 64, 48), (v) => {
-    const d = v.clone(); v.set(d.x * 0.26, d.y * 0.15, d.z * 0.3 + 0.17); v.x *= 1 - 0.2 * clamp(d.z, 0, 1);
-    if (d.y > 0) { v.y = 0.02 - 0.13 * clamp(1.05 - Math.hypot(d.x, d.z) ** 2, 0, 1); return q.copy(gum).lerp(black, clamp(0.9 - d.z, 0, 0.8)); }
-    v.y -= 0.07 * bump(d.x, d.z, 0, 0.75, 0.5, 0.35); return q.copy(bone).lerp(stain, 0.35 + 0.5 * n1(d.x * 0.5 + 0.5, d.z * 0.5 + 0.5));
-  });
-  const jp = [[jaw, null, null]];
-  for (let i = 0; i < 17; i++) { const a = (i - 8) / 8.6, p = V3(0.225 * Math.sin(a * 1.45), -0.01, 0.13 + 0.31 * Math.cos(a * 1.45)), l = (0.08 + R() * 0.09) * (i === 4 || i === 12 ? 1.7 : 1); jp.push(thorn(p, V3(p.x * 1.1, l * 0.5, p.z + 0.03), V3(p.x * 0.95, l, p.z - 0.01), 0.021, R() < 0.35 ? root : tooth), [new THREE.SphereGeometry(0.026, 10, 8), new THREE.Matrix4().makeTranslation(p.x, -0.005, p.z), gum]); }
-  const tongue = new THREE.SphereGeometry(1, 20, 12); jp.push([tongue, new THREE.Matrix4().compose(V3(0, -0.02, 0.2), new THREE.Quaternion(), V3(0.09, 0.04, 0.22)), col(0x7a1a1c)]);
-  // Two large eyes deep in their sockets and a few small ones that should not be there.
-  const eyes = [], pupils = [];
-  for (const [x, y, z, r] of [[-0.135, 0.07, 0.2, 0.04], [0.135, 0.07, 0.2, 0.04], [0.09, 0.3, 0.315, 0.018], [-0.15, 0.31, 0.275, 0.023], [-0.07, 0.36, 0.285, 0.014], [0.2, 0.26, 0.25, 0.015]]) {
-    const g = new THREE.SphereGeometry(r, 28, 20), n = g.attributes.normal, c = []; for (let k = 0; k < n.count; k++) { const f = clamp((n.getZ(k) - 0.62) / 0.36, 0, 1), w = 0.12 + 0.88 * f * f; c.push(w, w * (0.55 + 0.45 * f), w * (0.4 + 0.6 * f)); }
-    g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); eyes.push([g, new THREE.Matrix4().makeTranslation(x, y, z), null]);
-    pupils.push([new THREE.SphereGeometry(1, 12, 10), new THREE.Matrix4().compose(V3(x, y, z + r * 0.72), new THREE.Quaternion(), V3(r * 0.14, r * 0.6, r * 0.4)), black]);
-  }
-  return { head: merged(parts), jaw: merged(jp), eyes: merged(eyes), pupils: merged(pupils) };
-}
-// A limb of length 1 along y from -0.5 to 0.5, thick at the joints.
-function limbGeometry(r0, r1, seed) {
-  const R = rng(seed), pts = []; for (let i = 0; i <= 14; i++) { const t = i / 14, k = 0.7 + 0.3 * Math.cos(t * 2 * Math.PI) + 0.12 * (R() - 0.5); pts.push(new THREE.Vector2(i === 0 || i === 14 ? 0.001 : (r0 + (r1 - r0) * t) * k * 1.15, t - 0.5)); }
-  return new THREE.LatheGeometry(pts, 12);
-}
-function trunkGeometry() {   // spine, belly and shoulders, from the hip (y 0) to y 1.7
-  const pts = []; for (let i = 0; i <= 30; i++) { const t = i / 30; pts.push(new THREE.Vector2(i === 0 || i === 30 ? 0.001 : 0.1 + 0.11 * bump(t, 0, 0.06, 0, 0.16, 1) + 0.14 * bump(t, 0, 0.94, 0, 0.12, 1), t * 1.72)); }
-  const g = new THREE.LatheGeometry(pts, 24), P = g.attributes.position;
-  for (let i = 0; i < P.count; i++) { const t = P.getY(i) / 1.72; P.setX(i, P.getX(i) * (1 + 1.15 * bump(t, 0, 0.94, 0, 0.14, 1))); P.setZ(i, P.getZ(i) - 0.12 * Math.sin(Math.PI * t)); }
-  g.computeVertexNormals(); return g;
-}
-function torsoGeometry(seed) {   // ribs, thorns along the back and a ragged mantle
-  const R = rng(seed), rib = col(0x8a7a5c), parts = [];
-  for (let i = 0; i < 8; i++) for (const s of [-1, 1]) {
-    const y = 0.62 + i * 0.125, w = 0.2 + 0.13 * Math.sin((i + 1.5) / 9 * Math.PI), c = new THREE.CatmullRomCurve3([V3(0, y + 0.06, -0.2), V3(s * w * 0.85, y + 0.05, -0.16), V3(s * w * 1.15, y - 0.04, 0.02), V3(s * w * 0.8, y - 0.13, 0.2), V3(s * 0.06, y - 0.16 + (R() - 0.5) * 0.04, 0.26)]);
-    parts.push([new THREE.TubeGeometry(c, 16, 0.02 + R() * 0.008, 6), null, rib.clone().multiplyScalar(0.7 + R() * 0.5)]);
-  }
-  for (let i = 0; i < 9; i++) parts.push(spike(V3(0, 0.2 + i * 0.16, -0.2), V3((R() - 0.5) * 0.1, 0.3 + i * 0.17, -0.55 - R() * 0.2), 0.045, col(0x4a3a24)));
-  for (let i = 0; i < 260; i++) {
-    const a = (R() - 0.5) * 4.6 + Math.PI, r = 0.24 + R() * 0.16, y = 1.3 + R() * 0.42, p = V3(Math.sin(a) * r * 1.5, y, Math.cos(a) * r - 0.04), l = 0.4 + R() * R() * 1.9, w = 0.014 + R() * 0.02, q = R(), c = q < 0.3 ? col(0x27331a, 0.5 + R()) : q < 0.6 ? col(0x2a2416, 0.5 + R()) : col(0x15120b, 0.6 + R());
-    const e = V3(p.x * (1.1 + R() * 0.35), y - l, p.z * 1.2 - 0.06 - R() * 0.15), k = p.clone().lerp(e, 0.3).add(V3(p.x * 0.12, 0.05, p.z * 0.15));
-    parts.push(spike(k, p, w, c, 5), spike(k, e, w, c, 5));
-  }
-  return merged(parts);
-}
-function handGeometry(seed) {   // hangs from y 0
-  const R = rng(seed), c = col(0x4d4331), k = col(0x1c160f), parts = [[new THREE.SphereGeometry(0.075, 12, 8), null, c]];
-  for (let i = 0; i < 4; i++) { const x = (i - 1.5) * 0.07, a = V3(x, -0.04, 0), b = V3(x * 1.9, -0.36 - R() * 0.1, 0.06), e = V3(x * 2.1, -0.78 - R() * 0.16, 0.2); parts.push(thorn(a, V3(b.x, b.y, b.z - 0.12), e, 0.036, i % 2 ? c : k, 10)); }
-  return merged(parts);
-}
 function woundGeometry(size) {   // torn flesh around a broken bone, opening toward +y
   const R = rng(57), parts = [], flesh = [col(0x7d0d10), col(0x5a070b), col(0x9c1a1c)], g = new THREE.SphereGeometry(0.17 * size, 18, 12).scale(1, 0.55, 1), P = g.attributes.position;
   for (let i = 0; i < P.count; i++) { const k = 1 + 0.14 * Math.sin(P.getX(i) * 60) * Math.cos(P.getZ(i) * 47); P.setXYZ(i, P.getX(i) * k, P.getY(i), P.getZ(i) * k); } g.computeVertexNormals(); parts.push([g, null, flesh[0]]);
@@ -1620,88 +1517,234 @@ function woundGeometry(size) {   // torn flesh around a broken bone, opening tow
   parts.push([new THREE.CylinderGeometry(0.035 * size, 0.05 * size, 0.24 * size, 9), new THREE.Matrix4().makeTranslation(0.01, 0.12 * size, 0), col(0xe6dcc4)], [new THREE.ConeGeometry(0.035 * size, 0.1 * size, 5), new THREE.Matrix4().makeTranslation(0.02 * size, 0.28 * size, 0), col(0xcfc2a2)]);
   return merged(parts);
 }
-function footGeometry() {
-  const c = col(0x453b2b), k = col(0x1c160f), parts = [[new THREE.SphereGeometry(0.12, 12, 8), new THREE.Matrix4().makeTranslation(0, 0.1, 0), c]];
-  for (const a of [-0.6, 0, 0.6, Math.PI]) { const l = a > 3 ? 0.3 : 0.52, d = V3(Math.sin(a), 0, Math.cos(a)), m = d.clone().multiplyScalar(l * 0.55).setY(0.1); parts.push(thorn(V3(0, 0.1, 0), m.setY(0.24), d.clone().multiplyScalar(l).setY(0.0), 0.06, k, 8)); }
-  return merged(parts);
-}
-const skin = () => once('skin', () => { const n1 = fbm(141, 5, 4), n2 = fbm(177, 22, 3); return surface(256, 4, (u, v) => { const a = n1(u, v), s = 0.5 + 0.5 * Math.sin((u * 10 + a * 1.2) * 6.283), b = n2(u, v), k = 0.4 + 0.3 * s + 0.5 * (b - 0.5); return [205 * k, 190 * k, 165 * k, 0.6 * s + 0.6 * b]; }); });
-const bone = () => once('bone', () => {   // pits and fine cracks
-  const n1 = fbm(211, 4, 5), n2 = fbm(233, 9, 4), n3 = fbm(251, 40, 2);
-  const t = surface(512, 7, (u, v) => { const c = Math.min(1, Math.abs(n1(u, v) - 0.5) * 22), e = Math.min(1, Math.abs(n2(v, u) - 0.5) * 16), p = clamp((n3(u, v) - 0.28) * 4, 0, 1), k = (0.45 + 0.55 * c) * (0.72 + 0.28 * e) * (0.75 + 0.25 * p) * (0.8 + 0.4 * n2(u, v)); return [255 * k, 246 * k, 228 * k, 0.5 * c + 0.25 * e + 0.25 * p]; });
-  for (const k of ['map', 'normalMap']) t[k].repeat.set(3, 2); return t;
-});
-const UP = V3(0, 1, 0), THICK_SET = 1.3, HEAD_SIZE = 1.25;
-class MonsterView {
-  constructor(i) {
-    const wire = theme === 'grid', tint = theme === 'stone' ? 0xb9b4a8 : 0x8d8066, neon = [0xff9a2e, 0xff3b6b, 0x9dff5c][i % 3], G = this.group = new THREE.Group(); G.visible = false;
-    const skinned = wire ? new THREE.MeshBasicMaterial({ color: neon, wireframe: true, transparent: true, opacity: 0.5 }) : new THREE.MeshStandardMaterial({ ...skin(), color: tint, roughness: 0.85 });
-    const painted = wire ? new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(neon).multiplyScalar(2.2), side: THREE.DoubleSide }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide });
-    const boneMat = wire ? new THREE.MeshBasicMaterial({ vertexColors: true, color: neon, side: THREE.DoubleSide }) : new THREE.MeshStandardMaterial({ ...bone(), vertexColors: true, roughness: 0.55, side: THREE.DoubleSide });
-    const add = (g, m, parent = G) => { const o = new THREE.Mesh(g, m); o.castShadow = o.receiveShadow = !wire; o.frustumCulled = false; parent.add(o); return o; };
-    this.legs = [-1, 1].map((s) => ({ s, up: add(limbGeometry(0.07, 0.17, 3), skinned), lo: add(limbGeometry(0.05, 0.1, 5), skinned), end: add(footGeometry(), painted) }));
-    this.arms = [-1, 1].map((s) => ({ s, up: add(limbGeometry(0.055, 0.12, 8), skinned), lo: add(limbGeometry(0.04, 0.08, 9), skinned), end: add(handGeometry(11 + i), painted) }));
-    this.torso = add(trunkGeometry(), skinned); add(torsoGeometry(21 + i), painted, this.torso);
-    this.neck = Array.from({ length: 10 }, (_, k) => add(limbGeometry(0.115 - k * 0.003, 0.12 - k * 0.003, 30 + k), skinned));
-    const h = headParts(40 + i); this.head = new THREE.Group(); G.add(this.head);
-    add(h.head, boneMat, this.head); this.jaw = add(h.jaw, boneMat, this.head); this.jaw.position.set(0, -0.2, -0.02);
-    const e = add(h.eyes, new THREE.MeshBasicMaterial({ vertexColors: true, color: EYES[i % 3], toneMapped: false, fog: false }), this.head), p = add(h.pupils, new THREE.MeshBasicMaterial({ color: 0x050200 }), this.head);
-    for (const o of [e, p]) o.castShadow = o.receiveShadow = false;
-    this.lift = 0; this.crane = 0; this.gape = 0.1; this.torso.scale.set(THICK_SET, 1, THICK_SET); for (const L of [...this.legs, ...this.arms]) L.end.scale.setScalar(1.25); this.turn = new THREE.Quaternion();
-    // The arm it loses: the wound on its shoulder, and the arm itself for the player to hold, in metres with the wound at the origin.
-    this.armless = false; this.wound = add(woundGeometry(1.5), painted); this.wound.visible = false;
-    this.severed = new THREE.Group(); const S = KIND.height / 6, part = (g, m) => { const o = add(g, m, this.severed); o.castShadow = o.receiveShadow = false; return o; };
-    const elbow = V3(0.03, 0.33, -0.02), wrist = V3(-0.05, 0.63, 0.05), piece = (o, a, b) => { this.bone(o, a, b); o.scale.x *= S * 1.75; o.scale.z *= S * 1.75; };   // stouter than on the body, to be seen for what it is
-    piece(part(limbGeometry(0.055, 0.12, 8), skinned), elbow, V3(0, 0, 0)); piece(part(limbGeometry(0.04, 0.08, 9), skinned), wrist, elbow);
-    const claw = part(handGeometry(11 + i), painted); claw.position.copy(wrist); claw.scale.setScalar(0.95 * S); claw.scale.x *= 1.3; claw.scale.z *= 1.3; claw.rotation.set(Math.PI - 0.35, 0.5, 0.1);
-    const wound = part(woundGeometry(1), painted); wound.scale.setScalar(S * 1.7); wound.rotation.x = Math.PI; wound.position.y = 0.02; this.severed.visible = false;
+const GROW = 0.14;   // metres per millimetre of the real animal
+// The stone centipede preset of ../centipede/, lengths times GROW.
+const CENTI = { segments: 16, length: 26 * GROW, width: 3.6 * GROW, flat: 0.42, legLen: 1.9, legGrow: 1.35, legThick: 0.05, ultimate: 1.25, antenna: 3.6, yawLim: 18, step: 0.55, duty: 0.5, wave: 5, undul: 0.35, taper: 0.25, bulge: 0.05, gap: 0.12, headLen: 1.3, margin: 0.1, gloss: 0.8, colBody: '#6a3417', colHead: '#5a2c13', colLeg: '#a8693a', colMargin: '#3d1d0c' };
+const CENTI_V = 1.3;   // m/s: a run at this speed or more swings the body fully
+const Centipede = (() => {
+  const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+  const madd = (a, b, s) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], len = (a) => Math.hypot(a[0], a[1], a[2]);
+  const norm = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }, mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  const flat = (a) => norm([a[0], 0, a[2]]), sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }, frac = (x) => x - Math.floor(x), UPA = [0, 1, 0];
+  const orthoUp = (u, f) => { const o = sub(u, mul(f, dot(u, f))); return len(o) < 1e-6 ? norm(cross(f, [1, 0, 0])) : norm(o); };
+  function clampDir(f, u, d, yawLim, pitchLo, pitchHi) {   // d, at most so far from f to the side and up or down
+    const r = norm(cross(f, u)), df = dot(d, f), dr = dot(d, r), du = dot(d, u), yaw = clamp(Math.atan2(dr, df), -yawLim, yawLim), pitch = clamp(Math.atan2(du, Math.hypot(df, dr)), pitchLo, pitchHi), cp = Math.cos(pitch);
+    return norm(add(add(mul(f, cp * Math.cos(yaw)), mul(r, cp * Math.sin(yaw))), mul(u, Math.sin(pitch))));
   }
-  bone(o, a, b) { const d = b.clone().sub(a), l = d.length(); o.position.copy(a).addScaledVector(d, 0.5); o.scale.set(THICK_SET, l, THICK_SET); o.quaternion.setFromUnitVectors(UP, d.divideScalar(l || 1)); }
-  limb(L, a, c, l1, l2, pole) {   // two bones from a to c, bending toward the pole
-    const d = c.clone().sub(a), len = Math.min(d.length(), (l1 + l2) * 0.999); d.normalize(); const end = a.clone().addScaledVector(d, len);
-    const x = (l1 * l1 - l2 * l2 + len * len) / (2 * len), h = Math.sqrt(Math.max(0, l1 * l1 - x * x)), side = pole.clone().addScaledVector(d, -pole.dot(d)).normalize();
-    const k = a.clone().addScaledVector(d, x).addScaledVector(side, h); this.bone(L.up, k, a); this.bone(L.lo, end, k); return end;
+  function ik(H, F, a, b, pref) {   // two bones from the hip H toward the foot F, the knee toward pref
+    let d = sub(F, H), D = len(d); const dmax = (a + b) * 0.999, dmin = Math.abs(a - b) * 1.001 + 1e-6;
+    if (D > dmax) { d = mul(d, dmax / D); D = dmax; }
+    if (D < dmin) { d = D > 1e-9 ? mul(d, dmin / D) : mul(norm(pref), dmin); D = dmin; }
+    const dir = mul(d, 1 / D), x = (a * a - b * b + D * D) / (2 * D), h = Math.sqrt(Math.max(0, a * a - x * x));
+    return { knee: add(add(H, mul(dir, x)), mul(orthoUp(pref, dir), h)), foot: add(H, d) };
   }
-  // a: { x, z, yaw, walked, height }. look: what it looks at (world). at: { pos, roll } puts the head there, for a scare.
-  pose(a, t, dt, look, { near = 0, over = 0, gape = 0.12, at = null } = {}) {
-    const G = this.group, s = a.height / 6; G.visible = true; G.position.set(a.x, 0, a.z); G.rotation.y = a.yaw; G.scale.setScalar(s); G.updateMatrixWorld(true);
-    const ph = a.walked / s / STRIDE, bob = 0.07 * Math.cos(ph * 2 * Math.PI), sway = 0.07 * Math.sin(ph * Math.PI);
-    const ease = 1 - Math.exp(-dt / 0.25); this.lift += (near - this.lift) * ease; this.crane += (over - this.crane) * ease; this.gape += (gape - this.gape) * (1 - Math.exp(-dt / 0.08));
-    const low = this.lift, hip = V3(sway, 3.12 + bob - 0.2 * low, -0.1), sho = V3(sway * 0.5, 4.6 + bob - 0.45 * low, 0.45 + 0.35 * low);
-    for (const L of this.legs) {
-      let f = ph / 2 + (L.s > 0 ? 0.5 : 0); f -= Math.floor(f);
-      const swing = f >= 0.5, q = swing ? (f - 0.5) * 2 : f * 2, z = (swing ? q - 0.5 : 0.5 - q) * STRIDE, y = swing ? Math.sin(q * Math.PI) * 0.42 : 0;
-      const foot = V3(L.s * 0.3, y + 0.1, z); this.limb(L, hip.clone().add(V3(L.s * 0.2, 0, 0)), foot, 1.72, 1.72, V3(0, 0.2, -1)); L.end.position.set(foot.x, y, z); L.end.rotation.x = swing ? Math.sin(q * Math.PI) * 0.5 : 0;
-    }
-    this.torso.position.copy(hip).add(V3(0, -0.15, 0)); this.torso.quaternion.setFromUnitVectors(UP, sho.clone().sub(hip).normalize());
-    this.wound.visible = this.armless;
-    for (const A of this.arms) {
-      const sw = Math.sin(ph * Math.PI + (A.s > 0 ? 0 : Math.PI)), top = sho.clone().add(V3(A.s * 0.5, -0.1, 0)), hand = at ? V3(A.s * 0.62, 2.3, 1.2) : V3(A.s * (0.55 - 0.1 * low), 2.05 + 0.1 * Math.sin(t * 1.3 + A.s), 0.35 + 0.35 * sw + 0.9 * low);
-      const end = this.limb(A, top, hand, 1.35, 1.35, V3(A.s * 0.5, 0.1, -1)); A.end.position.copy(end); const off = this.armless && A.s > 0; for (const o of [A.up, A.lo, A.end]) o.visible = !off; if (off) { this.wound.position.copy(top).add(V3(0.1, 0.02, 0.08)); this.wound.rotation.set(0.1, 0, -1.25); }
-      A.end.rotation.set(at ? -0.9 : -0.2 - 0.5 * low + 0.15 * sw, 0, A.s * 0.1);
-    }
-    const H = this.head; let pos, face;
-    if (at) {
-      pos = G.worldToLocal(at.pos.clone()); face = G.worldToLocal(look.clone());
-      H.scale.setScalar(1.967);   // a face to fill the picture
-    } else {
-      pos = V3(sway + 0.16 * Math.sin(t * 0.7), 5.5 + bob - 1.9 * low + 0.75 * this.crane + 0.06 * Math.sin(t * 1.9), 1.0 + 0.75 * low - 0.35 * this.crane); H.scale.setScalar(HEAD_SIZE);
-      face = look ? G.worldToLocal(look.clone()) : V3(1.6 * Math.sin(t * 0.45), 4.4, 6);
-    }
-    const m = new THREE.Matrix4().lookAt(face, pos, UP), want = new THREE.Quaternion().setFromRotationMatrix(m);
-    if (at) { want.multiply(new THREE.Quaternion().setFromAxisAngle(V3(0, 0, 1), at.roll)); this.turn.copy(want); }
-    else {   // turn the head at most so far from the body
-      const off = new THREE.Quaternion().angleTo(want); if (off > 1.9) want.slerp(new THREE.Quaternion(), 1 - 1.9 / off);
-      this.turn.slerp(want, 1 - Math.exp(-dt / 0.2));
-      pos.add(V3(0, 0, 0)); want.copy(this.turn).multiply(new THREE.Quaternion().setFromAxisAngle(V3(0, 0, 1), 0.16 * Math.sin(t * 0.9 + a.height))); H.quaternion.copy(want);
-    }
-    if (at) H.quaternion.copy(this.turn);
-    H.position.copy(pos); this.jaw.rotation.x = this.gape; this.jaw.position.y = -0.2 - 0.09 * this.gape;
-    const from = sho.clone().add(V3(0, 0.05, 0.05)), to = pos.clone().add(V3(0, -0.02, -0.22).applyQuaternion(H.quaternion).multiplyScalar(H.scale.x)), mid = at ? V3(to.x * 0.7, Math.max(from.y, to.y) + 0.9, (from.z + to.z) / 2) : from.clone().lerp(to, 0.5).add(V3(0, 0.45, -0.25 + 0.2 * low));
-    const B = (k) => from.clone().multiplyScalar((1 - k) * (1 - k)).addScaledVector(mid, 2 * k * (1 - k)).addScaledVector(to, k * k);
-    this.neck.forEach((o, k) => this.bone(o, B(k / 10), B((k + 1.15) / 10)));
+  // Segment 1 carries the venom claws (the first pair of legs turned into fangs), 2..16 a pair of legs each, the last pair
+  // longer and trailing behind.
+  function anatomy(P) {
+    const N = P.segments, L = P.length / (N + P.headLen), seg = [null];
+    for (let i = 1; i <= N; i++) { const t = (i - 1) / (N - 1), s = 1 - P.taper * (0.3 * (1 - sm(0, 0.22, t)) + 0.7 * sm(0.6, 1, t)); seg.push({ s, w: P.width * s, h: P.width * P.flat * s }); }
+    const legs = []; let k = 0;
+    for (const side of [1, -1]) legs.push({ seg: 1, side, kind: 'forc', k: -1, len: P.width * 0.75 });
+    for (let i = 2; i <= N; i++, k++) for (const side of [1, -1]) legs.push({ seg: i, side, kind: k === N - 2 ? 'ult' : 'walk', k });
+    const walkPairs = N - 2;
+    for (const l of legs) if (l.kind !== 'forc') l.len = P.legLen * P.width * (1 + (P.legGrow - 1) * Math.min(l.k, walkPairs - 1) / (walkPairs - 1)) * (l.kind === 'ult' ? P.ultimate : 1) * (0.55 + 0.45 * seg[l.seg].s);
+    const walk = legs.filter((l) => l.kind === 'walk'), avg = walk.reduce((a, l) => a + l.len, 0) / walk.length, halfH = P.width * P.flat * 0.5;
+    const span = P.step * avg;
+    return { N, L, Lh: P.headLen * L, seg, legs, walkPairs, halfH, ride: halfH + Math.min(0.32 * walk[0].len, 0.55 * P.width + 0.12 * walk[0].len), span, stride: span / P.duty };
   }
-}
+  // ---- Geometry, as in ../centipede/ ----
+  const smooth01 = (x) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
+  function tube(pos, colr, K, M, end) {   // rings of M points; closed at both ends
+    const idx = [];
+    for (let k = 0; k < K; k++) for (let j = 0; j < M; j++) { const a = k * M + j, b = k * M + (j + 1) % M, c = a + M, d = b + M; idx.push(a, b, c, b, d, c); }
+    for (const [k, front] of [[0, false], [K, true]]) {
+      const ci = pos.length / 3, z = pos[(k * M) * 3 + 2]; pos.push(0, 0, z); colr.push(end.r, end.g, end.b);
+      for (let j = 0; j < M; j++) { const a = k * M + j, b = k * M + (j + 1) % M; if (front) idx.push(ci, a, b); else idx.push(ci, b, a); }
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
+  }
+  function segGeometry(P, A) {   // a flattened tergite that overlaps the next one backward
+    const M = 36, K = 9, w = P.width, h = P.width * P.flat, L = A.L * (1.25 + 0.35 * Math.min(1, w / A.L / 5)), n = 2.8, bot = 0.55;
+    const cb = col(P.colBody), cm = col(P.colMargin), belly = cb.clone().lerp(col(P.colLeg), 0.45).multiplyScalar(1.1), pos = [], colr = [];
+    const prof = (t) => (1 + P.bulge * (Math.sin(Math.PI * t) - 0.5)) * (1 - (P.gap + 0.1) * smooth01((t - 0.62) / 0.38)) * (1 - 0.25 * P.gap * smooth01(1 - t / 0.12));
+    for (let k = 0; k <= K; k++) {
+      const t = k / K, z = (t - 0.5) * L, m = prof(t);
+      for (let j = 0; j < M; j++) {
+        const th = j / M * Math.PI * 2, c = Math.cos(th), s = Math.sin(th); const x = w / 2 * Math.sign(c) * Math.pow(Math.abs(c), 2 / n); let y = h / 2 * Math.sign(s) * Math.pow(Math.abs(s), 2 / n);
+        if (y < 0) y *= bot;
+        pos.push(x * m, y * m, z);
+        const q = y >= 0 ? cb.clone() : belly.clone().lerp(cb, Math.max(0, 1 + y / (h * 0.25)));
+        if (t < P.margin) q.lerp(cm, smooth01(1 - t / P.margin) * 0.95);
+        if (t > 0.92) q.multiplyScalar(0.85);
+        colr.push(q.r, q.g, q.b);
+      }
+    }
+    return tube(pos, colr, K, M, cb);
+  }
+  function headGeometry(P, A) {   // a flattened shield
+    const M = 36, K = 14, w = P.width * 1.02, h = P.width * P.flat * 0.85, L = A.Lh * 1.05, n = 2.6, bot = 0.55, ch = col(P.colHead), dark = ch.clone().multiplyScalar(0.45), pos = [], colr = [];
+    for (let k = 0; k <= K; k++) {
+      const t = k / K, z = (t - 0.5) * L, front = t > 0.4 ? Math.sqrt(Math.max(0, 1 - Math.pow((t - 0.4) / 0.6, 2.6))) : 1, m = Math.max(0.04, front * (0.82 + 0.18 * Math.sin(Math.PI / 2 * Math.min(1, t / 0.4)))), mw = m * (1 - 0.12 * t);
+      for (let j = 0; j < M; j++) {
+        const th = j / M * Math.PI * 2, c = Math.cos(th), s = Math.sin(th), x = w / 2 * Math.sign(c) * Math.pow(Math.abs(c), 2 / n); let y = h / 2 * Math.sign(s) * Math.pow(Math.abs(s), 2 / n);
+        if (y < 0) y *= bot;
+        pos.push(x * mw, y * m, z); const q = y < 0 ? dark : ch.clone().multiplyScalar(0.9 + 0.1 * Math.cos(th - Math.PI / 2)); colr.push(q.r, q.g, q.b);
+      }
+    }
+    return tube(pos, colr, K, M, dark);
+  }
+  function painted(g, fn) { const P = g.attributes.position, c = []; for (let i = 0; i < P.count; i++) { const q = fn(P.getY(i)); c.push(q.r, q.g, q.b); } g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); return g; }
+  const boneGeometry = (top, hex) => painted(new THREE.CylinderGeometry(top, 1, 1, 10, 1, false).translate(0, 0.5, 0), () => col(hex));   // from y 0 (radius 1) to y 1
+  const clawGeometry = (P) => { const a = col(P.colHead).lerp(col(0x2a1408), 0.35), d = col(0x070504); return painted(new THREE.CylinderGeometry(0.25, 1, 1, 10, 6, false).translate(0, 0.5, 0), (y) => a.clone().lerp(d, smooth01((y - 0.4) / 0.6))); };
+  const M4 = new THREE.Matrix4();
+  // Columns: x = cross(u, f) = -r, which keeps the basis right-handed; y = u; z = f.
+  const frameM = (c, f, u, r, sx = 1, sy = 1, sz = 1) => M4.set(-r[0] * sx, u[0] * sy, f[0] * sz, c[0], -r[1] * sx, u[1] * sy, f[1] * sz, c[1], -r[2] * sx, u[2] * sy, f[2] * sz, c[2], 0, 0, 0, 1);
+  function boneM(p, q, rad) {
+    const y = sub(q, p), l = len(y) || 1e-6, yn = mul(y, 1 / l), x = norm(cross(yn, Math.abs(yn[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])), z = cross(x, yn);
+    return M4.set(x[0] * rad, y[0], z[0] * rad, p[0], x[1] * rad, y[1], z[1] * rad, p[1], x[2] * rad, y[2], z[2] * rad, p[2], 0, 0, 0, 1);
+  }
+  const GONE = new THREE.Matrix4().makeScale(0, 0, 0);
+  const legRad = (P, l) => P.legThick * Math.sqrt(l.len * P.width) * (l.kind === 'ult' ? 0.8 : 1);
+
+  class View {
+    constructor(i) {
+      const P = CENTI, A = this.A = anatomy(P), wire = theme === 'grid', neon = [0xff9a2e, 0xff3b6b, 0x9dff5c][i % 3], G = this.group = new THREE.Group(); G.visible = false;
+      const net = new THREE.MeshBasicMaterial({ color: neon, wireframe: true, transparent: true, opacity: 0.55 }), g = P.gloss, lit = theme === 'stone' ? 1.6 : 1;
+      const body = wire ? net : new THREE.MeshPhysicalMaterial({ vertexColors: true, color: new THREE.Color(lit, lit, lit), roughness: 0.8 - 0.42 * g, clearcoat: 0.65 * g, clearcoatRoughness: 0.4 - 0.25 * g });
+      const leg = wire ? net : new THREE.MeshPhysicalMaterial({ vertexColors: true, color: new THREE.Color(lit, lit, lit), roughness: 0.7 - 0.35 * g, clearcoat: 0.6 * g, clearcoatRoughness: 0.4 });
+      const claw = wire ? new THREE.MeshBasicMaterial({ color: neon }) : new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.5, clearcoat: 0.4, clearcoatRoughness: 0.4 });
+      const flesh = wire ? new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(neon).multiplyScalar(2.2) }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide });
+      const mesh = (geo, mat, n = 0, parent = G) => { const o = n ? new THREE.InstancedMesh(geo, mat, n) : new THREE.Mesh(geo, mat); o.castShadow = !wire; o.receiveShadow = !wire && !n; o.frustumCulled = false; if (!n) o.matrixAutoUpdate = false; parent.add(o); return o; };
+      this.legs = A.legs.filter((l) => l.kind !== 'forc').map((l) => ({ ...l, foot: null, lift: null, swing: false, settled: true }));
+      this.forc = A.legs.filter((l) => l.kind === 'forc').map((l) => ({ ...l }));
+      this.seg = mesh(segGeometry(P, A), body, A.N);
+      this.head = new THREE.Group(); this.head.matrixAutoUpdate = false; G.add(this.head);
+      const hm = new THREE.Mesh(headGeometry(P, A), body); hm.castShadow = !wire; this.head.add(hm);
+      const eye = new THREE.SphereGeometry(1, 16, 10), black = wire ? claw : new THREE.MeshPhysicalMaterial({ color: 0x050505, roughness: 0.15, clearcoat: 1 }), w = P.width, h = w * P.flat;
+      for (const [ex, ey, ez, er] of [[0.43, 0.12, 0.24, 0.055], [0.46, 0.05, 0.14, 0.05], [0.4, 0.2, 0.14, 0.05], [0.44, 0.13, 0.05, 0.045]]) for (const sd of [1, -1]) { const e = new THREE.Mesh(eye, black); e.scale.setScalar(er * w); e.position.set(sd * ex * w, ey * h, ez * A.Lh); this.head.add(e); }   // clusters of simple eyes
+      const tail = new THREE.SphereGeometry(1, 24, 14).scale(w * 0.42, h * 0.45, A.L * 0.55); this.tail = mesh(painted(tail, () => col(P.colBody)), body);
+      this.fem = mesh(boneGeometry(0.75, P.colLeg), leg, this.legs.length); this.tib = mesh(boneGeometry(0.3, P.colLeg), leg, this.legs.length);
+      this.claw = mesh(clawGeometry(P), claw, 4);
+      this.nA = Math.round(Math.min(18, Math.max(4, P.antenna * 2.2))); this.ant = mesh(boneGeometry(0.75, P.colLeg), leg, this.nA * 2);
+      // The leg it loses, the seventh on the right: a wound where it was, and the leg itself for the player to hold, in
+      // metres with the wound at the origin and the leg along +y, bent at the knee.
+      this.lost = this.legs.find((l) => l.k === 6 && l.side > 0); this.armless = false;
+      this.wound = mesh(woundGeometry(0.7), flesh); this.wound.matrixAutoUpdate = true; this.wound.visible = false;
+      // Prefemur and femur up to the knee, then tibia, tarsus and the claw, each bent a little further.
+      const S = this.severed = new THREE.Group(), L = this.lost.len, rad = legRad(P, this.lost) * 1.4, pts = [[0, 0, 0]];
+      for (const [f, ax, ay, az] of [[0.2, 0.05, 1, 0], [0.24, 0.02, 1, -0.06], [0.32, 0.55, 0.85, 0.1], [0.24, 0.95, 0.35, 0.15]]) pts.push(madd(pts[pts.length - 1], norm([ax, ay, az]), f * L));
+      const part = (geo, mat) => { const o = new THREE.Mesh(geo, mat); o.matrixAutoUpdate = false; S.add(o); return o; }, knob = painted(new THREE.SphereGeometry(1, 12, 8), () => col(P.colLeg, 0.8));
+      for (let k = 0; k < 4; k++) {
+        const r0 = rad * (1 - 0.18 * k); part(boneGeometry(0.8, P.colLeg), leg).matrix.copy(boneM(pts[k], pts[k + 1], r0));
+        if (k) part(knob, leg).matrix.makeScale(r0 * 1.15, r0 * 1.15, r0 * 1.15).setPosition(...pts[k]);
+      }
+      const foot = pts[4], knee = pts[2];
+      part(clawGeometry(P), claw).matrix.copy(boneM(foot, madd(foot, norm([0.7, -0.3, 0.2]), 0.09), rad * 0.45));   // the claw at the end of the leg
+      const wnd = new THREE.Mesh(woundGeometry(0.45), flesh); wnd.rotation.x = Math.PI; wnd.position.y = 0.01; S.add(wnd);
+      S.userData.grip = knee[1]; S.visible = false;
+      this.J = null; this.phase = 0; this.t = 0; this.v = 0; this.lift = 0; this.gape = 0.1; this.hd = null;
+    }
+    place(h, fw) { this.J = []; for (let i = 0; i <= this.A.N; i++) this.J.push(madd(h, fw, -i * this.A.L)); for (const l of this.legs) { l.foot = null; l.settled = true; l.swing = false; } this.hd = fw; }
+    follow(h) {   // the head leads, each joint follows at its own distance and bends at most yawLim from the one before
+      const J = this.J, A = this.A, lim = CENTI.yawLim * DEG; J[0] = h; let back = null;
+      for (let i = 1; i <= A.N; i++) {
+        let d = flat(sub(J[i], J[i - 1]));
+        if (back) { const a0 = Math.atan2(back[0], back[2]), e = wrapPi(Math.atan2(d[0], d[2]) - a0), c = clamp(e, -lim, lim); if (c !== e) d = [Math.sin(a0 + c), 0, Math.cos(a0 + c)]; }
+        J[i] = [J[i - 1][0] + d[0] * A.L, A.ride, J[i - 1][2] + d[2] * A.L]; back = d;
+      }
+    }
+    // a: { x, z, yaw }, where the head is and where it faces. look: what it looks at (world). at: { pos, roll } puts the
+    // head there, for a scare: the body rears up from the floor and comes down at the face.
+    pose(a, t, dt, look, { near = 0, gape = 0.12, at = null } = {}) {
+      const P = CENTI, A = this.A, N = A.N, L = A.L; this.group.visible = true;
+      this.lift += (near - this.lift) * (1 - Math.exp(-dt / 0.25)); this.gape += (gape - this.gape) * (1 - Math.exp(-dt / 0.08)); this.t = t;
+      const fw = [Math.sin(a.yaw), 0, Math.cos(a.yaw)], eye = look ? [look.x, look.y, look.z] : null;
+      let J, hd, back, stretch = 1, rearN = 0;
+      if (at) {
+        const p = [at.pos.x, at.pos.y, at.pos.z]; hd = norm(sub(eye, p));
+        const away = flat(sub(p, eye)), pivot = [eye[0] + away[0] * 1.35, A.ride, eye[2] + away[2] * 1.35], j0 = madd(p, hd, -A.Lh * 0.5);
+        const B = [pivot, madd(pivot, UPA, 1.3), madd(j0, hd, -0.8), j0], at3 = (s) => { const u = 1 - s; return add(add(mul(B[0], u * u * u), mul(B[1], 3 * u * u * s)), add(mul(B[2], 3 * u * s * s), mul(B[3], s * s * s))); };
+        const pts = [], acc = [0]; for (let k = 0; k <= 48; k++) { pts.push(at3(k / 48)); if (k) acc.push(acc[k - 1] + len(sub(pts[k], pts[k - 1]))); }
+        const S = acc[48], n = clamp(Math.round(S / L), 6, N - 3), along = (s) => { let k = 1; while (k < 48 && acc[k] < s) k++; return mix(pts[k - 1], pts[k], clamp((s - acc[k - 1]) / (acc[k] - acc[k - 1] || 1), 0, 1)); };
+        J = []; for (let k = 0; k <= n; k++) J.push(along(S * (n - k) / n));
+        for (let i = n + 1; i <= N; i++) J.push(madd(pivot, away, (i - n) * L));
+        this.J = null; this.v = 0; stretch = S / (n * L); rearN = n; back = away;
+        const u = orthoUp(UPA, hd), r = norm(cross(hd, u)); this.hu = norm(add(mul(u, Math.cos(at.roll)), mul(r, Math.sin(at.roll))));
+      } else {
+        const h = [a.x, A.ride, a.z];
+        if (!this.J || Math.hypot(h[0] - this.J[0][0], h[2] - this.J[0][2]) > 1.5) this.place(h, fw);
+        const ds = Math.hypot(h[0] - this.J[0][0], h[2] - this.J[0][2]); this.follow(h);
+        this.v += (ds / Math.max(dt, 1e-3) - this.v) * (1 - Math.exp(-dt / 0.2)); this.phase += ds / A.stride;
+        J = this.J.map((q) => q.slice());
+        const Au = P.undul * 0.55 * P.width * clamp(this.v / CENTI_V, 0, 1), lam = Math.max(4, N * 0.6);   // a travelling side wave with the legs
+        if (Au > 0) for (let i = 1; i <= N; i++) J[i] = madd(J[i], norm(cross(sub(this.J[i - 1], this.J[i]), UPA)), Au * sm(0, 0.35, i / N) * Math.sin(2 * Math.PI * (i / lam - this.phase * 0.5)));
+        const rear = clamp(this.lift / 0.3, 0, 1) * 55 * DEG, p = 6;   // near the player it rears up, from the seventh joint
+        if (rear > 0.01) { for (let k = p - 1; k >= 0; k--) { const f = flat(sub(this.J[k], this.J[k + 1])), ph = rear * (p - k) / p; J[k] = madd(J[k + 1], add(mul(f, Math.cos(ph)), mul(UPA, Math.sin(ph))), L); } rearN = p; }
+        back = flat(sub(J[N], J[0]));
+        const body = norm(sub(J[0], J[1])), want = clampDir(body, orthoUp(UPA, body), eye ? norm(sub(eye, J[0])) : fw, 40 * DEG, -25 * DEG, 50 * DEG);
+        this.hd = norm(mix(this.hd || want, want, 1 - Math.exp(-dt / 0.15))); hd = this.hd;
+        this.hu = orthoUp(mix(UPA, back, Math.abs(hd[1])), hd);
+      }
+      // Frames: the head, then segment i between joints i - 1 and i. Upright, the back faces away from the player.
+      const F = [{ c: madd(J[0], hd, A.Lh * 0.5), f: hd, u: this.hu }];
+      for (let i = 1; i <= N; i++) { const f = norm(sub(J[i - 1], J[i])); F.push({ c: mix(J[i - 1], J[i], 0.5), f, u: orthoUp(mix(UPA, back, Math.abs(f[1])), f) }); }
+      for (const fr of F) fr.r = norm(cross(fr.f, fr.u));
+      for (let i = 1; i <= N; i++) { const fr = F[i], s = A.seg[i].s; this.seg.setMatrixAt(i - 1, frameM(fr.c, fr.f, fr.u, fr.r, s, s, i <= rearN ? stretch : 1)); }
+      this.seg.instanceMatrix.needsUpdate = true;
+      this.head.matrix.copy(frameM(F[0].c, F[0].f, F[0].u, F[0].r)); this.head.matrixWorldNeedsUpdate = true;
+      const fl = F[N], sl = A.seg[N].s; this.tail.matrix.copy(frameM(madd(fl.c, fl.f, -L * 0.5), fl.f, fl.u, fl.r, sl, sl, sl));
+      // Legs: a wave runs from the head to the tail, left and right half a cycle apart. Off the floor they claw at the air.
+      const moving = this.v > 0.05, fan = (20 + 14 * (P.legGrow - 1)) * DEG, K = A.walkPairs; let n = 0;
+      for (const l of this.legs) {
+        const fr = F[l.seg], sg = A.seg[l.seg], hip = madd(madd(fr.c, fr.r, l.side * sg.w * 0.42), fr.u, -sg.h * 0.22), a1 = l.len * 0.44, b1 = l.len * 0.56; let foot;
+        if (l.kind === 'ult') foot = madd(madd(madd(hip, fr.f, -0.82 * l.len), fr.r, l.side * (0.36 + Math.sin(t * 2.1 + l.side) * 0.05) * l.len), fr.u, 0.05 * l.len);
+        else {
+          const k = (0.5 - l.k / (K - 1)) * 2 * fan, hr = flat(fr.r), hf = flat(fr.f), reach = 0.74 * l.len;
+          const nx = hip[0] + (l.side * hr[0] * Math.cos(k) + hf[0] * Math.sin(k)) * reach, nz = hip[2] + (l.side * hr[2] * Math.cos(k) + hf[2] * Math.sin(k)) * reach, neutral = [nx, 0, nz];
+          const ph = frac(this.phase - l.k / P.wave + (l.side < 0 ? 0.5 : 0)), stance = ph < P.duty;
+          if (!moving) { l.foot = l.foot ? mix(l.foot, neutral, dt > 0 ? 1 - Math.exp(-dt * 10) : 1) : neutral.slice(); l.foot[1] = 0; l.swing = false; l.settled = true; foot = l.foot; }
+          else {
+            if (l.settled) { l.settled = false; l.swing = !stance; if (!l.foot) l.foot = neutral.slice(); l.lift = l.foot.slice(); }
+            const to = [neutral[0] + hf[0] * A.span * 0.5, 0, neutral[2] + hf[2] * A.span * 0.5];
+            if (stance && l.swing) { l.swing = false; l.foot = to; }
+            else if (!stance && !l.swing) { l.swing = true; l.lift = l.foot.slice(); }
+            if (l.swing) { const u = (ph - P.duty) / (1 - P.duty); foot = madd(mix(l.lift, to, sm(0, 1, u)), UPA, Math.min(0.28 * l.len, 0.45 * A.span + 0.08 * l.len) * Math.sin(Math.PI * u)); }
+            else foot = l.foot;
+          }
+          const air = sm(A.ride + 0.15, A.ride + 0.55, hip[1]);
+          if (air > 0) { l.settled = true; foot = mix(foot, madd(madd(madd(hip, fr.r, l.side * 0.6 * l.len), fr.f, (0.12 + 0.2 * Math.sin(t * 11 + l.k * 1.3 + l.side)) * l.len), fr.u, -0.4 * l.len), air); }
+        }
+        const q = ik(hip, foot, a1, b1, add(mul(fr.u, 0.75), mul(fr.r, l.side))), rad = legRad(P, l);
+        if (l === this.lost && this.armless) { this.fem.setMatrixAt(n, GONE); this.tib.setMatrixAt(n, GONE); this.wound.position.set(...hip); this.wound.quaternion.setFromUnitVectors(V3(0, 1, 0), V3(...mul(fr.r, l.side)).normalize()); }
+        else { this.fem.setMatrixAt(n, boneM(hip, q.knee, rad)); this.tib.setMatrixAt(n, boneM(q.knee, q.foot, rad * 0.8)); }
+        n++;
+      }
+      this.wound.visible = this.armless; this.fem.instanceMatrix.needsUpdate = this.tib.instanceMatrix.needsUpdate = true;
+      // The venom claws, under the head; they open with the mouth.
+      const h0 = F[0], f1 = F[1], s1 = A.seg[1]; n = 0;
+      for (const l of this.forc) {
+        const hip = madd(madd(f1.c, f1.r, l.side * s1.w * 0.42), f1.u, -s1.h * 0.22), g = clamp(this.gape, 0, 1.2);
+        const tip = madd(madd(madd(h0.c, h0.f, A.Lh * (0.62 + 0.15 * g)), h0.u, -A.halfH * 0.5), h0.r, l.side * P.width * (0.05 + 0.4 * g));
+        const q = ik(hip, tip, l.len * 0.55, l.len * 0.6, add(mul(h0.r, l.side), mul(h0.u, -0.3))), rad = P.width * 0.085;
+        this.claw.setMatrixAt(n++, boneM(hip, q.knee, rad)); this.claw.setMatrixAt(n++, boneM(q.knee, q.foot, rad * 0.9));
+      }
+      this.claw.instanceMatrix.needsUpdate = true;
+      // Antennae: they feel ahead, and whip about at a strike.
+      const w = P.width, h = w * P.flat, sl2 = P.antenna * w / this.nA, quick = at ? 4 : 1; let k = 0;
+      for (const sd of [1, -1]) {
+        let p = madd(madd(madd(h0.c, h0.f, A.Lh * 0.42), h0.u, h * 0.12), h0.r, sd * w * 0.2); const wob = Math.sin(t * 2.3 * quick + sd * 1.7), wob2 = Math.sin(t * 1.7 * quick + sd);
+        for (let s = 0; s < this.nA; s++) {
+          const q = s / this.nA, a2 = sd * (0.32 + 0.35 * q + 0.12 * wob * (0.3 + q)), b2 = 0.22 - 0.5 * q * q + 0.1 * wob2 * q;
+          const d = norm(add(add(mul(h0.f, Math.cos(a2) * Math.cos(b2)), mul(h0.r, Math.sin(a2) * Math.cos(b2))), mul(h0.u, Math.sin(b2)))), p2 = madd(p, d, sl2);
+          this.ant.setMatrixAt(k++, boneM(p, p2, Math.max(0.022 * w * (1 - 0.75 * q), 0.007 * w))); p = p2;
+        }
+      }
+      this.ant.instanceMatrix.needsUpdate = true;
+    }
+  }
+  return { View, anatomy };
+})();
 // ---- Vending machines ----
 // Local frame: back on z = 0, front at z = VEND.d, standing on y = 0.
 function drawn(w, h, fn) { const c = document.createElement('canvas'); c.width = w; c.height = h; fn(c.getContext('2d'), w, h); const t = texture(c); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return t; }
@@ -1761,7 +1804,7 @@ function vendingMachine(kind) {
 let views = [], warm = false, scareLight = null, shake = 0, darkness = 0, hadMonsters = false;
 function addMonsters() {
   views = []; scareLight = null; if (!opt.monsters) return;
-  for (let i = 0; i < 1; i++) { const v = new MonsterView(i); views.push(v); scene.add(v.group, v.severed); }
+  for (let i = 0; i < 1; i++) { const v = new Centipede.View(i); views.push(v); scene.add(v.group, v.severed); }
   scareLight = new THREE.PointLight(0xffe2c0, 0, 3, 1.5); scene.add(scareLight);   // always there, so that no shader is built at the worst moment
 }
 const smooth01 = (t) => { const x = clamp(t, 0, 1); return x * x * (3 - 2 * x); };
@@ -1809,7 +1852,7 @@ function stepMonsters(dt) {
   for (const e of h.step({ x: rig.x, z: rig.z, lean, clear: h.phase === 'lurk' ? clearAhead() : 2 }, opt.speed * opt.monSpeed / 100, dt)) {
     if (e === 'rustle') rustle(h.rustles > 1);
     else if (e === 'scare') { scream(1.35); shake = 1; shotN = 0; }
-    else if (e === 'run') flash('That is not a rose', 'It wants its arm back. Go around it, home to the machines.');
+    else if (e === 'run') flash('That is not a rose', 'It wants its leg back. Go around it, home to the machines.');
     else if (e === 'caught') { scream(1.3, 0.85); shake = 1; flashMsg = null; shotN = 0; }
     else if (e === 'over') { restart(); return; }
   }
@@ -2092,7 +2135,18 @@ function apply() {
 $('btnCamera').onclick = () => play('camera'); $('btnKeys').onclick = () => play('keys'); $('btnDemo').onclick = () => play('demo'); $('btnGate').onclick = enterFull; $('btnPlace').onclick = () => { if (gather) gather.any = true; };
 for (const b of document.querySelectorAll('[data-mode]')) b.onclick = () => play(b.dataset.mode);
 $('btnCentre').onclick = startCentre; $('btnPause').onclick = togglePause; $('btnFull').onclick = fullScreen; $('btnPhotos').onclick = downloadPhotos; $('btnPanel').onclick = togglePanel;
-$('btnNew').onclick = () => newMaze(nextSeed()); $('btnRestart').onclick = () => { resetHead(); restart(); startCentre(); };
+$('btnNew').onclick = () => newMaze(nextSeed());
+// As after the ambush, from where the player stands: the rose is the leg, the walls have changed, the centipede is out.
+$('btnNightmare').onclick = () => {
+  if (!opt.monsters) { opt.monsters = true; save(); refresh(); newMaze(seed); }
+  if (mode === 'none') setMode('keys', true);   // no full screen for a check
+  const h = hunt; if (!h || won) return;
+  if (!carrying) { carrying = true; h.take(); }
+  h.cell = cellAt(maze, rig.x, rig.z); h.monsters = []; h.killer = null; h.rustles = 2; h.spawn(2.6); h.to('hunt', 0, 'run');
+  if (!walled) { walled = true; showWalls(); }
+  showRose(); renderer.shadowMap.needsUpdate = true; shake = 0; silence(); setBanner(); $('panel').classList.add('off');
+  flash('That is not a rose', 'It wants its leg back. Go around it, home to the machines.');
+}; $('btnRestart').onclick = () => { resetHead(); restart(); startCentre(); };
 $('optSeed').onchange = () => newMaze(clamp(Math.round(+$('optSeed').value) || 1, 1, 999999));
 $('optTheme').onchange = () => { opt.theme = $('optTheme').value; save(); build(); };
 $('optLens').onchange = () => setLens($('optLens').value === 'fisheye');
@@ -2383,7 +2437,7 @@ function draw(dt, now = performance.now()) {
   holdRose(now); drawMonsters(dt, now);
   if (warm) {   // draw them once, unseen, so that the first real sight does not stutter
     warm = false; if (sets) for (const o of [...sets.before, ...sets.after]) o.visible = true;
-    views.forEach((v, i) => v.pose({ x: rig.x - Math.sin(rig.yaw) * 4, z: rig.z - Math.cos(rig.yaw) * 4, yaw: rig.yaw, walked: i, height: 3 }, 0, 0, null));
+    views.forEach((v, i) => { v.pose({ x: rig.x - Math.sin(rig.yaw) * 4, z: rig.z - Math.cos(rig.yaw) * 4, yaw: rig.yaw, walked: i, height: 3 }, 0, 0, null); v.J = null; });
     if (opt.fisheye) renderFisheye(); else renderer.render(scene, camera);
     showWalls(); drawMonsters(dt, now); if (theme === 'hedge') renderer.shadowMap.needsUpdate = true;
   }
