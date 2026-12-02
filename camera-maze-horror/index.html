@@ -145,6 +145,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     <h2>Monster</h2>
     <label class="tog"><input type="checkbox" data-opt="monsters"><span>A monster that hunts you</span></label>
     <div id="monsterRows"></div>
+    <label class="tog" id="stirRow"><input type="checkbox" data-opt="stirFile"><span>The stirring before the ambush is monster2.mp3, not leaves</span></label>
     <label class="tog" id="heartRow"><input type="checkbox" data-opt="heartbeat"><span>Your heartbeat, faster as it comes near</span></label>
     <div class="btns" id="feetBtns"><button id="btnFeet" title="It walks past in front of you, from left to right">Hear it walk</button></div>
     <div class="btns"><button id="btnNightmare" title="To check it: you hold the leg, the walls have changed and the centipede is out">Skip to the nightmare</button></div>
@@ -543,7 +544,7 @@ const MazeCore = (() => {
   // only rears up and threatens (THREAT_T, standing still), then comes on, and for SPARE_T more it cannot strike: room to
   // run, and the chase. Being reached after that ends the run.
   // sees: how near, in cells of path, the player can come before it takes notice. round: how far it strays from its post.
-  const THREAT_T = 2.2, SPARE_T = 1.8, NOSE = 0.5;   // NOSE: it comes no nearer to the player than this; the player is pushed off its body further out
+  const THREAT_T = 2.2, SPARE_T = 1.8, NOSE = 0.5, CHASE = 1.3;   // CHASE: how much faster it runs once it has reared up at you   // NOSE: it comes no nearer to the player than this; the player is pushed off its body further out
   const LOOPS = 0.35, MON_SPEED = 0.7, CATCH_R = 0.85, MON_R = 0.3, SCARE_T = 2.3, CAUGHT_T = 3.4, LEAN_IN = 0.65, STRIDE = 1.9;
   const KIND = { pace: 1, height: 1.62, sees: 5, round: 4 };
   class Hunt {
@@ -554,8 +555,8 @@ const MazeCore = (() => {
     }
     // player: { x, z, lean (0..1: how far in toward the screen), clear (free metres ahead) }. speed: the player's fastest walk.
     // Returns what happened: 'rustle', 'scare', 'run', 'threat', 'caught', 'over'.
-    step(player, speed, dt) {
-      this.events = []; this.t += dt;
+    step(player, speed, dt, chase = CHASE) {
+      this.events = []; this.t += dt; if (this.warned) speed *= chase;
       const cell = cellAt(this.m, player.x, player.z);
       if (cell !== this.cell) this.moved(cell);
       if (this.phase === 'calm') { if (this.carrying && this.cell !== this.m.rose && (this.turns >= 1 || this.fromRose[this.cell] >= 2)) { this.rustles = 1; this.to('lurk', 2 + this.R() * 1.5, 'rustle'); } }
@@ -707,7 +708,7 @@ const MazeCore = (() => {
     }
   }
 
-  return { DEG, PITCH, THICK, DIRS, DEFAULTS, REST, CHANNELS, TURN_SPAN, BACK_START, BODY_R, HEAD_R, EYE, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, distances, path, index, moveCircle, clearance, headFromMatrix, PLACE, placeHint, meanHead, relative, OneEuro, HeadFilter, walkFromLean, lookOffset, turnFromYaw, lensK, lensRadius, lensAngle, lensLimit, lensHalf, LOOPS, MON_SPEED, CATCH_R, MON_R, THREAT_T, SPARE_T, NOSE, SCARE_T, CAUGHT_T, LEAN_IN, STRIDE, KIND, SIGHT, view, stubAt, Hunt, Glance, Rig, DemoHead };
+  return { DEG, PITCH, THICK, DIRS, DEFAULTS, REST, CHANNELS, TURN_SPAN, BACK_START, BODY_R, HEAD_R, EYE, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, distances, path, index, moveCircle, clearance, headFromMatrix, PLACE, placeHint, meanHead, relative, OneEuro, HeadFilter, walkFromLean, lookOffset, turnFromYaw, lensK, lensRadius, lensAngle, lensLimit, lensHalf, LOOPS, MON_SPEED, CATCH_R, MON_R, THREAT_T, SPARE_T, NOSE, CHASE, SCARE_T, CAUGHT_T, LEAN_IN, STRIDE, KIND, SIGHT, view, stubAt, Hunt, Glance, Rig, DemoHead };
 })();
 
 const CMTests = {
@@ -906,6 +907,9 @@ const CMTests = {
         const h4 = new C.Hunt(m, seed); h4.phase = 'hunt'; h4.cell = h4.m.rose; h4.spawn(0); h4.warned = true; const b4 = h4.monsters[0]; b4.spare = 1e9; let near4 = 9;
         for (let q = 0; q < 30; q += dt) { h4.step(at(by, {}), 1.3, dt); near4 = Math.min(near4, Math.hypot(b4.x - at(by, {}).x, b4.z - at(by, {}).z)); }
         check('when it cannot strike it comes up to your nose, not into you', near4 >= C.NOSE - 1e-6 && near4 < C.NOSE + 0.2, [seed, near4]);
+        const runs = (warned) => { const h5 = new C.Hunt(m, seed); h5.phase = 'hunt'; h5.cell = h5.m.rose; h5.spawn(0); h5.warned = warned; const b5 = h5.monsters[0]; b5.mood = 'hunt'; b5.moodT = 1e9;
+          for (let q = 0; q < 2; q += dt) h5.step(at(h5.m.rose, {}), 1.3, dt); return b5.walked; };
+        check('once it has reared up at you it runs faster', Math.abs(runs(true) / runs(false) - C.CHASE) < 0.05, [seed, runs(true), runs(false)]);
       }
     }
     for (let seed = 1; seed <= 6; seed++) {   // they keep moving
@@ -941,14 +945,14 @@ const CMTests = {
 </script>
 <script type="module">
 import * as THREE from 'three';
-const { DEG, THICK, BODY_R, HEAD_R, clamp, wrapPi, moveCircle, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, index, clearance, Hunt, Glance, KIND, stubAt, LOOPS, MON_SPEED, SCARE_T, CAUGHT_T, STRIDE, headFromMatrix, PLACE, placeHint, meanHead, relative, HeadFilter, walkFromLean, turnFromYaw, lensK, lensRadius, lensAngle, lensHalf, Rig, DemoHead, DEFAULTS, REST, TURN_SPAN, BACK_START } = MazeCore;
+const { DEG, THICK, BODY_R, HEAD_R, clamp, wrapPi, moveCircle, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, index, clearance, Hunt, Glance, KIND, stubAt, LOOPS, MON_SPEED, CHASE, SCARE_T, CAUGHT_T, STRIDE, headFromMatrix, PLACE, placeHint, meanHead, relative, HeadFilter, walkFromLean, turnFromYaw, lensK, lensRadius, lensAngle, lensHalf, Rig, DemoHead, DEFAULTS, REST, TURN_SPAN, BACK_START } = MazeCore;
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const stage = $('stage'), video = $('video');
 
 // ---- Settings ----
 const KEY = 'camera-maze-horror.v1';
-const BASE = { ...DEFAULTS, fov: 75, fisheye: true, feFov: 150, curve: 50, circle: false, smooth: 45, hud: true, video: true, hideCam: true, minimap: false, monsters: true, photos: true, music: true, monSpeed: 100 * MON_SPEED, heartbeat: false, comfort: true, sound: true, theme: 'hedge', size: 8 };
+const BASE = { ...DEFAULTS, fov: 75, fisheye: true, feFov: 150, curve: 50, circle: false, smooth: 45, hud: true, video: true, hideCam: true, minimap: false, monsters: true, photos: true, music: true, monSpeed: 100 * MON_SPEED, chase: 100 * CHASE, heartbeat: false, stirFile: false, comfort: true, sound: true, theme: 'hedge', size: 8 };
 const opt = { ...BASE };
 try {
   const o = JSON.parse(localStorage.getItem(KEY) || '{}');
@@ -984,7 +988,8 @@ const SLIDERS = {
     ['leanFull', 'Fastest at', 10, 40, 1, (v) => v + ' %', 'How much closer for the fastest walk'],
   ],
 };
-SLIDERS.monsterRows = [['monSpeed', 'Speed', 40, 120, 5, (v) => v + ' %', 'How fast they come, compared with your fastest walk']];
+SLIDERS.monsterRows = [['monSpeed', 'Speed', 40, 120, 5, (v) => v + ' %', 'How fast they come, compared with your fastest walk'],
+  ['chase', 'Chase', 100, 200, 5, (v) => v + ' %', 'How much faster it runs once it has reared up at you the first time']];
 const refreshers = [];
 for (const [box, rows] of Object.entries(SLIDERS)) for (const [k, label, min, max, step, fmt, title] of rows) {
   const row = document.createElement('label'); row.className = 'row'; row.title = title;
@@ -2029,7 +2034,7 @@ function stepMonsters(dt) {
   if (won || (!held && (mode === 'camera' ? !headOn || paused : mode === 'demo' && paused))) return;
   const lean = mode === 'camera' && opt.leanWalk ? head.lean / opt.leanFull : rig.vel / opt.speed;
   const before = h.monsters.map((a) => Math.floor(a.walked / (a.height / 6) / STRIDE));
-  for (const e of h.step({ x: rig.x, z: rig.z, lean, clear: h.phase === 'lurk' ? clearAhead() : 2 }, opt.speed * opt.monSpeed / 100, dt)) {
+  for (const e of h.step({ x: rig.x, z: rig.z, lean, clear: h.phase === 'lurk' ? clearAhead() : 2 }, opt.speed * opt.monSpeed / 100, dt, opt.chase / 100)) {
     if (e === 'rustle') rustle(h.rustles > 1);
     else if (e === 'scare') { shriek(); shake = 1; shotN = 0; }
     else if (e === 'run') flash('That is not a rose', 'It wants its leg back. Go around it, home to the machines.');
@@ -2310,7 +2315,7 @@ function apply() {
   $('btnPause').disabled = mode === 'keys'; $('btnCentre').disabled = mode === 'demo';
   $('hud').hidden = !opt.hud || mode === 'keys' || mode === 'none'; $('map').hidden = !opt.minimap || mode === 'none';
   $('btnWalk').classList.toggle('show', mode === 'keys' || (mode === 'camera' && !opt.leanWalk));
-  $('monsterRows').hidden = $('heartRow').hidden = $('feetBtns').hidden = $('photoRow').hidden = $('photoBtns').hidden = !opt.monsters; if (!opt.photos) { clearPhotos(); album = []; } photoButton(); $('normalBox').hidden = opt.fisheye; $('fisheyeBox').hidden = !opt.fisheye;
+  $('monsterRows').hidden = $('stirRow').hidden = $('heartRow').hidden = $('feetBtns').hidden = $('photoRow').hidden = $('photoBtns').hidden = !opt.monsters; if (!opt.photos) { clearPhotos(); album = []; } photoButton(); $('normalBox').hidden = opt.fisheye; $('fisheyeBox').hidden = !opt.fisheye;
   camera.fov = opt.fov; camera.updateProjectionMatrix(); lens.stale = true;
 }
 $('btnCamera').onclick = () => play('camera'); $('btnKeys').onclick = () => play('keys'); $('btnDemo').onclick = () => play('demo'); $('btnGate').onclick = enterFull; $('btnPlace').onclick = () => { if (gather) gather.any = true; };
@@ -2547,7 +2552,7 @@ function playSample(k, out, gain = 1, t = audio.currentTime) {   // false if it 
 function rustle(near) {   // something moves behind the hedge; the second time on the other side, and nearer
   if (!soundOn()) return;
   rustleSide = near ? -rustleSide : Math.random() < 0.5 ? -1 : 1; const r = near ? 1.6 : 2.8, yaw = rig.yaw + rustleSide * (near ? 1.5 : 2.2), p = place(audio, rig.x - Math.sin(yaw) * r, 1.6, rig.z - Math.cos(yaw) * r); p.connect(audio.bus);
-  if (playSample('stir', p, near ? 2.4 : 2)) return;
+  if (opt.stirFile && playSample('stir', p, near ? 2.4 : 2)) return;
   for (let i = 0; i < 9; i++) burst(p, audio.currentTime + 0.1 + i * 0.07 + Math.random() * 0.05, (walled ? 500 : 2400) + Math.random() * 2000, 0.8, 0.12, 0.5 * Math.random());
 }
 function shriek() {   // the ambush
