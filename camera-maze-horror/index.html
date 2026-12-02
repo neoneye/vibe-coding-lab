@@ -891,7 +891,7 @@ const CMTests = {
 </script>
 <script type="module">
 import * as THREE from 'three';
-const { DEG, THICK, clamp, wrapPi, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, index, clearance, Hunt, Glance, KIND, stubAt, LOOPS, MON_SPEED, SCARE_T, CAUGHT_T, STRIDE, headFromMatrix, PLACE, placeHint, meanHead, relative, HeadFilter, walkFromLean, turnFromYaw, lensK, lensRadius, lensAngle, lensHalf, Rig, DemoHead, DEFAULTS, REST, TURN_SPAN, BACK_START } = MazeCore;
+const { DEG, THICK, clamp, wrapPi, moveCircle, rng, makeMaze, centre, cellAt, VEND, startSpot, PICK_R, roseSpot, atMachines, index, clearance, Hunt, Glance, KIND, stubAt, LOOPS, MON_SPEED, SCARE_T, CAUGHT_T, STRIDE, headFromMatrix, PLACE, placeHint, meanHead, relative, HeadFilter, walkFromLean, turnFromYaw, lensK, lensRadius, lensAngle, lensHalf, Rig, DemoHead, DEFAULTS, REST, TURN_SPAN, BACK_START } = MazeCore;
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const stage = $('stage'), video = $('video');
@@ -1606,6 +1606,19 @@ const Centipede = (() => {
   }
   const GONE = new THREE.Matrix4().makeScale(0, 0, 0);
   const legRad = (P, l) => P.legThick * Math.sqrt(l.len * P.width) * (l.kind === 'ult' ? 0.8 : 1);
+  // The walls: the body slides along them as the player does, legs and antennae stop at them.
+  const BODY_GAP = 0.42, free = (p, r) => !maze || clearance(maze, p[0], p[2]) >= r;
+  const pushOut = (p) => { if (!maze) return p; const q = moveCircle(maze, { x: p[0], z: p[2] }, 0, 0, BODY_GAP); return [q.x, p[1], q.z]; };
+  const line = (a, b) => { for (let k = 1; k <= 6; k++) if (!free(mix(a, b, k / 6), 0.001)) return false; return true; };   // no wall on the way
+  function stop(a, b, r) {   // b, or r short of the first wall on the way to it from a
+    const L = Math.hypot(b[0] - a[0], b[2] - a[2]); if (L < 1e-6 || !free(a, 0.001)) return b;
+    const n = Math.ceil(L / 0.03);
+    for (let k = 1; k <= n; k++) if (!free(mix(a, b, k / n), 0.001)) {
+      let lo = (k - 1) / n, hi = k / n; for (let it = 0; it < 12; it++) { const t = (lo + hi) / 2; if (free(mix(a, b, t), 0.001)) lo = t; else hi = t; }   // where it meets the wall
+      return mix(a, b, Math.max(0, lo - r / L));
+    }
+    return b;
+  }
 
   class View {
     constructor(i) {
@@ -1645,13 +1658,21 @@ const Centipede = (() => {
       S.userData.grip = knee[1]; S.visible = false;
       this.J = null; this.phase = 0; this.t = 0; this.v = 0; this.lift = 0; this.gape = 0.1; this.hd = null;
     }
-    place(h, fw) { this.J = []; for (let i = 0; i <= this.A.N; i++) this.J.push(madd(h, fw, -i * this.A.L)); for (const l of this.legs) { l.foot = null; l.settled = true; l.swing = false; } this.hd = fw; }
+    place(h, fw) {   // laid out behind the head on free floor, turning away from walls as far as its joints let it
+      const A = this.A, lim = CENTI.yawLim * DEG; let a = Math.atan2(-fw[0], -fw[2]); this.J = [h];
+      for (let i = 1; i <= A.N; i++) {
+        const at = (b) => [this.J[i - 1][0] + Math.sin(b) * A.L, A.ride, this.J[i - 1][2] + Math.cos(b) * A.L];
+        let best = a; for (let k = 0; k <= 10; k++) { const b = a + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * lim; if (free(at(b), BODY_GAP)) { best = b; break; } }
+        a = best; this.J.push(at(a));
+      }
+      for (const l of this.legs) { l.foot = null; l.settled = true; l.swing = false; } this.hd = fw;
+    }
     follow(h) {   // the head leads, each joint follows at its own distance and bends at most yawLim from the one before
       const J = this.J, A = this.A, lim = CENTI.yawLim * DEG; J[0] = h; let back = null;
       for (let i = 1; i <= A.N; i++) {
         let d = flat(sub(J[i], J[i - 1]));
         if (back) { const a0 = Math.atan2(back[0], back[2]), e = wrapPi(Math.atan2(d[0], d[2]) - a0), c = clamp(e, -lim, lim); if (c !== e) d = [Math.sin(a0 + c), 0, Math.cos(a0 + c)]; }
-        J[i] = [J[i - 1][0] + d[0] * A.L, A.ride, J[i - 1][2] + d[2] * A.L]; back = d;
+        J[i] = pushOut([J[i - 1][0] + d[0] * A.L, A.ride, J[i - 1][2] + d[2] * A.L]); back = d;
       }
     }
     // a: { x, z, yaw }, where the head is and where it faces. look: what it looks at (world). at: { pos, roll } puts the
@@ -1668,7 +1689,7 @@ const Centipede = (() => {
         const pts = [], acc = [0]; for (let k = 0; k <= 48; k++) { pts.push(at3(k / 48)); if (k) acc.push(acc[k - 1] + len(sub(pts[k], pts[k - 1]))); }
         const S = acc[48], n = clamp(Math.round(S / L), 6, N - 3), along = (s) => { let k = 1; while (k < 48 && acc[k] < s) k++; return mix(pts[k - 1], pts[k], clamp((s - acc[k - 1]) / (acc[k] - acc[k - 1] || 1), 0, 1)); };
         J = []; for (let k = 0; k <= n; k++) J.push(along(S * (n - k) / n));
-        for (let i = n + 1; i <= N; i++) J.push(madd(pivot, away, (i - n) * L));
+        for (let i = n + 1; i <= N; i++) J.push(pushOut(madd(pivot, away, (i - n) * L)));
         this.J = null; this.v = 0; stretch = S / (n * L); rearN = n; back = away;
         const u = orthoUp(UPA, hd), r = norm(cross(hd, u)); this.hu = norm(add(mul(u, Math.cos(at.roll)), mul(r, Math.sin(at.roll))));
       } else {
@@ -1681,6 +1702,7 @@ const Centipede = (() => {
         if (Au > 0) for (let i = 1; i <= N; i++) J[i] = madd(J[i], norm(cross(sub(this.J[i - 1], this.J[i]), UPA)), Au * sm(0, 0.35, i / N) * Math.sin(2 * Math.PI * (i / lam - this.phase * 0.5)));
         const rear = clamp(this.lift / 0.3, 0, 1) * 55 * DEG, p = 6;   // near the player it rears up, from the seventh joint
         if (rear > 0.01) { for (let k = p - 1; k >= 0; k--) { const f = flat(sub(this.J[k], this.J[k + 1])), ph = rear * (p - k) / p; J[k] = madd(J[k + 1], add(mul(f, Math.cos(ph)), mul(UPA, Math.sin(ph))), L); } rearN = p; }
+        for (let i = 1; i <= N; i++) J[i] = pushOut(J[i]);   // the side wave does not swing it into a wall
         back = flat(sub(J[N], J[0]));
         const body = norm(sub(J[0], J[1])), want = clampDir(body, orthoUp(UPA, body), eye ? norm(sub(eye, J[0])) : fw, 40 * DEG, -25 * DEG, 50 * DEG);
         this.hd = norm(mix(this.hd || want, want, 1 - Math.exp(-dt / 0.15))); hd = this.hd;
@@ -1688,7 +1710,7 @@ const Centipede = (() => {
       }
       // Frames: the head, then segment i between joints i - 1 and i. Upright, the back faces away from the player.
       const F = [{ c: madd(J[0], hd, A.Lh * 0.5), f: hd, u: this.hu }];
-      for (let i = 1; i <= N; i++) { const f = norm(sub(J[i - 1], J[i])); F.push({ c: mix(J[i - 1], J[i], 0.5), f, u: orthoUp(mix(UPA, back, Math.abs(f[1])), f) }); }
+      for (let i = 1; i <= N; i++) { const e = sub(J[i - 1], J[i]), f = len(e) > 1e-4 ? norm(e) : F[i - 1].f; F.push({ c: mix(J[i - 1], J[i], 0.5), f, u: orthoUp(mix(UPA, back, Math.abs(f[1])), f) }); }
       for (const fr of F) fr.r = norm(cross(fr.f, fr.u));
       for (let i = 1; i <= N; i++) { const fr = F[i], s = A.seg[i].s; this.seg.setMatrixAt(i - 1, frameM(fr.c, fr.f, fr.u, fr.r, s, s, i <= rearN ? stretch : 1)); }
       this.seg.instanceMatrix.needsUpdate = true;
@@ -1715,7 +1737,12 @@ const Centipede = (() => {
           const air = sm(A.ride + 0.15, A.ride + 0.55, hip[1]);
           if (air > 0) { l.settled = true; foot = mix(foot, madd(madd(madd(hip, fr.r, l.side * 0.6 * l.len), fr.f, (0.12 + 0.2 * Math.sin(t * 11 + l.k * 1.3 + l.side)) * l.len), fr.u, -0.4 * l.len), air); }
         }
-        const q = ik(hip, foot, a1, b1, add(mul(fr.u, 0.75), mul(fr.r, l.side))), rad = legRad(P, l);
+        const st = stop(free(hip, 0.001) ? hip : fr.c, foot, 0.05), short = Math.hypot(foot[0] - st[0], foot[2] - st[2]);   // against a wall the foot goes up it
+        if (short > 1e-4) st[1] = Math.min(hip[1] + 0.5 * l.len, foot[1] + short);
+        foot = st;
+        // The knee bends up and out; where that would go into a wall, up, then inward, then the foot comes in.
+        const rad = legRad(P, l), prefs = [add(mul(fr.u, 0.75), mul(fr.r, l.side)), fr.u, add(fr.u, mul(fr.r, -l.side)), UPA]; let q;
+        for (let tries = 0; tries < 8; tries++) { q = ik(hip, foot, a1, b1, prefs[tries % 4]); if (line(hip, q.knee) && line(q.knee, q.foot)) break; if (tries % 4 === 3) foot = mix(hip, foot, 0.6); }
         if (l === this.lost && this.armless) { this.fem.setMatrixAt(n, GONE); this.tib.setMatrixAt(n, GONE); this.wound.position.set(...hip); this.wound.quaternion.setFromUnitVectors(V3(0, 1, 0), V3(...mul(fr.r, l.side)).normalize()); }
         else { this.fem.setMatrixAt(n, boneM(hip, q.knee, rad)); this.tib.setMatrixAt(n, boneM(q.knee, q.foot, rad * 0.8)); }
         n++;
@@ -1736,7 +1763,10 @@ const Centipede = (() => {
         let p = madd(madd(madd(h0.c, h0.f, A.Lh * 0.42), h0.u, h * 0.12), h0.r, sd * w * 0.2); const wob = Math.sin(t * 2.3 * quick + sd * 1.7), wob2 = Math.sin(t * 1.7 * quick + sd);
         for (let s = 0; s < this.nA; s++) {
           const q = s / this.nA, a2 = sd * (0.32 + 0.35 * q + 0.12 * wob * (0.3 + q)), b2 = 0.22 - 0.5 * q * q + 0.1 * wob2 * q;
-          const d = norm(add(add(mul(h0.f, Math.cos(a2) * Math.cos(b2)), mul(h0.r, Math.sin(a2) * Math.cos(b2))), mul(h0.u, Math.sin(b2)))), p2 = madd(p, d, sl2);
+          const dir = (a3, b3) => norm(add(add(mul(h0.f, Math.cos(a3) * Math.cos(b3)), mul(h0.r, Math.sin(a3) * Math.cos(b3))), mul(h0.u, Math.sin(b3))));
+          let d = dir(a2, b2), p2 = madd(p, d, sl2);
+          for (let n = 1; n <= 8 && free(p, 0.02) && !free(p2, 0.02); n++) { d = dir(a2 - sd * 0.25 * n, b2 + 0.12 * n); p2 = madd(p, d, sl2); }   // bent aside by a wall
+          p2 = stop(p, p2, 0.01);
           this.ant.setMatrixAt(k++, boneM(p, p2, Math.max(0.022 * w * (1 - 0.75 * q), 0.007 * w))); p = p2;
         }
       }
