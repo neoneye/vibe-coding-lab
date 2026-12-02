@@ -268,19 +268,48 @@ const MazeCore = (() => {
       carve(x, z, d);
       if (square(x, z) || square(x - (d.dx ? 0 : 1), z - (d.dx ? 1 : 0))) { open[id(x, z)] &= ~d.b; open[id(x + d.dx, z + d.dz)] &= ~d.o; } else more--;
     }
-    // Stubs, one at a time: in the farthest view, at the opening nearest to the middle of it. None beside the machines.
-    const first = DIRS.find((q) => open[m.start] & q.b), keep = new Set([m.start * 16 + first.b, (m.start + first.dz * w + first.dx) * 16 + first.o]), dull = new Set();
+    // Gates: a passage across with three or four doors side by side. A row of cells open to each other, each with an
+    // opening the same way, and walls between the cells beyond, whose ends stand between the doors.
+    const doors = [], hall = [], list = [], used = new Uint8Array(w * h); used[m.start] = 1; for (const d of DIRS) if (open[m.start] & d.b) used[m.start + d.dz * w + d.dx] = 1;
+    const gates = Math.max(1, Math.round(w * h / 18)), cells = shuffled([...Array(w * h).keys()]);
+    for (let made = 0, c = 0; c < cells.length && made < gates; c++) for (const along of shuffled([DIRS[1], DIRS[2]])) {
+      const x0 = cells[c] % w, z0 = Math.floor(cells[c] / w), sides = shuffled(along.dx ? [DIRS[0], DIRS[2]] : [DIRS[1], DIRS[3]]);
+      let ok = false;
+      for (const side of sides) for (const k of R() < 0.5 ? [4, 3] : [3, 4]) {
+        if (ok) break;
+        const A = [], B = []; for (let j = 0; j < k; j++) { const x = x0 + along.dx * j, z = z0 + along.dz * j; A.push([x, z]); B.push([x + side.dx, z + side.dz]); }
+        if (![...A, ...B].every(([x, z]) => inside(x, z) && !used[id(x, z)])) continue;
+        const was = open.slice();
+        const shut = (x, z, d) => { if (inside(x + d.dx, z + d.dz)) { open[id(x, z)] &= ~d.b; open[id(x + d.dx, z + d.dz)] &= ~d.o; } };
+        for (let j = 0; j < k; j++) { carve(...A[j], side); if (j) { carve(...A[j - 1], along); shut(...B[j - 1], along); } }
+        if (k === 4) { shut(...A[0], back(along)); shut(...A[3], along); }   // a hall with walls at its ends, or the line is too long
+        let fine = distances(m, m.start).every((q) => q >= 0);
+        for (let j = 0; j < k && fine; j++) fine = run(...A[j], side) <= RUN + 1 && (!j || run(...A[j - 1], along) <= RUN + 1);
+        for (let z = 0; z < h && fine; z++) for (let x = 0; x < w && fine; x++) if (square(x, z)) fine = false;
+        if (!fine) { open.set(was); continue; }
+        for (const [x, z] of [...A, ...B]) used[id(x, z)] = 1;
+        for (let j = 0; j < k; j++) { doors.push(id(...A[j]) * 16 + side.b, id(...B[j]) * 16 + side.o); if (j) hall.push(id(...A[j - 1]) * 16 + along.b, id(...A[j]) * 16 + along.o); }   // the doors, and the passage along them
+        list.push({ cells: A.map(([x, z]) => id(x, z)), side }); ok = true; made++;
+      }
+      if (ok) break;
+    }
+    m.gates = list;
+    // Stubs, one at a time: in the farthest view, at the opening nearest to the middle of it. None beside the machines or
+    // in the doors of a gate, and in the passage along the doors only where nothing else would do.
+    const first = DIRS.find((q) => open[m.start] & q.b), keep = new Set([m.start * 16 + first.b, (m.start + first.dz * w + first.dx) * 16 + first.o, ...doors]), dull = new Set();
     let far = edges.filter(([x, z, d]) => open[id(x, z)] & d.b).map(([x, z, d]) => ({ i: id(x, z), d, v: 99 }));
+    const halls = new Set(hall); let strict = true; const held = (k) => keep.has(k) || strict && halls.has(k);
     for (let round = 0; round < 40; round++) {
       for (const e of far) if (!dull.has(e)) e.v = view(m, e.i, e.d);
-      const list = far.filter((e) => e.v > SIGHT && !dull.has(e)).sort((a, b) => b.v - a.v); if (!list.length) break;
+      const list = far.filter((e) => e.v > SIGHT && !dull.has(e)).sort((a, b) => b.v - a.v);
+      if (!list.length) { if (!strict || !far.some((e) => e.v > SIGHT)) break; strict = false; dull.clear(); round--; continue; }   // then in a gate's passage too
       for (const e of list) {
         const line = []; if (!(open[e.i] & e.d.b) || view(m, e.i, e.d, line) <= SIGHT) continue;
-        const at = line.filter(([i, d]) => !stubAt(m, i, d) && !keep.has(i * 16 + d.b)).sort((a, b) => a[2] - b[2])[0];
+        const at = line.filter(([i, d]) => !stubAt(m, i, d) && !held(i * 16 + d.b)).sort((a, b) => a[2] - b[2])[0];
         if (!at) {   // stubs all along it: turn one over, or else wall up one that is not needed
           const here = () => Math.max(...line.map(([i, d]) => view(m, i, d))), was = here(); let done = false;
           for (const [i, d] of line) { const v = stubAt(m, i, d); if (!v || done) continue; setStub(m, i, d, 3 - v); if (here() < was - 0.3) done = true; else setStub(m, i, d, v); }
-          for (const [i, d] of line) { if (done || keep.has(i * 16 + d.b)) continue; const n = i + d.dz * w + d.dx, v = stubAt(m, i, d); open[i] &= ~d.b; open[n] &= ~d.o; if (distances(m, i)[n] >= 0) { setStub(m, i, d, 0); done = true; far = far.filter((q) => !(q.i === i && q.d === d || q.i === n && q.d.b === d.o)); } else { open[i] |= d.b; open[n] |= d.o; } }
+          for (const [i, d] of line) { if (done || held(i * 16 + d.b)) continue; const n = i + d.dz * w + d.dx, v = stubAt(m, i, d); open[i] &= ~d.b; open[n] &= ~d.o; if (distances(m, i)[n] >= 0) { setStub(m, i, d, 0); done = true; far = far.filter((q) => !(q.i === i && q.d === d || q.i === n && q.d.b === d.o)); } else { open[i] |= d.b; open[n] |= d.o; } }
           if (!done) dull.add(e); continue;
         }
         const [i, d] = at, v = [1, 2].map((k) => { setStub(m, i, d, k); return view(m, i, d) + view(m, e.i, e.d); }); setStub(m, i, d, Math.abs(v[0] - v[1]) < 0.4 ? 1 + Math.floor(R() * 2) : v[0] < v[1] ? 1 : 2);
@@ -695,6 +724,7 @@ const CMTests = {
       const m = C.makeMaze(size, size, seed, C.LOOPS); let far = 0, over = 0, n = 0;
       for (let i = 0; i < size * size; i++) for (const d of [C.DIRS[1], C.DIRS[2]]) if (m.open[i] & d.b) { const v = C.view(m, i, d); far = Math.max(far, v); n++; if (v > C.SIGHT) over++; }
       check('no long view', far < C.SIGHT * 1.1 && over <= 4, [size, seed, far, over, n]);
+      check('gates of three or four doors side by side', m.gates.length === Math.max(1, Math.round(size * size / 18)) && m.gates.every((g) => g.cells.length >= 3 && g.cells.every((i) => m.open[i] & g.side.b && !C.stubAt(m, i, g.side))), [size, seed]);
     }
 
     // Head pose from the matrix. Columns are the face's axes in camera space, unmirrored image.
