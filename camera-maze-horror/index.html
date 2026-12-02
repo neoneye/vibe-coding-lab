@@ -2443,21 +2443,61 @@ function noiseBuffer(ctx, sec, seed) { const b = ctx.createBuffer(1, Math.round(
 function wakeAudio() {
   const A = window.AudioContext || window.webkitAudioContext; if (!A) return;
   if (!audio) {
-    audio = new A(); audio.noise = noiseBuffer(audio, 0.4, 2); audio.long = noiseBuffer(audio, 3, 3); loadSteps(); loadSamples();
+    audio = new A(); audio.noise = noiseBuffer(audio, 0.4, 2); audio.long = noiseBuffer(audio, 3, 3); loadSteps(); loadSamples(); loadWalk();
     audio.bus = audio.createDynamicsCompressor(); audio.bus.threshold.value = -14; audio.bus.ratio.value = 8; audio.bus.attack.value = 0.002; const master = audio.createGain(); master.gain.value = 0.62; audio.bus.connect(master).connect(audio.destination);
+    audio.feet = audio.createGain(); audio.feet.connect(audio.destination);   // your own footsteps, beside the bus
   }
   audio.resume();
 }
 addEventListener('pointerdown', wakeAudio); addEventListener('keydown', wakeAudio);
 const soundOn = () => audio && audio.state === 'running' && opt.sound;
+// Your footsteps are the owner's player-walk1.mp3, a walk of some thirty steps. When it has loaded it is cut into single
+// steps, where the loudness rises to a peak; each stride plays one of them, picked at random and never the same twice
+// running, a little higher or lower. Without the file (fetch fails on file://) an <audio> element plays the steps at
+// the times measured in it; without that, the old synthesized crunch.
+const WALK_URL = 'player-walk1.mp3', WALK_LEVEL = 0.8, WALK_AT = [0.96, 1.28, 1.58, 1.88, 2.18, 2.5, 2.78, 3.08, 3.38, 3.68, 4.0, 4.3, 4.58, 4.9, 5.2, 5.52, 5.82, 6.42, 6.7, 7.02, 7.3, 7.6, 7.88, 8.2, 8.48, 9.06, 9.36, 9.96, 10.24];
+let walk = null, walkLast = -1;   // walk: { buf, cuts: [{ start, dur, gain }] } or { els, cuts }
+function cutSteps(buf) {
+  const d = buf.getChannelData(0), sr = buf.sampleRate, hop = Math.round(sr * 0.01), env = [];
+  for (let i = 0; i + hop <= d.length; i += hop) { let e = 0; for (let j = i; j < i + hop; j++) e += d[j] * d[j]; env.push(Math.sqrt(e / hop)); }
+  const top = Math.max(...env), at = [];
+  for (let i = 1; i + 1 < env.length; i++) if (env[i] > 0.25 * top && env[i] >= env[i - 1] && env[i] >= env[i + 1] && (!at.length || i - at.at(-1).peak > 20)) {
+    let st = i; while (st > 0 && i - st < 6 && env[st - 1] > 0.1 * env[i]) st--;   // back to where it rises
+    at.push({ peak: i, st });
+  }
+  const mid = at.map((c) => env[c.peak]).sort((a, b) => a - b)[at.length >> 1];
+  return at.map((c, k) => {
+    const start = Math.max(0, (c.st - 1) * 0.01), end = Math.min(start + 0.3, k + 1 < at.length ? (at[k + 1].st - 1) * 0.01 : start + 0.3);
+    return { start, dur: end - start, gain: clamp(Math.sqrt(mid / env[c.peak]), 0.7, 1.4) };   // evened out, a little
+  });
+}
+function loadWalk() {
+  if (walk) return; walk = { cuts: [] };
+  fetch(WALK_URL).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then((b) => audio.decodeAudioData(b))
+    .then((buf) => { walk = { buf, cuts: cutSteps(buf) }; })
+    .catch(() => { walk = { els: [0, 1, 2].map(() => { const el = new Audio(WALK_URL); el.preload = 'auto'; return el; }), n: 0, cuts: WALK_AT.map((p) => ({ start: p - 0.04, dur: 0.28, gain: 1 })) }; });
+}
 function footstep(strength) {
   if (!soundOn()) return;
+  const cuts = walk?.cuts;
+  if (cuts?.length) {
+    let i = Math.floor(Math.random() * cuts.length); if (i === walkLast && cuts.length > 1) i = (i + 1) % cuts.length; walkLast = i;
+    const c = cuts[i], v = WALK_LEVEL * strength * c.gain;
+    if (walk.buf) {
+      const t = audio.currentTime, src = audio.createBufferSource(), g = audio.createGain();
+      src.buffer = walk.buf; src.playbackRate.value = 0.94 + Math.random() * 0.12; const dur = c.dur / src.playbackRate.value;
+      g.gain.setValueAtTime(v, t); g.gain.setValueAtTime(v, t + dur - 0.04); g.gain.linearRampToValueAtTime(0, t + dur);
+      src.connect(g).connect(audio.feet); src.start(t, c.start, c.dur); return;
+    }
+    const el = walk.els[walk.n++ % walk.els.length]; el.pause(); el.currentTime = c.start; el.volume = clamp(v / 2, 0, 1); el.play().catch(() => {});
+    clearTimeout(el.stop); el.stop = setTimeout(() => el.pause(), c.dur * 1000); return;
+  }
   const t = audio.currentTime, kind = { hedge: [1900, 0.9, 0.11, 0.16], stone: [520, 1.6, 0.07, 0.4], grid: [900, 6, 0.05, 0.4] }[theme];
   for (const [delay, k] of theme === 'hedge' ? [[0, 1], [0.05, 0.5]] : [[0, 1]]) {
     const s = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
     s.buffer = audio.noise; f.type = 'bandpass'; f.frequency.value = kind[0] * (0.85 + Math.random() * 0.3); f.Q.value = kind[1];
     g.gain.setValueAtTime(0, t + delay); g.gain.linearRampToValueAtTime(kind[3] * strength * k, t + delay + 0.006); g.gain.exponentialRampToValueAtTime(0.0005, t + delay + kind[2] * 1.6);
-    s.connect(f).connect(g).connect(audio.destination); s.start(t + delay, Math.random() * 0.1, 0.3);
+    s.connect(f).connect(g).connect(audio.feet); s.start(t + delay, Math.random() * 0.1, 0.3);
   }
 }
 
@@ -2809,7 +2849,7 @@ function frame(now) {
   step(dt, now); messages(now); draw(dt, now); updateSounds(dt);
 }
 refresh(); apply(); newMaze(seed); menuMusic();
-window.__maze = { dof, DOF, samples, rustle, shriek, attack: (how) => (how ? (attack = how) : attack), audio: () => audio, hearFeet, preview: () => preview, walkers, steps: () => steps, stepsByElement: () => { quietFeet(); steps = { el: true, end: 9 }; }, MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, fade: () => xfade, tall: () => sets?.after[1].userData.tall, bridges: () => sets?.after[1].userData.bridges, carrying: () => carrying, rosePos: () => rosePos, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+window.__maze = { footstep, walk: () => walk, setWalk: (w) => { walk = w; }, dof, DOF, samples, rustle, shriek, attack: (how) => (how ? (attack = how) : attack), audio: () => audio, hearFeet, preview: () => preview, walkers, steps: () => steps, stepsByElement: () => { quietFeet(); steps = { el: true, end: 9 }; }, MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, fade: () => xfade, tall: () => sets?.after[1].userData.tall, bridges: () => sets?.after[1].userData.bridges, carrying: () => carrying, rosePos: () => rosePos, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
 if (params.has('demo')) setMode('demo', true); else if (params.has('keys')) setMode('keys', true);
 for (let i = 0; i < (+params.get('pump') || 0) * 60; i++) step(1 / 60, performance.now());
 renderer.setAnimationLoop(frame);
