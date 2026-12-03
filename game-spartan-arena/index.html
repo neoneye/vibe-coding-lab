@@ -922,6 +922,101 @@ SA.step = function (m, inputs) {
 };
 
 // ---------------------------------------------------------------------------
+// AI: a rule-based fighter that sees the match a little late. A brain reads only a delayed snapshot of
+// the opponent (never its keys), commits to an action and holds the keys until it ends. It has its own rng.
+// ---------------------------------------------------------------------------
+SA.AI = {};
+SA.AI.LEVELS = ["easy", "medium", "hard"];
+SA.AI.PROFILES = {
+  easy: {
+    reaction: 30, jitter: 8, guard: 0.2, guessRight: 0.5, readsHabits: false, seeSlow: 0.4, punish: 0.15, aggression: 0.3, slip: 0.3,
+    skills: new Set(["spacing", "poke", "verdict"]), habit: "answers every attack with the same poke",
+  },
+  medium: {
+    reaction: 18, jitter: 5, guard: 0.55, guessRight: 0.7, readsHabits: true, seeSlow: 0.75, punish: 0.5, aggression: 0.45, slip: 0.15,
+    skills: new Set(["spacing", "poke", "verdict", "punish", "sweepBlocker", "jumpIn", "cards", "beast"]), habit: "jumps in after backing off",
+  },
+  hard: {
+    reaction: 10, jitter: 3, guard: 0.8, guessRight: 0.85, readsHabits: true, seeSlow: 0.95, punish: 0.8, aggression: 0.6, slip: 0.1,
+    skills: new Set(["spacing", "poke", "verdict", "punish", "sweepBlocker", "jumpIn", "cards", "beast", "antiAir", "chop", "lure", "combos"]), habit: "answers a blocked kick with a slash",
+  },
+};
+// A plain snapshot of what can be seen of the opponent, the beast and the props.
+SA.AI.observe = function (m, seat) {
+  const o = m.fighters[1 - seat], a = m.animal;
+  return {
+    tick: m.tick,
+    opp: {
+      x: o.x, y: o.y, vx: o.vx, facing: o.facing, state: o.state, health: o.health,
+      move: o.move ? o.move.name : null, t: o.move ? o.move.t : 0, charge: o.charge,
+      swordWound: o.arms.sword.wound, shieldWound: o.arms.shield.wound, swordOn: o.arms.sword.on, shieldOn: o.arms.shield.on,
+    },
+    beast: a ? { kind: a.kind, state: a.state, attack: a.attack, x: a.x, facing: a.facing } : null,
+    props: m.props.map(p => ({ kind: p.kind, x: p.x, landed: !!p.landed, owner: p.owner === undefined ? null : p.owner, flying: !!p.flying })),
+  };
+};
+// Edges from two held sets, for tests and Node runs (the page feeds its key queues instead).
+SA.AI.heldToInput = function (prevHeld, held) {
+  const t = { held: {}, pressed: {}, released: {} };
+  for (const a of SA.ACTIONS) {
+    const now = !!held[a], was = !!(prevHeld && prevHeld[a]);
+    t.held[a] = now; t.pressed[a] = now && !was; t.released[a] = !now && was;
+  }
+  return t;
+};
+SA.AI.RING = 64;
+// Fight decisions. Returns a committed action { held, ticks, tap } or null. Filled in by later tasks.
+SA.AI.decide = function (brain, m, me, obs) { return null; };
+SA.AI.create = function (seat, level, seed) {
+  const rng = SA.rng(seed);
+  const brain = {
+    seat, level: null, profile: null, rng, memory: {},
+    ring: [], log: [], sample: 0, act: null,
+    debug: { seenMove(tick) { for (let i = brain.log.length - 1; i >= 0; i--) if (brain.log[i].tick === tick) return brain.log[i].move; return null; } },
+    setLevel(l) {
+      if (!SA.AI.PROFILES[l]) throw new Error("unknown AI level " + l);
+      brain.level = l; brain.profile = Object.assign({}, SA.AI.PROFILES[l]);
+    },
+    // The observation the brain acts on: the snapshot from reaction + jitter ticks ago (or the oldest it has).
+    delayed(m) {
+      const want = m.tick - Math.max(0, brain.profile.reaction + brain.sample);
+      for (let i = brain.ring.length - 1; i >= 0; i--) if (brain.ring[i].tick <= want) return brain.ring[i];
+      return brain.ring[0];
+    },
+    think(m) {
+      const me = m.fighters[seat];   // read fresh every tick: fighters are replaced on a round reset
+      brain.ring.push(SA.AI.observe(m, seat));
+      if (brain.ring.length > SA.AI.RING) brain.ring.shift();
+      const act = brain.act;
+      if (act && act.until > m.tick) {
+        const out = SA.AI.fullHeld(act.held);
+        if (act.tap) { delete act.held[act.tap]; act.tap = null; }
+        brain.note(m, brain.delayed(m));
+        return out;
+      }
+      brain.act = null;
+      const j = brain.profile.jitter;
+      brain.sample = j ? Math.round((brain.rng() * 2 - 1) * j) : 0;   // a new sample at each decision
+      const obs = brain.delayed(m);
+      brain.note(m, obs);
+      const d = SA.AI.decide(brain, m, me, obs);
+      if (!d) return SA.AI.fullHeld({});
+      brain.act = { held: Object.assign({}, d.held), until: m.tick + Math.max(1, d.ticks | 0), tap: d.tap || null };
+      const out = SA.AI.fullHeld(brain.act.held);
+      if (brain.act.tap) { delete brain.act.held[brain.act.tap]; brain.act.tap = null; }
+      return out;
+    },
+    note(m, obs) {
+      brain.log.push({ tick: m.tick, move: obs.opp.move });
+      if (brain.log.length > SA.AI.RING) brain.log.shift();
+    },
+  };
+  brain.setLevel(level);
+  return brain;
+};
+SA.AI.fullHeld = function (h) { const o = {}; for (const a of SA.ACTIONS) o[a] = !!h[a]; return o; };
+
+// ---------------------------------------------------------------------------
 var SATests = {
   run() {
     let ok = true;
@@ -1239,6 +1334,57 @@ var SATests = {
       check("a mashed punch right after does not pick for the loser", m.draft && m.draft.turn === 1);
       skip(m, SA.K.PICK_GUARD + 1); runTicks(m, 2, k => [I({}), k === 0 ? press("punch") : I({})]);
       check("but a deliberate one does", m.phase === "salute");
+    });
+
+    T("AI perception", () => {
+      const P = SA.AI.PROFILES, L = SA.AI.LEVELS;
+      const col = k => L.map(l => P[l][k]).join("/");
+      check("profiles: reaction 30/18/10", col("reaction") === "30/18/10", col("reaction"));
+      check("profiles: jitter 8/5/3", col("jitter") === "8/5/3", col("jitter"));
+      check("profiles: guard 0.2/0.55/0.8", col("guard") === "0.2/0.55/0.8", col("guard"));
+      check("profiles: guessRight 0.5/0.7/0.85", col("guessRight") === "0.5/0.7/0.85", col("guessRight"));
+      check("profiles: readsHabits false/true/true", col("readsHabits") === "false/true/true", col("readsHabits"));
+      check("every profile has its habit and skills", L.every(l => typeof P[l].habit === "string" && P[l].skills instanceof Set));
+      let m = SA.createMatch({ seed: 1 });
+      const b = SA.AI.create(0, "hard", 3);
+      const out = b.think(m);
+      check("a brain returns all seven keys", SA.ACTIONS.every(a => typeof out[a] === "boolean"));
+      check("brain.profile is a copy", b.profile !== P.hard && b.profile.reaction === 10 && b.seat === 0 && b.level === "hard");
+      b.setLevel("easy");
+      check("setLevel swaps the profile", b.level === "easy" && b.profile.reaction === 30);
+
+      const brainRun = (A, lv0, lv1, seed, n) => {
+        const bs = [SA.AI.create(0, lv0, seed), SA.AI.create(1, lv1, seed + 1)], prev = [{}, {}];
+        for (let k = 0; k < n; k++) {
+          const ins = bs.map((br, i) => { const h = br.think(A); const e = SA.AI.heldToInput(prev[i], h); prev[i] = h; return e; });
+          SA.step(A, ins);
+        }
+      };
+      const A = SA.createMatch({ seed: 9 }), B = SA.createMatch({ seed: 9 });
+      brainRun(A, "hard", "hard", 4, 600); runTicks(B, 600, [I({}), I({})]);
+      check("the AI never touches the match rng", A.rng() === B.rng());
+
+      const r1 = SA.createMatch({ seed: 2 }), r2 = SA.createMatch({ seed: 2 });
+      brainRun(r1, "medium", "medium", 5, 1200); brainRun(r2, "medium", "medium", 5, 1200);
+      check("the brain is deterministic for a seed", r1.fighters.every((f, i) => f.x === r2.fighters[i].x && f.health === r2.fighters[i].health));
+
+      const hi = SA.AI.heldToInput({ left: true }, { right: true, punch: true });
+      check("heldToInput derives edges", hi.pressed.right && hi.pressed.punch && hi.released.left && !hi.held.left && hi.held.right && SA.ACTIONS.every(a => a in hi.held && a in hi.pressed && a in hi.released));
+
+      m = SA.createMatch({ seed: 1 });
+      const hb = SA.AI.create(0, "hard", 3);
+      hb.profile = Object.assign({}, hb.profile, { jitter: 0 });
+      const R = hb.profile.reaction;
+      let T0 = -1;
+      for (let k = 0; k < 60; k++) {
+        hb.think(m);
+        SA.step(m, [SA.emptyInput(), tickInput(m, 1, k === 5 ? press("kick") : I({}))]);
+        if (T0 < 0 && m.fighters[1].move) T0 = m.tick;
+      }
+      check("opponent kick started", T0 > 0, T0);
+      check("obs is delayed by the reaction time", hb.debug.seenMove(T0 + R - 1) === null && hb.debug.seenMove(T0 + R) === "kick", hb.debug.seenMove(T0 + R - 1) + "/" + hb.debug.seenMove(T0 + R));
+      const ob = SA.AI.observe(m, 0);
+      check("observe snapshots the opponent", ob.opp && typeof ob.opp.x === "number" && "move" in ob.opp && Array.isArray(ob.props) && "beast" in ob);
     });
 
     return ok;
