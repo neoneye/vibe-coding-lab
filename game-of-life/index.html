@@ -100,12 +100,13 @@
   <label class="check"><input type="checkbox" id="soundOn"> Sound</label>
   <label>Wave <select id="wave"><option value="sineDuty">Sine with duty</option><option value="tri">Saw/triangle</option><option value="square">Square</option></select></label>
   <label><span class="lab">Duty <b id="dutyVal"></b></span><input type="range" id="duty" min="1" max="100" value="100"></label>
+  <label title="How long a cell takes to fade in when it is born and to fade out when it dies"><span class="lab">Fade <b id="fadeVal"></b></span><input type="range" id="fade" min="10" max="2000" step="10" value="250"></label>
   <label><span class="lab">Frequency <b id="freqVal"></b></span><input type="range" id="freq" min="20" max="2000" value="440"></label>
   <label><span class="lab">Gain <b id="gainVal"></b></span>
     <div class="inline"><input type="range" id="gain" min="0" max="80" step="0.5" value="0"><button id="autoGain" title="Set the gain once so this generation peaks at about −12 dBFS">Auto</button></div>
   </label>
   <canvas id="scope" title="One cycle of the summed wave (after gain), and each harmonic in dB below the strongest (48 dB range)"></canvas>
-  <p class="hint">Sine with duty 100% is a plain sine: only the loudness changes. Lower duties and the other waves: the pattern shows as timbre.</p>
+  <p class="hint">Sine with duty 100% is a plain sine: only the loudness changes. Lower duties and the other waves: the pattern shows as timbre. Each cell fades in when born and out when it dies.</p>
   <label class="check"><input type="checkbox" id="rotate"> Auto-rotate</label>
   <p class="keys">Space play/pause · . step · R reseed · drag to orbit, scroll to zoom</p>
 </aside>
@@ -565,6 +566,40 @@ const GOL_SOUND = (() => {
     return { re, im };
   }
 
+  // Per-cell fades: each cell's loudness moves linearly toward 1 while alive (state 1) and toward 0 otherwise, `step`
+  // (a fraction of a whole fade) per advance. `hist` is the amplitude-weighted phase histogram, kept by deltas over the
+  // cells still fading, and rebuilt exactly once every fade has finished so no rounding piles up.
+  function createFader(bins, nc) {
+    const amp = new Float32Array(nc), hist = new Float64Array(B), queued = new Uint8Array(nc);
+    let list = new Int32Array(1024), n = 0, target = new Uint8Array(nc);
+    const push = c => {
+      if (queued[c]) return;
+      queued[c] = 1;
+      if (n === list.length) { const l = new Int32Array(2 * n); l.set(list); list = l; }
+      list[n++] = c;
+    };
+    return {
+      amp, hist,
+      get busy() { return n > 0; },
+      retarget(state) {
+        target = state;
+        for (let c = 0; c < nc; c++) if (amp[c] !== (state[c] === 1 ? 1 : 0)) push(c);
+      },
+      advance(step) {
+        if (!n || !(step > 0)) return;
+        let m = 0;
+        for (let i = 0; i < n; i++) {
+          const c = list[i], t = target[c] === 1 ? 1 : 0, a = amp[c];
+          const na = t > a ? Math.min(t, a + step) : Math.max(t, a - step);
+          amp[c] = na; hist[bins[c]] += amp[c] - a;
+          if (amp[c] !== t) list[m++] = c; else queued[c] = 0;
+        }
+        n = m;
+        if (!n) { hist.fill(0); for (let c = 0; c < nc; c++) if (amp[c]) hist[bins[c]] += amp[c]; }
+      },
+    };
+  }
+
   // One period of the base wave, t in [0,1), values in -1..1, duty d in (0,1]; an unknown shape is sine with duty.
   function waveSample(shape, d, t) {
     switch (shape) {
@@ -621,7 +656,7 @@ const GOL_SOUND = (() => {
 
   const bandLimit = (sampleRate, f) => Math.max(1, Math.floor(sampleRate / 2 / f));
 
-  return { B, SHAPES, cellCentroids, phaseBins, histogram, harmonics, waveSample, waveCoeffs, toPeriodic, synth, bandLimit };
+  return { B, SHAPES, cellCentroids, phaseBins, histogram, harmonics, createFader, waveSample, waveCoeffs, toPeriodic, synth, bandLimit };
 })();
 
 // ── Tests ────────────────────────────────────────────────────────────────
@@ -1172,6 +1207,48 @@ GolTests.add('sound: no plain sine; duty 100% gives a sine, a rising saw and sil
   }
 });
 
+GolTests.add('sound fade: a born cell fades in linearly and a dying cell fades out', () => {
+  const S = GOL_SOUND, bins = Uint16Array.from([5, 9]), state = new Uint8Array(2), f = S.createFader(bins, 2);
+  state[0] = 1; f.retarget(state);
+  assert(f.busy && f.hist[5] === 0, 'nothing before time passes');
+  f.advance(0.25); assert(Math.abs(f.hist[5] - 0.25) < 1e-6 && f.amp[0] === 0.25, `quarter: ${f.hist[5]}`);
+  f.advance(0.5); assert(Math.abs(f.hist[5] - 0.75) < 1e-6, `three quarters: ${f.hist[5]}`);
+  f.advance(0.5); assert(f.hist[5] === 1 && f.amp[0] === 1 && !f.busy, `full: ${f.hist[5]}, busy ${f.busy}`);
+  state[0] = 0; f.retarget(state); f.advance(0.4);
+  assert(Math.abs(f.hist[5] - 0.6) < 1e-6, `fading out: ${f.hist[5]}`);
+  f.advance(1); assert(f.hist[5] === 0 && !f.busy, `gone: ${f.hist[5]}`);
+});
+
+GolTests.add('sound fade: a cell that dies mid-fade-in fades out from where it was', () => {
+  const S = GOL_SOUND, bins = Uint16Array.from([3]), state = new Uint8Array(1), f = S.createFader(bins, 1);
+  state[0] = 1; f.retarget(state); f.advance(0.3);
+  state[0] = 0; f.retarget(state);
+  assert(Math.abs(f.amp[0] - 0.3) < 1e-6, `jumped to ${f.amp[0]}`);
+  f.advance(0.1); assert(Math.abs(f.amp[0] - 0.2) < 1e-6 && Math.abs(f.hist[3] - 0.2) < 1e-6, `${f.amp[0]} / ${f.hist[3]}`);
+});
+
+GolTests.add('sound fade: decaying states count as dead, and the weighted histogram matches the amplitudes over a run', () => {
+  const S = GOL_SOUND, N = 12, w = new GOL.World(N, 'a15', 1), bins = S.phaseBins(w), f = S.createFader(bins, w.nc);
+  w.setRule(GOL.parseRule(GOL.presetsFor('a15', 1)[0].rule, w.maxCount));
+  w.seed(0.35, N, GOL.mulberry32(11));
+  const rng = GOL.mulberry32(12);
+  for (let g = 0; g < 12; g++) {
+    f.retarget(w.state);
+    for (let t = 0; t < 3; t++) f.advance(0.2 * rng());
+    const want = new Float64Array(S.B);
+    for (let c = 0; c < w.nc; c++) {
+      assert(w.state[c] === 1 || f.amp[c] <= 1, 'amp in range');
+      want[bins[c]] += f.amp[c];
+    }
+    for (let b = 0; b < S.B; b++) assert(Math.abs(f.hist[b] - want[b]) < 1e-6, `gen ${g} bin ${b}: ${f.hist[b]} vs ${want[b]}`);
+    w.step();
+  }
+  f.retarget(w.state); f.advance(1);
+  const exact = S.histogram(w.state, bins);
+  assert(!f.busy, 'still busy after a full fade');
+  for (let b = 0; b < S.B; b++) assert(f.hist[b] === exact[b], `settled bin ${b}: ${f.hist[b]} vs ${exact[b]}`);
+});
+
 GolTests.add('sound: bandLimit', () => {
   const b = GOL_SOUND.bandLimit;
   assert(b(48000, 440) === 54 && b(44100, 440) === 50 && b(48000, 2000) === 12, `${b(48000, 440)} ${b(44100, 440)} ${b(48000, 2000)}`);
@@ -1396,11 +1473,12 @@ function updateReadout() {
 // phase-locked oscillators fed the summed harmonics as a PeriodicWave, crossfading 10 ms at each update.
 function createSound(scope, requestUpdate) {
   const S = GOL_SOUND, FADE = 0.01, AUTO_PEAK = 0.251;   // −12 dBFS
-  const st = { on: false, shape: 'sineDuty', duty: 1, freq: 440, gainDb: 0 };   // the owner's experiment: a 440 Hz sine
+  const st = { on: false, shape: 'sineDuty', duty: 1, freq: 440, gainDb: 0, fadeMs: 250 };   // the owner's experiment: a 440 Hz sine
   const hist = new Uint32Array(S.B);
   let ctx = null, oscs = null, fades = null, level = null, active = 0;
   let swapEnd = 0, timer = 0;   // an oscillator may only get a new wave once its fade-out has ended
   let world = null, bins = null, binsWorld = null, coeffs = null, coeffsKey = '';
+  let fader = null, lastTick = 0;   // per-cell fade in on birth, fade out on death
   const lin = db => 10 ** (db / 20);
   const clampDb = db => Math.max(0, Math.min(80, db));
   const sound = { analyser: null, last: null, get enabled() { return st.on; }, get settings() { return { ...st }; } };
@@ -1464,22 +1542,34 @@ function createSound(scope, requestUpdate) {
     });
   }
 
-  // histogram → H_k → PeriodicWave on the idle oscillator → 10 ms crossfade. An update arriving before the last fade
-  // has finished waits for it (the latest world wins), since the idle oscillator is still audible until then.
+  // A changed world retargets the per-cell fades; every push advances them by the time since the last one, then sends
+  // weighted histogram → H_k → PeriodicWave to the idle oscillator with a 10 ms crossfade. A push arriving before the
+  // last crossfade has finished waits for it, since the idle oscillator is still audible until then.
   sound.update = w => {
     world = w;
     if (!st.on || !ctx) return;
+    if (binsWorld !== w) { bins = S.phaseBins(w); binsWorld = w; fader = S.createFader(bins, w.nc); }
+    if (!fader.busy) lastTick = ctx.currentTime;   // fades start now, not at the last push
+    fader.retarget(w.state);
+    push();
+  };
+  // Called every animation frame while cells are still fading and the world has not changed.
+  sound.tick = () => { if (sound.busy) push(); };
+  Object.defineProperty(sound, 'busy', { get: () => st.on && !!ctx && !!fader && fader.busy });
+  function push() {
     const wait = swapEnd - ctx.currentTime;
     if (wait > 0) {
-      if (!timer) timer = setTimeout(() => { timer = 0; sound.update(world); }, wait * 1000 + 1);
+      if (!timer) timer = setTimeout(() => { timer = 0; if (st.on) push(); }, wait * 1000 + 1);
       return;
     }
-    if (binsWorld !== w) { bins = S.phaseBins(w); binsWorld = w; }
+    const now = ctx.currentTime, w = world;
+    fader.advance(Math.min(0.25, now - lastTick) / (st.fadeMs / 1000));
+    lastTick = now;
     const K = S.bandLimit(ctx.sampleRate, st.freq);
-    const H = S.harmonics(S.histogram(w.state, bins, hist), w.nc, K);
+    const H = S.harmonics(fader.hist, w.nc, K);
     const P = S.toPeriodic(coeffsFor(K), H, K);
-    const silent = w.alive === 0;
-    let peak = -1;   // computed when first asked for (Auto, review)
+    const silent = w.alive === 0 && !fader.busy;
+    let peak = -1;   // computed when first asked for (review)
     sound.last = { real: P.real, imag: P.imag, K, silent, get peak() {
       if (peak < 0) { peak = 0; for (const v of S.synth(P.real, P.imag, 512)) peak = Math.max(peak, Math.abs(v)); }
       return peak;
@@ -1493,7 +1583,7 @@ function createSound(scope, requestUpdate) {
     }
     swapEnd = ctx.currentTime + FADE + 256 / ctx.sampleRate;   // + two render quanta of slack
     draw();
-  };
+  }
   sound.rebuild = w => { world = w; bins = null; binsWorld = null; };
   sound.enable = on => {
     st.on = !!on;
@@ -1521,14 +1611,21 @@ function createSound(scope, requestUpdate) {
     if (ctx && st.on) ramp(level.gain, lin(st.gainDb), 0.02);
     draw();
   };
-  // Once, not continuously: later generations keep their loudness relative to this one.
+  // Once, not continuously: later generations keep their loudness relative to this one. Measured on the generation as
+  // it sounds once every fade has finished, so Auto pressed mid-fade does not overshoot.
   sound.auto = () => {
-    const L = sound.last;
-    if (L && !L.silent && L.peak >= 1e-12) sound.setGainDb(20 * Math.log10(AUTO_PEAK / L.peak));
+    const w = world;
+    if (!st.on || !ctx || !w || !bins || binsWorld !== w || w.alive === 0) return st.gainDb;
+    const K = S.bandLimit(ctx.sampleRate, st.freq);
+    const P = S.toPeriodic(coeffsFor(K), S.harmonics(S.histogram(w.state, bins, hist), w.nc, K), K);
+    let peak = 0;
+    for (const v of S.synth(P.real, P.imag, 512)) peak = Math.max(peak, Math.abs(v));
+    if (peak >= 1e-12) sound.setGainDb(20 * Math.log10(AUTO_PEAK / peak));
     return st.gainDb;
   };
+  sound.setFadeMs = ms => { st.fadeMs = Math.max(10, Math.min(2000, ms)); };
   sound.draw = draw;
-  sound.nodes = () => ({ ctx, oscs, fades, level, active });   // for review in the console
+  sound.nodes = () => ({ ctx, oscs, fades, level, active, fader });   // for review in the console
   return sound;
 }
 const sound = createSound(document.getElementById('scope'), () => markDirty());
@@ -1594,6 +1691,7 @@ function frame(now) {
     }
   }
   if (dirty) flush();
+  else if (sound.busy) sound.tick();   // cells still fading in or out
   controls.update();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -1688,12 +1786,14 @@ function syncSound() {
   $('soundOn').checked = s.on;
   $('wave').value = s.shape;
   $('duty').value = Math.round(s.duty * 100); $('dutyVal').textContent = pct(s.duty);
+  $('fade').value = s.fadeMs; $('fadeVal').textContent = `${s.fadeMs} ms`;
   $('freq').value = s.freq; $('freqVal').textContent = `${s.freq} Hz`;
   $('gain').value = s.gainDb; $('gainVal').textContent = `+${s.gainDb.toFixed(1)} dB`;
 }
 $('soundOn').addEventListener('change', e => { sound.enable(e.target.checked); syncSound(); });
 $('wave').addEventListener('change', e => { sound.setShape(e.target.value); syncSound(); });
 $('duty').addEventListener('input', e => { sound.setDuty(+e.target.value / 100); syncSound(); });
+$('fade').addEventListener('input', e => { sound.setFadeMs(+e.target.value); syncSound(); });
 $('freq').addEventListener('input', e => { sound.setFreq(+e.target.value); syncSound(); });
 $('gain').addEventListener('input', e => { sound.setGainDb(+e.target.value); syncSound(); });
 $('autoGain').addEventListener('click', () => { sound.auto(); syncSound(); });

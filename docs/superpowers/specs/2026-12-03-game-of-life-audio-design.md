@@ -123,3 +123,17 @@ Add to `GolTests` (Node, through `test.mjs`). The phase table, histogram, `H_k` 
 - The scope's look.
 - The exact Auto target and the limiter settings.
 - How to precompute the per-cell phase bins for each lattice.
+
+## Later changes (owner's requests, 2026-12-03)
+
+- **No plain Sine.** "Sine with duty" covers it. Duty runs from 1 to 100%, and the default is Sine with duty at 100%, which is exactly sin(2πt). At 100%, Saw/triangle is a rising saw and Square is a constant, so it is silent.
+- **Per-cell fades.** A cell fades in when it is born and fades out when it dies. The owner picked a **Fade** slider: 10–2000 ms, default 250 ms, the same length at every speed. At high speeds, cells that flicker never reach full loudness.
+
+  My calls:
+  - The fade is linear in amplitude.
+  - A cell that dies mid-fade fades out from wherever it had reached.
+  - Fades keep running while the simulation is paused.
+  - Clear and a new world fade out and in rather than cutting.
+  - Auto measures the generation as it sounds once every fade has finished.
+
+  The sum becomes `H_k = (1/N_total) · Σ a_i(t) e^{i2πkφ_i}`, kept as a phase histogram weighted by amplitude. It is updated every animation frame while any cell is still fading. The 10 ms crossfade between successive frames turns that into a smooth, piecewise-linear envelope.
