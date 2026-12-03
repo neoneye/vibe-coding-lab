@@ -126,7 +126,13 @@ Add to `GolTests` (Node, through `test.mjs`). The phase table, histogram, `H_k` 
 
 ## Later changes (owner's requests, 2026-12-03)
 
-- **No plain Sine.** "Sine with duty" covers it. Duty runs from 1 to 100%, and the default is Sine with duty at 100%, which is exactly sin(2πt). At 100%, Saw/triangle is a rising saw and Square is a constant, so it is silent.
+- **No plain Sine.** "Sine with duty" covers it.
+- **Duty as a crossing point** (the owner's sketch). The duty is where the wave turns from its first half to its second:
+  - Sine with duty is a positive half-sine over [0, d), then a negative half-sine over [d, 1).
+  - Square is +1, then −1.
+  - Saw/triangle rises, then falls.
+
+  The duty runs from 5% to 95%, default 50%, where Sine with duty is exactly sin(2πt) and Square is symmetric. This replaces an earlier version, where the sine was squeezed into [0, d) and followed by silence.
 - **Per-cell fades.** A cell fades in when it is born and fades out when it dies. The owner picked a **Fade** slider: 10–2000 ms, default 250 ms, the same length at every speed. At high speeds, cells that flicker never reach full loudness.
 
   My calls:
