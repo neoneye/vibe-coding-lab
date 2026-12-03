@@ -1,0 +1,125 @@
+# 3D Game of Life: hearing the patterns, design (short)
+
+Date: 2026-12-03
+Directory: `game-of-life/` (one `index.html`, with `test.mjs` running the tests in its `shared-code` block).
+
+## Intent and why
+
+The owner wants to **hear the patterns** of the 3D Game of Life, telling still lifes, oscillators and chaos apart by ear. The first experiment uses the lattice **"All d4" with the 3×3×3 neighbourhood** (A15, r = 1, which is the page's default).
+
+The mapping is the owner's:
+- one 440 Hz wave per **living** cell
+- each cell's wave is phase-shifted by its position: `phase = (x + y + z) / 3`, with x, y, z in 0..1
+- all the waves are summed and divided by the total number of cells
+- the wave shape can be changed: sine, saw/triangle, square, each with a duty cycle
+
+## Goals, non-goals, anti-goals
+
+**Goals:**
+- A faithful, exact rendering of that mapping.
+- Each generation's sound is clearly audible.
+- A small picture of what you hear: one cycle of the summed wave, and the harmonic bars.
+
+**Non-goals (option B, declined by the owner):**
+- per-axis phase weights or other phase mappings
+- pitch by position
+- birth or death clicks
+- music or sequencing
+
+**Anti-goals:**
+- Controls that colour the sound more than the patterns do.
+- Aliasing that invents tones that aren't in the maths.
+- Clicks at each new generation.
+
+## Approaches
+
+The owner picked approach 1.
+
+1. **Built-in oscillators fed the summed harmonics (chosen).**
+   - Each generation, compute the harmonic coefficients of the summed wave and give them to the browser's own oscillator as a custom `PeriodicWave`.
+   - Two oscillators take turns and crossfade over about 10 ms.
+   - Exact, band-limited and simple. It works when the page is opened from disk.
+2. **AudioWorklet wavetable player.** This gives full control of the crossfade, but AudioWorklets fail on `file://`, so it would need a fallback path, and band-limiting would have to be added by hand. Rejected.
+3. **One oscillator per living cell.** This would mean tens of thousands of oscillators. Rejected.
+
+## The maths
+
+- **Base wave.** Let `w(t)` be the base wave, with period 1 and values in −1..1. Its complex Fourier coefficients are `c_k`, for k ≥ 1. The constant (DC) part is dropped, because a `PeriodicWave` ignores it.
+- **Summed signal:** `s(t) = (1/N_total) · Σ_alive w(f·t + φ_i)`.
+- **Its harmonic k:** `c_k · H_k`, where `H_k = (1/N_total) · Σ_alive e^{i·2π·k·φ_i}`.
+- **Cell position.** φ_i is computed from the cell's centroid divided by the world size, so x, y, z each lie in 0..1 on the wrap-around world, and `φ = (x + y + z) / 3`.
+- **Phase histogram.** To keep this cheap at 64³, sort the living cells into a histogram of B = 4096 phase bins (each cell's bin is precomputed). Then compute `H_k` from the histogram:
+  - cost: B × K per update, not cells × K
+  - error: at most 1/B of a cycle, which is far below audibility
+- **Band limit:** `K = floor((sampleRate/2) / f)`, about 54 at 440 Hz and 48 kHz.
+
+What this means for the owner:
+- With a **sine**, only `H_1` is used, so you always hear one 440 Hz tone whose **loudness** follows how the living cells line up along the x+y+z diagonal.
+- With the **other shapes**, every harmonic gets its own `H_k`, so the spatial structure is heard as **timbre**.
+
+## Waves
+
+All waves have a period of 1, values in −1..1, and a duty `d` in 0.01..0.99. The duty slider is disabled for a plain sine (my call).
+
+- **Sine:** a plain `sin(2πt)`.
+- **Sine with duty:** one full sine period squeezed into the first `d` of the cycle, then 0 for the rest. At d = 1 it is a plain sine.
+- **Saw/triangle:**
+  - it rises from −1 to +1 over the first `d` of the cycle, then falls back over the rest
+  - d = 0.5 is a triangle, d → 1 a rising saw, d → 0 a falling saw
+- **Square:** +1 for the first `d` of the cycle, −1 for the rest.
+
+Compute `c_k` numerically, with a DFT of a 4096-sample table of the wave. Do this only when the shape or the duty changes.
+
+## Decided (my calls, stated to the owner, not objected to)
+
+- **Alive** means state 1. Decaying states (2..C−1, in rules with more than 2 states) are silent.
+- **Crossfade.** Each audio update crossfades over 10 ms from the old wave to the new one, using two oscillators started together, so their phases stay locked.
+- **Update rate:**
+  - Audio updates follow the latest generation, at most once per animation frame.
+  - At the "max" speed, several generations per frame are heard as one.
+  - When the speed is slower than the frame rate, each generation is heard as one step, so the generation rhythm itself is audible: a period-2 oscillator is heard as a 2-step pulse.
+- **Level:**
+  - The literal ÷ all cells stays the default.
+  - A **Gain** slider in dB (0 to +80) sits after it, with an **Auto** button. Auto sets the gain once, so that the current generation peaks at about −12 dBFS. After that, louder and quieter generations keep their relative level: no constant auto-levelling, which would hide the patterns.
+  - A `DynamicsCompressor` set as a limiter protects ears and speakers.
+- **Controls:** a new "Sound" group in the existing panel:
+  - an on/off checkbox (off by default; browsers need a click anyway)
+  - wave select (sine, sine with duty, saw/triangle, square)
+  - a duty slider
+  - frequency, 20..2000 Hz, default 440
+  - gain with Auto
+  - a small canvas showing one cycle of the summed wave, plus harmonic magnitude bars
+- **Lattices.** It works on every lattice and neighbourhood, since every cell has a centroid. The owner's experiment is simply the default setting.
+- **Muted when stopped.** When the simulation is paused, the current generation's tone keeps sounding. When the world is cleared, it goes silent.
+
+## Testing
+
+Add to `GolTests` (Node, through `test.mjs`). The phase table, histogram, `H_k` and wave coefficients live in shared code.
+
+- A single living cell with a sine: `|H_1| = 1/N_total`.
+- Two cells half a cycle apart cancel: `|H_1| ≈ 0`, and `|H_2| = 2/N_total`.
+- Square with d = 0.5: the even harmonics are about 0. Saw with d → 1: `|c_k| ∝ 1/k`.
+- Phases lie in [0,1). The A15 centroids divided by N lie in [0,1)³.
+- The histogram path and a direct per-cell sum agree to 1e-3 on a random soup.
+- The band limit is K = 54 at 440 Hz and 48 kHz.
+
+**In the browser** (Browser pane):
+- Meter the RMS on the master output with an AnalyserNode. A random soup is audible after Auto. The tone changes level and timbre as generations change.
+- The scope and bars update.
+- No console errors.
+- The panel has no overlap at desktop and mobile widths.
+- Check Chromium, and Firefox if a window is available.
+
+## Docs
+
+- README: a "Sound" section, explaining what you hear (sine means loudness only, other shapes mean timbre) and the controls.
+- Keep the `<meta name="description">` at or under 160 characters and mention sound.
+- Run `python3 build_gallery.py`.
+- The screenshot stays as it is.
+
+## Left to the builder
+
+- Panel layout details.
+- The scope's look.
+- The exact Auto target and the limiter settings.
+- How to precompute the per-cell phase bins for each lattice.
