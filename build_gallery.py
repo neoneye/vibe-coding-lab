@@ -8,6 +8,7 @@ from urllib.parse import urljoin
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 INDEX_PATH = os.path.join(SCRIPT_DIR, "index.html")
+SITEMAP_PATH = os.path.join(SCRIPT_DIR, "sitemap.xml")
 YAML_PATH = os.path.join(SCRIPT_DIR, "gallery.yaml")
 # Where GitHub Pages serves this repo. Every page names its address here as <link rel="canonical">, so that
 # foo/ and foo/index.html count as one page for search engines and link previews.
@@ -166,9 +167,16 @@ def ensure_canonical(path, relpath):
     return True
 
 
+NOINDEX_RE = re.compile(r'<meta\s+name="robots"\s+content="[^"]*noindex', re.IGNORECASE)
+
+
 def ensure_all_canonicals():
-    """Walk every served .html page and make sure it has an absolute canonical link."""
+    """Walk every served .html page and make sure it has an absolute canonical link.
+    Returns the pages that changed, and the addresses that belong in the sitemap: pages whose canonical
+    link is their own address and that are not marked noindex (so not the stubs of renamed projects,
+    nor riemann-stab/dev/template.html, whose canonical is the page built from it)."""
     changed = []
+    sitemap_urls = []
     for root, dirs, files in os.walk(SCRIPT_DIR):
         rel_root = os.path.relpath(root, SCRIPT_DIR)
         dirs[:] = sorted(d for d in dirs if not d.startswith(("_", ".")) and d not in SKIP_DIRS)
@@ -176,9 +184,26 @@ def ensure_all_canonicals():
             if not name.endswith(".html"):
                 continue
             relpath = name if rel_root == "." else os.path.join(rel_root, name)
-            if ensure_canonical(os.path.join(root, name), relpath):
+            path = os.path.join(root, name)
+            if ensure_canonical(path, relpath):
                 changed.append(relpath)
-    return changed
+            with open(path, encoding="utf-8") as f:
+                content = f.read()
+            match = CANONICAL_RE.search(content)
+            if match and match.group(1) == page_url(relpath) and not NOINDEX_RE.search(content):
+                sitemap_urls.append(match.group(1))
+    return changed, sorted(sitemap_urls)
+
+
+def write_sitemap(urls):
+    """Write sitemap.xml at the site root, one <url> per canonical page. No <lastmod>: it would go stale
+    whenever a page is committed without rerunning this script, and a wrong date is worse than none."""
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>',
+             '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+    lines += [f"  <url><loc>{url}</loc></url>" for url in urls]
+    lines.append("</urlset>")
+    with open(SITEMAP_PATH, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
 
 
 def main():
@@ -196,10 +221,12 @@ def main():
     rebuild_index(grid_html)
     print(f"\nRebuilt index.html with {len(projects)} gallery entries.")
 
-    changed = ensure_all_canonicals()
+    changed, sitemap_urls = ensure_all_canonicals()
     print(f"Canonical links added or fixed in {len(changed)} pages.")
     for relpath in changed:
         print(f"  {relpath}")
+    write_sitemap(sitemap_urls)
+    print(f"Wrote sitemap.xml with {len(sitemap_urls)} pages.")
 
 
 if __name__ == "__main__":
