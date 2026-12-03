@@ -1516,6 +1516,43 @@ SA.AI.create = function (seat, level, seed) {
 SA.AI.fullHeld = function (h) { const o = {}; for (const a of SA.ACTIONS) o[a] = !!h[a]; return o; };
 
 // ---------------------------------------------------------------------------
+// Seats: who controls each side. Both AI = attract; a side's keys drop a human in, 30 s of silence hands it back.
+// Pure state: the page reads `changed` to rebuild brains, save levels and update the HUD.
+// ---------------------------------------------------------------------------
+SA.Seats = {};
+SA.Seats.IDLE_TICKS = 1800;
+SA.Seats.ATTRACT_RESTART = 300;
+SA.Seats.create = function ({ kinds = ["ai", "ai"], levels = ["medium", "medium"] } = {}) {
+  return { kinds: kinds.slice(), levels: levels.slice(), idle: [0, 0], attract: kinds.every(k => k === "ai"), changed: false };
+};
+SA.Seats.key = function (seats, m, side, action) {
+  if (seats.attract) {
+    if (action === "punch" || action === "kick") {
+      seats.kinds[side] = "human"; seats.idle[side] = 0; seats.attract = false; seats.changed = true;
+      SA.newMatch(m);
+    } else if (action === "up" || action === "down") {
+      const L = SA.AI.LEVELS, i = L.indexOf(seats.levels[side]);
+      seats.levels[side] = L[(i + (action === "up" ? 1 : -1) + L.length) % L.length]; seats.changed = true;
+    }
+    return { forward: false };
+  }
+  seats.idle[side] = 0;
+  if (seats.kinds[side] === "ai") {
+    seats.kinds[side] = "human"; seats.changed = true;
+    return { forward: m.phase === "fight" || m.phase === "verdict" };
+  }
+  return { forward: true };
+};
+SA.Seats.tick = function (seats, m) {
+  for (let s = 0; s < 2; s++) {
+    if (seats.kinds[s] !== "human") continue;
+    if (++seats.idle[s] >= SA.Seats.IDLE_TICKS) { seats.kinds[s] = "ai"; seats.idle[s] = 0; seats.changed = true; }
+  }
+  if (!seats.attract && seats.kinds.every(k => k === "ai")) seats.attract = true;
+  if (seats.attract && m.phase === "champion" && m.phaseT >= SA.Seats.ATTRACT_RESTART) SA.newMatch(m);
+};
+
+// ---------------------------------------------------------------------------
 var SATests = {
   run() {
     let ok = true;
@@ -2306,6 +2343,48 @@ var SATests = {
         check("the ladder holds", hm >= 0.7 && me >= 0.7 && he >= 0.85 && timeouts < rounds / 2,
           "Hard over Medium " + hm.toFixed(2) + ", Medium over Easy " + me.toFixed(2) + ", Hard over Easy " + he.toFixed(2) + ", time-outs " + timeouts + " of " + rounds);
       }
+    });
+
+    T("seats", () => {
+      let m = SA.createMatch({ seed: 1 }), s = SA.Seats.create({});
+      check("starts in attract with two AI seats", s.attract && s.kinds.join() === "ai,ai" && s.levels.join() === "medium,medium");
+      let r = SA.Seats.key(s, m, 0, "punch");
+      check("punch in attract claims the side and starts Level 1", s.kinds.join() === "human,ai" && !s.attract && m.phase === "salute" && m.level === 1 && r.forward === false && s.changed);
+      m = SA.createMatch({ seed: 1 }); s = SA.Seats.create({});
+      r = SA.Seats.key(s, m, 0, "down"); const a = s.levels[0];
+      SA.Seats.key(s, m, 0, "up"); SA.Seats.key(s, m, 0, "up"); const b = s.levels[0];
+      check("down in attract cycles the difficulty without claiming", a === "easy" && b === "hard" && s.kinds.join() === "ai,ai" && s.attract && r.forward === false && s.levels[1] === "medium", a + "," + b);
+      check("another key in attract is swallowed", SA.Seats.key(s, m, 1, "left").forward === false && s.attract);
+
+      m = SA.createMatch({ seed: 2 }); SA.newMatch(m); SA.startLevel(m, 2); m.round = 2; m.phase = "fight"; m.fighters[1].health = 40;
+      s = SA.Seats.create({}); s.attract = false;
+      r = SA.Seats.key(s, m, 1, "left");
+      check("a key mid-fight claims an AI side without a restart", s.kinds[1] === "human" && m.level === 2 && m.round === 2 && m.fighters[1].health === 40 && r.forward === true);
+
+      m = SA.createMatch({ seed: 3 }); SA.startDraft(m, 0); s = SA.Seats.create({}); s.attract = false;
+      const turn = m.draft.turn;
+      r = SA.Seats.key(s, m, m.draft.order[turn], "punch");
+      SA.step(m, [tickInput(m, 0, {}), tickInput(m, 1, {})]);
+      check("joining in the draft does not pick", r.forward === false && s.kinds[m.draft.order[turn]] === "human" && m.draft.turn === turn);
+
+      m = SA.createMatch({ seed: 4 }); m.phase = "fight"; s = SA.Seats.create({ kinds: ["human", "human"] });
+      for (let k = 0; k < 1799; k++) { SA.Seats.tick(s, m); if (k === 1000) SA.Seats.key(s, m, 1, "left"); }
+      check("1799 idle ticks keep the human", s.kinds[0] === "human");
+      SA.Seats.tick(s, m);
+      check("30 s idle returns a side to AI", s.kinds[0] === "ai" && s.kinds[1] === "human" && s.changed && !s.attract);
+
+      m = SA.createMatch({ seed: 5 }); SA.newMatch(m); m.phase = "fight"; m.phaseT = 0;
+      s = SA.Seats.create({ kinds: ["human", "human"] });
+      for (let k = 0; k < 1800; k++) { SA.Seats.tick(s, m); SA.step(m, [tickInput(m, 0, {}), tickInput(m, 1, {})]); }
+      check("both seats idle returns to attract and the match keeps running", s.attract && m.phase !== "title", m.phase);
+
+      m = SA.createMatch({ seed: 6 }); SA.newMatch(m); m.phase = "champion"; m.phaseT = 300; m.level = 3;
+      s = SA.Seats.create({});
+      SA.Seats.tick(s, m);
+      check("an attract champion screen restarts by itself", m.phase === "salute" && m.level === 1);
+      m = SA.createMatch({ seed: 6 }); m.phase = "champion"; m.phaseT = 300; s = SA.Seats.create({ kinds: ["human", "ai"] });
+      SA.Seats.tick(s, m);
+      check("a human match champion screen waits", m.phase === "champion");
     });
 
     return ok;
