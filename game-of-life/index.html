@@ -493,6 +493,116 @@ const GOL = (() => {
   return { PERMS, TETRA, CRYSTAL_TET, CRYSTAL_OCTA, CRYSTAL_NBRS, CRYSTAL_REACH, A15_TETS, A15_NBRS, A15_REACH, mulberry32, cellsPerVoxel, maxCount, parseRule, boxAxis, World, PRESETS, presetsFor, evaluate, accepts, FLICKER_CAP, MAX_FRAC, MAX_ALIVE_FRAC };
 })();
 
+// ── Sound: the living cells as a sum of phase-shifted waves ─────────────
+// Each living cell plays the same periodic wave w(t), shifted by φ = (x + y + z) / 3 with x, y, z its centroid in
+// 0..1 on the wrap-around world. The sum, divided by the number of cells, has harmonic k = c_k · H_k, where c_k is
+// the wave's own Fourier coefficient and H_k = (1/nc) Σ_alive e^{i2πkφ}. Cells are sorted into B phase bins so H_k
+// costs B·K per update instead of cells·K (error ≤ 1/B of a cycle).
+const GOL_SOUND = (() => {
+  const B = 4096, TAU = 2 * Math.PI;
+  const SHAPES = ['sine', 'sineDuty', 'tri', 'square'];
+  const COS = new Float64Array(B), SIN = new Float64Array(B);
+  for (let b = 0; b < B; b++) { COS[b] = Math.cos(TAU * b / B); SIN[b] = Math.sin(TAU * b / B); }
+  const mean = pts => [0, 1, 2].map(d => pts.reduce((s, p) => s + p[d], 0) / pts.length);
+
+  // Cell centroids in voxels (not wrapped), in the World's cell index order.
+  function cellCentroids(w) {
+    const out = new Float64Array(3 * w.nc), G = w.G;
+    const put = (c, x, y, z) => { out[3 * c] = x; out[3 * c + 1] = y; out[3 * c + 2] = z; };
+    if (w.crystal) {
+      const m = GOL.CRYSTAL_TET.map(mean);
+      for (let z = 0, v = 0; z < G; z++) for (let y = 0; y < G; y++) for (let x = 0; x < G; x++, v++) {
+        const p = (x + y + z) & 1;
+        put(v, x + m[p][0], y + m[p][1], z + m[p][2]);
+        if (p) put(w.nv + (v >> 1), x, y, z);   // the d8 is centred on its odd voxel's min corner
+      }
+    } else {
+      const shapes = w.a15 ? GOL.A15_TETS : w.per === 6 ? GOL.TETRA : [[[0, 0, 0], [1, 1, 1]]];
+      const m = shapes.map(mean), sc = w.a15 ? 4 : 1;
+      for (let z = 0, c = 0; z < G; z++) for (let y = 0; y < G; y++) for (let x = 0; x < G; x++)
+        for (let k = 0; k < w.per; k++, c++) put(c, sc * x + m[k][0], sc * y + m[k][1], sc * z + m[k][2]);
+    }
+    return out;
+  }
+
+  // Phase bin per cell: the nearest bin, round(B·φ) mod B, φ = (fx + fy + fz) / 3, f = (centroid / N) mod 1.
+  function phaseBins(w) {
+    const cen = cellCentroids(w), N = w.N, out = new Uint16Array(w.nc);
+    const fr = x => { const f = (x / N) % 1; return f < 0 ? f + 1 : f; };
+    for (let c = 0; c < w.nc; c++) {
+      const phi = (fr(cen[3 * c]) + fr(cen[3 * c + 1]) + fr(cen[3 * c + 2])) / 3;
+      out[c] = Math.round(B * phi) % B;
+    }
+    return out;
+  }
+
+  // Living (state 1) cells per phase bin.
+  function histogram(state, bins, out = new Uint32Array(B)) {
+    out.fill(0);
+    for (let c = 0; c < state.length; c++) if (state[c] === 1) out[bins[c]]++;
+    return out;
+  }
+
+  // H_k = (1/nc) Σ_b hist[b] e^{i2πkb/B}, k = 1..K (index 0 unused).
+  function harmonics(hist, nc, K) {
+    const re = new Float64Array(K + 1), im = new Float64Array(K + 1);
+    for (let b = 0; b < B; b++) {
+      const n = hist[b];
+      if (!n) continue;
+      for (let k = 1, i = b; k <= K; k++, i = (i + b) % B) { re[k] += n * COS[i]; im[k] += n * SIN[i]; }
+    }
+    for (let k = 1; k <= K; k++) { re[k] /= nc; im[k] /= nc; }
+    return { re, im };
+  }
+
+  // One period of the base wave, t in [0,1), values in -1..1, duty d in (0,1).
+  function waveSample(shape, d, t) {
+    switch (shape) {
+      case 'sineDuty': return t < d ? Math.sin(TAU * t / d) : 0;
+      case 'tri': return t < d ? -1 + 2 * t / d : 1 - 2 * (t - d) / (1 - d);
+      case 'square': return t < d ? 1 : -1;
+      default: return Math.sin(TAU * t);
+    }
+  }
+
+  // Complex Fourier coefficients c_k (k = 1..K) of the wave, w(t) = Σ_k c_k e^{i2πkt} + conj, by a midpoint DFT.
+  function waveCoeffs(shape, d, K) {
+    const M = 4096, re = new Float64Array(K + 1), im = new Float64Array(K + 1), y = new Float64Array(M);
+    for (let m = 0; m < M; m++) y[m] = waveSample(shape, d, (m + 0.5) / M);
+    for (let k = 1; k <= K; k++) {
+      let a = 0, b = 0;
+      for (let m = 0; m < M; m++) { const th = TAU * k * (m + 0.5) / M; a += y[m] * Math.cos(th); b -= y[m] * Math.sin(th); }
+      re[k] = a / M; im[k] = b / M;
+    }
+    return { re, im };
+  }
+
+  // PeriodicWave arrays for the summed signal: a_k = c_k·H_k gives 2Re(a_k)·cos(2πkt) − 2Im(a_k)·sin(2πkt).
+  function toPeriodic(c, H, K) {
+    const real = new Float32Array(K + 1), imag = new Float32Array(K + 1);
+    for (let k = 1; k <= K; k++) {
+      const ar = c.re[k] * H.re[k] - c.im[k] * H.im[k], ai = c.re[k] * H.im[k] + c.im[k] * H.re[k];
+      real[k] = 2 * ar; imag[k] = -2 * ai;
+    }
+    return { real, imag };
+  }
+
+  // One cycle of Σ real[k]·cos(2πkt) + imag[k]·sin(2πkt), sampled at t = i/n (as a PeriodicWave plays it).
+  function synth(real, imag, n) {
+    const out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      let s = 0;
+      for (let k = 1; k < real.length; k++) { const th = TAU * k * i / n; s += real[k] * Math.cos(th) + imag[k] * Math.sin(th); }
+      out[i] = s;
+    }
+    return out;
+  }
+
+  const bandLimit = (sampleRate, f) => Math.max(1, Math.floor(sampleRate / 2 / f));
+
+  return { B, SHAPES, cellCentroids, phaseBins, histogram, harmonics, waveSample, waveCoeffs, toPeriodic, synth, bandLimit };
+})();
+
 // ── Tests ────────────────────────────────────────────────────────────────
 const T = (() => {
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -947,6 +1057,91 @@ GolTests.add('A15 seed fills the unit cells of the region', () => {
   const w = new GOL.World(24, 'a15', 1);
   w.seed(1, 8, GOL.mulberry32(1));   // 8 voxels = 2 unit cells per side
   assert(w.alive === 46 * 8, `${w.alive}`);
+});
+
+// ── Sound tests ──────────────────────────────────────────────────────────
+GolTests.add('sound: phase bins have one entry per cell for every lattice', () => {
+  const S = GOL_SOUND;
+  for (const [lat, N] of [['cube', 8], ['tetra', 8], ['crystal', 10], ['a15', 12]]) {
+    const w = new GOL.World(N, lat, 1), bins = S.phaseBins(w), cen = S.cellCentroids(w);
+    assert(bins.length === w.nc, `${lat}: ${bins.length} bins for ${w.nc} cells`);
+    assert(cen.length === 3 * w.nc, `${lat}: ${cen.length} centroid coords`);
+    for (let i = 0; i < cen.length; i++) {
+      const f = ((cen[i] / N) % 1 + 1) % 1;
+      assert(Number.isFinite(cen[i]) && f >= 0 && f < 1, `${lat}: centroid coord ${cen[i]}`);
+    }
+    for (let c = 0; c < w.nc; c++) assert(bins[c] < S.B, `${lat}: bin ${bins[c]}`);
+    assert(new Set(bins).size > 1, `${lat}: every cell in one bin`);
+  }
+});
+
+GolTests.add('sound: a single living cell with a sine gives |H_1| = 1/nc', () => {
+  const S = GOL_SOUND, w = new GOL.World(12, 'a15', 1), bins = S.phaseBins(w);
+  w.state[777] = 1;
+  const H = S.harmonics(S.histogram(w.state, bins), w.nc, 4);
+  const m = Math.hypot(H.re[1], H.im[1]);
+  assert(Math.abs(m - 1 / w.nc) < 1e-12, `|H_1| = ${m}, want ${1 / w.nc}`);
+});
+
+GolTests.add('sound: two cells half a cycle apart cancel the fundamental', () => {
+  const S = GOL_SOUND, hist = new Uint32Array(S.B);
+  hist[0] = 1; hist[S.B / 2] = 1;
+  const H = S.harmonics(hist, 100, 4);
+  assert(Math.hypot(H.re[1], H.im[1]) < 1e-12, `|H_1| = ${Math.hypot(H.re[1], H.im[1])}`);
+  assert(Math.abs(Math.hypot(H.re[2], H.im[2]) - 0.02) < 1e-12, `|H_2| = ${Math.hypot(H.re[2], H.im[2])}`);
+});
+
+GolTests.add('sound: an empty world has zero harmonics', () => {
+  const S = GOL_SOUND, w = new GOL.World(12, 'a15', 1);
+  const H = S.harmonics(S.histogram(w.state, S.phaseBins(w)), w.nc, 20);
+  for (let k = 1; k <= 20; k++) assert(H.re[k] === 0 && H.im[k] === 0, `H_${k} = ${H.re[k]}, ${H.im[k]}`);
+});
+
+GolTests.add('sound: square with duty 0.5 has no even harmonics', () => {
+  const c = GOL_SOUND.waveCoeffs('square', 0.5, 8), mag = k => Math.hypot(c.re[k], c.im[k]);
+  for (const k of [2, 4, 6]) assert(mag(k) < 1e-3, `|c_${k}| = ${mag(k)}`);
+  assert(Math.abs(mag(1) - 2 / Math.PI) < 1e-3, `|c_1| = ${mag(1)}`);
+});
+
+GolTests.add('sound: saw (tri with d = 0.99) falls off as 1/k', () => {
+  const c = GOL_SOUND.waveCoeffs('tri', 0.99, 8), mag = k => Math.hypot(c.re[k], c.im[k]);
+  for (let k = 2; k <= 8; k++) assert(Math.abs(mag(k) * k / mag(1) - 1) < 0.05, `|c_${k}|·k / |c_1| = ${mag(k) * k / mag(1)}`);
+});
+
+GolTests.add('sound: histogram path matches a direct per-cell sum', () => {
+  const S = GOL_SOUND, N = 16, w = new GOL.World(N, 'a15', 1);
+  w.seed(0.35, N, GOL.mulberry32(7));
+  const H = S.harmonics(S.histogram(w.state, S.phaseBins(w)), w.nc, 10), cen = S.cellCentroids(w);
+  const fr = x => ((x / N) % 1 + 1) % 1;
+  for (let k = 1; k <= 10; k++) {
+    let re = 0, im = 0;
+    for (let c = 0; c < w.nc; c++) if (w.state[c] === 1) {
+      const phi = (fr(cen[3 * c]) + fr(cen[3 * c + 1]) + fr(cen[3 * c + 2])) / 3;
+      re += Math.cos(2 * Math.PI * k * phi); im += Math.sin(2 * Math.PI * k * phi);
+    }
+    // measured against the fully coherent level alive/nc: a soup's H_k is ~50x smaller, so a relative bound on
+    // |H_k| itself would test the cancellation, not the binning
+    const err = Math.hypot(H.re[k] - re / w.nc, H.im[k] - im / w.nc), scale = w.alive / w.nc;
+    assert(Math.hypot(re, im) > 0 && err < 1e-3 * scale, `k=${k}: |H_bin - H_direct| = ${err}, scale ${scale}`);
+  }
+});
+
+GolTests.add('sound: toPeriodic and synth reproduce the summed sine', () => {
+  const S = GOL_SOUND, w = new GOL.World(12, 'a15', 1), bins = S.phaseBins(w), K = 6;
+  w.state[1234] = 1;
+  const H = S.harmonics(S.histogram(w.state, bins), w.nc, K);
+  const P = S.toPeriodic(S.waveCoeffs('sine', 0.5, K), H, K), y = S.synth(P.real, P.imag, 256);
+  assert(P.real[0] === 0 && P.imag[0] === 0, 'DC term');
+  const phi = bins[1234] / S.B;
+  for (let i = 0; i < 256; i++) {
+    const want = Math.sin(2 * Math.PI * (i / 256 + phi)) / w.nc;
+    assert(Math.abs(y[i] - want) < 1e-9, `t=${i}/256: ${y[i]} vs ${want}`);
+  }
+});
+
+GolTests.add('sound: bandLimit', () => {
+  const b = GOL_SOUND.bandLimit;
+  assert(b(48000, 440) === 54 && b(44100, 440) === 50 && b(48000, 2000) === 12, `${b(48000, 440)} ${b(44100, 440)} ${b(48000, 2000)}`);
 });
 </script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
