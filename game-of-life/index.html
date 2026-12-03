@@ -98,14 +98,14 @@
   </label>
   <label>Colour <select id="colorMode"><option value="0">by position</option><option value="1">by state</option></select></label>
   <label class="check"><input type="checkbox" id="soundOn"> Sound</label>
-  <label>Wave <select id="wave"><option value="sine">Sine</option><option value="sineDuty">Sine with duty</option><option value="tri">Saw/triangle</option><option value="square">Square</option></select></label>
-  <label><span class="lab">Duty <b id="dutyVal"></b></span><input type="range" id="duty" min="1" max="99" value="50"></label>
+  <label>Wave <select id="wave"><option value="sineDuty">Sine with duty</option><option value="tri">Saw/triangle</option><option value="square">Square</option></select></label>
+  <label><span class="lab">Duty <b id="dutyVal"></b></span><input type="range" id="duty" min="1" max="100" value="100"></label>
   <label><span class="lab">Frequency <b id="freqVal"></b></span><input type="range" id="freq" min="20" max="2000" value="440"></label>
   <label><span class="lab">Gain <b id="gainVal"></b></span>
     <div class="inline"><input type="range" id="gain" min="0" max="80" step="0.5" value="0"><button id="autoGain" title="Set the gain once so this generation peaks at about −12 dBFS">Auto</button></div>
   </label>
   <canvas id="scope" title="One cycle of the summed wave (after gain), and each harmonic in dB below the strongest (48 dB range)"></canvas>
-  <p class="hint">Sine: only loudness changes. Other waves: the pattern shows as timbre.</p>
+  <p class="hint">Sine with duty 100% is a plain sine: only the loudness changes. Lower duties and the other waves: the pattern shows as timbre.</p>
   <label class="check"><input type="checkbox" id="rotate"> Auto-rotate</label>
   <p class="keys">Space play/pause · . step · R reseed · drag to orbit, scroll to zoom</p>
 </aside>
@@ -510,7 +510,7 @@ const GOL = (() => {
 // costs B·K per update instead of cells·K (error ≤ 1/B of a cycle).
 const GOL_SOUND = (() => {
   const B = 4096, TAU = 2 * Math.PI;
-  const SHAPES = ['sine', 'sineDuty', 'tri', 'square'];
+  const SHAPES = ['sineDuty', 'tri', 'square'];   // sine with duty 100% is the plain sine
   const COS = new Float64Array(B), SIN = new Float64Array(B);
   for (let b = 0; b < B; b++) { COS[b] = Math.cos(TAU * b / B); SIN[b] = Math.sin(TAU * b / B); }
   const mean = pts => [0, 1, 2].map(d => pts.reduce((s, p) => s + p[d], 0) / pts.length);
@@ -565,23 +565,23 @@ const GOL_SOUND = (() => {
     return { re, im };
   }
 
-  // One period of the base wave, t in [0,1), values in -1..1, duty d in (0,1).
+  // One period of the base wave, t in [0,1), values in -1..1, duty d in (0,1]; an unknown shape is sine with duty.
   function waveSample(shape, d, t) {
     switch (shape) {
-      case 'sineDuty': return t < d ? Math.sin(TAU * t / d) : 0;
       case 'tri': return t < d ? -1 + 2 * t / d : 1 - 2 * (t - d) / (1 - d);
       case 'square': return t < d ? 1 : -1;
-      default: return Math.sin(TAU * t);
+      default: return t < d ? Math.sin(TAU * t / d) : 0;
     }
   }
 
   // Complex Fourier coefficients c_k = ∫₀¹ w(t) e^{−i2πkt} dt (k = 1..K), w(t) = Σ_k c_k e^{i2πkt} + conj, in closed
   // form: exact to the band limit and O(K), so a 20 Hz tone (K ≈ 1200) costs no more than 440 Hz. With ω = 2πk and
   // E = e^{−iωd}: square 2(1−E)/(iω); saw/triangle −2(1−E)/(ω²d(1−d)) (its slope steps by 2/d + 2/(1−d) at the corners);
-  // sine with duty (1−E)·a/(a²−ω²) with a = 2π/d, or −id/2 where a = ω.
+  // sine with duty (1−E)·a/(a²−ω²) with a = 2π/d, or −id/2 where a = ω. At d = 1 the sine with duty is a plain sine,
+  // the saw/triangle a rising saw (c_k = i/(πk)) and the square a constant (all zero).
   function waveCoeffs(shape, d, K) {
     const re = new Float64Array(K + 1), im = new Float64Array(K + 1);
-    if (shape !== 'sineDuty' && shape !== 'tri' && shape !== 'square') { if (K >= 1) im[1] = -0.5; return { re, im }; }
+    if (shape === 'tri' && 1 - d < 1e-9) { for (let k = 1; k <= K; k++) im[k] = 1 / (Math.PI * k); return { re, im }; }
     const a = TAU / d;
     for (let k = 1; k <= K; k++) {
       const w = TAU * k, er = 1 - Math.cos(w * d), ei = Math.sin(w * d);   // 1 − E
@@ -1151,12 +1151,24 @@ GolTests.add('sound: toPeriodic and synth reproduce the summed sine', () => {
   const S = GOL_SOUND, w = new GOL.World(12, 'a15', 1), bins = S.phaseBins(w), K = 6;
   w.state[1234] = 1;
   const H = S.harmonics(S.histogram(w.state, bins), w.nc, K);
-  const P = S.toPeriodic(S.waveCoeffs('sine', 0.5, K), H, K), y = S.synth(P.real, P.imag, 256);
+  const P = S.toPeriodic(S.waveCoeffs('sineDuty', 1, K), H, K), y = S.synth(P.real, P.imag, 256);
   assert(P.real[0] === 0 && P.imag[0] === 0, 'DC term');
   const phi = bins[1234] / S.B;
   for (let i = 0; i < 256; i++) {
     const want = Math.sin(2 * Math.PI * (i / 256 + phi)) / w.nc;
     assert(Math.abs(y[i] - want) < 1e-9, `t=${i}/256: ${y[i]} vs ${want}`);
+  }
+});
+
+GolTests.add('sound: no plain sine; duty 100% gives a sine, a rising saw and silence', () => {
+  const S = GOL_SOUND, K = 8, mag = (c, k) => Math.hypot(c.re[k], c.im[k]);
+  assert(!S.SHAPES.includes('sine') && S.SHAPES[0] === 'sineDuty', S.SHAPES.join());
+  const sn = S.waveCoeffs('sineDuty', 1, K), saw = S.waveCoeffs('tri', 1, K), sq = S.waveCoeffs('square', 1, K);
+  assert(Math.abs(sn.im[1] + 0.5) < 1e-12 && Math.abs(sn.re[1]) < 1e-12, `sine c_1 = (${sn.re[1]}, ${sn.im[1]})`);
+  for (let k = 1; k <= K; k++) {
+    if (k > 1) assert(mag(sn, k) < 1e-12, `sine |c_${k}| = ${mag(sn, k)}`);
+    assert(Math.abs(saw.re[k]) < 1e-12 && Math.abs(saw.im[k] - 1 / (Math.PI * k)) < 1e-12, `saw c_${k} = (${saw.re[k]}, ${saw.im[k]})`);
+    assert(mag(sq, k) < 1e-12, `square at 100% |c_${k}| = ${mag(sq, k)}`);
   }
 });
 
@@ -1178,7 +1190,7 @@ GolTests.add('sound: square coefficients are exact up to the band limit at 20 Hz
 
 GolTests.add('sound: every shape matches a fine numeric integral of its own samples', () => {
   const S = GOL_SOUND, M = 1 << 16;
-  for (const [shape, d] of [['sine', 0.5], ['sineDuty', 0.3], ['sineDuty', 0.5], ['tri', 0.3], ['tri', 0.99], ['square', 0.37]]) {
+  for (const [shape, d] of [['sineDuty', 1], ['tri', 1], ['square', 1], ['sineDuty', 0.3], ['sineDuty', 0.5], ['tri', 0.3], ['tri', 0.99], ['square', 0.37]]) {
     const c = S.waveCoeffs(shape, d, 6);
     for (let k = 1; k <= 6; k++) {
       let re = 0, im = 0;
@@ -1384,7 +1396,7 @@ function updateReadout() {
 // phase-locked oscillators fed the summed harmonics as a PeriodicWave, crossfading 10 ms at each update.
 function createSound(scope, requestUpdate) {
   const S = GOL_SOUND, FADE = 0.01, AUTO_PEAK = 0.251;   // −12 dBFS
-  const st = { on: false, shape: 'sine', duty: 0.5, freq: 440, gainDb: 0 };
+  const st = { on: false, shape: 'sineDuty', duty: 1, freq: 440, gainDb: 0 };   // the owner's experiment: a 440 Hz sine
   const hist = new Uint32Array(S.B);
   let ctx = null, oscs = null, fades = null, level = null, active = 0;
   let swapEnd = 0, timer = 0;   // an oscillator may only get a new wave once its fade-out has ended
@@ -1497,8 +1509,8 @@ function createSound(scope, requestUpdate) {
     draw();
   };
   const refresh = () => { if (st.on) requestUpdate(); };   // through the page's once-per-frame flush
-  sound.setShape = shape => { st.shape = S.SHAPES.includes(shape) ? shape : 'sine'; refresh(); };
-  sound.setDuty = d => { st.duty = Math.max(0.01, Math.min(0.99, d)); refresh(); };
+  sound.setShape = shape => { st.shape = S.SHAPES.includes(shape) ? shape : 'sineDuty'; refresh(); };
+  sound.setDuty = d => { st.duty = Math.max(0.01, Math.min(1, d)); refresh(); };
   sound.setFreq = f => {
     st.freq = Math.max(20, Math.min(2000, f));
     if (ctx) for (const o of oscs) o.frequency.setValueAtTime(st.freq, ctx.currentTime);
@@ -1675,8 +1687,7 @@ function syncSound() {
   const s = sound.settings;
   $('soundOn').checked = s.on;
   $('wave').value = s.shape;
-  $('duty').disabled = s.shape === 'sine';
-  $('duty').value = Math.round(s.duty * 100); $('dutyVal').textContent = s.shape === 'sine' ? '—' : pct(s.duty);
+  $('duty').value = Math.round(s.duty * 100); $('dutyVal').textContent = pct(s.duty);
   $('freq').value = s.freq; $('freqVal').textContent = `${s.freq} Hz`;
   $('gain').value = s.gainDb; $('gainVal').textContent = `+${s.gainDb.toFixed(1)} dB`;
 }
