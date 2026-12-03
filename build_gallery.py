@@ -280,11 +280,13 @@ def ensure_preview(path):
 
 def ensure_all_canonicals():
     """Walk every served .html page and make sure it has an absolute canonical link.
-    Returns the pages that changed, and the addresses that belong in the sitemap: pages whose canonical
+    Returns the pages that changed, the addresses that belong in the sitemap, and which of those
+    pages have no description. Sitemap addresses are pages whose canonical
     link is their own address and that are not marked noindex (so not the stubs of renamed projects,
     nor riemann-stab/dev/template.html, whose canonical is the page built from it)."""
     changed = []
     sitemap_urls = []
+    no_description = []  # listed pages without <meta name="description">, the text under a search result
     for root, dirs, files in os.walk(SCRIPT_DIR):
         rel_root = os.path.relpath(root, SCRIPT_DIR)
         dirs[:] = sorted(d for d in dirs if not d.startswith(("_", ".")) and d not in SKIP_DIRS)
@@ -302,7 +304,9 @@ def ensure_all_canonicals():
             match = CANONICAL_RE.search(content)
             if match and match.group(1) == page_url(relpath) and not NOINDEX_RE.search(content):
                 sitemap_urls.append(match.group(1))
-    return changed, sorted(sitemap_urls)
+                if not DESCRIPTION_RE.search(content):
+                    no_description.append(relpath)
+    return changed, sorted(sitemap_urls), no_description
 
 
 def write_sitemap(urls):
@@ -331,10 +335,12 @@ def main():
     rebuild_index(grid_html)
     print(f"\nRebuilt index.html with {len(projects)} gallery entries.")
 
-    changed, sitemap_urls = ensure_all_canonicals()
+    changed, sitemap_urls, no_description = ensure_all_canonicals()
     print(f"Canonical links and link-preview tags added or updated in {len(changed)} pages.")
     for relpath in changed:
         print(f"  {relpath}")
+    for relpath in no_description:
+        print(f"WARNING: {relpath} has no <meta name=\"description\" content=\"...\"> (one or two sentences, at most ~160 characters)")
     write_sitemap(sitemap_urls)
     print(f"Wrote sitemap.xml with {len(sitemap_urls)} pages.")
 
