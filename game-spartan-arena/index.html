@@ -955,7 +955,7 @@ SA.AI.observe = function (m, seat) {
       swordWound: o.arms.sword.wound, shieldWound: o.arms.shield.wound, swordOn: o.arms.sword.on, shieldOn: o.arms.shield.on,
     },
     oppBlock: blk ? (o.state === "crouch" ? "crouch" : "stand") : null,
-    beast: a ? { kind: a.kind, state: a.state, attack: a.attack, x: a.x, facing: a.facing } : null,
+    beast: a ? { kind: a.kind, state: a.state, attack: a.attack, x: a.x, vx: a.vx, facing: a.facing, st: a.st, health: a.health, target: a.target } : null,
     props: m.props.map(p => ({ kind: p.kind, x: p.x, vx: p.vx || 0, landed: !!p.landed, owner: p.owner === undefined ? null : p.owner, flying: !!p.flying })),
   };
 };
@@ -981,7 +981,7 @@ SA.AI.freshMemory = function () {
 // What belongs to one stretch of fighting (forgotten when the fighters are replaced); the habit memory stays.
 SA.AI.forgetMoment = function (mem) {
   Object.assign(mem, { obsTick: -Infinity, starts: [], standBlocks: [], hitAt: -1, hitSeen: -1, kickBlockedAt: -1, kickBlockedSeen: -1,
-    lastRule: null, waitUntil: -1, guardKey: undefined, crouch: false, guardOn: null, guardFrom: -1, attackSeen: -Infinity, retreat: false, slow: null, punishKey: null, punishGo: false, chopKey: null, chopGo: false, chargeFrom: -1 });
+    lastRule: null, waitUntil: -1, guardKey: undefined, crouch: false, guardOn: null, guardFrom: -1, attackSeen: -Infinity, retreat: false, slow: null, punishKey: null, punishGo: false, chopKey: null, chopGo: false, chargeFrom: -1, cardAt: -Infinity, cardUsed: {}, leapSlot: null });
 };
 SA.AI.addHeight = function (mem, h) {
   mem.attacks.push(h);
@@ -1058,11 +1058,24 @@ SA.AI.context = function (brain, m, me, obs) {
 SA.AI.approach = function (c, name, commit) {
   const r = SA.MOVES[name].reach + 3, zone = c.oppReach + 6;
   if (c.dist <= r) return SA.AI.press(name);
+  const room = SA.AI.beastRoom(c);
+  if (c.dist - r > room) return room >= 2 ? { held: { [c.toward]: true }, ticks: Math.ceil(room / SA.K.WALK) } : null;
   const ticks = Math.ceil((c.dist - r + 1) / SA.K.WALK);
   if (ticks > 18) return { held: { [c.toward]: true }, ticks: c.ri(8, 14) };
   const wary = c.obs.tick - c.mem.attackSeen < 180;
   if (!commit && wary && c.dist > zone && zone > r) return { held: { [c.toward]: true }, ticks: Math.ceil((c.dist - zone + 1) / SA.K.WALK) };
   return { held: { [c.toward]: true }, ticks, then: SA.AI.press(name) };
+};
+// How far it can walk towards the opponent before it steps into the reach of a beast ahead of it that is after the
+// other gladiator (Infinity when there is none, or it doesn't heed beasts).
+SA.AI.beastRoom = function (c) {
+  const b = c.obs.beast, me = c.me;
+  if (!b || !c.p.skills.has("beastBasics") || b.state === "dead" || b.state === "enter" || b.target === c.brain.seat) return Infinity;
+  if (Math.sign(b.x - me.x) !== me.facing) return Infinity;
+  const B = SA.BEASTS[b.kind];
+  if (B.heavy && b.state === "recover" && B.recover - b.st - c.delay >= SA.AI.BEAST_WINDOW[b.kind]) return Infinity;   // safe to go in
+  const bd = Math.abs(b.x - me.x) - (B.w - SA.K.BODY_W) / 2;
+  return Math.max(0, bd - SA.AI.BEAST_REACH[b.kind] - 2);
 };
 // A seen slow move is noticed with chance seeSlow, once per event (an event lasts while it is seen again within 1 s).
 SA.AI.noticed = function (c, kind) {
@@ -1151,7 +1164,7 @@ SA.AI.SKILLS = {
   // 5. The charged-strike chop: an arm wounded to 60 comes off. Hold punch, release in reach (see charging).
   chop(c) {
     const o = c.o;
-    if (!c.sword || !(c.p.chop > 0) || c.dist > 80) return null;
+    if (!c.sword || !(c.p.chop > 0) || c.dist > 80 || SA.AI.hunted(c)) return null;
     if (!((o.swordOn && o.swordWound >= SA.K.CHOP_WOUND) || (o.shieldOn && o.shieldWound >= SA.K.CHOP_WOUND))) return null;
     const mv = o.move && SA.MOVES[o.move];
     const recovering = mv && !mv.air && o.t + c.delay >= mv.startup + mv.active;
@@ -1188,9 +1201,95 @@ SA.AI.SKILLS = {
     if (c.dist > keep + 8 && c.brain.rng() < 0.6) return { held: { [c.toward]: true }, ticks: c.ri(8, 16) };
     return { held: {}, ticks: c.dist <= keep + 8 ? c.ri(2, 5) : c.ri(6, 14) };
   },
+  // 0. Its own thrown sword lies in the sand: go and get it, unless an attack is seen coming.
+  pickup(c) {
+    const me = c.me, o = c.o, mv = o.move && SA.MOVES[o.move];
+    if (me.hasSword || !me.arms.sword.on) return null;
+    const p = c.obs.props.find(p => p.kind === "thrownSword" && p.owner === c.brain.seat && p.landed);
+    if (!p) return null;
+    if (mv && !mv.noHit && o.t + c.delay < mv.startup + mv.active) return null;
+    if (o.state === "charging" || o.y > 0) return null;
+    const dx = p.x - me.x, dir = dx > 0 ? "right" : "left";
+    if (Math.abs(dx) < 8) return { held: {}, ticks: 2 };
+    // the opponent stands in the way: jump over
+    if (Math.sign(c.ox - me.x) === Math.sign(dx) && c.dist < Math.abs(dx) && c.dist < 30) return { held: { up: true, [dir]: true }, tap: "up", ticks: 2 };
+    return { held: { [dir]: true }, ticks: Math.max(1, Math.min(12, Math.ceil((Math.abs(dx) - 6) / SA.K.WALK))) };
+  },
+  // 1b. The beast (Level 3, Medium and Hard; Easy ignores it).
+  beast(c) {
+    const b = c.obs.beast, s = c.p.skills, me = c.me, seat = c.brain.seat;
+    if (!b || !s.has("beastBasics") || b.state === "dead" || b.state === "enter") return null;
+    const B = SA.BEASTS[b.kind], minD = (SA.K.BODY_W + B.w) / 2, side = x => Math.sign(x - me.x) || me.facing;
+    // where it is now, guessed from the run it was seen on (it can't pass through a gladiator)
+    let bx = b.x + (b.vx || 0) * c.delay;
+    if (side(bx) !== side(b.x)) bx = me.x + side(b.x) * minD;
+    // bd: its distance measured like a gladiator's (body edge to the same place), so move reaches compare alike
+    const bd = Math.abs(bx - me.x) - (B.w - SA.K.BODY_W) / 2, front = side(bx) === me.facing, mine = b.target === seat;
+    const poke = c.poke, pr = SA.MOVES[poke].reach + 3;
+    // the elephant's charge: leap clear if it holds the leap card, else back away (holding away also blocks)
+    if (b.kind === "elephant" && b.state === "attack" && b.attack === "charge" && mine) {
+      const at = B.attacks.charge, tNow = b.st + c.delay;
+      const moved = at.vx * (Math.max(0, tNow - at.startup) - Math.max(0, b.st - at.startup));
+      const gap = Math.abs(b.x + b.facing * moved - me.x) - minD;
+      if (Math.sign(me.x - b.x) === b.facing || gap < 0) {
+        const arrive = Math.max(0, at.startup - tNow) + Math.max(0, gap - at.reach) / at.vx;
+        const slot = me.rewards.indexOf("leap");
+        if (slot >= 0 && slot < 2 && me.y <= 0) {
+          if (arrive >= 9 && arrive <= 16) return SA.AI.cardPress(c, slot);      // straight up: no direction held
+          if (arrive > 16) return { held: { [c.away]: true }, ticks: Math.min(8, Math.ceil(arrive - 13)) };
+        }
+        return { held: { [c.away]: true }, ticks: c.ri(8, 12) };
+      }
+    }
+    const brace = ticks => ({ held: { [c.away]: true }, ticks });   // holding away blocks a beast's blow from either side
+    // its other attacks, aimed at it: brace until the blow is over (claw and trunk are mid, the pounce high)
+    if (mine && b.state === "attack" && b.attack !== "charge") {
+      const at = B.attacks[b.attack], end = b.attack === "pounce" ? at.startup + 40 : at.startup + at.active;
+      if (b.st + c.delay < end) return brace(Math.max(2, Math.min(12, end - b.st - c.delay + 2)));
+    }
+    const strike = () => SA.AI.approach(Object.assign({}, c, { dist: bd }), poke, true);
+    // finish a weak beast for the health it gives back
+    if (b.health <= 15 && front && b.state !== "attack" && bd <= pr + 40) return strike();
+    // kick or slash it (never punch: that passes over a lion) while it recovers from an attack. A struck lion is back
+    // on its feet within moments, so only one that is after this gladiator anyway (it braces for the next blow).
+    const heavy = B.heavy, open = b.state === "recover" && (mine || heavy) && B.recover - b.st - c.delay >= SA.AI.BEAST_WINDOW[b.kind];
+    if (front && open && bd <= pr + (heavy ? 30 : 0)) return strike();
+    // a lion after it from behind can't be hit (it faces the opponent) and would claw through its guard for ever:
+    // jump back over it while it is down
+    if (mine && !heavy && !front && bd <= 40 && (b.state === "recover" || b.state === "hurt")) return { held: { up: true, [c.away]: true }, tap: "up", ticks: 2 };
+    // its blows hit every gladiator in reach: when it is busy with the other one, keep out of its reach
+    if (!mine && !open && bd <= SA.AI.BEAST_REACH[b.kind] + 6) return { held: { [bx > me.x ? "left" : "right"]: true }, ticks: c.ri(6, 10) };
+    // lure (Hard): when the beast comes for it, put the opponent between them
+    if (s.has("lure") && mine && Math.abs(bx - me.x) < 160) {
+      const oSide = side(c.ox);
+      if (side(bx) === oSide && Math.abs(bx - me.x) > c.dist) {
+        if (c.dist < SA.K.BEAST_HYSTERESIS + 10) return brace(c.ri(8, 12));
+      } else if (side(bx) !== oSide && c.dist <= 45 && c.oFree && c.o.y <= 0) return { held: { up: true, [c.toward]: true }, tap: "up", ticks: 2 };
+    }
+    // it is coming for this one, turning on it again after a blow, or about to get up behind it: brace
+    if (mine && bd <= SA.AI.BRACE[b.kind] && !(open && front)) return brace(c.ri(6, 10));
+    return null;
+  },
+  // 5b. Reward cards: each card's rule says when its moment has come; then it is used with chance CARD_RATE.
+  cards(c) {
+    const me = c.me, mem = c.mem;
+    if (!me.rewards.length || me.y > 0 || c.m.tick - mem.cardAt < SA.AI.CARD_REST) return null;
+    const opts = [];
+    me.rewards.slice(0, 2).forEach((card, slot) => { const a = SA.AI.CARD_RULES[card] && SA.AI.CARD_RULES[card](c, slot); if (a) opts.push({ a, slot }); });
+    if (!opts.length) return null;
+    // one roll per CARD_RETRY ticks while a card's moment lasts, so the rate is per moment, not per decision
+    if (c.brain.rng() >= SA.AI.CARD_RATE * (c.p.skills.has("cards") ? 1 : 0.1)) { mem.cardAt = c.m.tick - SA.AI.CARD_REST + SA.AI.CARD_RETRY; return null; }
+    // with both ready it plays the one it used longer ago (a coin flip if neither was used yet)
+    const last = slot => mem.cardUsed[slot] === undefined ? -Infinity : mem.cardUsed[slot];
+    if (opts.length > 1 && last(opts[0].slot) === last(opts[1].slot)) { if (c.brain.rng() < 0.5) opts.reverse(); }
+    else opts.sort((x, y) => last(x.slot) - last(y.slot));
+    mem.cardAt = c.m.tick; mem.cardUsed[opts[0].slot] = c.m.tick;
+    return opts[0].a;
+  },
   // In the air after its own jump-in: strike on the way down.
   inAir(c) {
-    const me = c.me, name = c.sword ? "jumpSlash" : "jumpKick";
+    const me = c.me, name = c.sword ? "jumpSlash" : "jumpKick", slot = c.mem.leapSlot;
+    if (slot !== null && me.rewards[slot] === "leap" && me.y > 50 && Math.abs(me.x - c.ox) <= 8) { c.mem.leapSlot = null; return SA.AI.cardPress(c, slot); }
     if (me.vy < 0 && me.y <= 30 && c.dist <= SA.MOVES[name].reach + 7) return SA.AI.press(name);
     return null;
   },
@@ -1199,19 +1298,78 @@ SA.AI.SKILLS = {
     const me = c.me;
     if (me.charge < SA.K.CHARGE_TICKS) return { held: { punch: true }, ticks: SA.K.CHARGE_TICKS - me.charge + 1 };
     const inReach = c.dist <= SA.MOVES.charged.reach + 10;
-    if (inReach || c.mem.chargeFrom < 0 || c.m.tick - c.mem.chargeFrom > 180) { c.mem.chargeFrom = -1; return { held: {}, ticks: 2 }; }
+    if (inReach || c.mem.chargeFrom < 0 || c.m.tick - c.mem.chargeFrom > 180) {
+      if (!inReach) c.mem.chopGo = false;     // it never came: this chop chance is spent until the wounds change
+      c.mem.chargeFrom = -1; return { held: {}, ticks: 2 };
+    }
     return { held: { punch: true }, ticks: 3 };
   },
 };
 SA.AI.WALL = 160;
 SA.AI.PATIENCE = 90;         // a guard kept up this long with nothing coming is reconsidered
-SA.AI.ORDER = ["slowMove", "habit", "punish", "antiAir", "guard", "chop", "offence", "spacing", "idle"];
-// Fight decisions (Levels 1-2). Returns a committed action { held, ticks, tap, then } or null.
+// A beast coming for it within this distance is braced for, and no charge is started (it can't move while charging).
+SA.AI.BRACE = { lion: 140, elephant: 90 };
+// Recovery ticks still to go for it to be worth hitting the beast. A struck lion only swaps the rest of its recovery
+// for a short hurt, so the blow just has to land first; the elephant keeps recovering and swings its trunk after.
+SA.AI.BEAST_WINDOW = { lion: 9, elephant: 30 };
+// How far a beast's claw or trunk reaches, in bd terms (from its body edge, measured like a gladiator's distance).
+SA.AI.BEAST_REACH = { lion: SA.BEASTS.lion.attacks.claw.reach + SA.K.BODY_W, elephant: SA.BEASTS.elephant.attacks.trunk.reach + SA.K.BODY_W };
+SA.AI.hunted = c => { const b = c.obs.beast; return !!b && c.p.skills.has("beastBasics") && b.target === c.brain.seat && b.state !== "dead" && b.state !== "enter" && Math.abs(b.x - c.me.x) < 160; };
+SA.AI.CARD_RATE = 0.5;       // chance a card whose moment has come is used (Easy: a tenth of it)
+SA.AI.CARD_REST = 180;       // ticks after a card before the next one is considered
+SA.AI.CARD_RETRY = 30;       // ticks after a roll that said no before it rolls again
+// Special uses rewards[0], Down+Special rewards[1]. Held for the card move's length (a leap: just the press).
+SA.AI.CARD_MOVE = { swordThrow: "throw", furyFists: "fury", whirlwind: "whirl", thunder: "thunder", shieldBash: "bash" };
+SA.AI.cardPress = function (c, slot, extra) {
+  const held = Object.assign({ special: true }, slot ? { down: true } : {}, extra);
+  const name = SA.AI.CARD_MOVE[c.me.rewards[slot]], mv = name && SA.MOVES[name];
+  if (c.me.rewards[slot] === "leap") c.mem.leapSlot = slot;
+  return { held, tap: "special", ticks: mv ? mv.startup + mv.active + mv.recovery : 2 };
+};
+// Use a close-range card in reach, or walk in for it from a little further out.
+SA.AI.cardIn = function (c, slot, reach, from) {
+  if (c.dist <= reach) return SA.AI.cardPress(c, slot);
+  if (c.dist > from) return null;
+  return { held: { [c.toward]: true }, ticks: Math.ceil((c.dist - reach + 1) / SA.K.WALK), then: SA.AI.cardPress(c, slot) };
+};
+SA.AI.CARD_RULES = {
+  // at range, when the opponent isn't jumping (then the pickup rule fetches it back)
+  swordThrow: (c, slot) => (SA.canSword(c.me) && c.dist >= 60 && !(c.o.y > 0) && c.o.state !== "jump" ? SA.AI.cardPress(c, slot) : null),
+  // over a cornered opponent (or out of its own corner), with a stomp at the peak. Down+Special can't walk, so only
+  // the Special slot leaps across.
+  leap(c, slot) {
+    const cornered = c.me.x * c.me.facing < -SA.AI.WALL || c.ox * c.me.facing > SA.AI.WALL;
+    if (slot !== 0 || !cornered || !c.oFree || c.dist < 30 || c.dist > 50) return null;
+    return SA.AI.cardPress(c, slot, { [c.toward]: true });
+  },
+  furyFists: (c, slot) => (c.oFree ? SA.AI.cardIn(c, slot, 22, 56) : null),
+  whirlwind(c, slot) {
+    const b = c.obs.beast;
+    if (b && b.state !== "dead" && b.state !== "enter" && Math.sign(b.x - c.me.x) !== Math.sign(c.ox - c.me.x)) {
+      const bd = Math.abs(b.x - c.me.x) - (SA.BEASTS[b.kind].w - SA.K.BODY_W) / 2;
+      if (bd <= 30 && c.dist <= 30) return SA.AI.cardPress(c, slot);
+    }
+    return c.oFree ? SA.AI.cardIn(c, slot, 22, 56) : null;
+  },
+  thunder: (c, slot) => (c.me.thunder >= 100 && SA.canSword(c.me) ? SA.AI.cardIn(c, slot, 34, 64) : null),
+  // against an opponent who keeps standing-blocking, or into a seen recovery
+  shieldBash(c, slot) {
+    if (c.m.level < 2 || !c.me.arms.shield.on) return null;
+    const o = c.o, mv = o.move && SA.MOVES[o.move];
+    const recovering = mv && !mv.air && o.t + c.delay >= mv.startup + mv.active && o.t + c.delay < mv.startup + mv.active + mv.recovery - 2;
+    if (recovering && c.dist <= 25) return SA.AI.cardPress(c, slot);
+    if (c.mem.standBlocks.length >= 2 && c.dist <= 40) return SA.AI.cardPress(c, slot);
+    return null;
+  },
+};
+SA.AI.ORDER = ["pickup", "slowMove", "beast", "habit", "punish", "antiAir", "guard", "chop", "cards", "offence", "spacing", "idle"];
+// Fight decisions. Returns a committed action { held, ticks, tap, then } or null.
 SA.AI.decide = function (brain, m, me, obs) {
   if (m.phase !== "fight" || !obs) return null;
   const S = SA.AI.SKILLS, c = SA.AI.context(brain, m, me, obs);
   if (me.state === "charging") return S.charging(c);
   if (me.state === "jump") return me.move ? null : S.inAir(c);
+  if (me.y <= 0) brain.memory.leapSlot = null;
   if (!SA.isFree(me) || me.y > 0) return null;
   for (const rule of SA.AI.ORDER) {
     const d = S[rule](c);
@@ -1345,6 +1503,23 @@ var SATests = {
       }
     };
     const face = (m, d) => { m.fighters[0].x = -d / 2; m.fighters[1].x = d / 2; m.fighters[0].facing = 1; m.fighters[1].facing = -1; };
+    // the random-brawl sanity checks: null, or what went wrong first
+    const insane = m => {
+      for (const f of m.fighters) if (!(Math.abs(f.x) <= 193.0001) || !(f.health >= 0 && f.health <= 100) || Number.isNaN(f.y)) return [m.phase, f.id, f.x, f.health];
+      if (m.animal && (Number.isNaN(m.animal.x) || Math.abs(m.animal.x) > 200)) return ["animal", m.animal.x];
+      return null;
+    };
+    // AI runs. Each side is a brain, a script (m, k) => held keys, or null (idle). Edges come from heldToInput.
+    const aiVs = (m, s0, s1, n, each) => {
+      const sides = [s0, s1], prev = [{}, {}];
+      for (let k = 0; k < n; k++) {
+        const ins = sides.map((s, i) => { const h = !s ? {} : typeof s === "function" ? s(m, k) : s.think(m); const e = SA.AI.heldToInput(prev[i], h); prev[i] = h; return e; });
+        SA.step(m, ins);
+        if (each && each(m, k) === false) break;
+      }
+    };
+    const immortal = m => { for (const f of m.fighters) f.health = 100; m.timer = SA.K.ROUND_TICKS; };
+    const withProfile = (b, extra) => { b.profile = Object.assign({}, b.profile, extra); return b; };
 
     T("input and movement", () => {
       const q = new SA.InputQueue(); q.down("punch"); q.up("punch");
@@ -1555,8 +1730,7 @@ var SATests = {
         if (k % 6 === 0) hold = [rand(), rand()];
         runTicks(m, 1, hold);
         phases.add(m.phase);
-        for (const f of m.fighters) if (!(Math.abs(f.x) <= 193.0001) || !(f.health >= 0 && f.health <= 100) || Number.isNaN(f.y)) bad = bad || [k, m.phase, f.id, f.x, f.health];
-        if (m.animal && (Number.isNaN(m.animal.x) || Math.abs(m.animal.x) > 200)) bad = bad || [k, "animal", m.animal.x];
+        const b = insane(m); if (b) bad = bad || [k, ...b];
       }
       check("a random brawl keeps everyone in bounds and sane", !bad, bad);
       check("and reaches the champion screen through every phase", m.phase === "champion" && ["salute", "fight", "verdict", "roundEnd", "draft"].every(p => phases.has(p)), [m.phase, m.level, [...phases].join()]);
@@ -1685,16 +1859,6 @@ var SATests = {
     });
 
     T("AI fighting", () => {
-      // Each side is a brain, a script (m, k) => held keys, or null (idle). Edges come from heldToInput.
-      const aiVs = (m, s0, s1, n, each) => {
-        const sides = [s0, s1], prev = [{}, {}];
-        for (let k = 0; k < n; k++) {
-          const ins = sides.map((s, i) => { const h = !s ? {} : typeof s === "function" ? s(m, k) : s.think(m); const e = SA.AI.heldToInput(prev[i], h); prev[i] = h; return e; });
-          SA.step(m, ins);
-          if (each && each(m, k) === false) break;
-        }
-      };
-      const immortal = m => { for (const f of m.fighters) f.health = 100; m.timer = SA.K.ROUND_TICKS; };
       // side 1 walks to within `dist` of side 0, presses `held` once, then waits `gap` ticks after the move ends
       const attacker = (held, dist, gap) => {
         let wait = 0, busy = false;
@@ -1707,7 +1871,6 @@ var SATests = {
           return Object.assign({}, held);
         };
       };
-      const withProfile = (b, extra) => { b.profile = Object.assign({}, b.profile, extra); return b; };
 
       // 1. guard is the only way an Easy brain blocks a kick
       let m = SA.createMatch({ seed: 1 }); face(m, 70);
@@ -1833,6 +1996,72 @@ var SATests = {
         return m.phase === "fight";
       });
       check("a swordless AI still lands blows", landed >= 1 && slashes === 0, "hits " + landed + ", slashes " + slashes);
+    });
+
+    T("AI cards and beasts", () => {
+      // 1. a round reset replaces the fighters: the brain must act on the new ones
+      let m = SA.createMatch({ seed: 4 }); face(m, 80);
+      let r2 = -1, after = -1;
+      aiVs(m, SA.AI.create(0, "medium", 4), null, 12000, m => {
+        for (const e of m.events) {
+          if (e.type === "roundStart" && e.round === 2) r2 = m.tick;
+          if (r2 >= 0 && after < 0 && e.type === "hit" && e.by === 0) after = m.tick - r2;
+        }
+        return after < 0 && (r2 < 0 || m.tick - r2 <= 600);
+      });
+      check("the brain keeps fighting after a round reset", r2 > 0 && after >= 0 && after <= 600, "round 2 at " + r2 + ", first hit " + after + " ticks later");
+
+      // 2. both card slots get used (Special and Down+Special)
+      const cardRuns = [6, 7, 8].map(seed => {
+        const m = SA.createMatch({ seed, level: 2 }); face(m, 80); m.fighters[0].rewards = ["furyFists", "whirlwind"];
+        const used = {};
+        aiVs(m, SA.AI.create(0, "medium", seed), null, 1200, m => {
+          immortal(m);
+          for (const e of m.events) if (e.type === "attack" && e.who === 0 && (e.move === "fury" || e.move === "whirl") && used[e.move] === undefined) used[e.move] = m.tick;
+          return Object.keys(used).length < 2;
+        });
+        return used;
+      });
+      check("an AI uses its cards", cardRuns.every(u => u.fury !== undefined && u.whirl !== undefined), cardRuns.map(u => "fury " + u.fury + " whirl " + u.whirl).join("; "));
+
+      // 3. a thrown sword is walked back to and picked up
+      let throws = 0, pickups = 0; const pickInfo = [];
+      for (const seed of [3, 4, 5]) {
+        const m = SA.createMatch({ seed, level: 2 }); face(m, 120); m.fighters[0].rewards = ["swordThrow"];
+        let thrownAt = -1, pickedAt = -1;
+        aiVs(m, SA.AI.create(0, "medium", seed), null, 3000, m => {
+          immortal(m);
+          for (const e of m.events) {
+            if (e.type === "throwSword" && e.who === 0 && thrownAt < 0) { thrownAt = m.tick; throws++; }
+            if (e.type === "pickup" && e.who === 0 && e.kind === "thrownSword" && thrownAt >= 0 && pickedAt < 0) { pickedAt = m.tick; if (pickedAt - thrownAt <= 900) pickups++; }
+          }
+          return pickedAt < 0 && (thrownAt < 0 || m.tick - thrownAt <= 900);
+        });
+        pickInfo.push(thrownAt < 0 ? "no throw" : pickedAt < 0 ? "not picked up" : "picked up after " + (pickedAt - thrownAt));
+      }
+      check("an AI picks its thrown sword back up", throws >= 1 && pickups === throws, pickInfo.join("; "));
+
+      // 4. whole Level 3 rounds against Medium, one per seed (rounds 1-3: lion, elephant, lion). The tested brain
+      //    sits on side seed % 2. Every round must end (a draw restarts the fight, so it would not).
+      const l3 = (level, seed) => {
+        const m = SA.createMatch({ seed, level: 3, round: (seed - 1) % 3 + 1 }), s = seed % 2, sides = [];
+        sides[s] = SA.AI.create(s, level, 100 + seed); sides[1 - s] = SA.AI.create(1 - s, "medium", 200 + seed);
+        let bad = null, beastHits = 0, ticks = 0;
+        aiVs(m, sides[0], sides[1], SA.K.ROUND_TICKS + 10, m => {
+          ticks++;
+          bad = bad || insane(m);
+          for (const e of m.events) if (e.type === "hit" && e.who === s && e.by === -1) beastHits++;
+          return m.phase === "fight";
+        });
+        return { bad, beastHits, ended: m.phase !== "fight", ticks, won: m.winner === s };
+      };
+      const seeds = [1, 2, 3, 4, 5, 6], hardL3 = seeds.map(s => l3("hard", s)), easyL3 = seeds.map(s => l3("easy", s));
+      const allL3 = [...hardL3, ...easyL3];
+      check("AIs survive Level 3 sanely", allL3.every(r => !r.bad && r.ended),
+        "round ticks " + allL3.map(r => r.ticks).join("/") + (allL3.find(r => r.bad) ? ", bad " + allL3.find(r => r.bad).bad : ""));
+      const sum = rs => rs.reduce((a, r) => a + r.beastHits, 0);
+      check("Hard takes less beast damage than Easy", sum(hardL3) < sum(easyL3),
+        "beast hits vs Medium: hard " + hardL3.map(r => r.beastHits).join("/") + " = " + sum(hardL3) + ", easy " + easyL3.map(r => r.beastHits).join("/") + " = " + sum(easyL3));
     });
 
     return ok;
