@@ -26,7 +26,7 @@ The game was inspired by the classic arcade fighters, and the staging by the C64
 
 - **Attract mode.** Open the page with no parameters and two computer gladiators fight under a small title panel. The view lifts so the fighters stand above the panel. Sound is quieter here: effects and crowd at a quarter volume, the music unchanged. M still mutes everything.
 - **Drop in.** Punch or kick (F/G for Red, `.`/`/` for Blue) claims that side. The other side stays with the computer, so one player can fight it straight away.
-- **Difficulty.** On the title, W/S change Red's AI and ↑/↓ change Blue's, between easy, medium and hard. The choice is remembered in the browser.
+- **Difficulty.** On the title, while the computers fight, W/S change Red's AI and ↑/↓ change Blue's, between easy, medium and hard. The choice is remembered in the browser. These keys change the difficulty only there: once a match is on they are jump and crouch, and pressing one for a computer side takes it over (↓ claims Blue).
 - **A second player can join mid-match:** any key from the other side takes that gladiator over.
 - **Idle hand-back.** A side left untouched for 30 seconds goes back to the AI, so an abandoned game turns back into a demo.
 - **Habits.** Each level has one weakness to exploit:
@@ -114,7 +114,7 @@ At 60 ticks per second:
 node test.mjs
 ```
 
-This runs the tests built into `index.html`: the slice mesher, the rig table, input, movement, combat, arms, the match flow and draft, every reward card and the beasts. The AI tests cover each difficulty's habit, the seats (drop-in, join, idle hand-back) and a difficulty ladder, where each level beats the one below it. It also plays a random brawl through a whole match, and checks the size of every PNG.
+This runs the tests built into `index.html`: the slice mesher, the rig table, input, movement, combat, arms, the match flow and draft, every reward card and the beasts. The AI tests cover each difficulty's habit, the seats (drop-in, join, idle hand-back) and a difficulty ladder, where each level beats the one below it. Button-mashing scripts (punch spam, kick spam, random keys) are a floor that Hard must beat at Levels 1 and 2, and Medium beats the random masher at Level 1. It also plays a random brawl through a whole match, and checks the size of every PNG.
 
 URL parameters for reviewing:
 
