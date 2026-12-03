@@ -101,13 +101,20 @@
   <label>Mix <select id="mix" title="Add: each cell plays the wave shifted by (x + y + z) / 3. Multiply: each cell plays f(t + x)·f(t + y)·f(t + z)."><option value="add">Add: shift by (x+y+z)/3</option><option value="multiply">Multiply: f(t+x)·f(t+y)·f(t+z)</option></select></label>
   <label>Wave <select id="wave"><option value="sineDuty">Sine with duty</option><option value="tri">Saw/triangle</option><option value="square">Square</option></select></label>
   <label><span class="lab">Duty <b id="dutyVal"></b></span><input type="range" id="duty" min="5" max="95" value="50"></label>
-  <label title="How long a cell takes to fade in when it is born and to fade out when it dies"><span class="lab">Fade <b id="fadeVal"></b></span><input type="range" id="fade" min="10" max="2000" step="10" value="250"></label>
+  <div class="row" title="Each cell's envelope: attack and decay when it is born, sustain while it is alive, release when it dies. Times are for a full 0–100% swing.">
+    <label><span class="lab">Attack <b id="attackVal"></b></span><input type="range" id="attack" min="0" max="2000" step="10" value="250"></label>
+    <label><span class="lab">Decay <b id="decayVal"></b></span><input type="range" id="decay" min="0" max="2000" step="10" value="250"></label>
+  </div>
+  <div class="row" title="Each cell's envelope: attack and decay when it is born, sustain while it is alive, release when it dies. Times are for a full 0–100% swing.">
+    <label><span class="lab">Sustain <b id="sustainVal"></b></span><input type="range" id="sustain" min="0" max="100" value="100"></label>
+    <label><span class="lab">Release <b id="releaseVal"></b></span><input type="range" id="release" min="0" max="2000" step="10" value="250"></label>
+  </div>
   <label><span class="lab">Frequency <b id="freqVal"></b></span><input type="range" id="freq" min="20" max="2000" value="440"></label>
   <label><span class="lab">Gain <b id="gainVal"></b></span>
     <div class="inline"><input type="range" id="gain" min="0" max="80" step="0.5" value="0"><button id="autoGain" title="Set the gain once so this generation peaks at about −12 dBFS">Auto</button></div>
   </label>
   <canvas id="scope" title="One cycle of the summed wave (after gain), and each harmonic in dB below the strongest (48 dB range)"></canvas>
-  <p class="hint">Add: Sine with duty at 50% is a plain sine, so only the loudness changes; other duties and waves show the pattern as timbre. Multiply: each cell plays f(t+x)·f(t+y)·f(t+z), so even a sine has a timbre. Cells fade in when born and out when they die.</p>
+  <p class="hint">Add: Sine with duty at 50% is a plain sine, so only the loudness changes; other duties and waves show the pattern as timbre. Multiply: each cell plays f(t+x)·f(t+y)·f(t+z), so even a sine has a timbre. Each cell has an ADSR envelope: attack and decay when born, sustain while alive, release when it dies.</p>
   <label class="check"><input type="checkbox" id="rotate"> Auto-rotate</label>
   <p class="keys">Space play/pause · . step · R reseed · drag to orbit, scroll to zoom</p>
 </aside>
@@ -567,33 +574,49 @@ const GOL_SOUND = (() => {
     return { re, im };
   }
 
-  // Per-cell fades: each cell's loudness moves linearly toward 1 while alive (state 1) and toward 0 otherwise, `step`
-  // (a fraction of a whole fade) per advance. `hist` is the amplitude-weighted phase histogram, kept by deltas over the
-  // cells still fading, and rebuilt exactly once every fade has finished so no rounding piles up.
-  function createFader(bins, nc) {
-    const amp = new Float32Array(nc), hist = new Float64Array(B), queued = new Uint8Array(nc);
-    let list = new Int32Array(1024), n = 0, target = new Uint8Array(nc);
+  // Per-cell ADSR envelopes, linear segments, every time for a full 0↔1 swing: a born cell attacks to 1, then decays
+  // to the sustain level and holds it while alive (following a changed sustain at the decay rate); a dead cell (any
+  // state but 1) releases to 0 from wherever it is, and a reborn cell attacks from wherever it is. `hist` is the
+  // amplitude-weighted phase histogram, kept by deltas over the cells still moving and rebuilt exactly once all settle.
+  function createEnvelope(bins, nc) {
+    const amp = new Float64Array(nc), hist = new Float64Array(B), queued = new Uint8Array(nc);
+    const on = new Uint8Array(nc), attacking = new Uint8Array(nc);
+    let list = new Int32Array(1024), n = 0;
     const push = c => {
       if (queued[c]) return;
       queued[c] = 1;
       if (n === list.length) { const l = new Int32Array(2 * n); l.set(list); list = l; }
       list[n++] = c;
     };
+    const rate = (dt, time) => (time > 0 ? dt / time : Infinity);
+    const settled = (c, s) => (on[c] ? !attacking[c] && amp[c] === s : amp[c] === 0);
     return {
       amp, hist,
       get busy() { return n > 0; },
-      retarget(state) {
-        target = state;
-        for (let c = 0; c < nc; c++) if (amp[c] !== (state[c] === 1 ? 1 : 0)) push(c);
+      retarget(state, env) {
+        for (let c = 0; c < nc; c++) {
+          const o = state[c] === 1 ? 1 : 0;
+          if (o && !on[c]) attacking[c] = 1;
+          if (!o) attacking[c] = 0;
+          on[c] = o;
+          if (!settled(c, env.s)) push(c);
+        }
       },
-      advance(step) {
-        if (!n || !(step > 0)) return;
+      advance(dt, env) {
+        if (!n) return;
         let m = 0;
         for (let i = 0; i < n; i++) {
-          const c = list[i], t = target[c] === 1 ? 1 : 0, a = amp[c];
-          const na = t > a ? Math.min(t, a + step) : Math.max(t, a - step);
-          amp[c] = na; hist[bins[c]] += amp[c] - a;
-          if (amp[c] !== t) list[m++] = c; else queued[c] = 0;
+          const c = list[i], a0 = amp[c];
+          let v = a0, t = dt;
+          if (on[c]) {
+            if (attacking[c]) {
+              if (env.a > 0 && v + t / env.a < 1) { v += t / env.a; t = 0; }
+              else { t = Math.max(0, t - (env.a > 0 ? (1 - v) * env.a : 0)); v = 1; attacking[c] = 0; }
+            }
+            if (!attacking[c]) { const st = rate(t, env.d); v = v > env.s ? Math.max(env.s, v - st) : Math.min(env.s, v + st); }
+          } else v = Math.max(0, v - rate(dt, env.r));
+          amp[c] = v; hist[bins[c]] += v - a0;
+          if (settled(c, env.s)) queued[c] = 0; else list[m++] = c;
         }
         n = m;
         if (!n) { hist.fill(0); for (let c = 0; c < nc; c++) if (amp[c]) hist[bins[c]] += amp[c]; }
@@ -735,7 +758,7 @@ const GOL_SOUND = (() => {
 
   const bandLimit = (sampleRate, f) => Math.max(1, Math.floor(sampleRate / 2 / f));
 
-  return { B, SHAPES, cellCentroids, phaseBins, histogram, harmonics, createFader, waveDC, waveTable, axisBins, productCycle, cycleHarmonics, productSize, waveSample, waveCoeffs, toPeriodic, synth, bandLimit };
+  return { B, SHAPES, cellCentroids, phaseBins, histogram, harmonics, createEnvelope, waveDC, waveTable, axisBins, productCycle, cycleHarmonics, productSize, waveSample, waveCoeffs, toPeriodic, synth, bandLimit };
 })();
 
 // ── Tests ────────────────────────────────────────────────────────────────
@@ -1287,46 +1310,71 @@ GolTests.add('sound: sine with duty is a positive half-sine over d, then a negat
   assert(mag(sk, 2) > 0.05, `30% is lopsided, so it has even harmonics: |c_2| = ${mag(sk, 2)}`);
 });
 
-GolTests.add('sound fade: a born cell fades in linearly and a dying cell fades out', () => {
-  const S = GOL_SOUND, bins = Uint16Array.from([5, 9]), state = new Uint8Array(2), f = S.createFader(bins, 2);
-  state[0] = 1; f.retarget(state);
-  assert(f.busy && f.hist[5] === 0, 'nothing before time passes');
-  f.advance(0.25); assert(Math.abs(f.hist[5] - 0.25) < 1e-6 && f.amp[0] === 0.25, `quarter: ${f.hist[5]}`);
-  f.advance(0.5); assert(Math.abs(f.hist[5] - 0.75) < 1e-6, `three quarters: ${f.hist[5]}`);
-  f.advance(0.5); assert(f.hist[5] === 1 && f.amp[0] === 1 && !f.busy, `full: ${f.hist[5]}, busy ${f.busy}`);
-  state[0] = 0; f.retarget(state); f.advance(0.4);
-  assert(Math.abs(f.hist[5] - 0.6) < 1e-6, `fading out: ${f.hist[5]}`);
-  f.advance(1); assert(f.hist[5] === 0 && !f.busy, `gone: ${f.hist[5]}`);
+// ADSR per cell: times are for a full 0↔1 swing; attack → decay to sustain, held while alive, release on death.
+const ENV = { a: 0.1, d: 0.2, s: 0.5, r: 0.4 };
+GolTests.add('sound adsr: attack, decay to sustain, held while alive', () => {
+  const S = GOL_SOUND, bins = Uint16Array.from([5]), state = Uint8Array.from([1]), e = S.createEnvelope(bins, 1);
+  e.retarget(state, ENV);
+  assert(e.busy && e.hist[5] === 0, 'silent before time passes');
+  e.advance(0.05, ENV); assert(Math.abs(e.amp[0] - 0.5) < 1e-12, `half way up: ${e.amp[0]}`);
+  e.advance(0.05, ENV); assert(Math.abs(e.amp[0] - 1) < 1e-12, `peak: ${e.amp[0]}`);
+  e.advance(0.05, ENV); assert(Math.abs(e.amp[0] - 0.75) < 1e-12, `decaying: ${e.amp[0]}`);
+  e.advance(0.05, ENV); assert(e.amp[0] === 0.5 && !e.busy && e.hist[5] === 0.5, `sustain: ${e.amp[0]}, busy ${e.busy}`);
+  e.retarget(state, ENV); e.advance(1, ENV);
+  assert(e.amp[0] === 0.5 && !e.busy, `still held: ${e.amp[0]}`);
 });
 
-GolTests.add('sound fade: a cell that dies mid-fade-in fades out from where it was', () => {
-  const S = GOL_SOUND, bins = Uint16Array.from([3]), state = new Uint8Array(1), f = S.createFader(bins, 1);
-  state[0] = 1; f.retarget(state); f.advance(0.3);
-  state[0] = 0; f.retarget(state);
-  assert(Math.abs(f.amp[0] - 0.3) < 1e-6, `jumped to ${f.amp[0]}`);
-  f.advance(0.1); assert(Math.abs(f.amp[0] - 0.2) < 1e-6 && Math.abs(f.hist[3] - 0.2) < 1e-6, `${f.amp[0]} / ${f.hist[3]}`);
+GolTests.add('sound adsr: time left over from the attack carries into the decay', () => {
+  const S = GOL_SOUND, e = S.createEnvelope(Uint16Array.from([0]), 1);
+  e.retarget(Uint8Array.from([1]), ENV); e.advance(0.15, ENV);
+  assert(Math.abs(e.amp[0] - 0.75) < 1e-12, `${e.amp[0]}`);
 });
 
-GolTests.add('sound fade: decaying states count as dead, and the weighted histogram matches the amplitudes over a run', () => {
-  const S = GOL_SOUND, N = 12, w = new GOL.World(N, 'a15', 1), bins = S.phaseBins(w), f = S.createFader(bins, w.nc);
+GolTests.add('sound adsr: release on death, from wherever the cell was; rebirth attacks from there', () => {
+  const S = GOL_SOUND, bins = Uint16Array.from([2]), state = Uint8Array.from([1]), e = S.createEnvelope(bins, 1);
+  e.retarget(state, ENV); e.advance(1, ENV);
+  state[0] = 0; e.retarget(state, ENV); e.advance(0.1, ENV);
+  assert(Math.abs(e.amp[0] - 0.25) < 1e-12, `releasing from sustain: ${e.amp[0]}`);
+  e.advance(1, ENV); assert(e.amp[0] === 0 && !e.busy && e.hist[2] === 0, `released: ${e.amp[0]}`);
+  state[0] = 1; e.retarget(state, ENV); e.advance(0.03, ENV);
+  state[0] = 0; e.retarget(state, ENV);
+  assert(Math.abs(e.amp[0] - 0.3) < 1e-12, `no jump at death mid-attack: ${e.amp[0]}`);
+  e.advance(0.04, ENV); assert(Math.abs(e.amp[0] - 0.2) < 1e-12, `releasing from mid-attack: ${e.amp[0]}`);
+  state[0] = 1; e.retarget(state, ENV); e.advance(0.02, ENV);
+  assert(Math.abs(e.amp[0] - 0.4) < 1e-12, `reborn mid-release attacks from there: ${e.amp[0]}`);
+});
+
+GolTests.add('sound adsr: changing the sustain level moves held cells to it; zero times are instant', () => {
+  const S = GOL_SOUND, state = Uint8Array.from([1]), e = S.createEnvelope(Uint16Array.from([0]), 1);
+  e.retarget(state, ENV); e.advance(1, ENV);
+  const up = { ...ENV, s: 0.8 };
+  e.retarget(state, up); assert(e.busy, 'a held cell off the new sustain level is busy');
+  e.advance(0.02, up); assert(Math.abs(e.amp[0] - 0.6) < 1e-12, `moving up at the decay rate: ${e.amp[0]}`);
+  e.advance(1, up); assert(e.amp[0] === 0.8 && !e.busy, `new sustain: ${e.amp[0]}`);
+  const zero = { a: 0, d: 0, s: 0.3, r: 0 }, z = S.createEnvelope(Uint16Array.from([0]), 1);
+  z.retarget(state, zero); z.advance(0, zero);
+  assert(z.amp[0] === 0.3 && !z.busy, `instant attack and decay: ${z.amp[0]}`);
+  state[0] = 0; z.retarget(state, zero); z.advance(0, zero);
+  assert(z.amp[0] === 0 && !z.busy, `instant release: ${z.amp[0]}`);
+});
+
+GolTests.add('sound adsr: decaying states count as dead, and the weighted histogram matches the amplitudes over a run', () => {
+  const S = GOL_SOUND, N = 12, w = new GOL.World(N, 'a15', 1), bins = S.phaseBins(w), e = S.createEnvelope(bins, w.nc);
   w.setRule(GOL.parseRule(GOL.presetsFor('a15', 1)[0].rule, w.maxCount));
   w.seed(0.35, N, GOL.mulberry32(11));
   const rng = GOL.mulberry32(12);
   for (let g = 0; g < 12; g++) {
-    f.retarget(w.state);
-    for (let t = 0; t < 3; t++) f.advance(0.2 * rng());
+    e.retarget(w.state, ENV);
+    for (let t = 0; t < 3; t++) e.advance(0.05 * rng(), ENV);
     const want = new Float64Array(S.B);
-    for (let c = 0; c < w.nc; c++) {
-      assert(w.state[c] === 1 || f.amp[c] <= 1, 'amp in range');
-      want[bins[c]] += f.amp[c];
-    }
-    for (let b = 0; b < S.B; b++) assert(Math.abs(f.hist[b] - want[b]) < 1e-6, `gen ${g} bin ${b}: ${f.hist[b]} vs ${want[b]}`);
+    for (let c = 0; c < w.nc; c++) { assert(e.amp[c] >= 0 && e.amp[c] <= 1, 'amp in range'); want[bins[c]] += e.amp[c]; }
+    for (let b = 0; b < S.B; b++) assert(Math.abs(e.hist[b] - want[b]) < 1e-6, `gen ${g} bin ${b}: ${e.hist[b]} vs ${want[b]}`);
     w.step();
   }
-  f.retarget(w.state); f.advance(1);
+  e.retarget(w.state, ENV); e.advance(5, ENV);
   const exact = S.histogram(w.state, bins);
-  assert(!f.busy, 'still busy after a full fade');
-  for (let b = 0; b < S.B; b++) assert(f.hist[b] === exact[b], `settled bin ${b}: ${f.hist[b]} vs ${exact[b]}`);
+  assert(!e.busy, 'still busy after every stage has run');
+  for (let b = 0; b < S.B; b++) assert(e.hist[b] === ENV.s * exact[b], `settled bin ${b}: ${e.hist[b]} vs ${ENV.s * exact[b]}`);
 });
 
 // ── Multiply mode: each cell plays f(t + x)·f(t + y)·f(t + z) ──
@@ -1633,12 +1681,14 @@ function updateReadout() {
 // phase-locked oscillators fed the summed harmonics as a PeriodicWave, crossfading 10 ms at each update.
 function createSound(scope, requestUpdate) {
   const S = GOL_SOUND, FADE = 0.01, AUTO_PEAK = 0.251;   // −12 dBFS
-  const st = { on: false, mix: 'add', shape: 'sineDuty', duty: 0.5, freq: 440, gainDb: 0, fadeMs: 250 };   // the owner's experiment: a 440 Hz sine
+  const st = { on: false, mix: 'add', shape: 'sineDuty', duty: 0.5, freq: 440, gainDb: 0,
+               attackMs: 250, decayMs: 250, sustain: 1, releaseMs: 250 };   // the owner's experiment: a 440 Hz sine
   const hist = new Uint32Array(S.B);
   let ctx = null, oscs = null, fades = null, level = null, active = 0;
   let swapEnd = 0, timer = 0;   // an oscillator may only get a new wave once its fade-out has ended
   let world = null, bins = null, binsWorld = null, coeffs = null, coeffsKey = '';
-  let fader = null, lastTick = 0;   // per-cell fade in on birth, fade out on death
+  let fader = null, lastTick = 0;   // per-cell ADSR: attack + decay on birth, sustain while alive, release on death
+  const env = () => ({ a: st.attackMs / 1000, d: st.decayMs / 1000, s: st.sustain, r: st.releaseMs / 1000 });
   const TAB_L = 4096;   // multiply mode: factor table size
   let ax = null, axWorld = null, sounding = null, table = null, tableKey = '';
 
@@ -1729,9 +1779,9 @@ function createSound(scope, requestUpdate) {
   sound.update = w => {
     world = w;
     if (!st.on || !ctx) return;
-    if (binsWorld !== w) { bins = S.phaseBins(w); binsWorld = w; fader = S.createFader(bins, w.nc); }
-    if (!fader.busy) lastTick = ctx.currentTime;   // fades start now, not at the last push
-    fader.retarget(w.state);
+    if (binsWorld !== w) { bins = S.phaseBins(w); binsWorld = w; fader = S.createEnvelope(bins, w.nc); }
+    if (!fader.busy) lastTick = ctx.currentTime;   // envelopes start now, not at the last push
+    fader.retarget(w.state, env());
     push();
   };
   // Called every animation frame while cells are still fading and the world has not changed.
@@ -1744,7 +1794,7 @@ function createSound(scope, requestUpdate) {
       return;
     }
     const now = ctx.currentTime, w = world;
-    fader.advance(Math.min(0.25, now - lastTick) / (st.fadeMs / 1000));
+    fader.advance(Math.min(0.25, now - lastTick), env());
     lastTick = now;
     const P = waveFor(fader.amp, fader.hist, S.bandLimit(ctx.sampleRate, st.freq));
     const silent = w.alive === 0 && !fader.busy;
@@ -1804,7 +1854,16 @@ function createSound(scope, requestUpdate) {
     if (peak >= 1e-12) sound.setGainDb(20 * Math.log10(AUTO_PEAK / peak));
     return st.gainDb;
   };
-  sound.setFadeMs = ms => { st.fadeMs = Math.max(10, Math.min(2000, ms)); };
+  // ADSR: times in ms (0..2000), sustain 0..1. A new sustain level moves the held cells to it.
+  sound.setAdsr = ({ attackMs = st.attackMs, decayMs = st.decayMs, sustain = st.sustain, releaseMs = st.releaseMs }) => {
+    const ms = v => Math.max(0, Math.min(2000, v));
+    Object.assign(st, { attackMs: ms(attackMs), decayMs: ms(decayMs), sustain: Math.max(0, Math.min(1, sustain)), releaseMs: ms(releaseMs) });
+    if (st.on && ctx && fader && world) {
+      if (!fader.busy) lastTick = ctx.currentTime;
+      fader.retarget(world.state, env());
+      refresh();
+    }
+  };
   sound.draw = draw;
   sound.nodes = () => ({ ctx, oscs, fades, level, active, fader });   // for review in the console
   return sound;
@@ -1968,7 +2027,8 @@ function syncSound() {
   $('mix').value = s.mix;
   $('wave').value = s.shape;
   $('duty').value = Math.round(s.duty * 100); $('dutyVal').textContent = pct(s.duty);
-  $('fade').value = s.fadeMs; $('fadeVal').textContent = `${s.fadeMs} ms`;
+  for (const k of ['attack', 'decay', 'release']) { $(k).value = s[`${k}Ms`]; $(`${k}Val`).textContent = `${s[`${k}Ms`]} ms`; }
+  $('sustain').value = Math.round(s.sustain * 100); $('sustainVal').textContent = pct(s.sustain);
   $('freq').value = s.freq; $('freqVal').textContent = `${s.freq} Hz`;
   $('gain').value = s.gainDb; $('gainVal').textContent = `+${s.gainDb.toFixed(1)} dB`;
 }
@@ -1976,7 +2036,8 @@ $('soundOn').addEventListener('change', e => { sound.enable(e.target.checked); s
 $('mix').addEventListener('change', e => { sound.setMix(e.target.value); syncSound(); });
 $('wave').addEventListener('change', e => { sound.setShape(e.target.value); syncSound(); });
 $('duty').addEventListener('input', e => { sound.setDuty(+e.target.value / 100); syncSound(); });
-$('fade').addEventListener('input', e => { sound.setFadeMs(+e.target.value); syncSound(); });
+for (const k of ['attack', 'decay', 'release']) $(k).addEventListener('input', e => { sound.setAdsr({ [`${k}Ms`]: +e.target.value }); syncSound(); });
+$('sustain').addEventListener('input', e => { sound.setAdsr({ sustain: +e.target.value / 100 }); syncSound(); });
 $('freq').addEventListener('input', e => { sound.setFreq(+e.target.value); syncSound(); });
 $('gain').addEventListener('input', e => { sound.setGainDb(+e.target.value); syncSound(); });
 $('autoGain').addEventListener('click', () => { sound.auto(); syncSound(); });

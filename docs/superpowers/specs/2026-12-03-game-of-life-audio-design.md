@@ -155,3 +155,12 @@ Add to `GolTests` (Node, through `test.mjs`). The phase table, histogram, `H_k` 
   - a radix-2 FFT, giving harmonics up to min(K, 3·Kf)
 
   A budget of 4·10⁶ cell-samples per update sets T. A typical soup gets the full factor band; very large counts get fewer factor harmonics.
+- **ADSR per cell** (the owner's request). This replaces the Fade slider. Each cell has an Attack, Decay, Sustain, Release envelope, with the sustain held while the cell is alive.
+
+  My calls:
+  - Linear segments.
+  - Each time is for a full 0↔1 swing. A release from a 50% sustain takes half the Release time.
+  - Release starts from wherever the cell is, even mid-attack. A reborn cell attacks from wherever it is.
+  - A new Sustain level moves the held cells to it at the decay rate.
+  - The times run 0–2000 ms. The defaults are A 250 ms, D 250 ms, S 100%, R 250 ms, which equal the old 250 ms fade.
+  - Auto measures the generation at the attack peak (level 1), so nothing exceeds the target.
