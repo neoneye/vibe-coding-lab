@@ -54,6 +54,7 @@
   input[type=range] { width: 100%; accent-color: var(--accent); }
   .check { flex-direction: row !important; align-items: center; gap: 8px !important; color: var(--fg) !important; }
   .err { color: var(--err); font-size: 12px; min-height: 1em; }
+  #scope { display: block; width: 100%; height: 90px; border: 1px solid var(--line); border-radius: 7px; background: #0b0d14; }
   #panelToggle { display: none; position: fixed; top: 12px; left: 16px; z-index: 2; width: 40px; height: 40px;
     background: var(--panel); font-size: 18px; }
   @media (max-width: 700px) {
@@ -96,6 +97,15 @@
     </div>
   </label>
   <label>Colour <select id="colorMode"><option value="0">by position</option><option value="1">by state</option></select></label>
+  <label class="check"><input type="checkbox" id="soundOn"> Sound</label>
+  <label>Wave <select id="wave"><option value="sine">Sine</option><option value="sineDuty">Sine with duty</option><option value="tri">Saw/triangle</option><option value="square">Square</option></select></label>
+  <label><span class="lab">Duty <b id="dutyVal"></b></span><input type="range" id="duty" min="1" max="99" value="50"></label>
+  <label><span class="lab">Frequency <b id="freqVal"></b></span><input type="range" id="freq" min="20" max="2000" value="440"></label>
+  <label><span class="lab">Gain <b id="gainVal"></b></span>
+    <div class="inline"><input type="range" id="gain" min="0" max="80" step="0.5" value="0"><button id="autoGain" title="Set the gain once so this generation peaks at about −12 dBFS">Auto</button></div>
+  </label>
+  <canvas id="scope" title="One cycle of the summed wave (after gain), and each harmonic in dB below the strongest (48 dB range)"></canvas>
+  <p class="hint">Sine: only loudness changes. Other waves: the pattern shows as timbre.</p>
   <label class="check"><input type="checkbox" id="rotate"> Auto-rotate</label>
   <p class="keys">Space play/pause · . step · R reseed · drag to orbit, scroll to zoom</p>
 </aside>
@@ -1315,6 +1325,138 @@ function updateReadout() {
   readout.textContent = `gen ${f(w.gen)} · alive ${f(w.alive)} · cells ${f(w.nonDead)} · ${stepMs.toFixed(1)} ms/step`;
 }
 
+// ── Sound ────────────────────────────────────────────────────────────────
+// Every living cell plays the same wave, phase-shifted by (x + y + z) / 3; the sum ÷ all cells is played by two
+// phase-locked oscillators fed the summed harmonics as a PeriodicWave, crossfading 10 ms at each update.
+function createSound(scope) {
+  const S = GOL_SOUND, FADE = 0.01, AUTO_PEAK = 0.251;   // −12 dBFS
+  const st = { on: false, shape: 'sine', duty: 0.5, freq: 440, gainDb: 0 };
+  const hist = new Uint32Array(S.B);
+  let ctx = null, oscs = null, fades = null, level = null, active = 0;
+  let world = null, bins = null, binsWorld = null, coeffs = null, coeffsKey = '';
+  const lin = db => 10 ** (db / 20);
+  const clampDb = db => Math.max(0, Math.min(80, db));
+  const sound = { analyser: null, last: null, get enabled() { return st.on; }, get settings() { return { ...st }; } };
+
+  function coeffsFor(K) {
+    const key = `${st.shape}|${st.duty}|${K}`;
+    if (key !== coeffsKey) { coeffs = S.waveCoeffs(st.shape, st.duty, K); coeffsKey = key; }
+    return coeffs;
+  }
+  function ramp(param, v, dur = FADE) {
+    const t = ctx.currentTime;
+    if (param.cancelAndHoldAtTime) param.cancelAndHoldAtTime(t);
+    else { param.cancelScheduledValues(t); param.setValueAtTime(param.value, t); }
+    param.linearRampToValueAtTime(v, t + dur);
+  }
+  function init() {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    level = ctx.createGain(); level.gain.value = 0;
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -6; limiter.knee.value = 0; limiter.ratio.value = 20;
+    limiter.attack.value = 0.003; limiter.release.value = 0.1;
+    // the compressor adds automatic makeup gain, (1 / gain at 0 dBFS)^0.6 (Web Audio spec); trim it off so quiet
+    // generations pass at unity and Auto's −12 dBFS is what is played
+    const trim = ctx.createGain();
+    trim.gain.value = 10 ** (0.6 * limiter.threshold.value * (1 - 1 / limiter.ratio.value) / 20);
+    const analyser = sound.analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    level.connect(limiter); limiter.connect(trim); trim.connect(analyser); analyser.connect(ctx.destination);
+    fades = [0, 1].map(() => { const g = ctx.createGain(); g.gain.value = 0; g.connect(level); return g; });
+    oscs = fades.map(g => { const o = ctx.createOscillator(); o.frequency.value = st.freq; o.connect(g); return o; });
+    const t0 = ctx.currentTime + 0.02;
+    for (const o of oscs) o.start(t0);   // same start → same phase, so the crossfade never beats
+  }
+
+  function draw() {
+    const W = Math.round(scope.clientWidth * devicePixelRatio), H = Math.round(scope.clientHeight * devicePixelRatio);
+    if (!W || !H) return;
+    if (scope.width !== W || scope.height !== H) { scope.width = W; scope.height = H; }
+    const g = scope.getContext('2d'), L = sound.last;
+    g.clearRect(0, 0, W, H);
+    const top = Math.round(H * 0.62), mid = top / 2, pad = 3 * devicePixelRatio;
+    g.strokeStyle = '#ffffff18'; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(0, mid); g.lineTo(W, mid); g.moveTo(0, top + 0.5); g.lineTo(W, top + 0.5); g.stroke();
+    if (!st.on || !L) return;
+    const n = 256, y = S.synth(L.real, L.imag, n), a = lin(st.gainDb), amp = mid - pad;
+    g.strokeStyle = '#7fd4ff'; g.lineWidth = 1.5 * devicePixelRatio;
+    g.beginPath();
+    for (let i = 0; i <= n; i++) {
+      const v = Math.max(-1, Math.min(1, y[i % n] * a));
+      const px = i / n * W, py = mid - v * amp;
+      i ? g.lineTo(px, py) : g.moveTo(px, py);
+    }
+    g.stroke();
+    const mags = Array.from({ length: L.K }, (_, i) => Math.hypot(L.real[i + 1], L.imag[i + 1]));
+    // bars in dB below the largest harmonic, over a 48 dB range, so weak overtones still show
+    const max = Math.max(...mags), bw = W / L.K, bh = H - top - 2 * pad, RANGE = 48;
+    g.fillStyle = '#7fd4ffaa';
+    if (max > 0) mags.forEach((m, i) => {
+      const h = m > 0 ? Math.round(Math.max(0, 1 + 20 * Math.log10(m / max) / RANGE) * bh) : 0;
+      if (h > 0) g.fillRect(Math.floor(i * bw) + (bw > 3 ? 1 : 0), H - pad - h, Math.max(1, Math.floor(bw) - (bw > 3 ? 1 : 0)), h);
+    });
+  }
+
+  // histogram → H_k → PeriodicWave on the idle oscillator → 10 ms crossfade.
+  sound.update = w => {
+    world = w;
+    if (!st.on || !ctx) return;
+    if (binsWorld !== w) { bins = S.phaseBins(w); binsWorld = w; }
+    const K = S.bandLimit(ctx.sampleRate, st.freq);
+    const H = S.harmonics(S.histogram(w.state, bins, hist), w.nc, K);
+    const P = S.toPeriodic(coeffsFor(K), H, K);
+    let peak = 0;
+    for (const v of S.synth(P.real, P.imag, 512)) peak = Math.max(peak, Math.abs(v));
+    const silent = w.alive === 0;
+    sound.last = { real: P.real, imag: P.imag, K, peak, silent };
+    if (silent) for (const g of fades) ramp(g.gain, 0);
+    else {
+      const idle = 1 - active;
+      oscs[idle].setPeriodicWave(ctx.createPeriodicWave(P.real, P.imag, { disableNormalization: true }));
+      ramp(fades[idle].gain, 1); ramp(fades[active].gain, 0);
+      active = idle;
+    }
+    draw();
+  };
+  sound.rebuild = w => { world = w; bins = null; binsWorld = null; };
+  sound.enable = on => {
+    st.on = !!on;
+    if (st.on) {
+      if (!ctx) init();
+      ctx.resume();
+      ramp(level.gain, lin(st.gainDb), 0.02);
+      if (world) sound.update(world);
+    } else if (ctx) {
+      ramp(level.gain, 0, 0.02);
+      setTimeout(() => { if (!st.on) ctx.suspend(); }, 80);
+    }
+    draw();
+  };
+  const refresh = () => { if (st.on && world) sound.update(world); };
+  sound.setShape = shape => { st.shape = S.SHAPES.includes(shape) ? shape : 'sine'; refresh(); };
+  sound.setDuty = d => { st.duty = Math.max(0.01, Math.min(0.99, d)); refresh(); };
+  sound.setFreq = f => {
+    st.freq = Math.max(20, Math.min(2000, f));
+    if (ctx) for (const o of oscs) o.frequency.setValueAtTime(st.freq, ctx.currentTime);
+    refresh();
+  };
+  sound.setGainDb = db => {
+    st.gainDb = clampDb(db);
+    if (ctx && st.on) ramp(level.gain, lin(st.gainDb), 0.02);
+    draw();
+  };
+  // Once, not continuously: later generations keep their loudness relative to this one.
+  sound.auto = () => {
+    const L = sound.last;
+    if (L && !L.silent && L.peak >= 1e-12) sound.setGainDb(20 * Math.log10(AUTO_PEAK / L.peak));
+    return st.gainDb;
+  };
+  sound.draw = draw;
+  sound.nodes = () => ({ ctx, oscs, fades, level, active });   // for review in the console
+  return sound;
+}
+const sound = createSound(document.getElementById('scope'));
+
 // ── Actions ──────────────────────────────────────────────────────────────
 function applyRule(text) {
   const rule = GOL.parseRule(text, sim.world.maxCount);
@@ -1341,6 +1483,7 @@ function applyPreset(i, seed) {
 function setCombo(lattice, r, N, presetIndex = 0, seed) {
   sim.lattice = lattice; sim.r = r; sim.N = N;
   sim.world = new GOL.World(N, lattice, r);
+  sound.rebuild(sim.world);
   sim.rule = null;
   buildLayers();
   applyPreset(presetIndex, seed);
@@ -1350,6 +1493,12 @@ function stepOnce() {
   sim.world.step();
   stepMs = stepMs ? stepMs * 0.8 + (performance.now() - t0) * 0.2 : performance.now() - t0;
   markDirty();
+}
+// Push a changed world to the view, the readout and (when on) the sound: one update per animation frame.
+function flush() {
+  refill(); updateReadout();
+  if (sound.enabled) sound.update(sim.world);
+  dirty = false;
 }
 
 // ── Loop ─────────────────────────────────────────────────────────────────
@@ -1368,7 +1517,7 @@ function frame(now) {
       if (n === 4) acc = 0;
     }
   }
-  if (dirty) { refill(); updateReadout(); dirty = false; }
+  if (dirty) flush();
   controls.update();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -1389,7 +1538,8 @@ function frame(now) {
 }
 window.__gol = {
   sim, view, GOL, renderer, setCombo, applyPreset, applyRule,
-  step(n = 1) { for (let i = 0; i < n; i++) stepOnce(); refill(); updateReadout(); dirty = false; },
+  sound,
+  step(n = 1) { for (let i = 0; i < n; i++) stepOnce(); flush(); },
   render() { controls.update(); renderer.render(scene, camera); },
 };
 // ── Panel ────────────────────────────────────────────────────────────────
@@ -1457,6 +1607,21 @@ $('sliceAxis').addEventListener('change', e => { view.sliceAxis = +e.target.valu
 $('slice').addEventListener('input', e => { view.sliceValue = +e.target.value; markDirty(); syncSlice(); });
 $('colorMode').addEventListener('change', e => { view.colorMode = +e.target.value; markDirty(); });
 $('rotate').addEventListener('change', e => { controls.autoRotate = e.target.checked; });
+function syncSound() {
+  const s = sound.settings;
+  $('soundOn').checked = s.on;
+  $('wave').value = s.shape;
+  $('duty').disabled = s.shape === 'sine';
+  $('duty').value = Math.round(s.duty * 100); $('dutyVal').textContent = s.shape === 'sine' ? '—' : pct(s.duty);
+  $('freq').value = s.freq; $('freqVal').textContent = `${s.freq} Hz`;
+  $('gain').value = s.gainDb; $('gainVal').textContent = `+${s.gainDb.toFixed(1)} dB`;
+}
+$('soundOn').addEventListener('change', e => { sound.enable(e.target.checked); syncSound(); });
+$('wave').addEventListener('change', e => { sound.setShape(e.target.value); syncSound(); });
+$('duty').addEventListener('input', e => { sound.setDuty(+e.target.value / 100); syncSound(); });
+$('freq').addEventListener('input', e => { sound.setFreq(+e.target.value); syncSound(); });
+$('gain').addEventListener('input', e => { sound.setGainDb(+e.target.value); syncSound(); });
+$('autoGain').addEventListener('click', () => { sound.auto(); syncSound(); });
 $('panelToggle').addEventListener('click', () => document.body.classList.toggle('panel-open'));
 // Keys stay live while a slider, checkbox, button or other non-typing control has focus; only text entry and <select> keep them.
 const isTextEntry = el => {
@@ -1479,8 +1644,8 @@ addEventListener('keyup', e => {             // browsers fire the click of a foc
   if (e.code === 'Space' && !isTextEntry(e.target)) e.preventDefault();
 });
 document.addEventListener('click', e => { if (e.target.tagName === 'BUTTON') e.target.blur(); });
-syncPanel();
-Object.assign(window.__gol, { syncPanel, syncPlayback, syncSlice, changeCombo });
+syncPanel(); syncSound(); sound.draw();
+Object.assign(window.__gol, { syncPanel, syncPlayback, syncSlice, changeCombo, syncSound });
 requestAnimationFrame(frame);
 </script>
 </body>
