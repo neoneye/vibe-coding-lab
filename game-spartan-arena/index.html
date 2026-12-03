@@ -2872,6 +2872,7 @@ const FONT = {
   "&": ".##..|#..#.|#.#..|.#...|#.#.#|#..#.|.##.#", "<": "...#.|..#..|.#...|#....|.#...|..#..|...#.",
   ">": ".#...|..#..|...#.|....#|...#.|..#..|.#...", "^": "..#..|.#.#.|#...#|.....|.....|.....|.....",
   "*": ".....|#.#.#|.###.|#####|.###.|#.#.#|.....", "=": ".....|.....|#####|.....|#####|.....|.....",
+  "↑": "..#..|.###.|#.#.#|..#..|..#..|..#..|..#..", "↓": "..#..|..#..|..#..|..#..|#.#.#|.###.|..#..",
 };
 const GLYPH = {};
 for (const [ch, rows] of Object.entries(FONT)) GLYPH[ch] = rows.split("|").map(r => [...r].map(c => c === "#"));
@@ -3046,43 +3047,13 @@ function elephantPose(a, time) {
 }
 function caesarMood() {}
 
-// ---------------------------------------------------------------- demo bot (?demo=1): seeded, plays both sides
-function makeBot(seed) {
-  const r = SA.rng(seed);
-  const st = [{ hold: {}, until: 0 }, { hold: {}, until: 0 }];
-  return function (m, i) {
-    const s = st[i], f = m.fighters[i], o = m.fighters[1 - i];
-    if (m.tick < s.until) { const h = Object.assign({}, s.hold); if (s.tap) { delete s.hold[s.tap]; s.tap = null; } return h; }
-    const toward = Math.sign(o.x - f.x) > 0 ? "right" : "left", away = toward === "right" ? "left" : "right";
-    let hold = {}, dur = 6 + Math.floor(r() * 10), tap = null;
-    const d = Math.abs(o.x - f.x);
-    if (m.phase === "title" || m.phase === "champion" || m.phase === "salute") { if (r() < 0.05) { hold = { punch: 1 }; tap = "punch"; } }
-    else if (m.phase === "draft") { if (m.draft && m.draft.order[m.draft.turn] === i && m.phaseT - (m.draft.turnStart || 0) > 45) { hold = r() < 0.4 ? { right: 1 } : { punch: 1 }; tap = Object.keys(hold)[0]; dur = 10; } }
-    else if (m.phase === "verdict") {
-      if (m.winner === i) { const g = m.props.find(p => p.kind === "gladius" && p.landed && !f.hasSword); const tx = g ? g.x : o.x; hold = Math.abs(tx - f.x) > 18 ? { [tx > f.x ? "right" : "left"]: 1 } : { punch: 1 }; dur = 4; }
-    } else if (m.phase === "fight") {
-      const x = r();
-      if (d > 45) hold = x < 0.75 ? { [toward]: 1 } : x < 0.85 ? { up: 1, [toward]: 1 } : x < 0.92 && f.rewards.length ? { special: 1 } : {};
-      else if (x < 0.35) { hold = { punch: 1 }; if (r() < 0.25 && SA.canSword(f)) dur = 75; }
-      else if (x < 0.55) hold = { kick: 1, down: r() < 0.3 ? 1 : 0 };
-      else if (x < 0.72) hold = { [away]: 1 };
-      else if (x < 0.8 && f.rewards.length) hold = { special: 1, down: f.rewards.length > 1 && r() < 0.5 ? 1 : 0 };
-      else if (x < 0.88) hold = { up: 1, [toward]: 1 };
-      else hold = {};
-      if (hold.punch && dur < 20) tap = "punch";
-      if (hold.kick) tap = "kick";
-      if (hold.special) tap = "special";
-    }
-    s.hold = hold; s.until = m.tick + dur; s.tap = tap;
-    return Object.assign({}, hold);
-  };
-}
-
 // ---------------------------------------------------------------- sound: synthesised Web Audio, created on the first key press
 function createAudio() {
   let ctx = null, master = null, analyser = null, crowd = null, booGain = null, noiseBuf = null;
-  let on = true;
+  let on = true, attract = false;
   try { on = localStorage.getItem("spartan-arena-sound") !== "off"; } catch (e) {}
+  // attract mode (the AIs fighting on their own) plays effects and crowd at a quarter; the music is left alone
+  const level = () => (on ? 0.8 * (attract ? 0.25 : 1) : 0);
   const musicEl = document.getElementById("music");
   musicEl.volume = 0.5;            // under the hits and the crowd
   let musicOk = false;
@@ -3091,7 +3062,7 @@ function createAudio() {
   function unlock() {
     if (ctx) { if (ctx.state === "suspended") ctx.resume(); return; }
     ctx = new (window.AudioContext || window.webkitAudioContext)();
-    master = ctx.createGain(); master.gain.value = on ? 0.8 : 0;
+    master = ctx.createGain(); master.gain.value = level();
     const comp = ctx.createDynamicsCompressor();
     analyser = ctx.createAnalyser(); analyser.fftSize = 1024;
     master.connect(comp); comp.connect(analyser); analyser.connect(ctx.destination);
@@ -3193,16 +3164,20 @@ function createAudio() {
   function toggle() {
     on = !on;
     try { localStorage.setItem("spartan-arena-sound", on ? "on" : "off"); } catch (e) {}
-    if (master) master.gain.setTargetAtTime(on ? 0.8 : 0, now(), 0.02);
+    if (master) master.gain.setTargetAtTime(level(), now(), 0.02);
     musicEl.muted = !on;
     if (on && musicOk && ctx) musicEl.play().catch(() => {});
+  }
+  function setAttract(v) {
+    attract = !!v;
+    if (master) master.gain.setTargetAtTime(level(), now(), 0.3);
   }
   function rms() {
     if (!analyser) return 0;
     const buf = new Float32Array(analyser.fftSize); analyser.getFloatTimeDomainData(buf);
     let s = 0; for (const v of buf) s += v * v; return Math.sqrt(s / buf.length);
   }
-  return { unlock, toggle, play, setMood, event, rms, get ctx() { return ctx; }, get on() { return on; }, musicEl };
+  return { unlock, toggle, setAttract, play, setMood, event, rms, get ctx() { return ctx; }, get on() { return on; }, get attract() { return attract; }, get target() { return level(); }, musicEl };
 }
 
 // ---------------------------------------------------------------- the game
@@ -3216,6 +3191,18 @@ async function runGame() {
   if (phaseParam === "draft") SA.startDraft(m, 0);
   if (phaseParam === "champion") { m.champion = 0; m.levelWins = [2, 1]; for (const f of m.fighters) SA.setState(f, f.id ? "dazed" : "victory"); }
   if (phaseParam === "salute") SA.startLevel(m, m.level);
+
+  // ---- seats: who plays each side. ?ai=<red>,<blue> (easy, medium, hard or human); ?demo=1 is attract
+  // with the title panel hidden; the old review parameters alone keep both sides human; otherwise attract.
+  const demo = params.get("demo") === "1", aiParam = params.get("ai");
+  const review = ["level", "round", "phase", "pose"].some(k => params.has(k));
+  const kinds = aiParam || demo || !review ? ["ai", "ai"] : ["human", "human"];
+  let levels = ["medium", "medium"];
+  try { const v = JSON.parse(localStorage.getItem("spartan-arena-ai")); if (Array.isArray(v) && v.length === 2 && v.every(l => SA.AI.LEVELS.includes(l))) levels = v.slice(); } catch (e) {}
+  if (aiParam) aiParam.split(",").slice(0, 2).forEach((v, i) => { v = v.trim().toLowerCase(); if (v === "human") kinds[i] = "human"; else if (SA.AI.LEVELS.includes(v)) levels[i] = v; });
+  const seats = SA.Seats.create({ kinds, levels });
+  // no screen asked for: start the match itself, not the old title screen (it stays reachable with ?phase=title)
+  if (!params.has("level") && !params.has("phase") && (aiParam || demo || !review)) SA.newMatch(m);
 
   // rigs
   const rigs = [0, 1].map(i => { const r = buildRig("gladiator", i); scene.add(r.root); return r; });
@@ -3333,31 +3320,66 @@ async function runGame() {
   };
   const KEYS_BY_CHAR = { ".": [1, "punch"], "/": [1, "kick"], ">": [1, "punch"], "?": [1, "kick"] };   // fallback when a browser reports no physical code
   const keyOf = e => KEYS[e.code] || (!e.code || e.code === "Unidentified" ? KEYS_BY_CHAR[e.key] : null);
-  const demo = params.get("demo") === "1";
+  // AI brains feed their held keys into the same queues as the keyboard; held[i] is what brain i holds now.
+  const brains = [null, null], held = [{}, {}], wasKind = seats.kinds.slice();
+  const brainSeed = i => (seed * 31 + 17 + i * 7919) >>> 0;
+  function aiInputs() {
+    for (let i = 0; i < 2; i++) {
+      if (seats.kinds[i] !== "ai" || !brains[i]) continue;
+      const want = brains[i].think(m), q = queues[i];
+      for (const a of SA.ACTIONS) { if (want[a] && !held[i][a]) q.down(a); if (!want[a] && held[i][a]) q.up(a); }
+      held[i] = want;
+    }
+  }
+  // After the seats change: brains for the AI sides at their levels, a side handed back to the AI lets go of
+  // the human's keys, the levels are remembered, and attract mode plays quieter.
+  function syncSeats(save = true) {
+    for (let i = 0; i < 2; i++) {
+      if (seats.kinds[i] === "ai") {
+        if (wasKind[i] !== "ai") { queues[i].releaseAll(); held[i] = {}; }
+        if (!brains[i]) brains[i] = SA.AI.create(i, seats.levels[i], brainSeed(i));
+        else if (brains[i].level !== seats.levels[i]) brains[i].setLevel(seats.levels[i]);
+      }
+      wasKind[i] = seats.kinds[i];
+    }
+    if (save) try { localStorage.setItem("spartan-arena-ai", JSON.stringify(seats.levels)); } catch (e) {}
+    audio.setAttract(seats.attract);
+    seats.changed = false;
+  }
+  syncSeats(false);
   addEventListener("keydown", e => {
     const k = keyOf(e);
-    if (k) { e.preventDefault(); if (!demo) queues[k[0]].down(k[1]); }
+    if (k) {
+      e.preventDefault();
+      const [side, action] = k;
+      if (e.repeat && seats.attract) return;    // a held W or S doesn't spin through the levels
+      const wasAI = seats.kinds[side] === "ai";
+      const r = SA.Seats.key(seats, m, side, action);
+      if (wasAI && seats.kinds[side] === "human") { queues[side].releaseAll(); held[side] = {}; }
+      // a repeat only refreshes a held key; outside fight and verdict it would count as a fresh press
+      if (r.forward && !(e.repeat && m.phase !== "fight" && m.phase !== "verdict")) queues[side].down(action);
+      drainEvents();
+      if (seats.changed) syncSeats();
+    }
     if (e.code === "KeyM" && window.__audio) window.__audio.toggle();
     if (window.__audio) window.__audio.unlock();
   });
-  addEventListener("keyup", e => { const k = keyOf(e); if (k) { e.preventDefault(); if (!demo) queues[k[0]].up(k[1]); } });
-  addEventListener("blur", () => { queues[0].releaseAll(); queues[1].releaseAll(); });
-  const bot = demo ? makeBot(seed) : null;
-  const botHeld = [{}, {}];
-  function botInputs() {
-    return [0, 1].map(i => {
-      const want = bot(m, i), q = queues[i];
-      for (const a of SA.ACTIONS) { if (want[a] && !botHeld[i][a]) q.down(a); if (!want[a] && botHeld[i][a]) q.up(a); }
-      botHeld[i] = want;
-      return q.take();
-    });
-  }
+  addEventListener("keyup", e => { const k = keyOf(e); if (k) { e.preventDefault(); if (seats.kinds[k[0]] === "human") queues[k[0]].up(k[1]); } });
+  addEventListener("blur", () => { queues[0].releaseAll(); queues[1].releaseAll(); held[0] = {}; held[1] = {}; });
 
   // ---- banners and screen state driven by events
   const ui = { banner: null, bannerT: 0, bannerSub: null, lagHealth: [100, 100], shake: 0 };
   function banner(text, sub = null, ticks = 90) { ui.banner = text; ui.bannerSub = sub; ui.bannerT = ticks; }
   let moodHold = 0;
   function mood(mo, ticks) { arena.setMood(mo); moodHold = Math.max(moodHold, ticks); }
+  // Events emitted outside SA.step (a new match started by a key or by an attract restart) land in the
+  // previous step's list; play the ones not handled yet.
+  let eventsSeen = null, eventsDone = 0;
+  function drainEvents() {
+    if (m.events !== eventsSeen) { eventsSeen = m.events; eventsDone = 0; }
+    eventsDone = Math.min(eventsDone, m.events.length);
+    if (m.events.length > eventsDone) { const fresh = m.events.slice(eventsDone); eventsDone = m.events.length; handleEvents(fresh); }
+  }
   function handleEvents(events) {
     for (const e of events) {
       if (window.__audio) window.__audio.event(e, m);
@@ -3466,6 +3488,7 @@ async function runGame() {
     hud.clearRect(0, 0, W, H);
     const blink = Math.floor(performance.now() / 400) % 2 === 0;
     if (m.phase === "title") return drawTitle(W, H, blink);
+    const title = titleRect(W, H);
     const mid = W / 2, barW = Math.floor(Math.min(120, (W - 44) / 2)), top = 6;
     // health bars
     m.fighters.forEach((f, i) => {
@@ -3477,7 +3500,7 @@ async function runGame() {
       hud.fillStyle = TEAM_CSS[i]; const w = Math.round(barW * f.health / 100);
       hud.fillRect(i === 0 ? x + barW - w : x, top + 9, w, 6);
       hud.fillStyle = "rgba(255,255,255,0.35)"; hud.fillRect(i === 0 ? x + barW - w : x, top + 9, w, 1);
-      drawText(hud, TEAM_NAME[i], i === 0 ? x : x + barW, top, TEAM_CSS[i], { align: i === 0 ? "left" : "right" });
+      drawText(hud, seats.kinds[i] === "ai" ? "AI " + seats.levels[i] : TEAM_NAME[i], i === 0 ? x : x + barW, top, TEAM_CSS[i], { align: i === 0 ? "left" : "right" });
       // round pips
       const wins = m.roundWins[m.level - 1][i];
       for (let k = 0; k < 2; k++) { const px = i === 0 ? x + barW - 6 - k * 8 : x + 1 + k * 8; hud.fillStyle = "#1a0e08"; hud.fillRect(px, top + 18, 5, 5); hud.fillStyle = k < wins ? "#f0c040" : "#5a4430"; hud.fillRect(px + 1, top + 19, 3, 3); }
@@ -3507,32 +3530,42 @@ async function runGame() {
     if (ui.bannerT > 0) {
       ui.bannerT -= dt * 60;
       const sc = textWidth(ui.banner, 2) < W - 16 ? 2 : 1;
-      const by = Math.round(H * 0.78);
+      const bh = ui.bannerSub ? 9 * sc + 4 + 7 : 7 * sc;
+      const by = Math.round(title ? Math.min(H * 0.78, title.y - 6 - bh) : H * 0.78);   // above the title panel
       drawText(hud, ui.banner, mid, by, "#ffe8a0", { scale: sc, align: "center" });
       if (ui.bannerSub) drawText(hud, ui.bannerSub, mid, by + 9 * sc + 4, "#f4e8c8", { align: "center" });
     }
     if (m.phase === "draft") drawDraft(W, H, blink);
     if (m.phase === "champion") drawChampion(W, H, blink);
+    if (title) drawTitle(W, H, blink, title);
     if (demo && !params.has("bare")) drawText(hud, "DEMO", W - 4, H - 10, "#c8a050", { align: "right" });
   }
-  function drawTitle(W, H, blink) {
+  // The compact title panel at the bottom, over the live attract fight (not with ?demo, nor over the draft).
+  const TITLE_CONTROLS = ["WASD  F PUNCH  G KICK  H SPECIAL", "ARROWS  . PUNCH  / KICK  RSHIFT SPECIAL"];
+  function titleRect(W, H) {
+    if (m.phase !== "title" && !(seats.attract && !demo && m.phase !== "draft")) return null;
+    const w = Math.min(W - 8, Math.max(textWidth(TITLE_CONTROLS[1]) + 14, 208)), h = 76;
+    return { x: Math.round(W / 2 - w / 2), y: H - h - 4, w, h };
+  }
+  function drawTitle(W, H, blink, r = titleRect(W, H)) {
     const mid = W / 2;
-    const lines = [
-      ["RED", "A D MOVE  W JUMP  S CROUCH"], ["", "F PUNCH  G KICK  H SPECIAL"],
-      ["BLUE", "ARROWS MOVE, JUMP, CROUCH"], ["", ". PUNCH  / KICK  RSHIFT SPECIAL"],
-    ];
-    const pw = Math.min(W - 12, 232), ph = 118, px = Math.round(mid - pw / 2), py = Math.round(H * 0.18);
-    panel(hud, px, py, pw, ph);
-    drawText(hud, "SPARTAN", mid, py + 8, "#e8b850", { scale: 2, align: "center" });
-    drawText(hud, "ARENA", mid, py + 26, "#e8b850", { scale: 2, align: "center" });
-    drawText(hud, "IN FRONT OF CAESAR", mid, py + 45, "#c8a050", { align: "center" });
-    lines.forEach(([who, text], k) => {
-      const y = py + 58 + k * 9;
-      if (who) drawText(hud, who, px + 6, y, TEAM_CSS[who === "RED" ? 0 : 1]);
-      drawText(hud, text, px + 36, y, "#f4e8c8");
-    });
-    drawText(hud, "HOLD AWAY TO BLOCK   M SOUND", mid, py + 96, "#c8a050", { align: "center" });
-    if (blink) drawText(hud, "PRESS PUNCH OR KICK TO FIGHT", mid, py + ph + 6, "#ffe8a0", { align: "center" });
+    panel(hud, r.x, r.y, r.w, r.h);
+    let y = r.y + 5;
+    drawText(hud, "SPARTAN ARENA", mid, y, "#e8b850", { scale: 2, align: "center" });
+    y += 19;
+    // seat lines in columns: team, who plays it, the keys that change the level
+    const x0 = Math.round(mid - textWidth("BLUE  AI MEDIUM  W/S CHANGE") / 2);
+    for (let i = 0; i < 2; i++) {
+      drawText(hud, TEAM_NAME[i], x0, y, TEAM_CSS[i]);
+      if (seats.kinds[i] === "ai") {
+        drawText(hud, "AI " + seats.levels[i], x0 + 36, y, "#f4e8c8");
+        drawText(hud, i === 0 ? "W/S CHANGE" : "↑/↓ CHANGE", x0 + 102, y, "#c8a050");
+      } else drawText(hud, "PLAYER", x0 + 36, y, "#f4e8c8");
+      y += 9;
+    }
+    y += 3;
+    TITLE_CONTROLS.forEach((t, i) => { drawText(hud, t, mid, y, TEAM_CSS[i], { align: "center" }); y += 9; });
+    if (blink) drawText(hud, "PRESS PUNCH OR KICK TO FIGHT", mid, y + 3, "#ffe8a0", { align: "center" });
   }
   function drawDraft(W, H, blink) {
     const d = m.draft, mid = W / 2, picker = d.order[d.turn];
@@ -3551,8 +3584,8 @@ async function runGame() {
       wrapText(info.text, Math.floor((cw - 4) / 6)).slice(0, 5).forEach((l, k) => drawText(hud, l, x + cw / 2, y0 + 30 + nameLines.length * 9 + k * 8, taken ? "#5a4a38" : "#d8c8a8", { align: "center", shadow: null }));
       if (taken) { const who = d.order[d.taken.indexOf(c)]; drawText(hud, TEAM_NAME[who], x + cw / 2, y0 + ch / 2 - 4, TEAM_CSS[who], { scale: 2, align: "center" }); }
     });
-    const keys = picker === 0 ? "A D CHOOSE   F TAKE" : "< > CHOOSE   . TAKE";
-    drawText(hud, keys, mid, y0 + ch + 6, "#c8a050", { align: "center" });
+    if (seats.attract) { if (blink && !demo) drawText(hud, "PRESS PUNCH OR KICK TO FIGHT", mid, y0 + ch + 6, "#ffe8a0", { align: "center" }); }
+    else drawText(hud, picker === 0 ? "A D CHOOSE   F TAKE" : "< > CHOOSE   . TAKE", mid, y0 + ch + 6, "#c8a050", { align: "center" });
   }
   function drawChampion(W, H, blink) {
     const mid = W / 2, c = m.champion;
@@ -3561,7 +3594,7 @@ async function runGame() {
     drawText(hud, TEAM_NAME[c] + " IS CHAMPION", mid, py + 8, TEAM_CSS[c], { scale: textWidth(TEAM_NAME[c] + " IS CHAMPION", 2) < pw - 8 ? 2 : 1, align: "center" });
     drawText(hud, "OF THE ARENA", mid, py + 28, "#ffe8a0", { align: "center" });
     drawText(hud, "LEVELS " + m.levelWins[0] + " - " + m.levelWins[1], mid, py + 39, "#c8a050", { align: "center" });
-    if (blink && m.phaseT > SA.K.CHAMPION_GUARD) drawText(hud, "PUNCH FOR A REMATCH", mid, py + 60, "#ffe8a0", { align: "center" });
+    if (blink && m.phaseT > SA.K.CHAMPION_GUARD && !seats.attract) drawText(hud, "PUNCH FOR A REMATCH", mid, py + 60, "#ffe8a0", { align: "center" });
   }
 
   // ---- frozen pose for review (?pose=<anim>&t=<tick>)
@@ -3577,13 +3610,39 @@ async function runGame() {
   let carry = 0, last = performance.now();
   function simTicks(n) {
     for (let k = 0; k < n; k++) {
-      const inputs = demo ? botInputs() : [queues[0].take(), queues[1].take()];
-      if (!freezePose) SA.step(m, inputs);
+      if (!freezePose) {        // a frozen pose stays as it is: no brains, no idle hand-back
+        aiInputs();
+        SA.Seats.tick(seats, m);
+        drainEvents();
+        if (seats.changed) syncSeats();
+        SA.step(m, [queues[0].take(), queues[1].take()]);
+      }
       handleEvents(m.events);
+      eventsSeen = m.events; eventsDone = m.events.length;
     }
+  }
+  // While the title panel shows, the view slides down (the scene moves up the screen) so the fighters'
+  // feet stand above the panel; their heads stay below the health bars.
+  let lift = 0, liftInit = false;
+  const liftV = new THREE.Vector3();
+  function updateLift(dt) {
+    const W = hudCanvas.width, H = hudCanvas.height, r = titleRect(W, H);
+    let target = 0;
+    if (r) {
+      camera.updateMatrixWorld();
+      const px = (x, y) => (1 - liftV.set(x, y, 0).project(camera).y) / 2 * H + Math.round(lift);   // screen y without the lift
+      let feet = 0, head = H;
+      for (const f of m.fighters) { feet = Math.max(feet, px(f.x, 0)); head = Math.min(head, px(f.x, 50)); }
+      target = Math.max(0, Math.min(feet - (r.y - 4), head - 40));
+    }
+    lift = liftInit ? lift + (target - lift) * Math.min(1, dt * 4) : target;
+    liftInit = true;
+    const y = Math.round(lift);
+    if (y > 0) camera.setViewOffset(W, H, 0, y, W, H); else camera.clearViewOffset();
   }
   function frame(dt) {
     poseScene(dt);
+    updateLift(dt);
     draw();
     drawHud(dt);
   }
@@ -3597,8 +3656,9 @@ async function runGame() {
   // first frame: start any opening banners
   if (m.phase === "salute") handleEvents([{ type: "salute", level: m.level }]);
   if (m.phase === "fight") handleEvents([{ type: "roundStart", round: m.round }]);
+  eventsSeen = m.events; eventsDone = m.events.length;
   window.__sa = {
-    match: m, rigs, arena, beasts, audio,
+    match: m, rigs, arena, beasts, audio, seats, brains,
     step(n = 1) { simTicks(n); frame(n / 60); return m.phase; },
     render() { frame(1 / 60); },
     chop(who = 1, arm = "sword") { SA.chop(m, m.fighters[who], arm, { mid: true }); handleEvents(m.events.splice(0)); frame(1 / 60); },
@@ -3606,7 +3666,7 @@ async function runGame() {
   };
   // ?shot=N: fast-forward N ticks before the first frame (for screenshots); ?bare hides the DEMO label
   const shot = +(params.get("shot") || 0);
-  if (shot > 0) { simTicks(shot); for (let k = 0; k < 30; k++) poseScene(1 / 60); if (!params.has("banner")) ui.bannerT = 0; }
+  if (shot > 0) { simTicks(shot); for (let k = 0; k < 30; k++) poseScene(1 / 60); liftInit = false; if (!params.has("banner")) ui.bannerT = 0; }
   frame(1 / 60);
   requestAnimationFrame(loop);
 }
