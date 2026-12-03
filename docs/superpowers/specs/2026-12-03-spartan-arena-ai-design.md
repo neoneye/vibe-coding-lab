@@ -116,11 +116,12 @@ The brain keeps its own seeded RNG. It never calls `m.rng`, so a match's random 
 - **Spacing.** Walk into range of its best poke. Back off when the opponent has more reach, for example sword against fist or charged against slash. Don't get cornered: move towards the middle when its back is near the wall.
 - **Blocking.** When it sees an attack starting that will reach it, block at the right height:
   - crouch-block a sweep
-  - stand-block a punch, kick or slash
-  - stand under a standing punch: crouching makes it miss
+  - crouch under a standing punch: a ground high blow passes over a crouching fighter, so it costs nothing, not even the chip of a block (the charged strike is high too, but it is slow enough to be answered by stepping out of reach)
+  - stand-block a kick or slash (a standing block walks back out of reach), except against a busy opponent (three attacks seen in 1.5 s) who doesn't jump much: there a crouch guard, which also covers punches and sweeps, is the better guess
   - against a jump attack, stand-block
   Whether it gets the height right depends on difficulty.
-- **Punishing.** When the opponent's move misses or is blocked and is in recovery, hit back with something fast enough to land. The AI works this out from frame data: recovery left must be longer than its own move's startup plus reaction.
+- **Punishing.** When the opponent's move misses or is blocked and is in recovery, hit back with something fast enough to land. The AI works this out from frame data, from the move it saw a reaction time ago: its own walk-in and startup must end before the opponent, free again, could land its fastest move.
+- **Reading a rhythm** (Medium and Hard). An opponent who attacks with the same move at steady intervals (the last four starts evenly spaced) is predicted from the brain's memory of the starts it saw, and it times a blow into the gap after each strike, holding its guard until then. It rolls for this once per beat, at its punish rate.
 - **Opening a turtle.** Sweep, or charge and then strike, an opponent who keeps standing and blocking. Jump-attack one who keeps crouching.
 - **Anti-air.** Against a jump-in: walk back, block, or (Hard only) punch or slash just before landing.
 - **Charged strike and arm chops** (Hard, sometimes Medium). Go for a charged strike when the opponent's arm wound is 60 or more and they are in recovery or at range. Hold punch through the charge time, then release.
@@ -156,7 +157,7 @@ A starting point; the builder tunes it.
 | Guesses the right height (stand or crouch) | 50% (no memory) | 70% (reads habits) | 85% (reads habits) |
 | Reacts to a slow move it can see (charged, jump-in, thrown sword) | sometimes | usually | almost always |
 | Punishes a seen miss or block | rarely | about half the time | mostly |
-| Aggression (how often it starts something when nothing is happening) | low | medium | medium-high |
+| Aggression (how often it starts something when nothing is happening; a little more where its own block would be a plain one, which still takes half the blow) | low | medium | medium-high |
 | Skills it uses | spacing, poke, verdict | + punishing, sweep vs blocker, jump-ins, cards, beast basics | + anti-air, charged-strike chops, luring the beast, card combos |
 | Deliberate slip ("good day" window) | often | sometimes | occasionally, e.g. ~10% of decisions it commits to something a beat late, or repeats a habit |
 
