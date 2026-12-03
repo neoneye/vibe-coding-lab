@@ -98,7 +98,7 @@
   </label>
   <label>Colour <select id="colorMode"><option value="0">by position</option><option value="1">by state</option></select></label>
   <label class="check"><input type="checkbox" id="soundOn"> Sound</label>
-  <label>Mix <select id="mix" title="Add: each cell plays the wave shifted by (x + y + z) / 3. Multiply: each cell plays f(t + x)·f(t + y)·f(t + z)."><option value="add">Add: shift by (x+y+z)/3</option><option value="multiply">Multiply: f(t+x)·f(t+y)·f(t+z)</option></select></label>
+  <label>Mix <select id="mix" title="Add: each cell plays (f(t + x) + f(t + y) + f(t + z)) / 3. Multiply: each cell plays f(t + x)·f(t + y)·f(t + z)."><option value="add">Add: (f(t+x)+f(t+y)+f(t+z))/3</option><option value="multiply">Multiply: f(t+x)·f(t+y)·f(t+z)</option></select></label>
   <label>Wave <select id="wave"><option value="sineDuty">Sine with duty</option><option value="tri">Saw/triangle</option><option value="square">Square</option></select></label>
   <label><span class="lab">Duty <b id="dutyVal"></b></span><input type="range" id="duty" min="5" max="95" value="50"></label>
   <div class="row" title="Each cell's envelope: attack and decay when it is born, sustain while it is alive, release when it dies. Times are for a full 0–100% swing.">
@@ -119,7 +119,7 @@
     <div class="inline"><input type="range" id="gain" min="0" max="80" step="0.5" value="0"><button id="autoGain" title="Set the gain once so this generation peaks at about −12 dBFS">Auto</button></div>
   </label>
   <canvas id="scope" title="One cycle of the summed wave (after gain), and each harmonic in dB below the strongest (48 dB range)"></canvas>
-  <p class="hint">Add: Sine with duty at 50% is a plain sine, so only the loudness changes; other duties and waves show the pattern as timbre. Multiply: each cell plays f(t+x)·f(t+y)·f(t+z), so even a sine has a timbre. Each cell has an ADSR envelope: attack and decay when born, sustain while alive, release when it dies. FM slides the pitch from Dead to Alive as the share of living cells grows.</p>
+  <p class="hint">Add: each cell plays (f(t+x)+f(t+y)+f(t+z))/3. Sine with duty at 50% is a plain sine, so only the loudness changes; other duties and waves show the pattern as timbre. Multiply: each cell plays f(t+x)·f(t+y)·f(t+z), so even a sine has a timbre. Each cell has an ADSR envelope: attack and decay when born, sustain while alive, release when it dies. FM slides the pitch from Dead to Alive as the share of living cells grows.</p>
   <label class="check"><input type="checkbox" id="rotate"> Auto-rotate</label>
   <p class="keys">Space play/pause · . step · R reseed · drag to orbit, scroll to zoom</p>
 </aside>
@@ -518,10 +518,10 @@ const GOL = (() => {
 })();
 
 // ── Sound: the living cells as a sum of phase-shifted waves ─────────────
-// Each living cell plays the same periodic wave w(t), shifted by φ = (x + y + z) / 3 with x, y, z its centroid in
-// 0..1 on the wrap-around world. The sum, divided by the number of cells, has harmonic k = c_k · H_k, where c_k is
-// the wave's own Fourier coefficient and H_k = (1/nc) Σ_alive e^{i2πkφ}. Cells are sorted into B phase bins so H_k
-// costs B·K per update instead of cells·K (error ≤ 1/B of a cycle).
+// Add: each living cell plays (w(t + x) + w(t + y) + w(t + z)) / 3, with x, y, z its centroid in 0..1 on the
+// wrap-around world. The sum, divided by the number of cells, has harmonic k = c_k · H_k, where c_k is the wave's own
+// Fourier coefficient and H_k = (1/(3·nc)) Σ_alive Σ_axis e^{i2πk·axis}. Each cell's three axis phases are sorted into
+// B phase bins so H_k costs B·K per update instead of cells·K (error ≤ 1/B of a cycle).
 const GOL_SOUND = (() => {
   const B = 4096, TAU = 2 * Math.PI;
   const SHAPES = ['sineDuty', 'tri', 'square'];   // sine with duty 50% is the plain sine
@@ -549,25 +549,15 @@ const GOL_SOUND = (() => {
     return out;
   }
 
-  // Phase bin per cell: the nearest bin, round(B·φ) mod B, φ = (fx + fy + fz) / 3, f = (centroid / N) mod 1.
-  function phaseBins(w) {
-    const cen = cellCentroids(w), N = w.N, out = new Uint16Array(w.nc);
-    const fr = x => { const f = (x / N) % 1; return f < 0 ? f + 1 : f; };
-    for (let c = 0; c < w.nc; c++) {
-      const phi = (fr(cen[3 * c]) + fr(cen[3 * c + 1]) + fr(cen[3 * c + 2])) / 3;
-      out[c] = Math.round(B * phi) % B;
-    }
-    return out;
-  }
-
-  // Living (state 1) cells per phase bin.
-  function histogram(state, bins, out = new Uint32Array(B)) {
+  // Living (state 1) cells per phase bin; `bins` holds m bins per cell (Add: m = 3, its x, y, z phases) and each
+  // living cell counts once in each of them.
+  function histogram(state, bins, out = new Uint32Array(B), m = 1) {
     out.fill(0);
-    for (let c = 0; c < state.length; c++) if (state[c] === 1) out[bins[c]]++;
+    for (let c = 0; c < state.length; c++) if (state[c] === 1) for (let j = m * c; j < m * c + m; j++) out[bins[j]]++;
     return out;
   }
 
-  // H_k = (1/nc) Σ_b hist[b] e^{i2πkb/B}, k = 1..K (index 0 unused).
+  // H_k = (1/nc) Σ_b hist[b] e^{i2πkb/B}, k = 1..K (index 0 unused). With m bins per cell, pass m·nc as nc.
   function harmonics(hist, nc, K) {
     const re = new Float64Array(K + 1), im = new Float64Array(K + 1);
     for (let b = 0; b < B; b++) {
@@ -582,8 +572,9 @@ const GOL_SOUND = (() => {
   // Per-cell ADSR envelopes, linear segments, every time for a full 0↔1 swing: a born cell attacks to 1, then decays
   // to the sustain level and holds it while alive (following a changed sustain at the decay rate); a dead cell (any
   // state but 1) releases to 0 from wherever it is, and a reborn cell attacks from wherever it is. `hist` is the
-  // amplitude-weighted phase histogram, kept by deltas over the cells still moving and rebuilt exactly once all settle.
-  function createEnvelope(bins, nc) {
+  // amplitude-weighted phase histogram (m bins per cell, as in `histogram`), kept by deltas over the cells still moving
+  // and rebuilt exactly once all settle.
+  function createEnvelope(bins, nc, per = 1) {
     const amp = new Float64Array(nc), hist = new Float64Array(B), queued = new Uint8Array(nc);
     const on = new Uint8Array(nc), attacking = new Uint8Array(nc);
     let list = new Int32Array(1024), n = 0;
@@ -620,11 +611,12 @@ const GOL_SOUND = (() => {
             }
             if (!attacking[c]) { const st = rate(t, env.d); v = v > env.s ? Math.max(env.s, v - st) : Math.min(env.s, v + st); }
           } else v = Math.max(0, v - rate(dt, env.r));
-          amp[c] = v; hist[bins[c]] += v - a0;
+          amp[c] = v;
+          for (let j = per * c; j < per * c + per; j++) hist[bins[j]] += v - a0;
           if (settled(c, env.s)) queued[c] = 0; else list[m++] = c;
         }
         n = m;
-        if (!n) { hist.fill(0); for (let c = 0; c < nc; c++) if (amp[c]) hist[bins[c]] += amp[c]; }
+        if (!n) { hist.fill(0); for (let c = 0; c < nc; c++) if (amp[c]) for (let j = per * c; j < per * c + per; j++) hist[bins[j]] += amp[c]; }
       },
     };
   }
@@ -765,7 +757,7 @@ const GOL_SOUND = (() => {
   // FM: the frequency slides linearly with the fraction of cells alive, from fDead (none) to fAlive (all).
   const fmFreq = (alive, nc, fAlive, fDead) => (nc > 0 ? fDead + (fAlive - fDead) * (alive / nc) : fDead);
 
-  return { B, SHAPES, cellCentroids, phaseBins, histogram, harmonics, createEnvelope, waveDC, waveTable, axisBins, productCycle, cycleHarmonics, productSize, waveSample, waveCoeffs, toPeriodic, synth, bandLimit, fmFreq };
+  return { B, SHAPES, cellCentroids, histogram, harmonics, createEnvelope, waveDC, waveTable, axisBins, productCycle, cycleHarmonics, productSize, waveSample, waveCoeffs, toPeriodic, synth, bandLimit, fmFreq };
 })();
 
 // ── Tests ────────────────────────────────────────────────────────────────
@@ -1225,27 +1217,37 @@ GolTests.add('A15 seed fills the unit cells of the region', () => {
 });
 
 // ── Sound tests ──────────────────────────────────────────────────────────
-GolTests.add('sound: phase bins have one entry per cell for every lattice', () => {
+GolTests.add('sound: axis bins have three entries (x, y, z) per cell for every lattice', () => {
   const S = GOL_SOUND;
+  assert(!('phaseBins' in S), 'the (x + y + z) / 3 phase is gone');
   for (const [lat, N] of [['cube', 8], ['tetra', 8], ['crystal', 10], ['a15', 12]]) {
-    const w = new GOL.World(N, lat, 1), bins = S.phaseBins(w), cen = S.cellCentroids(w);
-    assert(bins.length === w.nc, `${lat}: ${bins.length} bins for ${w.nc} cells`);
+    const w = new GOL.World(N, lat, 1), bins = S.axisBins(w, S.B), cen = S.cellCentroids(w);
+    assert(bins.length === 3 * w.nc, `${lat}: ${bins.length} bins for ${w.nc} cells`);
     assert(cen.length === 3 * w.nc, `${lat}: ${cen.length} centroid coords`);
     for (let i = 0; i < cen.length; i++) {
       const f = ((cen[i] / N) % 1 + 1) % 1;
       assert(Number.isFinite(cen[i]) && f >= 0 && f < 1, `${lat}: centroid coord ${cen[i]}`);
     }
-    for (let c = 0; c < w.nc; c++) assert(bins[c] < S.B, `${lat}: bin ${bins[c]}`);
+    for (let i = 0; i < bins.length; i++) assert(bins[i] < S.B, `${lat}: bin ${bins[i]}`);
     assert(new Set(bins).size > 1, `${lat}: every cell in one bin`);
   }
 });
 
-GolTests.add('sound: a single living cell with a sine gives |H_1| = 1/nc', () => {
-  const S = GOL_SOUND, w = new GOL.World(12, 'a15', 1), bins = S.phaseBins(w);
-  w.state[777] = 1;
-  const H = S.harmonics(S.histogram(w.state, bins), w.nc, 4);
+// Add: each cell plays (f(t + x) + f(t + y) + f(t + z)) / 3, so its three axis phases each get weight 1/3:
+// H_k = (1/(3·nc)) Σ_alive Σ_axis e^{i2πk·f_axis}, from a histogram that counts each living cell once per axis.
+GolTests.add('sound add: a single living cell on the diagonal (x = y = z) gives |H_1| = 1/nc', () => {
+  const S = GOL_SOUND, N = 8, w = new GOL.World(N, 'cube', 1), bins = S.axisBins(w, S.B);
+  w.state[2 + N * (2 + N * 2)] = 1;
+  const H = S.harmonics(S.histogram(w.state, bins, undefined, 3), 3 * w.nc, 4);
   const m = Math.hypot(H.re[1], H.im[1]);
   assert(Math.abs(m - 1 / w.nc) < 1e-12, `|H_1| = ${m}, want ${1 / w.nc}`);
+});
+
+GolTests.add('sound add: a cell whose x, y, z are a third of a cycle apart cancels its fundamental', () => {
+  const S = GOL_SOUND, hist = S.histogram(Uint8Array.from([1]), Uint16Array.from([0, S.B / 3 | 0, 2 * S.B / 3 | 0]), undefined, 3);
+  assert(hist[0] === 1 && hist[1365] === 1 && hist[2730] === 1, 'one count per axis');
+  const H = S.harmonics(hist, 3, 3);
+  assert(Math.hypot(H.re[1], H.im[1]) < 1e-3 && Math.abs(Math.hypot(H.re[3], H.im[3]) - 1) < 1e-3, `|H_1| ${Math.hypot(H.re[1], H.im[1])}, |H_3| ${Math.hypot(H.re[3], H.im[3])}`);
 });
 
 GolTests.add('sound: two cells half a cycle apart cancel the fundamental', () => {
@@ -1258,7 +1260,7 @@ GolTests.add('sound: two cells half a cycle apart cancel the fundamental', () =>
 
 GolTests.add('sound: an empty world has zero harmonics', () => {
   const S = GOL_SOUND, w = new GOL.World(12, 'a15', 1);
-  const H = S.harmonics(S.histogram(w.state, S.phaseBins(w)), w.nc, 20);
+  const H = S.harmonics(S.histogram(w.state, S.axisBins(w, S.B), undefined, 3), 3 * w.nc, 20);
   for (let k = 1; k <= 20; k++) assert(H.re[k] === 0 && H.im[k] === 0, `H_${k} = ${H.re[k]}, ${H.im[k]}`);
 });
 
@@ -1273,16 +1275,16 @@ GolTests.add('sound: saw (tri with d = 0.99) falls off as 1/k', () => {
   for (let k = 2; k <= 8; k++) assert(Math.abs(mag(k) * k / mag(1) - 1) < 0.05, `|c_${k}|·k / |c_1| = ${mag(k) * k / mag(1)}`);
 });
 
-GolTests.add('sound: histogram path matches a direct per-cell sum', () => {
+GolTests.add('sound add: histogram path matches a direct per-cell sum of the three axis waves', () => {
   const S = GOL_SOUND, N = 16, w = new GOL.World(N, 'a15', 1);
   w.seed(0.35, N, GOL.mulberry32(7));
-  const H = S.harmonics(S.histogram(w.state, S.phaseBins(w)), w.nc, 10), cen = S.cellCentroids(w);
+  const H = S.harmonics(S.histogram(w.state, S.axisBins(w, S.B), undefined, 3), 3 * w.nc, 10), cen = S.cellCentroids(w);
   const fr = x => ((x / N) % 1 + 1) % 1;
   for (let k = 1; k <= 10; k++) {
     let re = 0, im = 0;
-    for (let c = 0; c < w.nc; c++) if (w.state[c] === 1) {
-      const phi = (fr(cen[3 * c]) + fr(cen[3 * c + 1]) + fr(cen[3 * c + 2])) / 3;
-      re += Math.cos(2 * Math.PI * k * phi); im += Math.sin(2 * Math.PI * k * phi);
+    for (let c = 0; c < w.nc; c++) if (w.state[c] === 1) for (let a = 0; a < 3; a++) {
+      const phi = fr(cen[3 * c + a]);
+      re += Math.cos(2 * Math.PI * k * phi) / 3; im += Math.sin(2 * Math.PI * k * phi) / 3;
     }
     // measured against the fully coherent level alive/nc: a soup's H_k is ~50x smaller, so a relative bound on
     // |H_k| itself would test the cancellation, not the binning
@@ -1292,14 +1294,14 @@ GolTests.add('sound: histogram path matches a direct per-cell sum', () => {
 });
 
 GolTests.add('sound: toPeriodic and synth reproduce the summed sine', () => {
-  const S = GOL_SOUND, w = new GOL.World(12, 'a15', 1), bins = S.phaseBins(w), K = 6;
+  const S = GOL_SOUND, w = new GOL.World(12, 'a15', 1), bins = S.axisBins(w, S.B), K = 6;
   w.state[1234] = 1;
-  const H = S.harmonics(S.histogram(w.state, bins), w.nc, K);
+  const H = S.harmonics(S.histogram(w.state, bins, undefined, 3), 3 * w.nc, K);
   const P = S.toPeriodic(S.waveCoeffs('sineDuty', 0.5, K), H, K), y = S.synth(P.real, P.imag, 256);
   assert(P.real[0] === 0 && P.imag[0] === 0, 'DC term');
-  const phi = bins[1234] / S.B;
+  const ph = [0, 1, 2].map(a => bins[3 * 1234 + a] / S.B);
   for (let i = 0; i < 256; i++) {
-    const want = Math.sin(2 * Math.PI * (i / 256 + phi)) / w.nc;
+    const want = ph.reduce((v, phi) => v + Math.sin(2 * Math.PI * (i / 256 + phi)), 0) / 3 / w.nc;
     assert(Math.abs(y[i] - want) < 1e-9, `t=${i}/256: ${y[i]} vs ${want}`);
   }
 });
@@ -1366,7 +1368,7 @@ GolTests.add('sound adsr: changing the sustain level moves held cells to it; zer
 });
 
 GolTests.add('sound adsr: decaying states count as dead, and the weighted histogram matches the amplitudes over a run', () => {
-  const S = GOL_SOUND, N = 12, w = new GOL.World(N, 'a15', 1), bins = S.phaseBins(w), e = S.createEnvelope(bins, w.nc);
+  const S = GOL_SOUND, N = 12, w = new GOL.World(N, 'a15', 1), bins = S.axisBins(w, S.B), e = S.createEnvelope(bins, w.nc, 3);
   w.setRule(GOL.parseRule(GOL.presetsFor('a15', 1)[0].rule, w.maxCount));
   w.seed(0.35, N, GOL.mulberry32(11));
   const rng = GOL.mulberry32(12);
@@ -1374,12 +1376,12 @@ GolTests.add('sound adsr: decaying states count as dead, and the weighted histog
     e.retarget(w.state, ENV);
     for (let t = 0; t < 3; t++) e.advance(0.05 * rng(), ENV);
     const want = new Float64Array(S.B);
-    for (let c = 0; c < w.nc; c++) { assert(e.amp[c] >= 0 && e.amp[c] <= 1, 'amp in range'); want[bins[c]] += e.amp[c]; }
+    for (let c = 0; c < w.nc; c++) { assert(e.amp[c] >= 0 && e.amp[c] <= 1, 'amp in range'); for (let a = 0; a < 3; a++) want[bins[3 * c + a]] += e.amp[c]; }
     for (let b = 0; b < S.B; b++) assert(Math.abs(e.hist[b] - want[b]) < 1e-6, `gen ${g} bin ${b}: ${e.hist[b]} vs ${want[b]}`);
     w.step();
   }
   e.retarget(w.state, ENV); e.advance(5, ENV);
-  const exact = S.histogram(w.state, bins);
+  const exact = S.histogram(w.state, bins, undefined, 3);
   assert(!e.busy, 'still busy after every stage has run');
   for (let b = 0; b < S.B; b++) assert(e.hist[b] === ENV.s * exact[b], `settled bin ${b}: ${e.hist[b]} vs ${ENV.s * exact[b]}`);
 });
@@ -1692,7 +1694,8 @@ function updateReadout() {
 }
 
 // ── Sound ────────────────────────────────────────────────────────────────
-// Every living cell plays the same wave, phase-shifted by (x + y + z) / 3; the sum ÷ all cells is played by two
+// Every living cell plays the same wave, once shifted by each axis position (Add: their mean, Multiply: their product);
+// the sum ÷ all cells is played by two
 // phase-locked oscillators fed the summed harmonics as a PeriodicWave, crossfading 10 ms at each update.
 function createSound(scope, requestUpdate) {
   const S = GOL_SOUND, FADE = 0.01, AUTO_PEAK = 0.251;   // −12 dBFS
@@ -1727,7 +1730,7 @@ function createSound(scope, requestUpdate) {
   // The wave of a world for given per-cell amplitudes, in the current mix.
   function waveFor(amp, hist, K) {
     if (st.mix === 'multiply') return productWave(amp, K);
-    const P = S.toPeriodic(coeffsFor(K), S.harmonics(hist, world.nc, K), K);
+    const P = S.toPeriodic(coeffsFor(K), S.harmonics(hist, 3 * world.nc, K), K);   // three axis phases per cell
     return { real: P.real, imag: P.imag, K };
   }
   const lin = db => 10 ** (db / 20);
@@ -1800,7 +1803,7 @@ function createSound(scope, requestUpdate) {
   sound.update = w => {
     world = w;
     if (!st.on || !ctx) return;
-    if (binsWorld !== w) { bins = S.phaseBins(w); binsWorld = w; fader = S.createEnvelope(bins, w.nc); }
+    if (binsWorld !== w) { bins = S.axisBins(w, S.B); binsWorld = w; fader = S.createEnvelope(bins, w.nc, 3); }
     if (!fader.busy) lastTick = ctx.currentTime;   // envelopes start now, not at the last push
     fader.retarget(w.state, env());
     push();
@@ -1876,7 +1879,7 @@ function createSound(scope, requestUpdate) {
     if (!st.on || !ctx || !w || !bins || binsWorld !== w || w.alive === 0) return st.gainDb;
     const full = new Float32Array(w.nc);
     for (let c = 0; c < w.nc; c++) if (w.state[c] === 1) full[c] = 1;
-    const P = waveFor(full, S.histogram(w.state, bins, hist), S.bandLimit(ctx.sampleRate, topFreq()));
+    const P = waveFor(full, S.histogram(w.state, bins, hist, 3), S.bandLimit(ctx.sampleRate, topFreq()));
     let peak = 0;
     for (const v of S.synth(P.real, P.imag, 512)) peak = Math.max(peak, Math.abs(v));
     if (peak >= 1e-12) sound.setGainDb(20 * Math.log10(AUTO_PEAK / peak));

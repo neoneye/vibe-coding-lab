@@ -172,3 +172,8 @@ Add to `GolTests` (Node, through `test.mjs`). The phase table, histogram, `H_k` 
   - Alive means state 1, counted per generation rather than weighted by the envelopes. A cleared world glides to FDead while its cells release.
   - Both oscillators glide to the new frequency over the same 10 ms, so their phases stay locked.
   - The band limit uses the higher of the two frequencies, so nothing aliases anywhere in the range.
+- **Add as a mean of three axis waves** (the owner's request, 2026-12-04). Add now plays `(f(t + x) + f(t + y) + f(t + z)) / 3` per cell. This replaces the original single shift by `(x + y + z) / 3`, and it parallels Multiply.
+  - Its harmonic k is `c_k · H_k`, with `H_k = (1/(3·nc)) Σ_alive Σ_axis e^{i2πk·axis}`.
+  - The phase histogram counts each cell once per axis, using the same per-axis bins as Multiply.
+  - The envelopes, the division by all cells, the band limit and FM are unchanged.
+  - My call: the old (x + y + z) / 3 mapping is removed, not kept as a third mix. The owner relabelled Add, so it was read as a replacement.
