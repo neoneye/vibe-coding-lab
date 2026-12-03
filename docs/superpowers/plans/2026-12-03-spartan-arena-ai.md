@@ -70,6 +70,9 @@
   - `brain.think(m) → {left, right, up, down, punch, kick, special}`: all booleans, all seven keys present
   - `brain.setLevel(level)`
   - `brain.seat`, `brain.level`
+  - `brain.profile`: a copy of `PROFILES[level]` that tests may replace
+  - `brain.memory`: habit memory (Task 2)
+  - `brain.debug.seenMove(tick)`: the opponent move name in the observation used at that tick
   - `SA.AI.observe(m, seat) → obs`: a plain snapshot of what can be seen of the opponent and the beast
   - `SA.AI.heldToInput(prevHeld, held) → {held, pressed, released}`: for tests and Node runs; the page uses the queues instead
 
@@ -138,7 +141,7 @@ Rules, with the exact numbers the tests rely on:
   - **hard:** `{sweepBlocker, jumpIn, cards, beastBasics, antiAir, chop, lure}`
 
 - [ ] **Step 1: Write the failing tests** in `T("AI fighting", ...)`. Use a helper `aiVs(m, brainOrNull0, brainOrScript1, n)`. For each side it takes either a brain or a script `(m, k) => heldObject`, and uses `heldToInput` edges.
-  - `check("an Easy brain with guard 0 never blocks", ...)`: zero `block` events by Easy against a scripted kicker over 1200 ticks.
+  - `check("an Easy brain with guard 0 never blocks", ...)`: with `b.profile = Object.assign({}, b.profile, { guard: 0, seeSlow: 0 })`, zero `block` events by Easy against a scripted kicker over 1200 ticks.
   - `check("Hard blocks clearly more than Easy", ...)`:
     - setup: 50 scripted kicks at distance 24, each kick starting 40 ticks after the last one ended
     - count the kicks blocked by each brain
@@ -217,7 +220,7 @@ Beast rules:
     - setup: 6 rounds of Level 3, Hard vs Medium (seeds 1–6), using the random-brawl sanity checks
     - in bounds, health between 0 and 100, no NaN, the beast in bounds
     - every round ends: phase leaves `fight` within the round clock
-  - `check("Hard takes less beast damage than Easy", ...)`: over the same 6 seeds, the sum of beast hits on Hard is less than the sum on Easy, each paired against Medium. Count `hit` events where `by === -1`, or whatever field the hit event carries for a beast. Read `SA.applyHit`'s emit to see.
+  - `check("Hard takes less beast damage than Easy", ...)`: over the same 6 seeds, the sum of beast hits on Hard is less than the sum on Easy, each paired against Medium. Count `hit` events with `who` = that seat and `by === -1`: `SA.applyHit` emits `{ type: "hit", who, by, dmg, move }`, and beasts attack as `id: -1`.
 
 - [ ] **Step 2: Run `node test.mjs`.** Expected: FAIL.
 
