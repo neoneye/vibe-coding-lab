@@ -1365,7 +1365,9 @@ SA.AI.CARD_RULES = {
 SA.AI.ORDER = ["pickup", "slowMove", "beast", "habit", "punish", "antiAir", "guard", "chop", "cards", "offence", "spacing", "idle"];
 // Fight decisions. Returns a committed action { held, ticks, tap, then } or null.
 SA.AI.decide = function (brain, m, me, obs) {
-  if (m.phase !== "fight" || !obs) return null;
+  if (m.phase === "verdict") return obs ? SA.AI.verdict(brain, m, me, obs) : null;
+  if (m.phase === "draft") return SA.AI.draft(brain, m);
+  if (m.phase !== "fight" || !obs) return null;    // salute, title, champion, round end: a human may be waiting, press nothing
   const S = SA.AI.SKILLS, c = SA.AI.context(brain, m, me, obs);
   if (me.state === "charging") return S.charging(c);
   if (me.state === "jump") return me.move ? null : S.inAir(c);
@@ -1382,6 +1384,71 @@ SA.AI.decide = function (brain, m, me, obs) {
   }
   return null;
 };
+// Caesar's verdict, as the winner: fetch the gladius if it has no sword, walk into reach of the loser (seen late, like
+// everything about the opponent) and strike. Easy takes its time, and now and then dawdles until the clock runs out.
+SA.AI.verdict = function (brain, m, me, obs) {
+  if (m.winner !== brain.seat || m.verdictDone) return null;
+  const mem = brain.memory, r = brain.rng, ri = (lo, hi) => lo + Math.floor(r() * (hi - lo + 1)), easy = brain.level === "easy";
+  const key = m.tick - m.phaseT;
+  if (mem.verdictKey !== key) {
+    mem.verdictKey = key; mem.verdictFrom = easy ? ri(60, 200) : 0; mem.dawdle = easy && r() < SA.AI.DAWDLE; mem.strolled = false;
+  }
+  if (m.phaseT < mem.verdictFrom) return { held: {}, ticks: mem.verdictFrom - m.phaseT };
+  if (me.move || !SA.isFree(me) || me.y > 0) return null;
+  const walk = (dir, ticks) => {
+    if (!mem.dawdle) return { held: { [dir]: true }, ticks };
+    mem.strolled = !mem.strolled;                    // a few steps, a pause, a few steps...
+    return mem.strolled ? { held: { [dir]: true }, ticks: Math.min(ticks, ri(4, 8)) } : { held: {}, ticks: ri(10, 25) };
+  };
+  if (!SA.canSword(me)) {
+    // Caesar's gladius (falling or landed) or its own thrown sword: stand where it lands
+    const p = obs.props.find(p => p.kind === "gladius") || obs.props.find(p => p.kind === "thrownSword" && p.owner === brain.seat && !p.flying);
+    if (!p) return { held: {}, ticks: 4 };
+    const dx = p.x - me.x;
+    if (Math.abs(dx) < 6) return { held: {}, ticks: 2 };
+    return walk(dx > 0 ? "right" : "left", Math.max(1, Math.min(12, Math.ceil((Math.abs(dx) - 4) / SA.K.WALK))));
+  }
+  const dx = obs.opp.x - me.x, reach = SA.K.VERDICT_REACH - 4;
+  if (Math.abs(dx) > reach) return walk(dx > 0 ? "right" : "left", Math.max(1, Math.min(12, Math.ceil((Math.abs(dx) - reach + 2) / SA.K.WALK))));
+  return SA.AI.press("slash");
+};
+SA.AI.DAWDLE = 0.25;           // chance an Easy winner strolls to the verdict
+// The reward draft, on its own turn: a beat to read the cards, then the cursor one visible step at a time, then the pick.
+SA.AI.draft = function (brain, m) {
+  const d = m.draft, seat = brain.seat;
+  if (!d || d.turn >= 2 || d.order[d.turn] !== seat) return null;
+  const mem = brain.memory, r = brain.rng, ri = (lo, hi) => lo + Math.floor(r() * (hi - lo + 1));
+  const free = i => !d.taken.includes(d.cards[i]), n = d.cards.length;
+  const key = (m.tick - m.phaseT) + "/" + d.turn;
+  if (mem.draftKey !== key) {
+    mem.draftKey = key; mem.draftNext = (d.turnStart || 0) + ri(42, 90);
+    const options = d.cards.map((c, i) => i).filter(free);
+    if (brain.level === "easy") mem.draftWant = options[Math.floor(r() * options.length)];
+    else {
+      const pref = SA.AI.CARD_PREF[m.level + 1] || SA.AI.CARD_PREF[3], best = Math.max(...options.map(i => pref[d.cards[i]]));
+      const top = options.filter(i => pref[d.cards[i]] === best);
+      mem.draftWant = top[Math.floor(r() * top.length)];
+    }
+  }
+  if (m.phaseT < mem.draftNext) return { held: {}, ticks: mem.draftNext - m.phaseT };
+  mem.draftNext = m.phaseT + ri(20, 30);
+  const cur = d.cursor[seat];
+  if (!free(cur)) return { held: {}, ticks: 1 };      // the draft moves it off a taken card itself
+  if (cur === mem.draftWant) return { held: { punch: true }, tap: "punch", ticks: 1 };
+  // steps to the wanted card each way (the cursor skips taken cards): the shorter way, one step
+  const steps = dir => { let c = cur, k = 0; do { c = (c + dir + n) % n; if (free(c)) k++; } while (c !== mem.draftWant && k < n); return k; };
+  const dir = steps(1) <= steps(-1) ? "right" : "left";
+  return { held: { [dir]: true }, tap: dir, ticks: 1 };
+};
+// The draft preference of Medium and Hard, by the level the cards are taken into: going into Level 2 the cards that
+// work without a sword (an arm can be lost there), going into Level 3 the leap, to deal with the elephant.
+SA.AI.CARD_PREF = (() => {
+  const base = { thunder: 5, whirlwind: 5, leap: 4, furyFists: 3, shieldBash: 3, swordThrow: 2 };
+  return {
+    2: Object.assign({}, base, { furyFists: base.furyFists + 1, whirlwind: base.whirlwind + 1 }),
+    3: Object.assign({}, base, { leap: base.leap + 2 }),
+  };
+})();
 SA.AI.canFollowUp = (m, me) => m.phase === "fight" && SA.isFree(me) && me.state !== "charging" && me.y <= 0;
 SA.AI.create = function (seat, level, seed) {
   const rng = SA.rng(seed);
@@ -1416,18 +1483,18 @@ SA.AI.create = function (seat, level, seed) {
       brain.ring.push(SA.AI.observe(m, seat));
       if (brain.ring.length > SA.AI.RING) brain.ring.shift();
       const act = brain.act;
-      if (act && act.until > m.tick) { brain.note(m, brain.delayed(m)); return brain.emit(act); }
+      if (act && act.until > m.tick && act.phase === m.phase) { brain.note(m, brain.delayed(m)); return brain.emit(act); }
       brain.act = null;
       const j = brain.profile.jitter;
       brain.sample = j ? Math.round((brain.rng() * 2 - 1) * j) : 0;   // a new sample at each decision
       const obs = brain.delayed(m);
       brain.note(m, obs);
-      if (act && act.then && SA.AI.canFollowUp(m, me)) return brain.commit(m, act.then);
-      const d = obs ? SA.AI.decide(brain, m, me, obs) : null;
+      if (act && act.then && act.phase === m.phase && SA.AI.canFollowUp(m, me)) return brain.commit(m, act.then);
+      const d = SA.AI.decide(brain, m, me, obs);
       return d ? brain.commit(m, d) : SA.AI.fullHeld({});
     },
     commit(m, d) {
-      brain.act = { held: Object.assign({}, d.held), until: m.tick + Math.max(1, d.ticks | 0), tap: d.tap || null, then: d.then || null };
+      brain.act = { held: Object.assign({}, d.held), until: m.tick + Math.max(1, d.ticks | 0), tap: d.tap || null, then: d.then || null, phase: m.phase };
       return brain.emit(brain.act);
     },
     // The held keys for this tick; a tap key is let go after its first tick.
@@ -2129,6 +2196,116 @@ var SATests = {
       const uOn = lureRuns(true), uOff = lureRuns(false);
       check("Hard lures the beast onto the opponent", uOn.every(t => t >= 0) && uOff.filter(t => t >= 0).length <= 1,
         "lion turned on the opponent at tick " + uOn.join("/") + "; without lure " + uOff.join("/"));
+    });
+
+    T("AI match flow and ladder", () => {
+      const L = SA.AI.LEVELS;
+      const verdictChop = (m, loser) => m.log.some(e => e.type === "chop" && e.verdict && e.who === loser);
+      // 1. the verdict: the AI knocks out an idle opponent on 1 health and finishes it (Level 1: with the gladius)
+      const vInfo = []; let vAll = true;
+      for (const level of ["medium", "hard"]) {
+        let landed = 0; const missed = [];
+        for (let i = 0; i < 20; i++) {
+          const seed = i + 1, s = i % 2, m = SA.createMatch({ seed, level: i < 10 ? 1 : 2 });
+          m.fighters[1 - s].health = 1;
+          const sides = [null, null]; sides[s] = SA.AI.create(s, level, 40 + seed);
+          aiVs(m, sides[0], sides[1], 4000, m => m.phase === "fight" || m.phase === "verdict");
+          if (m.winner === s && verdictChop(m, 1 - s)) landed++; else missed.push(seed);
+        }
+        if (landed !== 20) vAll = false;
+        vInfo.push(level + " " + landed + " of 20" + (missed.length ? " (missed seeds " + missed.join("/") + ")" : ""));
+      }
+      check("Medium and Hard land the verdict", vAll, vInfo.join(", "));
+      // 2. the verdict from the far wall: the whole arena to cross (and in Level 1 the gladius to fetch first)
+      const wInfo = []; let wAll = true;
+      for (const level of ["medium", "hard"]) {
+        const at = [];
+        for (const lv of [1, 2]) for (const s of [0, 1]) {
+          const m = SA.createMatch({ seed: 60 + lv * 2 + s, level: lv }), me = m.fighters[s], o = m.fighters[1 - s];
+          me.x = -186; o.x = 186; me.facing = 1; o.facing = -1;
+          const sides = [null, null]; sides[s] = SA.AI.create(s, level, 70 + lv * 2 + s);
+          SA.endRound(m, s, "timeout");
+          let chopAt = -1;
+          aiVs(m, sides[0], sides[1], SA.K.VERDICT_TICKS + 5, m => { if (chopAt < 0 && verdictChop(m, 1 - s)) chopAt = m.phaseT; return m.phase === "verdict"; });
+          at.push(chopAt);
+        }
+        if (!at.every(t => t > 0)) wAll = false;
+        wInfo.push(level + " " + at.join("/"));
+      }
+      check("Medium and Hard land the verdict from the far wall", wAll, "chop at verdict tick (L1 seat 0/1, L2 seat 0/1, of " + SA.K.VERDICT_TICKS + "): " + wInfo.join(", "));
+      // 3. the draft: both seats AI, every level drafting, both picks in good time, never a taken card, by preference
+      {
+        const bad = []; let worst = 0, earliest = Infinity;
+        for (let seed = 1; seed <= 20; seed++) {
+          const m = SA.createMatch({ seed, level: 1 + (seed % 2) }), first = seed % 2;
+          SA.startDraft(m, first);
+          const lv = [L[seed % 3], L[(seed + 1) % 3]], toLevel = m.level + 1;
+          const bs = [SA.AI.create(0, lv[0], 80 + seed), SA.AI.create(1, lv[1], 90 + seed)];
+          const picks = [];
+          aiVs(m, bs[0], bs[1], 600, m => {
+            for (const e of m.events) if (e.type === "pick") picks.push({ who: e.who, card: e.card, at: m.tick });
+            return m.phase === "draft";
+          });
+          const cards = m.log.find(e => e.type === "draft").cards, taken = [];
+          let prevAt = 0;
+          for (const p of picks) {
+            const free = cards.filter(c => !taken.includes(c));
+            if (!free.includes(p.card)) bad.push(seed + ": took a taken " + p.card);
+            const lvl = lv[p.who], pref = SA.AI.CARD_PREF[toLevel];
+            if (lvl !== "easy" && pref[p.card] < Math.max(...free.map(c => pref[c]))) bad.push(seed + ": " + lvl + " passed over a better card than " + p.card);
+            earliest = Math.min(earliest, p.at - prevAt); prevAt = p.at; taken.push(p.card);
+          }
+          worst = Math.max(worst, prevAt);
+          if (picks.length !== 2 || m.phase !== "salute" || picks[0].who !== first) bad.push(seed + ": " + picks.length + " picks, phase " + m.phase);
+        }
+        check("the AI drafts in good time and never takes a taken card", !bad.length && worst <= 600 && earliest >= 42,
+          (bad.length ? bad[0] + "; " : "") + "both picks by tick " + worst + ", quickest pick " + earliest + " ticks after its turn began");
+      }
+      // 4. the salute: two brains that were mid-fight press nothing until it is over
+      {
+        const m = SA.createMatch({ seed: 5 }), bs = [SA.AI.create(0, "hard", 5), SA.AI.create(1, "medium", 6)];
+        aiVs(m, bs[0], bs[1], 400);
+        SA.startLevel(m, 2);
+        let left = -1;
+        aiVs(m, bs[0], bs[1], SA.K.SALUTE_TICKS + 5, (m, k) => { if (m.phase !== "salute") left = k + 1; return left < 0; });
+        check("the AI never skips the salute", m.phase === "fight" && left === SA.K.SALUTE_TICKS, "the salute ended after " + left + " ticks");
+      }
+      // 5. whole matches from the salute to the champion screen, which the AI never leaves on its own
+      {
+        const info = []; let fine = true;
+        for (const [a, b, seed] of [...L.map((l, i) => [l, l, 11 + i]), ["easy", "hard", 14]]) {
+          const m = SA.createMatch({ seed }); SA.newMatch(m);
+          const bs = [SA.AI.create(0, a, 100 + seed), SA.AI.create(1, b, 200 + seed)], phases = new Set();
+          let bad = null, n = 0;
+          aiVs(m, bs[0], bs[1], 400000, m => { n++; phases.add(m.phase); bad = bad || insane(m); return m.phase !== "champion"; });
+          const reached = m.phase === "champion", head = a + "-" + b + " " + (reached ? "champion " + m.champion + " in " + n : "stuck in " + m.phase + " at level " + m.level);
+          let stays = 0;
+          if (reached) aiVs(m, bs[0], bs[1], 600, m => { if (m.phase === "champion") stays++; });
+          const through = ["salute", "fight", "verdict", "roundEnd", "draft"].every(p => phases.has(p));
+          if (bad || !through || stays !== 600) fine = false;
+          info.push(head + (bad ? " bad " + bad : "") + (through ? "" : " missed a phase") + (reached && stays !== 600 ? " left the champion screen" : ""));
+        }
+        check("AI vs AI plays whole matches to the champion screen", fine, info.join("; "));
+      }
+      // 6. the ladder: single rounds of Levels 1 and 2, seeds 1-20, the first-named level on seat seed % 2
+      {
+        let rounds = 0, timeouts = 0;
+        const share = (a, b) => {
+          let won = 0, n = 0;
+          for (const level of [1, 2]) for (let seed = 1; seed <= 20; seed++) {
+            const m = SA.createMatch({ seed, level }), s = seed % 2, sides = [];
+            sides[s] = SA.AI.create(s, a, 300 + seed); sides[1 - s] = SA.AI.create(1 - s, b, 400 + seed);
+            let to = false;
+            aiVs(m, sides[0], sides[1], 3 * SA.K.ROUND_TICKS, m => { if (m.events.some(e => e.type === "timeout" || (e.type === "draw" && e.why === "timeout"))) to = true; return m.phase === "fight"; });
+            n++; rounds++; if (to) timeouts++;
+            if (m.phase !== "fight" && m.winner === s) won++;
+          }
+          return won / n;
+        };
+        const hm = share("hard", "medium"), me = share("medium", "easy"), he = share("hard", "easy");
+        check("the ladder holds", hm >= 0.7 && me >= 0.7 && he >= 0.85 && timeouts < rounds / 2,
+          "Hard over Medium " + hm.toFixed(2) + ", Medium over Easy " + me.toFixed(2) + ", Hard over Easy " + he.toFixed(2) + ", time-outs " + timeouts + " of " + rounds);
+      }
     });
 
     return ok;
