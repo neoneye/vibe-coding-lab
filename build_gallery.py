@@ -4,10 +4,16 @@
 import os
 import re
 import glob as globmod
+from urllib.parse import urljoin
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 INDEX_PATH = os.path.join(SCRIPT_DIR, "index.html")
 YAML_PATH = os.path.join(SCRIPT_DIR, "gallery.yaml")
+# Where GitHub Pages serves this repo. Every page names its address here as <link rel="canonical">, so that
+# foo/ and foo/index.html count as one page for search engines and link previews.
+SITE_URL = "https://neoneye.github.io/vibe-coding-lab/"
+# folders that are not served (see exclude in _config.yml) or are build output
+SKIP_DIRS = {"docs", "vendor", "node_modules", "target", "venv", ".venv", "__pycache__"}
 
 # Words that should stay uppercase
 UPPERCASE_WORDS = {"2d", "3d", "fft", "dag", "ai", "api", "css", "html", "js", "ui", "ux"}
@@ -120,6 +126,61 @@ def rebuild_index(grid_html):
         f.write(new_content)
 
 
+CANONICAL_RE = re.compile(r'<link\s+rel="canonical"\s+href="([^"]*)"\s*/?>', re.IGNORECASE)
+TITLE_RE = re.compile(r"^([ \t]*)<title[^>]*>.*?</title>[^\n]*\n", re.IGNORECASE | re.MULTILINE | re.DOTALL)
+
+
+def page_url(relpath):
+    """The public address of a served file: a folder's index.html is served at the folder itself."""
+    relpath = relpath.replace(os.sep, "/")
+    if relpath == "index.html":
+        return SITE_URL
+    if relpath.endswith("/index.html"):
+        return SITE_URL + relpath[: -len("index.html")]
+    return SITE_URL + relpath
+
+
+def ensure_canonical(path, relpath):
+    """Give a page an absolute <link rel="canonical">. A page that already has one keeps where it points
+    (the stubs of renamed projects point at the new folder), but a relative address is made absolute.
+    Returns True if the file changed."""
+    with open(path, encoding="utf-8") as f:
+        content = f.read()
+    own = page_url(relpath)
+    match = CANONICAL_RE.search(content)
+    if match:
+        target = urljoin(own, match.group(1))
+        new_tag = f'<link rel="canonical" href="{target}">'
+        new_content = content[: match.start()] + new_tag + content[match.end():]
+    else:
+        title = TITLE_RE.search(content)
+        if not title:
+            print(f"WARNING: no <title> line in {relpath}, canonical link not added")
+            return False
+        tag = f'{title.group(1)}<link rel="canonical" href="{own}">\n'
+        new_content = content[: title.end()] + tag + content[title.end():]
+    if new_content == content:
+        return False
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(new_content)
+    return True
+
+
+def ensure_all_canonicals():
+    """Walk every served .html page and make sure it has an absolute canonical link."""
+    changed = []
+    for root, dirs, files in os.walk(SCRIPT_DIR):
+        rel_root = os.path.relpath(root, SCRIPT_DIR)
+        dirs[:] = sorted(d for d in dirs if not d.startswith(("_", ".")) and d not in SKIP_DIRS)
+        for name in sorted(files):
+            if not name.endswith(".html"):
+                continue
+            relpath = name if rel_root == "." else os.path.join(rel_root, name)
+            if ensure_canonical(os.path.join(root, name), relpath):
+                changed.append(relpath)
+    return changed
+
+
 def main():
     overrides = load_title_overrides()
     projects = find_projects()
@@ -134,6 +195,11 @@ def main():
     grid_html = build_grid_html(projects, overrides)
     rebuild_index(grid_html)
     print(f"\nRebuilt index.html with {len(projects)} gallery entries.")
+
+    changed = ensure_all_canonicals()
+    print(f"Canonical links added or fixed in {len(changed)} pages.")
+    for relpath in changed:
+        print(f"  {relpath}")
 
 
 if __name__ == "__main__":
