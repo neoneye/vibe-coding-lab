@@ -929,30 +929,34 @@ SA.AI = {};
 SA.AI.LEVELS = ["easy", "medium", "hard"];
 SA.AI.PROFILES = {
   easy: {
-    reaction: 30, jitter: 8, guard: 0.2, guessRight: 0.5, readsHabits: false, seeSlow: 0.4, punish: 0.15, aggression: 0.3, slip: 0.3,
-    skills: new Set(["spacing", "poke", "verdict"]), habit: "answers every attack with the same poke",
+    reaction: 30, jitter: 8, guard: 0.2, guessRight: 0.5, readsHabits: false, seeSlow: 0.4, punish: 0.15, aggression: 0.3, slip: 0.3, chop: 0,
+    skills: new Set(), habit: "after taking a hit it backs off to the wall and waits",
   },
   medium: {
-    reaction: 18, jitter: 5, guard: 0.55, guessRight: 0.7, readsHabits: true, seeSlow: 0.75, punish: 0.5, aggression: 0.45, slip: 0.15,
-    skills: new Set(["spacing", "poke", "verdict", "punish", "sweepBlocker", "jumpIn", "cards", "beast"]), habit: "jumps in after backing off",
+    reaction: 18, jitter: 5, guard: 0.55, guessRight: 0.7, readsHabits: true, seeSlow: 0.75, punish: 0.5, aggression: 0.45, slip: 0.15, chop: 0.5,
+    skills: new Set(["sweepBlocker", "jumpIn", "cards", "beastBasics"]), habit: "after its kick is blocked it kicks again straight away",
   },
   hard: {
-    reaction: 10, jitter: 3, guard: 0.8, guessRight: 0.85, readsHabits: true, seeSlow: 0.95, punish: 0.8, aggression: 0.6, slip: 0.1,
-    skills: new Set(["spacing", "poke", "verdict", "punish", "sweepBlocker", "jumpIn", "cards", "beast", "antiAir", "chop", "lure", "combos"]), habit: "answers a blocked kick with a slash",
+    reaction: 10, jitter: 3, guard: 0.8, guessRight: 0.85, readsHabits: true, seeSlow: 0.95, punish: 0.8, aggression: 0.6, slip: 0.1, chop: 1,
+    skills: new Set(["sweepBlocker", "jumpIn", "cards", "beastBasics", "antiAir", "chop", "lure"]),
+    habit: "after its kick is blocked it answers with a slash (with a sword) or a punch (without)",
   },
 };
 // A plain snapshot of what can be seen of the opponent, the beast and the props.
+// oppBlock: the opponent was seen blocking in the last step (the guard pose and the spark show it).
 SA.AI.observe = function (m, seat) {
   const o = m.fighters[1 - seat], a = m.animal;
+  const blk = m.events.find(e => e.type === "block" && e.who === o.id);
   return {
     tick: m.tick,
     opp: {
-      x: o.x, y: o.y, vx: o.vx, facing: o.facing, state: o.state, health: o.health,
-      move: o.move ? o.move.name : null, t: o.move ? o.move.t : 0, charge: o.charge,
+      x: o.x, y: o.y, vx: o.vx, vy: o.vy, facing: o.facing, state: o.state, st: o.st, health: o.health,
+      move: o.move ? o.move.name : null, t: o.move ? o.move.t : 0, charge: o.charge, hasSword: o.hasSword,
       swordWound: o.arms.sword.wound, shieldWound: o.arms.shield.wound, swordOn: o.arms.sword.on, shieldOn: o.arms.shield.on,
     },
+    oppBlock: blk ? (o.state === "crouch" ? "crouch" : "stand") : null,
     beast: a ? { kind: a.kind, state: a.state, attack: a.attack, x: a.x, facing: a.facing } : null,
-    props: m.props.map(p => ({ kind: p.kind, x: p.x, landed: !!p.landed, owner: p.owner === undefined ? null : p.owner, flying: !!p.flying })),
+    props: m.props.map(p => ({ kind: p.kind, x: p.x, vx: p.vx || 0, landed: !!p.landed, owner: p.owner === undefined ? null : p.owner, flying: !!p.flying })),
   };
 };
 // Edges from two held sets, for tests and Node runs (the page feeds its key queues instead).
@@ -965,52 +969,314 @@ SA.AI.heldToInput = function (prevHeld, held) {
   return t;
 };
 SA.AI.RING = 64;
-// Fight decisions. Returns a committed action { held, ticks, tap } or null. Filled in by later tasks.
-SA.AI.decide = function (brain, m, me, obs) { return null; };
+SA.AI.HABIT_WINDOW = 12;     // memory.heights counts the opponent's last 12 attacks
+SA.AI.HABIT_PRIOR = 6;       // a fresh brain assumes 6 mid pokes, so it reads a habit only once it has really seen it
+SA.AI.FREE = new Set(["idle", "walk", "crouch", "charging"]);
+
+// ---- memory: updated every tick from the delayed observation (and from its own body at once)
+SA.AI.freshMemory = function () {
+  const attacks = []; for (let i = 0; i < SA.AI.HABIT_PRIOR; i++) attacks.push("mid");
+  return { attacks, heights: { high: 0, mid: SA.AI.HABIT_PRIOR, low: 0 } };
+};
+// What belongs to one stretch of fighting (forgotten when the fighters are replaced); the habit memory stays.
+SA.AI.forgetMoment = function (mem) {
+  Object.assign(mem, { obsTick: -Infinity, starts: [], standBlocks: [], hitAt: -1, hitSeen: -1, kickBlockedAt: -1, kickBlockedSeen: -1,
+    lastRule: null, guardKey: undefined, crouch: false, guardOn: null, guardFrom: -1, attackSeen: -Infinity, retreat: false, slow: null, punishKey: null, punishGo: false, chopKey: null, chopGo: false, chargeFrom: -1 });
+};
+SA.AI.addHeight = function (mem, h) {
+  mem.attacks.push(h);
+  if (mem.attacks.length > SA.AI.HABIT_WINDOW) mem.attacks.shift();
+  mem.heights = { high: 0, mid: 0, low: 0 };
+  for (const x of mem.attacks) mem.heights[x]++;
+};
+// The guard-height guess: crouch against a low habit (right with chance guessRight), with no habit read a coin flip.
+SA.AI.guessCrouch = function (brain) {
+  const p = brain.profile, h = brain.memory.heights;
+  if (!p.readsHabits) return brain.rng() < 0.5;
+  const lowTop = h.low > h.mid && h.low > h.high;
+  return brain.rng() < (lowTop ? p.guessRight : 1 - p.guessRight);
+};
+SA.AI.remember = function (brain, m, obs) {
+  const mem = brain.memory, seat = brain.seat;
+  for (const e of m.events) {                       // its own body: known at once
+    if (e.type === "hit" && e.who === seat) { mem.hitAt = m.tick; mem.guardOn = null; }
+    if (e.type === "block" && e.by === seat && e.move === "kick") mem.kickBlockedAt = m.tick;
+  }
+  if (!obs || obs.tick <= mem.obsTick) return;      // each observation once
+  mem.obsTick = obs.tick;
+  const o = obs.opp, start = obs.tick - o.t;
+  if (o.move && !SA.MOVES[o.move].noHit && !mem.starts.includes(start)) {
+    const mv = SA.MOVES[o.move];
+    mem.starts.push(start); if (mem.starts.length > 8) mem.starts.shift();
+    mem.attackSeen = obs.tick;
+    SA.AI.addHeight(mem, mv.air ? "high" : mv.height);
+  }
+  if (obs.oppBlock === "stand") mem.standBlocks.push(obs.tick);
+  while (mem.standBlocks.length && obs.tick - mem.standBlocks[0] > 180) mem.standBlocks.shift();
+  // The guard height changes only when a new observation shows a different move, and never sooner than
+  // the reaction time after that move started. A seen low move means crouch, a seen high or air move stand;
+  // between moves it is a fresh guess from the habits.
+  const key = o.move ? o.move + "@" + start : null;
+  if (key !== mem.guardKey && (!o.move || m.tick - start >= brain.profile.reaction)) {
+    mem.guardKey = key; mem.guardOn = null;      // a new exchange: the guard is rolled again
+    if (o.move) { const mv = SA.MOVES[o.move]; if (mv.air || mv.height === "high") mem.crouch = false; else if (mv.height === "low") mem.crouch = true; }
+    else mem.crouch = SA.AI.guessCrouch(brain);
+  }
+};
+
+// ---- fight skills. Each returns a committed action { held, ticks, tap, then } or null.
+// `then` is committed when the action ends, if the fighter is still free (walk in, then strike).
+SA.AI.press = function (name) {
+  const mv = SA.MOVES[name];
+  const key = name === "punch" || name === "slash" || name === "jumpSlash" ? "punch" : "kick";
+  if (name === "sweep") return { held: { down: true, kick: true }, tap: "kick", ticks: 2 };
+  return { held: { [key]: true }, tap: key, ticks: mv.air ? 2 : mv.startup + mv.active + mv.recovery };
+};
+SA.AI.context = function (brain, m, me, obs) {
+  const o = obs.opp, delay = m.tick - obs.tick;
+  // where the opponent is now, as a player would guess it from the walk it saw
+  let ox = o.x + (o.state === "walk" ? o.vx * delay : 0);
+  if (Math.sign(ox - me.x) !== Math.sign(o.x - me.x)) ox = me.x + Math.sign(o.x - me.x) * SA.K.BODY_W;
+  const oppSword = o.hasSword && o.swordOn, sword = SA.canSword(me);
+  const oppReach = oppSword ? SA.MOVES.slash.reach : SA.MOVES.sweep.reach;
+  const r = brain.rng;
+  return {
+    brain, m, me, obs, o, p: brain.profile, mem: brain.memory, delay, ox, dist: Math.abs(ox - me.x),
+    toward: me.facing > 0 ? "right" : "left", away: me.facing > 0 ? "left" : "right",
+    sword, oppSword, oppReach, poke: sword ? "slash" : "kick",
+    ri: (lo, hi) => lo + Math.floor(r() * (hi - lo + 1)),
+  };
+};
+// Walk into reach of a move and press it. Against an opponent seen attacking in the last 3 s, coming from
+// outside its reach, it first steps just inside and decides again there (where the guard may take over);
+// otherwise, or with `commit`, it goes straight in.
+SA.AI.approach = function (c, name, commit) {
+  const r = SA.MOVES[name].reach + 3, zone = c.oppReach + 6;
+  if (c.dist <= r) return SA.AI.press(name);
+  const ticks = Math.ceil((c.dist - r + 1) / SA.K.WALK);
+  if (ticks > 18) return { held: { [c.toward]: true }, ticks: c.ri(8, 14) };
+  const wary = c.obs.tick - c.mem.attackSeen < 180;
+  if (!commit && wary && c.dist > zone && zone > r) return { held: { [c.toward]: true }, ticks: Math.ceil((c.dist - zone + 1) / SA.K.WALK) };
+  return { held: { [c.toward]: true }, ticks, then: SA.AI.press(name) };
+};
+// A seen slow move is noticed with chance seeSlow, once per event (an event lasts while it is seen again within 1 s).
+SA.AI.noticed = function (c, kind) {
+  const s = c.mem.slow;
+  if (s && s.kind === kind && c.obs.tick - s.tick <= 60) { s.tick = c.obs.tick; return s.seen; }
+  c.mem.slow = { kind, tick: c.obs.tick, seen: c.brain.rng() < c.p.seeSlow };
+  return c.mem.slow.seen;
+};
+SA.AI.SKILLS = {
+  // 1. Slow moves are answered on reaction: stand-guard, which also walks back out of reach.
+  slowMove(c) {
+    const o = c.o, mv = o.move && SA.MOVES[o.move];
+    let kind = null;
+    if (o.state === "charging" && o.charge >= 30) kind = "charge";
+    else if (mv && (o.move === "charged" || o.move === "thunder") && o.t < mv.startup) kind = "charge";
+    else if (o.y > 0 && o.state === "jump" && c.dist < 90 && (Math.sign(o.vx) === Math.sign(c.me.x - o.x) || (!o.vx && c.dist < 40))) kind = "air";
+    else if (c.obs.props.some(p => p.flying && p.kind === "thrownSword" && p.owner === 1 - c.brain.seat && Math.sign(p.vx) === Math.sign(c.me.x - p.x))) kind = "sword";
+    if (!kind || !SA.AI.noticed(c, kind)) return null;
+    if (kind === "air" && c.p.skills.has("antiAir")) { const a = SA.AI.SKILLS.antiAir(c); if (a) return a; }
+    return { held: { [c.away]: true }, ticks: c.ri(10, 16) };
+  },
+  // The learnable habits (one per difficulty, named in the README).
+  habit(c) {
+    const mem = c.mem, me = c.me;
+    if (c.brain.level === "easy") {
+      if (mem.hitAt > mem.hitSeen) { mem.hitSeen = mem.hitAt; mem.retreat = true; }
+      if (!mem.retreat) return null;
+      const toWall = SA.K.ARENA_HALF - SA.K.BODY_W / 2 + me.x * me.facing;        // the wall behind it
+      if (toWall > 6) {
+        if (c.dist <= c.oppReach + 9) return null;                               // still in reach: not now
+        return { held: { [c.away]: true }, ticks: Math.min(12, Math.ceil(toWall / SA.K.WALK_BACK)) };
+      }
+      mem.retreat = false;
+      return { held: {}, ticks: c.ri(60, 120) };                                 // ...and waits
+    }
+    if (mem.kickBlockedAt > mem.kickBlockedSeen && c.m.tick - mem.kickBlockedAt < 40) {
+      mem.kickBlockedSeen = mem.kickBlockedAt;
+      if (c.brain.level === "medium") return SA.AI.press("kick");
+      if (c.brain.level === "hard") return SA.AI.press(c.sword ? "slash" : "punch");
+    }
+    return null;
+  },
+  // 2. Punish a move that missed or was blocked, while enough of it is left.
+  punish(c) {
+    const o = c.o;
+    if (!o.move) return null;
+    const mv = SA.MOVES[o.move];
+    if (mv.air) return null;
+    const tNow = o.t + c.delay, left = mv.startup + mv.active + mv.recovery - tNow;
+    const fastest = c.sword ? SA.MOVES.slash.startup : SA.MOVES.punch.startup;
+    if (left <= fastest + 2) return null;
+    const dist = Math.abs(o.x - c.me.x);
+    const missed = dist > mv.reach + 7 + (mv.lunge ? 7 : 0), spent = tNow >= mv.startup + mv.active;
+    if (!missed && !spent) return null;
+    const fast = c.sword ? "slash" : "punch", name = dist <= SA.MOVES[fast].reach + 3 ? fast : c.poke;
+    if (Math.max(0, (dist - SA.MOVES[name].reach - 3) / SA.K.WALK) > left - 2) return null;   // can't get there in time
+    const key = o.move + "@" + (c.obs.tick - o.t);
+    if (c.mem.punishKey !== key) { c.mem.punishKey = key; c.mem.punishGo = c.brain.rng() < c.p.punish; }
+    if (!c.mem.punishGo) return null;
+    return SA.AI.approach(Object.assign({}, c, { dist }), name, true);
+  },
+  // 3. Anti-air: strike a jump-in just before it lands.
+  antiAir(c) {
+    const o = c.o;
+    if (!c.p.skills.has("antiAir") || !(o.y > 0)) return null;
+    let y = o.y, vy = o.vy, t = 0;
+    while (y > 0 && t < 80) { vy -= SA.K.GRAVITY; y += vy; t++; }
+    const landIn = t - c.delay;
+    if (landIn < 1 || landIn > 10) return null;
+    const name = c.sword ? "slash" : "punch", mv = SA.MOVES[name];
+    if (Math.abs(o.x + o.vx * t - c.me.x) > mv.reach + 5) return null;
+    if (landIn <= mv.startup + 2) return SA.AI.press(name);
+    return { held: { [c.away]: true }, ticks: landIn - mv.startup - 2, then: SA.AI.press(name) };
+  },
+  // 4. Guard by anticipation: the opponent is free and in reach. The guard roll is made once per approach
+  //    (kept while the opponent stays free and in reach, for at most PATIENCE ticks); the height is the remembered guess.
+  guard(c) {
+    if (!SA.AI.FREE.has(c.o.state) || c.dist > c.oppReach + 6) { c.mem.guardOn = null; return null; }
+    if (c.mem.guardOn === null || c.m.tick - c.mem.guardFrom > SA.AI.PATIENCE) { c.mem.guardOn = c.brain.rng() < c.p.guard; c.mem.guardFrom = c.m.tick; }
+    if (!c.mem.guardOn) return null;
+    return { held: c.mem.crouch ? { [c.away]: true, down: true } : { [c.away]: true }, ticks: c.ri(12, 24) };
+  },
+  // 5. The charged-strike chop: an arm wounded to 60 comes off. Hold punch, release in reach (see charging).
+  chop(c) {
+    const o = c.o;
+    if (!c.sword || !(c.p.chop > 0) || c.dist > 80) return null;
+    if (!((o.swordOn && o.swordWound >= SA.K.CHOP_WOUND) || (o.shieldOn && o.shieldWound >= SA.K.CHOP_WOUND))) return null;
+    const mv = o.move && SA.MOVES[o.move];
+    const recovering = mv && !mv.air && o.t + c.delay >= mv.startup + mv.active;
+    if (!(c.dist > c.oppReach + 7 || recovering)) return null;
+    const key = o.swordWound + "/" + o.shieldWound;
+    if (c.mem.chopKey !== key) { c.mem.chopKey = key; c.mem.chopGo = c.brain.rng() < c.p.chop; }
+    if (!c.mem.chopGo) return null;
+    c.mem.chargeFrom = c.m.tick;
+    return { held: { punch: true }, ticks: SA.K.CHARGE_TICKS + 2 };
+  },
+  // 6. Offence in neutral.
+  offence(c) {
+    const o = c.o, s = c.p.skills;
+    if (s.has("sweepBlocker") && c.mem.standBlocks.length >= 2) return SA.AI.approach(c, "sweep");
+    if (s.has("jumpIn") && o.state === "crouch" && c.dist >= 50) {
+      if (c.dist <= 66) return { held: { up: true, [c.toward]: true }, tap: "up", ticks: 2 };
+      return { held: { [c.toward]: true }, ticks: Math.min(18, Math.ceil((c.dist - 58) / SA.K.WALK)) };
+    }
+    if (c.brain.rng() < c.p.aggression) return SA.AI.approach(c, c.poke);
+    return null;
+  },
+  // 7. Spacing: stay outside a longer reach (fist against sword); don't stay with the back to the wall.
+  spacing(c) {
+    if (c.oppSword && !c.sword) {
+      const want = c.oppReach + 7 + 4;
+      if (c.dist < want - 2) return { held: { [c.away]: true }, ticks: Math.min(16, Math.ceil((want - c.dist) / SA.K.WALK_BACK)) };
+    }
+    if (c.me.x * c.me.facing < -SA.AI.WALL) return { held: { [c.toward]: true }, ticks: c.ri(10, 18) };
+    return null;
+  },
+  // 8. Nothing to do: drift in, or stand.
+  idle(c) {
+    const keep = c.oppSword && !c.sword ? c.oppReach + 7 + 4 : c.oppReach + 6;
+    if (c.dist > keep + 8 && c.brain.rng() < 0.6) return { held: { [c.toward]: true }, ticks: c.ri(8, 16) };
+    return { held: {}, ticks: c.dist <= keep + 8 ? c.ri(2, 5) : c.ri(6, 14) };
+  },
+  // In the air after its own jump-in: strike on the way down.
+  inAir(c) {
+    const me = c.me, name = c.sword ? "jumpSlash" : "jumpKick";
+    if (me.vy < 0 && me.y <= 30 && c.dist <= SA.MOVES[name].reach + 7) return SA.AI.press(name);
+    return null;
+  },
+  // Charging a charged strike: hold to a full charge, release in reach (or after a long wait).
+  charging(c) {
+    const me = c.me;
+    if (me.charge < SA.K.CHARGE_TICKS) return { held: { punch: true }, ticks: SA.K.CHARGE_TICKS - me.charge + 1 };
+    const inReach = c.dist <= SA.MOVES.charged.reach + 10;
+    if (inReach || c.mem.chargeFrom < 0 || c.m.tick - c.mem.chargeFrom > 180) { c.mem.chargeFrom = -1; return { held: {}, ticks: 2 }; }
+    return { held: { punch: true }, ticks: 3 };
+  },
+};
+SA.AI.WALL = 160;
+SA.AI.PATIENCE = 90;         // a guard kept up this long with nothing coming is reconsidered
+SA.AI.ORDER = ["slowMove", "habit", "punish", "antiAir", "guard", "chop", "offence", "spacing", "idle"];
+// Fight decisions (Levels 1-2). Returns a committed action { held, ticks, tap, then } or null.
+SA.AI.decide = function (brain, m, me, obs) {
+  if (m.phase !== "fight" || !obs) return null;
+  const S = SA.AI.SKILLS, c = SA.AI.context(brain, m, me, obs);
+  if (me.state === "charging") return S.charging(c);
+  if (me.state === "jump") return me.move ? null : S.inAir(c);
+  if (!SA.isFree(me) || me.y > 0) return null;
+  for (const rule of SA.AI.ORDER) {
+    const d = S[rule](c);
+    if (!d) continue;
+    // A slip: a new decision is committed a beat late. Keeping up what it was already doing is not a new decision.
+    const again = rule === brain.memory.lastRule;
+    brain.memory.lastRule = rule;
+    if (rule !== "idle" && !again && brain.rng() < c.p.slip) return { held: {}, ticks: c.ri(8, 15), then: d };
+    return d;
+  }
+  return null;
+};
+SA.AI.canFollowUp = (m, me) => m.phase === "fight" && SA.isFree(me) && me.state !== "charging" && me.y <= 0;
 SA.AI.create = function (seat, level, seed) {
   const rng = SA.rng(seed);
   const brain = {
-    seat, level: null, profile: null, rng, memory: {},
-    ring: [], log: [], sample: 0, act: null,
+    seat, level: null, profile: null, rng, memory: SA.AI.freshMemory(),
+    ring: [], log: [], sample: 0, act: null, lastObs: null, lastMe: null, lastM: null,
     debug: { seenMove(tick) { for (let i = brain.log.length - 1; i >= 0; i--) if (brain.log[i].tick === tick) return brain.log[i].move; return null; } },
     setLevel(l) {
       if (!SA.AI.PROFILES[l]) throw new Error("unknown AI level " + l);
-      brain.level = l; brain.profile = Object.assign({}, SA.AI.PROFILES[l]);
+      brain.level = l;
+      brain.profile = Object.assign({}, SA.AI.PROFILES[l], { skills: new Set(SA.AI.PROFILES[l].skills) });
     },
-    // The observation the brain acts on: the snapshot from reaction + jitter ticks ago (or the oldest it has).
+    // The observation the brain acts on: the snapshot from reaction + jitter ticks ago, or null if it has
+    // not watched that long yet. It never goes back to an older one than it already saw.
     delayed(m) {
       const want = m.tick - Math.max(0, brain.profile.reaction + brain.sample);
-      for (let i = brain.ring.length - 1; i >= 0; i--) if (brain.ring[i].tick <= want) return brain.ring[i];
-      return brain.ring[0];
+      let pick = null;
+      for (let i = brain.ring.length - 1; i >= 0; i--) if (brain.ring[i].tick <= want) { pick = brain.ring[i]; break; }
+      if (pick && brain.lastObs && pick.tick < brain.lastObs.tick) pick = brain.lastObs;
+      if (pick) brain.lastObs = pick;
+      return pick;
+    },
+    // New fighters (a round, a replay, a level or a match) or a new match object: start watching afresh.
+    forget(m, me) {
+      brain.ring = []; brain.log = []; brain.act = null; brain.lastObs = null; brain.lastMe = me; brain.lastM = m;
+      SA.AI.forgetMoment(brain.memory);
     },
     think(m) {
       const me = m.fighters[seat];   // read fresh every tick: fighters are replaced on a round reset
+      const last = brain.ring[brain.ring.length - 1];
+      if (me !== brain.lastMe || m !== brain.lastM || (last && last.tick > m.tick)) brain.forget(m, me);
       brain.ring.push(SA.AI.observe(m, seat));
       if (brain.ring.length > SA.AI.RING) brain.ring.shift();
       const act = brain.act;
-      if (act && act.until > m.tick) {
-        const out = SA.AI.fullHeld(act.held);
-        if (act.tap) { delete act.held[act.tap]; act.tap = null; }
-        brain.note(m, brain.delayed(m));
-        return out;
-      }
+      if (act && act.until > m.tick) { brain.note(m, brain.delayed(m)); return brain.emit(act); }
       brain.act = null;
       const j = brain.profile.jitter;
       brain.sample = j ? Math.round((brain.rng() * 2 - 1) * j) : 0;   // a new sample at each decision
       const obs = brain.delayed(m);
       brain.note(m, obs);
-      const d = SA.AI.decide(brain, m, me, obs);
-      if (!d) return SA.AI.fullHeld({});
-      brain.act = { held: Object.assign({}, d.held), until: m.tick + Math.max(1, d.ticks | 0), tap: d.tap || null };
-      const out = SA.AI.fullHeld(brain.act.held);
-      if (brain.act.tap) { delete brain.act.held[brain.act.tap]; brain.act.tap = null; }
+      if (act && act.then && SA.AI.canFollowUp(m, me)) return brain.commit(m, act.then);
+      const d = obs ? SA.AI.decide(brain, m, me, obs) : null;
+      return d ? brain.commit(m, d) : SA.AI.fullHeld({});
+    },
+    commit(m, d) {
+      brain.act = { held: Object.assign({}, d.held), until: m.tick + Math.max(1, d.ticks | 0), tap: d.tap || null, then: d.then || null };
+      return brain.emit(brain.act);
+    },
+    // The held keys for this tick; a tap key is let go after its first tick.
+    emit(act) {
+      const out = SA.AI.fullHeld(act.held);
+      if (act.tap) { delete act.held[act.tap]; act.tap = null; }
       return out;
     },
     note(m, obs) {
-      brain.log.push({ tick: m.tick, move: obs.opp.move });
+      brain.log.push({ tick: m.tick, move: obs ? obs.opp.move : null });
       if (brain.log.length > SA.AI.RING) brain.log.shift();
+      SA.AI.remember(brain, m, obs);
     },
   };
+  SA.AI.forgetMoment(brain.memory);
   brain.setLevel(level);
   return brain;
 };
@@ -1385,6 +1651,165 @@ var SATests = {
       check("obs is delayed by the reaction time", hb.debug.seenMove(T0 + R - 1) === null && hb.debug.seenMove(T0 + R) === "kick", hb.debug.seenMove(T0 + R - 1) + "/" + hb.debug.seenMove(T0 + R));
       const ob = SA.AI.observe(m, 0);
       check("observe snapshots the opponent", ob.opp && typeof ob.opp.x === "number" && "move" in ob.opp && Array.isArray(ob.props) && "beast" in ob);
+
+      const skills = l => [...P[l].skills].sort().join(",");
+      check("skills: easy has none", skills("easy") === "", skills("easy"));
+      check("skills: medium", skills("medium") === "beastBasics,cards,jumpIn,sweepBlocker", skills("medium"));
+      check("skills: hard", skills("hard") === "antiAir,beastBasics,cards,chop,jumpIn,lure,sweepBlocker", skills("hard"));
+      check("habits are pinned", /backs off to the wall/.test(P.easy.habit) && /kicks again/.test(P.medium.habit) && /slash .*punch/.test(P.hard.habit));
+      const cb = SA.AI.create(0, "hard", 1);
+      check("brain.profile.skills is its own Set", cb.profile.skills !== P.hard.skills && cb.profile.skills.has("antiAir"));
+      // the observation ring starts over when a round resets the fighters
+      m = SA.createMatch({ seed: 1 });
+      for (let k = 0; k < 40; k++) { cb.think(m); SA.step(m, [SA.emptyInput(), SA.emptyInput()]); }
+      SA.resetRound(m); cb.think(m);
+      check("a round reset clears the observation ring", cb.ring.length === 1 && cb.ring[0].tick === m.tick && cb.delayed(m) === null, cb.ring.length);
+      // a committed action holds its keys for its ticks; a tap is released after one tick
+      const realDecide = SA.AI.decide; let calls = 0; const outs = [];
+      SA.AI.decide = () => (calls++ === 0 ? { held: { right: true, punch: true }, ticks: 5, tap: "punch" } : null);
+      try {
+        const tb = SA.AI.create(0, "easy", 1); tb.profile = Object.assign({}, tb.profile, { reaction: 0, jitter: 0 });
+        const tm = SA.createMatch({ seed: 1 });
+        for (let k = 0; k < 7; k++) { outs.push(tb.think(tm)); tm.tick++; }
+      } finally { SA.AI.decide = realDecide; }
+      check("a commit holds its keys for its ticks and taps for one", outs[0].right && outs[0].punch && outs.slice(1, 5).every(o => o.right && !o.punch) && !outs[5].right && calls === 3,
+        outs.map(o => (o.right ? "R" : "-") + (o.punch ? "P" : "-")).join(" ") + " calls " + calls);
+    });
+
+    T("AI fighting", () => {
+      // Each side is a brain, a script (m, k) => held keys, or null (idle). Edges come from heldToInput.
+      const aiVs = (m, s0, s1, n, each) => {
+        const sides = [s0, s1], prev = [{}, {}];
+        for (let k = 0; k < n; k++) {
+          const ins = sides.map((s, i) => { const h = !s ? {} : typeof s === "function" ? s(m, k) : s.think(m); const e = SA.AI.heldToInput(prev[i], h); prev[i] = h; return e; });
+          SA.step(m, ins);
+          if (each && each(m, k) === false) break;
+        }
+      };
+      const immortal = m => { for (const f of m.fighters) f.health = 100; m.timer = SA.K.ROUND_TICKS; };
+      // side 1 walks to within `dist` of side 0, presses `held` once, then waits `gap` ticks after the move ends
+      const attacker = (held, dist, gap) => {
+        let wait = 0, busy = false;
+        return m => {
+          const me = m.fighters[1], ai = m.fighters[0];
+          if (me.move || !SA.isFree(me) || me.y > 0) { if (me.move) busy = true; return {}; }
+          if (busy) { busy = false; wait = gap; }
+          if (wait > 0) { wait--; return {}; }
+          if (Math.abs(ai.x - me.x) > dist) return { [ai.x < me.x ? "left" : "right"]: 1 };
+          return Object.assign({}, held);
+        };
+      };
+      const withProfile = (b, extra) => { b.profile = Object.assign({}, b.profile, extra); return b; };
+
+      // 1. guard is the only way an Easy brain blocks a kick
+      let m = SA.createMatch({ seed: 1 }); face(m, 70);
+      const eb = withProfile(SA.AI.create(0, "easy", 1), { guard: 0, seeSlow: 0 });
+      let blocks = 0, hitsTaken = 0;
+      aiVs(m, eb, (m, k) => (k % 30 === 0 && SA.isFree(m.fighters[1]) ? { kick: 1 } : {}), 1200, m => {
+        immortal(m);
+        for (const e of m.events) { if (e.type === "block" && e.who === 0) blocks++; if (e.type === "hit" && e.who === 0) hitsTaken++; }
+      });
+      check("an Easy brain with guard 0 never blocks", blocks === 0 && hitsTaken > 0, "blocks " + blocks + ", kicks taken " + hitsTaken);
+
+      // 2. 50 kicks at distance 24
+      const kicksBlocked = (level, seed) => {
+        const m = SA.createMatch({ seed }); face(m, 80);
+        let kicks = 0, blocked = 0, endAt = -1;
+        aiVs(m, SA.AI.create(0, level, seed), attacker({ kick: 1 }, 24, 40), 20000, m => {
+          immortal(m);
+          for (const e of m.events) {
+            if (e.type === "attack" && e.who === 1 && e.move === "kick" && ++kicks === 50) endAt = m.tick + 30;
+            if (e.type === "block" && e.who === 0 && e.move === "kick") blocked++;
+          }
+          return endAt < 0 || m.tick < endAt;
+        });
+        return { kicks, blocked };
+      };
+      // averaged over three runs of 50 kicks, so one seed's luck doesn't decide it
+      const kh = [11, 12, 13].map(s => kicksBlocked("hard", s)), ke = [11, 12, 13].map(s => kicksBlocked("easy", s));
+      const avg = rs => rs.reduce((a, r) => a + r.blocked, 0) / rs.length;
+      check("Hard blocks clearly more than Easy", [...kh, ...ke].every(r => r.kicks === 50) && avg(kh) >= avg(ke) + 15,
+        "blocked of 50 kicks: hard " + kh.map(r => r.blocked).join("/") + ", easy " + ke.map(r => r.blocked).join("/"));
+
+      // 3. against a sweeper, Hard's habit memory turns its guard into a crouch. Its own attacks are switched off
+      //    here: they interrupt the sweeper more once it stops being knocked down, which would hide the guard's gain.
+      let early = 0, late = 0;
+      for (const seed of [21, 22, 23]) {
+        const m = SA.createMatch({ seed }); face(m, 80);
+        let sweeps = 0;
+        aiVs(m, withProfile(SA.AI.create(0, "hard", seed), { aggression: 0, punish: 0 }), attacker({ down: 1, kick: 1 }, 24, 40), 30000, m => {
+          immortal(m);
+          for (const e of m.events) {
+            if (e.type === "attack" && e.who === 1 && e.move === "sweep") sweeps++;
+            if (e.type === "block" && e.who === 0 && e.move === "sweep" && m.fighters[0].state === "crouch") { if (sweeps <= 20) early++; else if (sweeps >= 31) late++; }
+          }
+          return sweeps < 50 || !!m.fighters[1].move;
+        });
+      }
+      check("Hard learns to crouch-guard a sweeper", late > early, "crouch blocks over 3 runs: sweeps 1-20 " + early + ", sweeps 31-50 " + late);
+
+      // 4. the guard height never changes on a sweep before the reaction time has passed
+      let trials = 0, early4 = 0, switched = 0;
+      for (let seed = 1; seed <= 16; seed++) {
+        const m = SA.createMatch({ seed }); face(m, 24);
+        const b = withProfile(SA.AI.create(0, "hard", seed), { jitter: 0 }), R = b.profile.reaction;
+        let sweepAt = -1, T = -1, crouchAtT = false;
+        aiVs(m, b, (m, k) => (k === sweepAt ? { down: 1, kick: 1 } : {}), 400, (m, k) => {
+          const f = m.fighters[0];
+          if (sweepAt < 0 && f.blocking && f.state !== "crouch") sweepAt = k + 1;
+          if (T < 0 && m.fighters[1].move && m.fighters[1].move.name === "sweep") { T = m.tick; crouchAtT = f.state === "crouch"; trials++; }
+          if (T >= 0 && !crouchAtT && f.state === "crouch") { if (m.tick < T + R) early4++; else switched++; }
+          return T < 0 || m.tick < T + 40;
+        });
+      }
+      check("the guard never switches to crouch before the reaction time", trials >= 8 && early4 === 0, trials + " trials, crouch ticks too early " + early4 + ", after the reaction " + switched);
+
+      // 5. a charged strike seen coming: block it or step out of reach. A charging fighter can't walk, so the
+      //    script's body is carried in at walking speed (1.6 a tick) to stand in for the walk-in.
+      const chargeAt = extra => {
+        let hits = 0, fired = 0;
+        for (let i = 0; i < 10; i++) {
+          const m = SA.createMatch({ seed: 30 + i, level: 2 }); face(m, 60);
+          let released = false;
+          aiVs(m, withProfile(SA.AI.create(0, "hard", 300 + i), extra), (m, k) => {
+            const me = m.fighters[1], ai = m.fighters[0];
+            if (k < 70) return { punch: 1 };
+            if (released || me.state !== "charging") { released = true; return {}; }
+            if (Math.abs(me.x - ai.x) > 28 && k < 250) { me.x -= 1.6 * Math.sign(me.x - ai.x); return { punch: 1 }; }
+            released = true; return {};
+          }, 320, m => { for (const e of m.events) { if (e.type === "hit" && e.who === 0 && e.move === "charged") hits++; if (e.type === "attack" && e.who === 1 && e.move === "charged") fired++; } });
+        }
+        return { hits, fired };
+      };
+      const ca = chargeAt({});
+      check("Hard answers a charged strike", ca.hits <= 1, "charged hits on Hard " + ca.hits + " of " + ca.fired + " fired in 10 tries");
+      // the same with its guard, attacks and punishes off: only the slow-move answer can save it, and the strike does come
+      const cs = chargeAt({ guard: 0, aggression: 0, punish: 0 });
+      check("Hard sees a charged strike coming (slow-move answer alone)", cs.fired >= 5 && cs.hits <= 1, "charged hits on Hard " + cs.hits + " of " + cs.fired + " fired in 10 tries");
+
+      // 6. a kick whiffed out of reach gets punished
+      let punished = 0;
+      for (let i = 0; i < 10; i++) {
+        const m = SA.createMatch({ seed: 50 + i }); face(m, 40);
+        let rec = -1, hit = false;
+        aiVs(m, SA.AI.create(0, "hard", 500 + i), (m, k) => (k === 0 ? { kick: 1 } : {}), 90, m => {
+          for (const e of m.events) {
+            if (e.type === "attack" && e.who === 1 && e.move === "kick") rec = m.tick + SA.MOVES.kick.startup + SA.MOVES.kick.active;
+            if (e.type === "hit" && e.by === 0 && rec >= 0 && m.tick <= rec + 30) hit = true;
+          }
+        });
+        if (hit) punished++;
+      }
+      check("Hard punishes a whiffed kick", punished >= 7, punished + " of 10");
+
+      // 7. no sword arm: fists and feet
+      m = SA.createMatch({ seed: 5, level: 2 }); m.fighters[0].arms.sword.on = false; face(m, 80);
+      let landed = 0, slashes = 0;
+      aiVs(m, SA.AI.create(0, "hard", 7), null, 600, m => {
+        for (const e of m.events) { if (e.type === "hit" && e.by === 0) landed++; if (e.type === "attack" && e.who === 0 && e.move === "slash") slashes++; }
+        return m.phase === "fight";
+      });
+      check("a swordless AI still lands blows", landed >= 1 && slashes === 0, "hits " + landed + ", slashes " + slashes);
     });
 
     return ok;
