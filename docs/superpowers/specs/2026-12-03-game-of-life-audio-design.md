@@ -143,3 +143,15 @@ Add to `GolTests` (Node, through `test.mjs`). The phase table, histogram, `H_k` 
   - Auto measures the generation as it sounds once every fade has finished.
 
   The sum becomes `H_k = (1/N_total) · Σ a_i(t) e^{i2πkφ_i}`, kept as a phase histogram weighted by amplitude. It is updated every animation frame while any cell is still fading. The 10 ms crossfade between successive frames turns that into a smooth, piecewise-linear envelope.
+- **Multiply mix** (the owner's request). A **Mix** select switches between two mappings:
+  - **Add:** each cell plays the wave shifted by (x + y + z) / 3. This is the original mapping.
+  - **Multiply:** each cell plays f(t + x)·f(t + y)·f(t + z), with x, y, z its centroid per axis in 0..1. The owner chose time running through each factor, over a fixed loudness f(x)·f(y)·f(z).
+
+  The cell fades and the division by all cells are unchanged. The factors keep their DC part (square 2d−1, sine with duty 2(2d−1)/π), since inside a product it matters.
+
+  The product is computed one cycle at a time:
+  - band-limited factor tables of Kf harmonics
+  - T samples per cycle, with 3·Kf < T/2, so nothing aliases
+  - a radix-2 FFT, giving harmonics up to min(K, 3·Kf)
+
+  A budget of 4·10⁶ cell-samples per update sets T. A typical soup gets the full factor band; very large counts get fewer factor harmonics.

@@ -98,6 +98,7 @@
   </label>
   <label>Colour <select id="colorMode"><option value="0">by position</option><option value="1">by state</option></select></label>
   <label class="check"><input type="checkbox" id="soundOn"> Sound</label>
+  <label>Mix <select id="mix" title="Add: each cell plays the wave shifted by (x + y + z) / 3. Multiply: each cell plays f(t + x)·f(t + y)·f(t + z)."><option value="add">Add: shift by (x+y+z)/3</option><option value="multiply">Multiply: f(t+x)·f(t+y)·f(t+z)</option></select></label>
   <label>Wave <select id="wave"><option value="sineDuty">Sine with duty</option><option value="tri">Saw/triangle</option><option value="square">Square</option></select></label>
   <label><span class="lab">Duty <b id="dutyVal"></b></span><input type="range" id="duty" min="5" max="95" value="50"></label>
   <label title="How long a cell takes to fade in when it is born and to fade out when it dies"><span class="lab">Fade <b id="fadeVal"></b></span><input type="range" id="fade" min="10" max="2000" step="10" value="250"></label>
@@ -106,7 +107,7 @@
     <div class="inline"><input type="range" id="gain" min="0" max="80" step="0.5" value="0"><button id="autoGain" title="Set the gain once so this generation peaks at about −12 dBFS">Auto</button></div>
   </label>
   <canvas id="scope" title="One cycle of the summed wave (after gain), and each harmonic in dB below the strongest (48 dB range)"></canvas>
-  <p class="hint">Sine with duty at 50% is a plain sine: only the loudness changes. Other duties and waves: the pattern shows as timbre. Each cell fades in when born and out when it dies.</p>
+  <p class="hint">Add: Sine with duty at 50% is a plain sine, so only the loudness changes; other duties and waves show the pattern as timbre. Multiply: each cell plays f(t+x)·f(t+y)·f(t+z), so even a sine has a timbre. Cells fade in when born and out when they die.</p>
   <label class="check"><input type="checkbox" id="rotate"> Auto-rotate</label>
   <p class="keys">Space play/pause · . step · R reseed · drag to orbit, scroll to zoom</p>
 </aside>
@@ -636,6 +637,76 @@ const GOL_SOUND = (() => {
     return { re, im };
   }
 
+  // ── Multiply mode: each living cell plays f(t + x)·f(t + y)·f(t + z), x, y, z its centroid in 0..1 per axis ──
+  // The product's harmonics mix every factor harmonic (and the factors' DC parts), so it is computed one cycle at a time:
+  // band-limited factor tables (Kf harmonics, so the product stays below 3·Kf), T samples with 3·Kf < T/2 (no
+  // aliasing), then an FFT gives the PeriodicWave arrays up to the band limit.
+  const PRODUCT_BUDGET = 4e6;   // cells × samples per update
+  // Constant part of the wave: square 2d−1, saw/triangle 0, sine with duty 2(2d−1)/π.
+  const waveDC = (shape, d) => shape === 'square' ? 2 * d - 1 : shape === 'tri' ? 0 : 2 * (2 * d - 1) / Math.PI;
+  // One cycle of the wave band-limited to Kf harmonics, with its DC part, at L points.
+  function waveTable(shape, d, Kf, L) {
+    const c = waveCoeffs(shape, d, Kf), out = new Float64Array(L), dc = waveDC(shape, d);
+    for (let i = 0; i < L; i++) {
+      const c1 = Math.cos(TAU * i / L), s1 = Math.sin(TAU * i / L);
+      let cs = c1, sn = s1, sum = dc;
+      for (let k = 1; k <= Kf; k++) {
+        sum += 2 * (c.re[k] * cs - c.im[k] * sn);   // 2·Re(c_k e^{iθk})
+        const t = cs * c1 - sn * s1; sn = sn * c1 + cs * s1; cs = t;
+      }
+      out[i] = sum;
+    }
+    return out;
+  }
+  // Per cell its x, y, z phase as an index into an L-point table: round(L·f) mod L, f = (centroid / N) mod 1.
+  function axisBins(w, L) {
+    const cen = cellCentroids(w), N = w.N, out = new Uint16Array(3 * w.nc);
+    for (let i = 0; i < out.length; i++) { let f = (cen[i] / N) % 1; if (f < 0) f += 1; out[i] = Math.round(L * f) % L; }
+    return out;
+  }
+  // One cycle (T samples) of (1/nc) Σ amp_i · f(t + x_i)·f(t + y_i)·f(t + z_i) over the n cells in `list`.
+  function productCycle(list, n, amp, ax, table, L, T, nc) {
+    const y = new Float64Array(T), s = L / T, m = L - 1;
+    for (let q = 0; q < n; q++) {
+      const c = list[q], a = amp[c] / nc, x = ax[3 * c], yy = ax[3 * c + 1], z = ax[3 * c + 2];
+      for (let j = 0, p = 0; j < T; j++, p += s) y[j] += a * table[(p + x) & m] * table[(p + yy) & m] * table[(p + z) & m];
+    }
+    return y;
+  }
+  // PeriodicWave arrays (k = 1..K) of one sampled cycle, by a radix-2 FFT: real[k] = 2·Re(A_k), imag[k] = −2·Im(A_k).
+  function cycleHarmonics(y, K) {
+    const T = y.length, re = Float64Array.from(y), im = new Float64Array(T);
+    for (let i = 1, j = 0; i < T; i++) {
+      let bit = T >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) { const t = re[i]; re[i] = re[j]; re[j] = t; }
+    }
+    for (let len = 2; len <= T; len <<= 1) {
+      const ang = -TAU / len, wr = Math.cos(ang), wi = Math.sin(ang);
+      for (let i = 0; i < T; i += len) {
+        let cr = 1, ci = 0;
+        for (let k = 0; k < len / 2; k++) {
+          const a = i + k, b = a + len / 2, tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr;
+          re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+          const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+        }
+      }
+    }
+    const real = new Float32Array(K + 1), imag = new Float32Array(K + 1);
+    for (let k = 1; k <= Math.min(K, T / 2 - 1); k++) { real[k] = 2 * re[k] / T; imag[k] = -2 * im[k] / T; }
+    return { real, imag };
+  }
+  // Samples per cycle and factor harmonics for `cells` sounding cells at band limit K, within PRODUCT_BUDGET.
+  function productSize(cells, K) {
+    let Tmax = 4096;
+    while (Tmax > 64 && Math.max(1, cells) * Tmax > PRODUCT_BUDGET) Tmax >>= 1;
+    const Kf = Math.max(1, Math.min(K, Math.floor((Tmax / 2 - 1) / 3)));
+    let T = 64;
+    while (3 * Kf >= T / 2) T <<= 1;
+    return { T, Kf, Kout: Math.min(K, 3 * Kf) };
+  }
+
   // PeriodicWave arrays for the summed signal: a_k = c_k·H_k gives 2Re(a_k)·cos(2πkt) − 2Im(a_k)·sin(2πkt).
   function toPeriodic(c, H, K) {
     const real = new Float32Array(K + 1), imag = new Float32Array(K + 1);
@@ -664,7 +735,7 @@ const GOL_SOUND = (() => {
 
   const bandLimit = (sampleRate, f) => Math.max(1, Math.floor(sampleRate / 2 / f));
 
-  return { B, SHAPES, cellCentroids, phaseBins, histogram, harmonics, createFader, waveSample, waveCoeffs, toPeriodic, synth, bandLimit };
+  return { B, SHAPES, cellCentroids, phaseBins, histogram, harmonics, createFader, waveDC, waveTable, axisBins, productCycle, cycleHarmonics, productSize, waveSample, waveCoeffs, toPeriodic, synth, bandLimit };
 })();
 
 // ── Tests ────────────────────────────────────────────────────────────────
@@ -1258,6 +1329,86 @@ GolTests.add('sound fade: decaying states count as dead, and the weighted histog
   for (let b = 0; b < S.B; b++) assert(f.hist[b] === exact[b], `settled bin ${b}: ${f.hist[b]} vs ${exact[b]}`);
 });
 
+// ── Multiply mode: each cell plays f(t + x)·f(t + y)·f(t + z) ──
+GolTests.add('sound multiply: wave DC parts (square 2d−1, saw/triangle 0, sine with duty 2(2d−1)/π)', () => {
+  const S = GOL_SOUND, L = 4096;
+  for (const [shape, d, want] of [['square', 0.3, -0.4], ['tri', 0.3, 0], ['sineDuty', 0.3, 2 * (0.6 - 1) / Math.PI], ['sineDuty', 0.5, 0]]) {
+    assert(Math.abs(S.waveDC(shape, d) - want) < 1e-12, `${shape} ${d}: ${S.waveDC(shape, d)} vs ${want}`);
+    const tab = S.waveTable(shape, d, 30, L), mean = tab.reduce((a, v) => a + v, 0) / L;
+    assert(Math.abs(mean - want) < 1e-9, `${shape} ${d} table mean ${mean}`);
+  }
+  const sn = S.waveTable('sineDuty', 0.5, 30, L);
+  for (let i = 0; i < L; i += 97) assert(Math.abs(sn[i] - Math.sin(2 * Math.PI * i / L)) < 1e-12, `sine table at ${i}`);
+});
+
+GolTests.add('sound multiply: axis bins are one (x, y, z) phase index per cell', () => {
+  const S = GOL_SOUND, L = 4096, w = new GOL.World(12, 'a15', 1), ax = S.axisBins(w, L), cen = S.cellCentroids(w);
+  assert(ax.length === 3 * w.nc, `${ax.length}`);
+  for (let i = 0; i < ax.length; i++) {
+    const f = ((cen[i] / 12) % 1 + 1) % 1;
+    assert(ax[i] < L && ax[i] === Math.round(L * f) % L, `coord ${i}: ${ax[i]} vs ${f}`);
+  }
+});
+
+GolTests.add('sound multiply: one living sine cell gives sin·sin·sin / nc, only harmonics 1 and 3', () => {
+  const S = GOL_SOUND, L = 4096, T = 64, nc = 50, K = 10;
+  const ax = Uint16Array.from([100, 1700, 3000]), amp = Float32Array.from([1]), list = Int32Array.from([0]);
+  const tab = S.waveTable('sineDuty', 0.5, 8, L), y = S.productCycle(list, 1, amp, ax, tab, L, T, nc);
+  for (let j = 0; j < T; j++) {
+    const t = j / T, want = [0, 1, 2].map(a => Math.sin(2 * Math.PI * (t + ax[a] / L))).reduce((p, v) => p * v, 1) / nc;
+    assert(Math.abs(y[j] - want) < 1e-12, `j=${j}: ${y[j]} vs ${want}`);
+  }
+  const P = S.cycleHarmonics(y, K);
+  for (let n = 1; n <= K; n++) {
+    const m = Math.hypot(P.real[n], P.imag[n]);
+    if (n === 1 || n === 3) assert(m > 1e-4, `|h_${n}| = ${m}`); else assert(m < 1e-12, `|h_${n}| = ${m}`);
+  }
+  const back = S.synth(P.real, P.imag, T);
+  for (let j = 0; j < T; j++) assert(Math.abs(back[j] - y[j]) < 1e-9, `resynth j=${j}: ${back[j]} vs ${y[j]}`);
+});
+
+GolTests.add('sound multiply: time-domain product matches the triple sum of wave coefficients', () => {
+  const S = GOL_SOUND, L = 4096, Kf = 4, T = 64, nc = 20, K = 12, rng = GOL.mulberry32(21);
+  const n = 7, list = Int32Array.from({ length: n }, (_, i) => i), amp = Float32Array.from({ length: n }, () => 0.2 + 0.8 * rng());
+  const ax = Uint16Array.from({ length: 3 * n }, () => Math.floor(rng() * L));
+  for (const [shape, d] of [['square', 0.3], ['tri', 0.7], ['sineDuty', 0.4]]) {
+    const P = S.cycleHarmonics(S.productCycle(list, n, amp, ax, S.waveTable(shape, d, Kf, L), L, T, nc), K);
+    const c = S.waveCoeffs(shape, d, Kf), dc = S.waveDC(shape, d);
+    const coef = k => k === 0 ? [dc, 0] : k > 0 ? [c.re[k], c.im[k]] : [c.re[-k], -c.im[-k]];
+    for (let h = 1; h <= K; h++) {
+      let re = 0, im = 0;
+      for (let i = 0; i < n; i++) for (let a = -Kf; a <= Kf; a++) for (let b = -Kf; b <= Kf; b++) {
+        const e = h - a - b;
+        if (e < -Kf || e > Kf) continue;
+        const [ar, ai] = coef(a), [br, bi] = coef(b), [er, ei] = coef(e);
+        const pr = ar * br - ai * bi, pi = ar * bi + ai * br, qr = pr * er - pi * ei, qi = pr * ei + pi * er;
+        const th = 2 * Math.PI * (a * ax[3 * i] + b * ax[3 * i + 1] + e * ax[3 * i + 2]) / L;
+        re += amp[i] * (qr * Math.cos(th) - qi * Math.sin(th)); im += amp[i] * (qr * Math.sin(th) + qi * Math.cos(th));
+      }
+      re /= nc; im /= nc;
+      assert(Math.abs(P.real[h] - 2 * re) < 1e-7 && Math.abs(P.imag[h] + 2 * im) < 1e-7,   // Float32 output
+         `${shape} h=${h}: (${P.real[h]}, ${P.imag[h]}) vs (${2 * re}, ${-2 * im})`);
+    }
+  }
+});
+
+GolTests.add('sound multiply: a fading cell scales its product by its amplitude', () => {
+  const S = GOL_SOUND, L = 4096, ax = Uint16Array.from([10, 20, 30]), list = Int32Array.from([0]), tab = S.waveTable('square', 0.3, 12, L);
+  const full = S.productCycle(list, 1, Float32Array.from([1]), ax, tab, L, 32, 10), half = S.productCycle(list, 1, Float32Array.from([0.5]), ax, tab, L, 32, 10);
+  for (let j = 0; j < 32; j++) assert(Math.abs(half[j] - full[j] / 2) < 1e-12, `j=${j}`);
+});
+
+GolTests.add('sound multiply: product size keeps cells × samples within budget and harmonics unaliased', () => {
+  const S = GOL_SOUND;
+  for (const [cells, K] of [[1, 54], [600, 54], [600, 1200], [20000, 54], [200000, 1200]]) {
+    const { T, Kf, Kout } = S.productSize(cells, K);
+    assert((T & (T - 1)) === 0 && T >= 64, `T=${T}`);
+    assert(3 * Kf < T / 2 && Kf >= 1 && Kf <= K && Kout === Math.min(K, 3 * Kf), `cells ${cells} K ${K}: T ${T} Kf ${Kf} Kout ${Kout}`);
+    assert(cells * T <= 4e6 || T === 64, `cells ${cells}: T ${T} over budget`);
+  }
+  assert(S.productSize(600, 54).Kf === 54, 'full factor band at 440 Hz with a typical soup');
+});
+
 GolTests.add('sound: bandLimit', () => {
   const b = GOL_SOUND.bandLimit;
   assert(b(48000, 440) === 54 && b(44100, 440) === 50 && b(48000, 2000) === 12, `${b(48000, 440)} ${b(44100, 440)} ${b(48000, 2000)}`);
@@ -1482,12 +1633,33 @@ function updateReadout() {
 // phase-locked oscillators fed the summed harmonics as a PeriodicWave, crossfading 10 ms at each update.
 function createSound(scope, requestUpdate) {
   const S = GOL_SOUND, FADE = 0.01, AUTO_PEAK = 0.251;   // −12 dBFS
-  const st = { on: false, shape: 'sineDuty', duty: 0.5, freq: 440, gainDb: 0, fadeMs: 250 };   // the owner's experiment: a 440 Hz sine
+  const st = { on: false, mix: 'add', shape: 'sineDuty', duty: 0.5, freq: 440, gainDb: 0, fadeMs: 250 };   // the owner's experiment: a 440 Hz sine
   const hist = new Uint32Array(S.B);
   let ctx = null, oscs = null, fades = null, level = null, active = 0;
   let swapEnd = 0, timer = 0;   // an oscillator may only get a new wave once its fade-out has ended
   let world = null, bins = null, binsWorld = null, coeffs = null, coeffsKey = '';
   let fader = null, lastTick = 0;   // per-cell fade in on birth, fade out on death
+  const TAB_L = 4096;   // multiply mode: factor table size
+  let ax = null, axWorld = null, sounding = null, table = null, tableKey = '';
+
+  // Multiply mode: PeriodicWave arrays of (1/nc) Σ amp_i · f(t + x_i)·f(t + y_i)·f(t + z_i).
+  function productWave(amp, K) {
+    const w = world;
+    if (axWorld !== w) { ax = S.axisBins(w, TAB_L); axWorld = w; }
+    if (!sounding || sounding.length < w.nc) sounding = new Int32Array(w.nc);
+    let n = 0;
+    for (let c = 0; c < w.nc; c++) if (amp[c] > 0) sounding[n++] = c;
+    const { T, Kf, Kout } = S.productSize(n, K), key = `${st.shape}|${st.duty}|${Kf}`;
+    if (key !== tableKey) { table = S.waveTable(st.shape, st.duty, Kf, TAB_L); tableKey = key; }
+    const P = S.cycleHarmonics(S.productCycle(sounding, n, amp, ax, table, TAB_L, T, w.nc), Kout);
+    return { real: P.real, imag: P.imag, K: Kout };
+  }
+  // The wave of a world for given per-cell amplitudes, in the current mix.
+  function waveFor(amp, hist, K) {
+    if (st.mix === 'multiply') return productWave(amp, K);
+    const P = S.toPeriodic(coeffsFor(K), S.harmonics(hist, world.nc, K), K);
+    return { real: P.real, imag: P.imag, K };
+  }
   const lin = db => 10 ** (db / 20);
   const clampDb = db => Math.max(0, Math.min(80, db));
   const sound = { analyser: null, last: null, get enabled() { return st.on; }, get settings() { return { ...st }; } };
@@ -1574,12 +1746,10 @@ function createSound(scope, requestUpdate) {
     const now = ctx.currentTime, w = world;
     fader.advance(Math.min(0.25, now - lastTick) / (st.fadeMs / 1000));
     lastTick = now;
-    const K = S.bandLimit(ctx.sampleRate, st.freq);
-    const H = S.harmonics(fader.hist, w.nc, K);
-    const P = S.toPeriodic(coeffsFor(K), H, K);
+    const P = waveFor(fader.amp, fader.hist, S.bandLimit(ctx.sampleRate, st.freq));
     const silent = w.alive === 0 && !fader.busy;
     let peak = -1;   // computed when first asked for (review)
-    sound.last = { real: P.real, imag: P.imag, K, silent, get peak() {
+    sound.last = { real: P.real, imag: P.imag, K: P.K, silent, get peak() {
       if (peak < 0) { peak = 0; for (const v of S.synth(P.real, P.imag, 512)) peak = Math.max(peak, Math.abs(v)); }
       return peak;
     } };
@@ -1608,6 +1778,7 @@ function createSound(scope, requestUpdate) {
     draw();
   };
   const refresh = () => { if (st.on) requestUpdate(); };   // through the page's once-per-frame flush
+  sound.setMix = mix => { st.mix = mix === 'multiply' ? 'multiply' : 'add'; refresh(); };
   sound.setShape = shape => { st.shape = S.SHAPES.includes(shape) ? shape : 'sineDuty'; refresh(); };
   sound.setDuty = d => { st.duty = Math.max(0.05, Math.min(0.95, d)); refresh(); };
   sound.setFreq = f => {
@@ -1625,8 +1796,9 @@ function createSound(scope, requestUpdate) {
   sound.auto = () => {
     const w = world;
     if (!st.on || !ctx || !w || !bins || binsWorld !== w || w.alive === 0) return st.gainDb;
-    const K = S.bandLimit(ctx.sampleRate, st.freq);
-    const P = S.toPeriodic(coeffsFor(K), S.harmonics(S.histogram(w.state, bins, hist), w.nc, K), K);
+    const full = new Float32Array(w.nc);
+    for (let c = 0; c < w.nc; c++) if (w.state[c] === 1) full[c] = 1;
+    const P = waveFor(full, S.histogram(w.state, bins, hist), S.bandLimit(ctx.sampleRate, st.freq));
     let peak = 0;
     for (const v of S.synth(P.real, P.imag, 512)) peak = Math.max(peak, Math.abs(v));
     if (peak >= 1e-12) sound.setGainDb(20 * Math.log10(AUTO_PEAK / peak));
@@ -1793,6 +1965,7 @@ $('rotate').addEventListener('change', e => { controls.autoRotate = e.target.che
 function syncSound() {
   const s = sound.settings;
   $('soundOn').checked = s.on;
+  $('mix').value = s.mix;
   $('wave').value = s.shape;
   $('duty').value = Math.round(s.duty * 100); $('dutyVal').textContent = pct(s.duty);
   $('fade').value = s.fadeMs; $('fadeVal').textContent = `${s.fadeMs} ms`;
@@ -1800,6 +1973,7 @@ function syncSound() {
   $('gain').value = s.gainDb; $('gainVal').textContent = `+${s.gainDb.toFixed(1)} dB`;
 }
 $('soundOn').addEventListener('change', e => { sound.enable(e.target.checked); syncSound(); });
+$('mix').addEventListener('change', e => { sound.setMix(e.target.value); syncSound(); });
 $('wave').addEventListener('change', e => { sound.setShape(e.target.value); syncSound(); });
 $('duty').addEventListener('input', e => { sound.setDuty(+e.target.value / 100); syncSound(); });
 $('fade').addEventListener('input', e => { sound.setFadeMs(+e.target.value); syncSound(); });
