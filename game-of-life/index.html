@@ -118,8 +118,20 @@
   <label><span class="lab">Gain <b id="gainVal"></b></span>
     <div class="inline"><input type="range" id="gain" min="0" max="80" step="0.5" value="0"><button id="autoGain" title="Set the gain once so this generation peaks at about −12 dBFS">Auto</button></div>
   </label>
+  <div class="row" title="Lowpass filter on the summed sound: harmonics above the cutoff fade, and resonance boosts the band at the cutoff">
+    <label><span class="lab">Cutoff <b id="cutoffVal"></b></span><input type="range" id="cutoff" min="0" max="1000" value="1000"></label>
+    <label><span class="lab">Resonance <b id="resonanceVal"></b></span><input type="range" id="resonance" min="0" max="20" step="0.5" value="0"></label>
+  </div>
+  <div class="row" title="Echo: each repeat comes one delay later, quieter by the echo amount">
+    <label><span class="lab">Echo <b id="echoVal"></b></span><input type="range" id="echo" min="0" max="90" value="0"></label>
+    <label><span class="lab">Delay <b id="delayVal"></b></span><input type="range" id="delay" min="20" max="1000" step="10" value="300"></label>
+  </div>
+  <div class="row" title="Reverb: a room's tail added to the sound; tail is the time it takes to fall by 60 dB">
+    <label><span class="lab">Reverb <b id="reverbVal"></b></span><input type="range" id="reverb" min="0" max="100" value="0"></label>
+    <label><span class="lab">Tail <b id="decayTimeVal"></b></span><input type="range" id="decayTime" min="0.2" max="8" step="0.1" value="2"></label>
+  </div>
   <canvas id="scope" title="One cycle of the summed wave (after gain), and each harmonic in dB below the strongest (48 dB range)"></canvas>
-  <p class="hint">Add: each cell plays (f(t+x)+f(t+y)+f(t+z))/3. Sine with duty at 50% is a plain sine, so only the loudness changes; other duties and waves show the pattern as timbre. Multiply: each cell plays f(t+x)·f(t+y)·f(t+z), so even a sine has a timbre. Each cell has an ADSR envelope: attack and decay when born, sustain while alive, release when it dies. FM slides the pitch from Dead to Alive as the share of living cells grows.</p>
+  <p class="hint">Add: each cell plays (f(t+x)+f(t+y)+f(t+z))/3. Sine with duty at 50% is a plain sine, so only the loudness changes; other duties and waves show the pattern as timbre. Multiply: each cell plays f(t+x)·f(t+y)·f(t+z), so even a sine has a timbre. Each cell has an ADSR envelope: attack and decay when born, sustain while alive, release when it dies. FM slides the pitch from Dead to Alive as the share of living cells grows. Cutoff, resonance, echo and reverb shape the summed sound after the mix; the scope shows it before them.</p>
   <label class="check"><input type="checkbox" id="rotate"> Auto-rotate</label>
   <p class="keys">Space play/pause · . step · R reseed · drag to orbit, scroll to zoom</p>
 </aside>
@@ -756,8 +768,21 @@ const GOL_SOUND = (() => {
   const bandLimit = (sampleRate, f) => Math.max(1, Math.floor(sampleRate / 2 / f));
   // FM: the frequency slides linearly with the fraction of cells alive, from fDead (none) to fAlive (all).
   const fmFreq = (alive, nc, fAlive, fDead) => (nc > 0 ? fDead + (fAlive - fDead) * (alive / nc) : fDead);
+  // Effects: the cutoff slider position 0..1 maps logarithmically to 20 Hz..20 kHz.
+  const cutoffHz = v => 20 * 1000 ** Math.max(0, Math.min(1, v));
+  const cutoffPos = hz => Math.max(0, Math.min(1, Math.log(hz / 20) / Math.log(1000)));
+  // Reverb impulse: `channels` of independent white noise under an exponential decay reaching −60 dB at `seconds`
+  // (the RT60), `seconds` long.
+  function reverbImpulse(sampleRate, seconds, rng, channels = 2) {
+    const n = Math.max(1, Math.round(sampleRate * seconds)), k = Math.log(1000) / n;
+    return Array.from({ length: channels }, () => {
+      const a = new Float32Array(n);
+      for (let i = 0; i < n; i++) a[i] = (2 * rng() - 1) * Math.exp(-k * i);
+      return a;
+    });
+  }
 
-  return { B, SHAPES, cellCentroids, histogram, harmonics, createEnvelope, waveDC, waveTable, axisBins, productCycle, cycleHarmonics, productSize, waveSample, waveCoeffs, toPeriodic, synth, bandLimit, fmFreq };
+  return { B, SHAPES, cellCentroids, histogram, harmonics, createEnvelope, waveDC, waveTable, axisBins, productCycle, cycleHarmonics, productSize, waveSample, waveCoeffs, toPeriodic, synth, bandLimit, fmFreq, cutoffHz, cutoffPos, reverbImpulse };
 })();
 
 // ── Tests ────────────────────────────────────────────────────────────────
@@ -1479,6 +1504,28 @@ GolTests.add('sound: FM frequency runs from FDead (none alive) to FAlive (all al
   assert(Math.abs(f(1, 4, 500, 100) - 200) < 1e-9, 'FAlive may be above FDead');
 });
 
+// ── Effects after the mix: lowpass cutoff + resonance, echo, reverb ──
+GolTests.add('sound fx: the cutoff slider is logarithmic from 20 Hz to 20 kHz, and its inverse round-trips', () => {
+  const S = GOL_SOUND;
+  assert(Math.abs(S.cutoffHz(0) - 20) < 1e-9 && Math.abs(S.cutoffHz(1) - 20000) < 1e-6, `${S.cutoffHz(0)} ${S.cutoffHz(1)}`);
+  assert(Math.abs(S.cutoffHz(0.5) - 20 * Math.sqrt(1000)) < 1e-9, `middle ${S.cutoffHz(0.5)}`);
+  for (const hz of [20, 100, 440, 5000, 20000]) assert(Math.abs(S.cutoffHz(S.cutoffPos(hz)) - hz) < 1e-6, `${hz}`);
+  assert(S.cutoffPos(5) === 0 && S.cutoffPos(1e6) === 1, 'clamped');
+});
+
+GolTests.add('sound fx: reverb impulse is decaying noise, −60 dB at its decay time, decorrelated channels', () => {
+  const S = GOL_SOUND, sr = 8000, sec = 1.5, ch = S.reverbImpulse(sr, sec, GOL.mulberry32(3));
+  assert(ch.length === 2 && ch[0].length === sr * sec && ch[1].length === sr * sec, 'two channels of decay-time length');
+  const rms = (a, from, n) => { let s = 0; for (let i = from; i < from + n; i++) s += a[i] * a[i]; return Math.sqrt(s / n); };
+  const W = 400, head = rms(ch[0], 0, W), tail = rms(ch[0], ch[0].length - W, W);
+  const db = 20 * Math.log10(tail / head), want = -60 * (sec * sr - W) / (sec * sr);
+  assert(Math.abs(db - want) < 3, `decay ${db.toFixed(1)} dB, want about ${want.toFixed(1)}`);
+  let dot = 0; for (let i = 0; i < W; i++) dot += ch[0][i] * ch[1][i];
+  assert(Math.abs(dot / (W * head * rms(ch[1], 0, W))) < 0.2, `channels correlate: ${dot}`);
+  const again = S.reverbImpulse(sr, sec, GOL.mulberry32(3));
+  assert(again[0][123] === ch[0][123], 'same seed, same impulse');
+});
+
 // best of three runs, in ms
 const bestMs = fn => Math.min(...[0, 1, 2].map(() => { const t = performance.now(); fn(); return performance.now() - t; }));
 
@@ -1700,7 +1747,8 @@ function updateReadout() {
 function createSound(scope, requestUpdate) {
   const S = GOL_SOUND, FADE = 0.01, AUTO_PEAK = 0.251;   // −12 dBFS
   const st = { on: false, mix: 'add', shape: 'sineDuty', duty: 0.5, freq: 440, gainDb: 0,
-               attackMs: 250, decayMs: 250, sustain: 1, releaseMs: 250, fm: false, fAlive: 200, fDead: 300 };   // the owner's experiment: a 440 Hz sine
+               attackMs: 250, decayMs: 250, sustain: 1, releaseMs: 250, fm: false, fAlive: 200, fDead: 300,
+               cutoff: 20000, resonance: 0, echo: 0, delayMs: 300, reverb: 0, decay: 2 };   // effects start dry   // the owner's experiment: a 440 Hz sine
   const hist = new Uint32Array(S.B);
   let ctx = null, oscs = null, fades = null, level = null, active = 0;
   let swapEnd = 0, timer = 0;   // an oscillator may only get a new wave once its fade-out has ended
@@ -1712,6 +1760,7 @@ function createSound(scope, requestUpdate) {
   const pitchOf = w => (st.fm ? S.fmFreq(w.alive, w.nc, st.fAlive, st.fDead) : st.freq);
   const topFreq = () => (st.fm ? Math.max(st.fAlive, st.fDead) : st.freq);
   let playedFreq = 0;
+  let fx = null, impulseKey = 0;   // lowpass → echo → reverb, between the gain and the limiter
   const TAB_L = 4096;   // multiply mode: factor table size
   let ax = null, axWorld = null, sounding = null, table = null, tableKey = '';
 
@@ -1760,7 +1809,17 @@ function createSound(scope, requestUpdate) {
     trim.gain.value = 10 ** (0.6 * limiter.threshold.value * (1 - 1 / limiter.ratio.value) / 20);
     const analyser = sound.analyser = ctx.createAnalyser();
     analyser.fftSize = 2048;
-    level.connect(limiter); limiter.connect(trim); trim.connect(analyser); analyser.connect(ctx.destination);
+    // effects: lowpass (cutoff, resonance) → echo (dry + delay line whose send and feedback are both the echo
+    // amount, so the repeats fall as echo, echo², …) → reverb (dry + convolver send). Each wet path adds to its dry.
+    const filter = ctx.createBiquadFilter(); filter.type = 'lowpass';
+    const echoBus = ctx.createGain(), echoSend = ctx.createGain(), echoFb = ctx.createGain(), delay = ctx.createDelay(2);
+    const revSend = ctx.createGain(), conv = ctx.createConvolver(), mix = ctx.createGain();
+    level.connect(filter); filter.connect(echoBus); filter.connect(echoSend);
+    echoSend.connect(delay); delay.connect(echoFb); echoFb.connect(delay); delay.connect(echoBus);
+    echoBus.connect(mix); echoBus.connect(revSend); revSend.connect(conv); conv.connect(mix);
+    fx = { filter, echoSend, echoFb, delay, revSend, conv };
+    applyFx(true);
+    mix.connect(limiter); limiter.connect(trim); trim.connect(analyser); analyser.connect(ctx.destination);
     fades = [0, 1].map(() => { const g = ctx.createGain(); g.gain.value = 0; g.connect(level); return g; });
     oscs = fades.map(g => { const o = ctx.createOscillator(); o.frequency.value = st.freq; o.connect(g); return o; });
     playedFreq = st.freq;
@@ -1895,8 +1954,31 @@ function createSound(scope, requestUpdate) {
       refresh();
     }
   };
+  // Effect parameters glide over ~20 ms so dragging a slider does not zip; `now` sets them at once (init).
+  function applyFx(now) {
+    if (!fx) return;
+    const set = (param, v) => (now ? (param.value = v) : param.setTargetAtTime(v, ctx.currentTime, 0.02));
+    set(fx.filter.frequency, Math.min(st.cutoff, ctx.sampleRate / 2));
+    set(fx.filter.Q, st.resonance);   // dB, for a lowpass
+    set(fx.echoSend.gain, st.echo); set(fx.echoFb.gain, st.echo);
+    set(fx.delay.delayTime, st.delayMs / 1000);
+    set(fx.revSend.gain, st.reverb);
+    if (st.reverb > 0 && impulseKey !== st.decay) {   // built on first use and when the decay changes
+      const ch = S.reverbImpulse(ctx.sampleRate, st.decay, GOL.mulberry32(1));
+      const buf = ctx.createBuffer(ch.length, ch[0].length, ctx.sampleRate);
+      ch.forEach((a, i) => buf.copyToChannel(a, i));
+      fx.conv.buffer = buf; impulseKey = st.decay;
+    }
+  }
+  // Effects: cutoff Hz (20..20000), resonance dB (0..20), echo 0..0.9, delay ms (20..1000), reverb 0..1, decay s (0.2..8).
+  sound.setFx = ({ cutoff = st.cutoff, resonance = st.resonance, echo = st.echo, delayMs = st.delayMs, reverb = st.reverb, decay = st.decay }) => {
+    const cl = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    Object.assign(st, { cutoff: cl(cutoff, 20, 20000), resonance: cl(resonance, 0, 20), echo: cl(echo, 0, 0.9),
+                        delayMs: cl(delayMs, 20, 1000), reverb: cl(reverb, 0, 1), decay: cl(decay, 0.2, 8) });
+    if (ctx) applyFx(false);
+  };
   sound.draw = draw;
-  sound.nodes = () => ({ ctx, oscs, fades, level, active, fader });   // for review in the console
+  sound.nodes = () => ({ ctx, oscs, fades, level, active, fader, fx });   // for review in the console
   return sound;
 }
 const sound = createSound(document.getElementById('scope'), () => markDirty());
@@ -2066,6 +2148,13 @@ function syncSound() {
   $('fmRow').style.display = s.fm ? '' : 'none';
   $('fAlive').value = s.fAlive; $('fAliveVal').textContent = `${s.fAlive} Hz`;
   $('fDead').value = s.fDead; $('fDeadVal').textContent = `${s.fDead} Hz`;
+  $('cutoff').value = Math.round(GOL_SOUND.cutoffPos(s.cutoff) * 1000);
+  $('cutoffVal').textContent = s.cutoff >= 1000 ? `${(s.cutoff / 1000).toFixed(s.cutoff >= 10000 ? 0 : 1)} kHz` : `${Math.round(s.cutoff)} Hz`;
+  $('resonance').value = s.resonance; $('resonanceVal').textContent = `${s.resonance.toFixed(1)} dB`;
+  $('echo').value = Math.round(s.echo * 100); $('echoVal').textContent = pct(s.echo);
+  $('delay').value = s.delayMs; $('delayVal').textContent = `${s.delayMs} ms`;
+  $('reverb').value = Math.round(s.reverb * 100); $('reverbVal').textContent = pct(s.reverb);
+  $('decayTime').value = s.decay; $('decayTimeVal').textContent = `${s.decay.toFixed(1)} s`;
   $('gain').value = s.gainDb; $('gainVal').textContent = `+${s.gainDb.toFixed(1)} dB`;
 }
 $('soundOn').addEventListener('change', e => { sound.enable(e.target.checked); syncSound(); });
@@ -2078,6 +2167,12 @@ $('freq').addEventListener('input', e => { sound.setFreq(+e.target.value); syncS
 $('fm').addEventListener('change', e => { sound.setFm({ fm: e.target.checked }); syncSound(); });
 $('fAlive').addEventListener('input', e => { sound.setFm({ fAlive: +e.target.value }); syncSound(); });
 $('fDead').addEventListener('input', e => { sound.setFm({ fDead: +e.target.value }); syncSound(); });
+$('cutoff').addEventListener('input', e => { sound.setFx({ cutoff: GOL_SOUND.cutoffHz(+e.target.value / 1000) }); syncSound(); });
+$('resonance').addEventListener('input', e => { sound.setFx({ resonance: +e.target.value }); syncSound(); });
+$('echo').addEventListener('input', e => { sound.setFx({ echo: +e.target.value / 100 }); syncSound(); });
+$('delay').addEventListener('input', e => { sound.setFx({ delayMs: +e.target.value }); syncSound(); });
+$('reverb').addEventListener('input', e => { sound.setFx({ reverb: +e.target.value / 100 }); syncSound(); });
+$('decayTime').addEventListener('input', e => { sound.setFx({ decay: +e.target.value }); syncSound(); });
 $('gain').addEventListener('input', e => { sound.setGainDb(+e.target.value); syncSound(); });
 $('autoGain').addEventListener('click', () => { sound.auto(); syncSound(); });
 $('panelToggle').addEventListener('click', () => document.body.classList.toggle('panel-open'));

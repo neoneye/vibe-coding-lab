@@ -177,3 +177,13 @@ Add to `GolTests` (Node, through `test.mjs`). The phase table, histogram, `H_k` 
   - The phase histogram counts each cell once per axis, using the same per-axis bins as Multiply.
   - The envelopes, the division by all cells, the band limit and FM are unchanged.
   - My call: the old (x + y + z) / 3 mapping is removed, not kept as a third mix. The owner relabelled Add, so it was read as a replacement.
+- **Echo, cutoff, resonance, reverb** (the owner's request, 2026-12-04). These effects sit on the summed sound, between the Gain and the limiter, in the order lowpass → echo → reverb.
+
+  My calls:
+  - Each effect gets a second slider: echo a Delay, reverb a Tail.
+  - Every effect starts dry, so the default sound is unchanged.
+  - **Cutoff:** a log scale from 20 Hz to 20 kHz, default 20 kHz.
+  - **Resonance:** 0–20 dB, the lowpass Q.
+  - **Echo:** 0–90%. The amount is both the send and the feedback, so the repeats fall as echo, echo², and so on. The delay runs 20–1000 ms, default 300 ms.
+  - **Reverb:** 0–100% wet, added to the dry signal. The impulse is a generated stereo noise burst with an exponential decay, reaching −60 dB at the Tail time (0.2–8 s, default 2 s).
+  - The scope and Auto still show and measure the dry sum; the limiter catches any resonance or echo build-up.
