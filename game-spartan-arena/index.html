@@ -2040,6 +2040,20 @@ var SATests = {
         pickInfo.push(thrownAt < 0 ? "no throw" : pickedAt < 0 ? "not picked up" : "picked up after " + (pickedAt - thrownAt));
       }
       check("an AI picks its thrown sword back up", throws >= 1 && pickups === throws, pickInfo.join("; "));
+      // the pickup rule itself: a landed sword where walking at the opponent never crosses it (behind the AI), or
+      // behind the opponent (jump over). The control, with the rule switched off, must not get there in time.
+      const without = (skill, fn) => { const real = SA.AI.SKILLS[skill]; SA.AI.SKILLS[skill] = () => null; try { return fn(); } finally { SA.AI.SKILLS[skill] = real; } };
+      const fetch = (x, seed) => {
+        const m = SA.createMatch({ seed, level: 2 }); face(m, 60); m.fighters[0].hasSword = false;
+        m.props.push({ kind: "thrownSword", owner: 0, x, y: 0, vx: 0, vy: 0, landed: true, flying: false });
+        let at = -1;
+        aiVs(m, SA.AI.create(0, "medium", seed), null, 900, m => { immortal(m); for (const e of m.events) if (e.type === "pickup" && e.who === 0 && e.kind === "thrownSword") at = m.tick; return at < 0; });
+        return at;
+      };
+      const fetches = () => [-150, 120].flatMap(x => [1, 2, 3].map(seed => fetch(x, seed)));
+      const fOn = fetches(), fOff = without("pickup", fetches), quick = t => t >= 0 && t <= 300;
+      check("an AI walks back for its sword, and jumps the opponent to get it", fOn.every(quick) && fOff.every(t => !quick(t)),
+        "pickup tick behind it / behind the opponent: " + fOn.join("/") + "; with the rule off: " + fOff.join("/"));
 
       // 4. whole Level 3 rounds against Medium, one per seed (rounds 1-3: lion, elephant, lion). The tested brain
       //    sits on side seed % 2. Every round must end (a draw restarts the fight, so it would not).
@@ -2062,6 +2076,59 @@ var SATests = {
       const sum = rs => rs.reduce((a, r) => a + r.beastHits, 0);
       check("Hard takes less beast damage than Easy", sum(hardL3) < sum(easyL3),
         "beast hits vs Medium: hard " + hardL3.map(r => r.beastHits).join("/") + " = " + sum(hardL3) + ", easy " + easyL3.map(r => r.beastHits).join("/") + " = " + sum(easyL3));
+
+      // 5. the beast rules, each against a control with the beast skill (or lure) switched off. The opponent idles far off.
+      const arena = (seed, round, ax) => {
+        const m = SA.createMatch({ seed, level: 3, round }); m.fighters[0].x = ax; m.fighters[1].x = 170; m.fighters[0].facing = 1; m.fighters[1].facing = -1;
+        m.phaseT = 300; return m;
+      };
+      // a lion sent at a swordless Medium, in front of it and behind it: kick it in its recovery (never punch), brace
+      // for its claws, jump back over it from behind
+      const lionRuns = () => [0, -150].flatMap(lx => [1, 2, 3, 4].map(seed => {
+        const m = arena(seed, 1, -60); m.fighters[0].hasSword = false; SA.spawnAnimal(m, "lion", lx); SA.forceAnimalAttack(m, 0);
+        const r = { hits: 0, punches: 0, kills: 0 };
+        aiVs(m, SA.AI.create(0, "medium", seed), null, 900, m => {
+          for (const e of m.events) {
+            if (e.type === "hit" && e.who === 0 && e.by === -1) r.hits++;
+            if (e.type === "attack" && e.who === 0 && e.move === "punch") r.punches++;
+            if (e.type === "animalKill" && e.by === 0) r.kills++;
+          }
+          return m.phase === "fight";
+        });
+        return r;
+      }));
+      const tot = (rs, k) => rs.reduce((a, r) => a + r[k], 0);
+      const lOn = lionRuns(), lOff = without("beast", lionRuns);
+      check("Medium fights a lion off with kicks, never punches", tot(lOn, "punches") === 0 && tot(lOn, "kills") >= 6 && 2 * tot(lOn, "hits") < tot(lOff, "hits"),
+        "lion claws on it " + tot(lOn, "hits") + ", lions killed " + tot(lOn, "kills") + " of 8, punches " + tot(lOn, "punches") + "; beast skill off: claws " + tot(lOff, "hits") + ", killed " + tot(lOff, "kills"));
+      // the elephant charging from behind: braced it is a blocked blow, with the leap card it is jumped
+      const chargeRuns = rewards => () => [1, 2, 3, 4].map(seed => {
+        const m = arena(seed, 2, -40); m.fighters[0].rewards = rewards; SA.spawnAnimal(m, "elephant", -150); SA.forceAnimalAttack(m, 0);
+        const r = { hit: 0, block: 0, leap: 0 };
+        aiVs(m, SA.AI.create(0, "medium", seed), null, 150, m => {
+          for (const e of m.events) {
+            if (e.who === 0 && e.by === -1 && e.move === "trample") r[e.type === "hit" ? "hit" : "block"]++;
+            if (e.type === "jump" && e.who === 0 && e.leap) r.leap++;
+          }
+          return m.phase === "fight";
+        });
+        return r;
+      });
+      const cOn = chargeRuns([])(), cOff = without("beast", chargeRuns([])), jOn = chargeRuns(["leap"])(), jOff = without("beast", chargeRuns(["leap"]));
+      check("Medium braces for the elephant's charge, or leaps it with the card",
+        tot(cOn, "hit") <= 1 && tot(jOn, "leap") >= 3 && tot(jOn, "hit") === 0 && tot(cOff, "hit") === 4 && tot(jOff, "hit") === 4,
+        "tramples taken braced " + tot(cOn, "hit") + "/4 (blocked " + tot(cOn, "block") + "), with leap " + tot(jOn, "hit") + "/4 (leapt " + tot(jOn, "leap") + "); beast skill off: " + tot(cOff, "hit") + "/4 and " + tot(jOff, "hit") + "/4");
+      // lure: a lion behind Hard, the opponent just in front: Hard jumps the opponent and the lion turns on it
+      const lureRuns = lure => [1, 2, 3, 4, 5, 6].map(seed => {
+        const m = arena(seed, 1, -40); m.fighters[1].x = 0; SA.spawnAnimal(m, "lion", -150); SA.forceAnimalAttack(m, 0);
+        const b = SA.AI.create(0, "hard", seed); if (!lure) b.profile.skills.delete("lure");
+        let at = -1;
+        aiVs(m, b, null, 150, m => { if (at < 0 && m.animal.target === 1) at = m.tick; return at < 0 && m.phase === "fight"; });
+        return at;
+      });
+      const uOn = lureRuns(true), uOff = lureRuns(false);
+      check("Hard lures the beast onto the opponent", uOn.every(t => t >= 0) && uOff.filter(t => t >= 0).length <= 1,
+        "lion turned on the opponent at tick " + uOn.join("/") + "; without lure " + uOff.join("/"));
     });
 
     return ok;
