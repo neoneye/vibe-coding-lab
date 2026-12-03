@@ -164,3 +164,11 @@ Add to `GolTests` (Node, through `test.mjs`). The phase table, histogram, `H_k` 
   - A new Sustain level moves the held cells to it at the decay rate.
   - The times run 0–2000 ms. The defaults are A 250 ms, D 250 ms, S 100%, R 250 ms, which equal the old 250 ms fade.
   - Auto measures the generation at the attack peak (level 1), so nothing exceeds the target.
+- **FM by share alive** (the owner's request). An **FM** checkbox swaps the Frequency slider for two: **Alive** (default 200 Hz) and **Dead** (default 300 Hz), each 20–2000 Hz.
+  - The frequency is `f = FDead + (FAlive − FDead) · alive / all cells`. All alive plays FAlive, none alive plays FDead, and 25% alive plays 275 Hz. The owner picked this direction, where the names win over the first worked example, which gave 225 Hz.
+
+  My calls:
+  - FM is off by default, so the owner's 440 Hz experiment stays the default.
+  - Alive means state 1, counted per generation rather than weighted by the envelopes. A cleared world glides to FDead while its cells release.
+  - Both oscillators glide to the new frequency over the same 10 ms, so their phases stay locked.
+  - The band limit uses the higher of the two frequencies, so nothing aliases anywhere in the range.

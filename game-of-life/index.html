@@ -109,12 +109,17 @@
     <label><span class="lab">Sustain <b id="sustainVal"></b></span><input type="range" id="sustain" min="0" max="100" value="100"></label>
     <label><span class="lab">Release <b id="releaseVal"></b></span><input type="range" id="release" min="0" max="2000" step="10" value="250"></label>
   </div>
-  <label><span class="lab">Frequency <b id="freqVal"></b></span><input type="range" id="freq" min="20" max="2000" value="440"></label>
+  <label id="freqRow"><span class="lab">Frequency <b id="freqVal"></b></span><input type="range" id="freq" min="20" max="2000" value="440"></label>
+  <label class="check" title="FM: the frequency slides with the share of cells alive, from Dead (none alive) to Alive (all alive)"><input type="checkbox" id="fm"> FM by share alive</label>
+  <div class="row" id="fmRow" title="FM: the frequency slides with the share of cells alive, from Dead (none alive) to Alive (all alive). 25% alive with Alive 200 Hz and Dead 300 Hz plays 275 Hz.">
+    <label><span class="lab">Alive <b id="fAliveVal"></b></span><input type="range" id="fAlive" min="20" max="2000" value="200"></label>
+    <label><span class="lab">Dead <b id="fDeadVal"></b></span><input type="range" id="fDead" min="20" max="2000" value="300"></label>
+  </div>
   <label><span class="lab">Gain <b id="gainVal"></b></span>
     <div class="inline"><input type="range" id="gain" min="0" max="80" step="0.5" value="0"><button id="autoGain" title="Set the gain once so this generation peaks at about −12 dBFS">Auto</button></div>
   </label>
   <canvas id="scope" title="One cycle of the summed wave (after gain), and each harmonic in dB below the strongest (48 dB range)"></canvas>
-  <p class="hint">Add: Sine with duty at 50% is a plain sine, so only the loudness changes; other duties and waves show the pattern as timbre. Multiply: each cell plays f(t+x)·f(t+y)·f(t+z), so even a sine has a timbre. Each cell has an ADSR envelope: attack and decay when born, sustain while alive, release when it dies.</p>
+  <p class="hint">Add: Sine with duty at 50% is a plain sine, so only the loudness changes; other duties and waves show the pattern as timbre. Multiply: each cell plays f(t+x)·f(t+y)·f(t+z), so even a sine has a timbre. Each cell has an ADSR envelope: attack and decay when born, sustain while alive, release when it dies. FM slides the pitch from Dead to Alive as the share of living cells grows.</p>
   <label class="check"><input type="checkbox" id="rotate"> Auto-rotate</label>
   <p class="keys">Space play/pause · . step · R reseed · drag to orbit, scroll to zoom</p>
 </aside>
@@ -757,8 +762,10 @@ const GOL_SOUND = (() => {
   }
 
   const bandLimit = (sampleRate, f) => Math.max(1, Math.floor(sampleRate / 2 / f));
+  // FM: the frequency slides linearly with the fraction of cells alive, from fDead (none) to fAlive (all).
+  const fmFreq = (alive, nc, fAlive, fDead) => (nc > 0 ? fDead + (fAlive - fDead) * (alive / nc) : fDead);
 
-  return { B, SHAPES, cellCentroids, phaseBins, histogram, harmonics, createEnvelope, waveDC, waveTable, axisBins, productCycle, cycleHarmonics, productSize, waveSample, waveCoeffs, toPeriodic, synth, bandLimit };
+  return { B, SHAPES, cellCentroids, phaseBins, histogram, harmonics, createEnvelope, waveDC, waveTable, axisBins, productCycle, cycleHarmonics, productSize, waveSample, waveCoeffs, toPeriodic, synth, bandLimit, fmFreq };
 })();
 
 // ── Tests ────────────────────────────────────────────────────────────────
@@ -1462,6 +1469,14 @@ GolTests.add('sound: bandLimit', () => {
   assert(b(48000, 440) === 54 && b(44100, 440) === 50 && b(48000, 2000) === 12, `${b(48000, 440)} ${b(44100, 440)} ${b(48000, 2000)}`);
 });
 
+GolTests.add('sound: FM frequency runs from FDead (none alive) to FAlive (all alive)', () => {
+  const f = GOL_SOUND.fmFreq;
+  assert(Math.abs(f(250, 1000, 200, 300) - 275) < 1e-9, `25% alive: ${f(250, 1000, 200, 300)}`);
+  assert(f(1000, 1000, 200, 300) === 200 && f(0, 1000, 200, 300) === 300, 'ends');
+  assert(f(0, 0, 200, 300) === 300, 'an empty world plays FDead');
+  assert(Math.abs(f(1, 4, 500, 100) - 200) < 1e-9, 'FAlive may be above FDead');
+});
+
 // best of three runs, in ms
 const bestMs = fn => Math.min(...[0, 1, 2].map(() => { const t = performance.now(); fn(); return performance.now() - t; }));
 
@@ -1682,13 +1697,18 @@ function updateReadout() {
 function createSound(scope, requestUpdate) {
   const S = GOL_SOUND, FADE = 0.01, AUTO_PEAK = 0.251;   // −12 dBFS
   const st = { on: false, mix: 'add', shape: 'sineDuty', duty: 0.5, freq: 440, gainDb: 0,
-               attackMs: 250, decayMs: 250, sustain: 1, releaseMs: 250 };   // the owner's experiment: a 440 Hz sine
+               attackMs: 250, decayMs: 250, sustain: 1, releaseMs: 250, fm: false, fAlive: 200, fDead: 300 };   // the owner's experiment: a 440 Hz sine
   const hist = new Uint32Array(S.B);
   let ctx = null, oscs = null, fades = null, level = null, active = 0;
   let swapEnd = 0, timer = 0;   // an oscillator may only get a new wave once its fade-out has ended
   let world = null, bins = null, binsWorld = null, coeffs = null, coeffsKey = '';
   let fader = null, lastTick = 0;   // per-cell ADSR: attack + decay on birth, sustain while alive, release on death
   const env = () => ({ a: st.attackMs / 1000, d: st.decayMs / 1000, s: st.sustain, r: st.releaseMs / 1000 });
+  // FM: the pitch follows the share of cells alive (state 1). The band limit is set by the highest frequency FM can
+  // reach, so no harmonic aliases at either end.
+  const pitchOf = w => (st.fm ? S.fmFreq(w.alive, w.nc, st.fAlive, st.fDead) : st.freq);
+  const topFreq = () => (st.fm ? Math.max(st.fAlive, st.fDead) : st.freq);
+  let playedFreq = 0;
   const TAB_L = 4096;   // multiply mode: factor table size
   let ax = null, axWorld = null, sounding = null, table = null, tableKey = '';
 
@@ -1740,6 +1760,7 @@ function createSound(scope, requestUpdate) {
     level.connect(limiter); limiter.connect(trim); trim.connect(analyser); analyser.connect(ctx.destination);
     fades = [0, 1].map(() => { const g = ctx.createGain(); g.gain.value = 0; g.connect(level); return g; });
     oscs = fades.map(g => { const o = ctx.createOscillator(); o.frequency.value = st.freq; o.connect(g); return o; });
+    playedFreq = st.freq;
     const t0 = ctx.currentTime + 0.02;
     for (const o of oscs) o.start(t0);   // same start → same phase, so the crossfade never beats
   }
@@ -1796,7 +1817,9 @@ function createSound(scope, requestUpdate) {
     const now = ctx.currentTime, w = world;
     fader.advance(Math.min(0.25, now - lastTick), env());
     lastTick = now;
-    const P = waveFor(fader.amp, fader.hist, S.bandLimit(ctx.sampleRate, st.freq));
+    const f = pitchOf(w);
+    if (f !== playedFreq) { for (const o of oscs) ramp(o.frequency, f); playedFreq = f; }   // both alike: phases stay locked
+    const P = waveFor(fader.amp, fader.hist, S.bandLimit(ctx.sampleRate, topFreq()));
     const silent = w.alive === 0 && !fader.busy;
     let peak = -1;   // computed when first asked for (review)
     sound.last = { real: P.real, imag: P.imag, K: P.K, silent, get peak() {
@@ -1833,7 +1856,12 @@ function createSound(scope, requestUpdate) {
   sound.setDuty = d => { st.duty = Math.max(0.05, Math.min(0.95, d)); refresh(); };
   sound.setFreq = f => {
     st.freq = Math.max(20, Math.min(2000, f));
-    if (ctx) for (const o of oscs) o.frequency.setValueAtTime(st.freq, ctx.currentTime);
+    refresh();   // the next push glides the oscillators there
+  };
+  // FM on/off and its two end frequencies (Hz, 20..2000).
+  sound.setFm = ({ fm = st.fm, fAlive = st.fAlive, fDead = st.fDead }) => {
+    const hz = v => Math.max(20, Math.min(2000, v));
+    Object.assign(st, { fm: !!fm, fAlive: hz(fAlive), fDead: hz(fDead) });
     refresh();
   };
   sound.setGainDb = db => {
@@ -1848,7 +1876,7 @@ function createSound(scope, requestUpdate) {
     if (!st.on || !ctx || !w || !bins || binsWorld !== w || w.alive === 0) return st.gainDb;
     const full = new Float32Array(w.nc);
     for (let c = 0; c < w.nc; c++) if (w.state[c] === 1) full[c] = 1;
-    const P = waveFor(full, S.histogram(w.state, bins, hist), S.bandLimit(ctx.sampleRate, st.freq));
+    const P = waveFor(full, S.histogram(w.state, bins, hist), S.bandLimit(ctx.sampleRate, topFreq()));
     let peak = 0;
     for (const v of S.synth(P.real, P.imag, 512)) peak = Math.max(peak, Math.abs(v));
     if (peak >= 1e-12) sound.setGainDb(20 * Math.log10(AUTO_PEAK / peak));
@@ -2030,6 +2058,11 @@ function syncSound() {
   for (const k of ['attack', 'decay', 'release']) { $(k).value = s[`${k}Ms`]; $(`${k}Val`).textContent = `${s[`${k}Ms`]} ms`; }
   $('sustain').value = Math.round(s.sustain * 100); $('sustainVal').textContent = pct(s.sustain);
   $('freq').value = s.freq; $('freqVal').textContent = `${s.freq} Hz`;
+  $('fm').checked = s.fm;
+  $('freqRow').style.display = s.fm ? 'none' : '';
+  $('fmRow').style.display = s.fm ? '' : 'none';
+  $('fAlive').value = s.fAlive; $('fAliveVal').textContent = `${s.fAlive} Hz`;
+  $('fDead').value = s.fDead; $('fDeadVal').textContent = `${s.fDead} Hz`;
   $('gain').value = s.gainDb; $('gainVal').textContent = `+${s.gainDb.toFixed(1)} dB`;
 }
 $('soundOn').addEventListener('change', e => { sound.enable(e.target.checked); syncSound(); });
@@ -2039,6 +2072,9 @@ $('duty').addEventListener('input', e => { sound.setDuty(+e.target.value / 100);
 for (const k of ['attack', 'decay', 'release']) $(k).addEventListener('input', e => { sound.setAdsr({ [`${k}Ms`]: +e.target.value }); syncSound(); });
 $('sustain').addEventListener('input', e => { sound.setAdsr({ sustain: +e.target.value / 100 }); syncSound(); });
 $('freq').addEventListener('input', e => { sound.setFreq(+e.target.value); syncSound(); });
+$('fm').addEventListener('change', e => { sound.setFm({ fm: e.target.checked }); syncSound(); });
+$('fAlive').addEventListener('input', e => { sound.setFm({ fAlive: +e.target.value }); syncSound(); });
+$('fDead').addEventListener('input', e => { sound.setFm({ fDead: +e.target.value }); syncSound(); });
 $('gain').addEventListener('input', e => { sound.setGainDb(+e.target.value); syncSound(); });
 $('autoGain').addEventListener('click', () => { sound.auto(); syncSound(); });
 $('panelToggle').addEventListener('click', () => document.body.classList.toggle('panel-open'));
