@@ -1,6 +1,6 @@
 # Spartan Arena
 
-A two-player fighting game on one keyboard. Two Spartan gladiators fight in a Roman arena in front of Caesar and a roaring crowd. They begin as unarmed beginners, earn a sword and shield, and finally share the sand with a lion or an elephant that attacks them both. Every model is made of stacked pixel-art voxel slices that you can repaint in any pixel editor.
+A fighting game for two players on one keyboard, for one player against the computer, or just to watch: left alone, it plays itself. Two Spartan gladiators fight in a Roman arena in front of Caesar and a roaring crowd. They begin as unarmed beginners, earn a sword and shield, and finally share the sand with a lion or an elephant that attacks them both. Every model is made of stacked pixel-art voxel slices that you can repaint in any pixel editor.
 
 The game was inspired by the classic arcade fighters, and the staging by the C64 karate games, with their painted landmark backdrops and a judge standing at the side. Everything here is original: the names, the art, the moves and the finishing move, *Caesar's verdict*.
 
@@ -21,6 +21,18 @@ The game was inspired by the classic arcade fighters, and the staging by the C64
 - **Block** by holding away from your opponent. A crouching block stops low and mid attacks; a standing block stops mid and high attacks. A standing punch passes over someone who is crouching.
 - **Charged strike:** with a sword, hold slash for a second after the swing, then release for a heavy overhead blow.
 - **M** turns the sound on or off.
+
+## Playing against the AI
+
+- **Attract mode.** Open the page with no parameters and two computer gladiators fight under a small title panel. The view lifts so the fighters stand above the panel. Sound is quieter here: effects and crowd at a quarter volume, the music unchanged. M still mutes everything.
+- **Drop in.** Punch or kick (F/G for Red, `.`/`/` for Blue) claims that side. The other side stays with the computer, so one player can fight it straight away.
+- **Difficulty.** On the title, W/S change Red's AI and ↑/↓ change Blue's, between easy, medium and hard. The choice is remembered in the browser.
+- **A second player can join mid-match:** any key from the other side takes that gladiator over.
+- **Idle hand-back.** A side left untouched for 30 seconds goes back to the AI, so an abandoned game turns back into a demo.
+- **Habits.** Each level has one weakness to exploit:
+  - Easy: after taking a hit it backs off to the wall and waits.
+  - Medium: after its kick is blocked it kicks again straight away.
+  - Hard: after its kick is blocked it answers with a slash (with a sword) or a punch (without).
 
 ## The match
 
@@ -62,7 +74,7 @@ The page loads its voxel art from PNG files. A browser won't let a page opened s
 python3 -m http.server 8000
 ```
 
-Then open <http://localhost:8000/game-spartan-arena/>. GitHub Pages serves it the same way: the repository has a `.nojekyll` file, so the files are published exactly as they are.
+Then open <http://localhost:8000/game-spartan-arena/>. GitHub Pages serves the files as they are, the same way.
 
 ## Editing the voxels
 
@@ -102,7 +114,7 @@ At 60 ticks per second:
 node test.mjs
 ```
 
-This runs the tests built into `index.html`: the slice mesher, the rig table, input, movement, combat, arms, the match flow and draft, every reward card and the beasts. It also plays a random brawl through a whole match, and checks the size of every PNG.
+This runs the tests built into `index.html`: the slice mesher, the rig table, input, movement, combat, arms, the match flow and draft, every reward card and the beasts. The AI tests cover each difficulty's habit, the seats (drop-in, join, idle hand-back) and a difficulty ladder, where each level beats the one below it. It also plays a random brawl through a whole match, and checks the size of every PNG.
 
 URL parameters for reviewing:
 
@@ -111,8 +123,9 @@ URL parameters for reviewing:
 | `?level=2&round=1` | starts straight into a fight |
 | `?phase=draft`, `?phase=salute`, `?phase=champion` | opens that screen |
 | `?seed=7` | fixes the random seed |
-| `?demo=1` | a bot plays both sides |
-| `?shot=440&bare` | fast-forwards 440 ticks before the first frame and hides the DEMO label (for screenshots) |
+| `?demo=1` | attract AI against AI with the title panel hidden; any key still drops in |
+| `?ai=hard,easy` | the AI level of Red and Blue: `easy`, `medium`, `hard` or `human` (no AI) |
+| `?shot=440&bare` | fast-forwards 440 ticks before the first frame and hides the DEMO label (for screenshots). The 30 s idle hand-back applies in every mode, so for clean shots use `?demo=1&shot=N&bare`: a `?level=…&shot=N` review URL with N above 1800 gives idle humans to the AI |
 | `?pose=slash&t=8` | freezes Red in a pose |
 | `?view=gladiator&level=2&team=1` | model viewer; also `lion`, `elephant`, `caesar`, `spectator`. Keys 1–9 pick test poses, Space stops the turning |
 | `?view=arena` | the arena alone. C changes the crowd's mood, T Caesar's thumb, G opens the gate |
