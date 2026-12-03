@@ -575,14 +575,20 @@ const GOL_SOUND = (() => {
     }
   }
 
-  // Complex Fourier coefficients c_k (k = 1..K) of the wave, w(t) = Σ_k c_k e^{i2πkt} + conj, by a midpoint DFT.
+  // Complex Fourier coefficients c_k = ∫₀¹ w(t) e^{−i2πkt} dt (k = 1..K), w(t) = Σ_k c_k e^{i2πkt} + conj, in closed
+  // form: exact to the band limit and O(K), so a 20 Hz tone (K ≈ 1200) costs no more than 440 Hz. With ω = 2πk and
+  // E = e^{−iωd}: square 2(1−E)/(iω); saw/triangle −2(1−E)/(ω²d(1−d)) (its slope steps by 2/d + 2/(1−d) at the corners);
+  // sine with duty (1−E)·a/(a²−ω²) with a = 2π/d, or −id/2 where a = ω.
   function waveCoeffs(shape, d, K) {
-    const M = 4096, re = new Float64Array(K + 1), im = new Float64Array(K + 1), y = new Float64Array(M);
-    for (let m = 0; m < M; m++) y[m] = waveSample(shape, d, (m + 0.5) / M);
+    const re = new Float64Array(K + 1), im = new Float64Array(K + 1);
+    if (shape !== 'sineDuty' && shape !== 'tri' && shape !== 'square') { if (K >= 1) im[1] = -0.5; return { re, im }; }
+    const a = TAU / d;
     for (let k = 1; k <= K; k++) {
-      let a = 0, b = 0;
-      for (let m = 0; m < M; m++) { const th = TAU * k * (m + 0.5) / M; a += y[m] * Math.cos(th); b -= y[m] * Math.sin(th); }
-      re[k] = a / M; im[k] = b / M;
+      const w = TAU * k, er = 1 - Math.cos(w * d), ei = Math.sin(w * d);   // 1 − E
+      if (shape === 'square') { re[k] = 2 * ei / w; im[k] = -2 * er / w; }
+      else if (shape === 'tri') { const f = -2 / (w * w * d * (1 - d)); re[k] = f * er; im[k] = f * ei; }
+      else if (Math.abs(a - w) < 1e-9 * a) { re[k] = 0; im[k] = -d / 2; }
+      else { const f = a / (a * a - w * w); re[k] = f * er; im[k] = f * ei; }
     }
     return { re, im };
   }
@@ -597,13 +603,18 @@ const GOL_SOUND = (() => {
     return { real, imag };
   }
 
-  // One cycle of Σ real[k]·cos(2πkt) + imag[k]·sin(2πkt), sampled at t = i/n (as a PeriodicWave plays it).
+  // One cycle of Σ real[k]·cos(2πkt) + imag[k]·sin(2πkt), sampled at t = i/n (as a PeriodicWave plays it); the
+  // harmonics come from rotating (cos, sin) of the fundamental, so no trig per term.
   function synth(real, imag, n) {
-    const out = new Float32Array(n);
+    const out = new Float32Array(n), K = real.length - 1;
     for (let i = 0; i < n; i++) {
-      let s = 0;
-      for (let k = 1; k < real.length; k++) { const th = TAU * k * i / n; s += real[k] * Math.cos(th) + imag[k] * Math.sin(th); }
-      out[i] = s;
+      const c1 = Math.cos(TAU * i / n), s1 = Math.sin(TAU * i / n);
+      let c = c1, sn = s1, sum = 0;
+      for (let k = 1; k <= K; k++) {
+        sum += real[k] * c + imag[k] * sn;
+        const t = c * c1 - sn * s1; sn = sn * c1 + c * s1; c = t;
+      }
+      out[i] = sum;
     }
     return out;
   }
@@ -1153,6 +1164,49 @@ GolTests.add('sound: bandLimit', () => {
   const b = GOL_SOUND.bandLimit;
   assert(b(48000, 440) === 54 && b(44100, 440) === 50 && b(48000, 2000) === 12, `${b(48000, 440)} ${b(44100, 440)} ${b(48000, 2000)}`);
 });
+
+// best of three runs, in ms
+const bestMs = fn => Math.min(...[0, 1, 2].map(() => { const t = performance.now(); fn(); return performance.now() - t; }));
+
+GolTests.add('sound: square coefficients are exact up to the band limit at 20 Hz (|c_k| = 2/(πk), odd k)', () => {
+  const K = 1200, c = GOL_SOUND.waveCoeffs('square', 0.5, K);
+  for (let k = 1; k <= K; k += 2) {
+    const m = Math.hypot(c.re[k], c.im[k]);
+    assert(Math.abs(m * Math.PI * k / 2 - 1) < 1e-9, `k=${k}: |c_k|·πk/2 = ${m * Math.PI * k / 2}`);
+  }
+});
+
+GolTests.add('sound: every shape matches a fine numeric integral of its own samples', () => {
+  const S = GOL_SOUND, M = 1 << 16;
+  for (const [shape, d] of [['sine', 0.5], ['sineDuty', 0.3], ['sineDuty', 0.5], ['tri', 0.3], ['tri', 0.99], ['square', 0.37]]) {
+    const c = S.waveCoeffs(shape, d, 6);
+    for (let k = 1; k <= 6; k++) {
+      let re = 0, im = 0;
+      for (let m = 0; m < M; m++) { const t = (m + 0.5) / M, y = S.waveSample(shape, d, t); re += y * Math.cos(2 * Math.PI * k * t); im -= y * Math.sin(2 * Math.PI * k * t); }
+      re /= M; im /= M;
+      assert(Math.hypot(c.re[k] - re, c.im[k] - im) < 5e-5, `${shape} d=${d} k=${k}: (${c.re[k]}, ${c.im[k]}) vs (${re}, ${im})`);
+    }
+  }
+});
+
+GolTests.add('sound: coefficients and one scope cycle at 20 Hz (K = 1200) fit in a frame', () => {
+  const S = GOL_SOUND, K = 1200, c = S.waveCoeffs('tri', 0.3, K);
+  const tc = bestMs(() => S.waveCoeffs('sineDuty', 0.42, K));
+  const H = { re: new Float64Array(K + 1).fill(1e-3), im: new Float64Array(K + 1) };
+  const P = S.toPeriodic(c, H, K), ts = bestMs(() => S.synth(P.real, P.imag, 512));
+  assert(tc < 4 && ts < 4, `waveCoeffs ${tc.toFixed(1)} ms, synth(512) ${ts.toFixed(1)} ms`);
+});
+
+GolTests.add('sound: synth at K = 1200 matches a direct sum', () => {
+  const S = GOL_SOUND, K = 1200, real = new Float32Array(K + 1), imag = new Float32Array(K + 1), rng = GOL.mulberry32(4);
+  for (let k = 1; k <= K; k++) { real[k] = (rng() - 0.5) / k; imag[k] = (rng() - 0.5) / k; }
+  const y = S.synth(real, imag, 64);
+  for (let i = 0; i < 64; i++) {
+    let s = 0;
+    for (let k = 1; k <= K; k++) s += real[k] * Math.cos(2 * Math.PI * k * i / 64) + imag[k] * Math.sin(2 * Math.PI * k * i / 64);
+    assert(Math.abs(y[i] - s) < 1e-4, `i=${i}: ${y[i]} vs ${s}`);
+  }
+});
 </script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 <script type="module">
@@ -1328,11 +1382,12 @@ function updateReadout() {
 // ── Sound ────────────────────────────────────────────────────────────────
 // Every living cell plays the same wave, phase-shifted by (x + y + z) / 3; the sum ÷ all cells is played by two
 // phase-locked oscillators fed the summed harmonics as a PeriodicWave, crossfading 10 ms at each update.
-function createSound(scope) {
+function createSound(scope, requestUpdate) {
   const S = GOL_SOUND, FADE = 0.01, AUTO_PEAK = 0.251;   // −12 dBFS
   const st = { on: false, shape: 'sine', duty: 0.5, freq: 440, gainDb: 0 };
   const hist = new Uint32Array(S.B);
   let ctx = null, oscs = null, fades = null, level = null, active = 0;
+  let swapEnd = 0, timer = 0;   // an oscillator may only get a new wave once its fade-out has ended
   let world = null, bins = null, binsWorld = null, coeffs = null, coeffsKey = '';
   const lin = db => 10 ** (db / 20);
   const clampDb = db => Math.max(0, Math.min(80, db));
@@ -1397,18 +1452,26 @@ function createSound(scope) {
     });
   }
 
-  // histogram → H_k → PeriodicWave on the idle oscillator → 10 ms crossfade.
+  // histogram → H_k → PeriodicWave on the idle oscillator → 10 ms crossfade. An update arriving before the last fade
+  // has finished waits for it (the latest world wins), since the idle oscillator is still audible until then.
   sound.update = w => {
     world = w;
     if (!st.on || !ctx) return;
+    const wait = swapEnd - ctx.currentTime;
+    if (wait > 0) {
+      if (!timer) timer = setTimeout(() => { timer = 0; sound.update(world); }, wait * 1000 + 1);
+      return;
+    }
     if (binsWorld !== w) { bins = S.phaseBins(w); binsWorld = w; }
     const K = S.bandLimit(ctx.sampleRate, st.freq);
     const H = S.harmonics(S.histogram(w.state, bins, hist), w.nc, K);
     const P = S.toPeriodic(coeffsFor(K), H, K);
-    let peak = 0;
-    for (const v of S.synth(P.real, P.imag, 512)) peak = Math.max(peak, Math.abs(v));
     const silent = w.alive === 0;
-    sound.last = { real: P.real, imag: P.imag, K, peak, silent };
+    let peak = -1;   // computed when first asked for (Auto, review)
+    sound.last = { real: P.real, imag: P.imag, K, silent, get peak() {
+      if (peak < 0) { peak = 0; for (const v of S.synth(P.real, P.imag, 512)) peak = Math.max(peak, Math.abs(v)); }
+      return peak;
+    } };
     if (silent) for (const g of fades) ramp(g.gain, 0);
     else {
       const idle = 1 - active;
@@ -1416,6 +1479,7 @@ function createSound(scope) {
       ramp(fades[idle].gain, 1); ramp(fades[active].gain, 0);
       active = idle;
     }
+    swapEnd = ctx.currentTime + FADE + 256 / ctx.sampleRate;   // + two render quanta of slack
     draw();
   };
   sound.rebuild = w => { world = w; bins = null; binsWorld = null; };
@@ -1432,7 +1496,7 @@ function createSound(scope) {
     }
     draw();
   };
-  const refresh = () => { if (st.on && world) sound.update(world); };
+  const refresh = () => { if (st.on) requestUpdate(); };   // through the page's once-per-frame flush
   sound.setShape = shape => { st.shape = S.SHAPES.includes(shape) ? shape : 'sine'; refresh(); };
   sound.setDuty = d => { st.duty = Math.max(0.01, Math.min(0.99, d)); refresh(); };
   sound.setFreq = f => {
@@ -1455,7 +1519,7 @@ function createSound(scope) {
   sound.nodes = () => ({ ctx, oscs, fades, level, active });   // for review in the console
   return sound;
 }
-const sound = createSound(document.getElementById('scope'));
+const sound = createSound(document.getElementById('scope'), () => markDirty());
 
 // ── Actions ──────────────────────────────────────────────────────────────
 function applyRule(text) {
