@@ -187,3 +187,17 @@ Add to `GolTests` (Node, through `test.mjs`). The phase table, histogram, `H_k` 
   - **Echo:** 0–90%. The amount is both the send and the feedback, so the repeats fall as echo, echo², and so on. The delay runs 20–1000 ms, default 300 ms.
   - **Reverb:** 0–100% wet, added to the dry signal. The impulse is a generated stereo noise burst with an exponential decay, reaching −60 dB at the Tail time (0.2–8 s, default 2 s).
   - The scope and Auto still show and measure the dry sum; the limiter catches any resonance or echo build-up.
+- **The owner's defaults and a Reset** (the owner's request, 2026-12-04). The owner's tuned panel became the defaults. This replaces the 440 Hz Add sine with dry effects:
+  - Multiply, sine with duty at 47%
+  - A 60 ms, D 60 ms, S 12%, R 130 ms
+  - FM on, Alive 867 Hz, Dead 429 Hz
+  - Gain +45.5 dB
+  - cutoff 211 Hz (slider step 341), resonance 5 dB
+  - echo 6% at 100 ms
+  - reverb 36% with a 5.1 s tail
+
+  A **Reset** button beside the Sound checkbox returns every sound setting to these defaults.
+
+  My calls:
+  - Sound still starts off and Reset leaves it on or off, since browsers need a click before audio can start.
+  - The hidden Frequency (used when FM is off) stays 440 Hz.
