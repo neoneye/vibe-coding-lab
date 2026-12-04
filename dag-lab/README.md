@@ -24,7 +24,7 @@ moved apart and back.
 
 | Node | Inputs (left to right) | Outputs | Parameters |
 |---|---|---|---|
-| Keyboard | - | A Pitch (Hz), B Gate, C Velocity | octave, glide, velocity |
+| Keyboard | - | A Pitch (Hz), B Gate, C Velocity (per voice) | octave, glide, velocity, voices (1-8), loop (Off or one of 20 presets), tempo (40-240 BPM) |
 | Oscillator | Pitch, Pitch mod | A Audio | wave (sine, saw, square, noise), duty, frequency (used when Pitch is empty, so it doubles as an LFO), octave, semitone, fine, mod depth, level |
 | Microphone | - | A Audio | enabled (off by default), gain |
 | Envelope | Gate | A Level | attack, decay, sustain, release, amount; triggers on a rising edge through 0.5 |
@@ -38,7 +38,7 @@ moved apart and back.
 Every connection carries one stream of samples; any output may feed any input. The kinds shown in the
 inspector (audio, pitch, gate, level) are a guide, not a rule. Oscillators use PolyBLEP saw and square, the
 filter is a state-variable filter (all four responses at once), the compressor has a soft knee, and the
-reverb is an 8-line feedback delay network. The engine is mono, played on both channels.
+reverb is an 8-line feedback delay network. The output is mono, played on both channels.
 
 The output always goes through a 5 Hz DC blocker, a limiter at -1 dBFS and a hard clip, so no patch can
 blast. Parameters are smoothed (about 10 ms), rewiring crossfades (20 ms), a new Output fades in (20 ms),
@@ -46,14 +46,69 @@ and a node that leaves the graph (deleted, or no longer reaching an Output) keep
 everything that read it fades out, so edits don't click. Nodes that don't reach an Output (and a
 Microphone that is off) are drawn dimmed and not computed.
 
-The demo patch has two columns: Keyboard into an oscillator and an envelope, through amp, filter and reverb;
-and the Microphone (off) through compressor, filter and reverb. Reset patch brings it back.
+The demo patch has two columns: an 8-voice Keyboard into an oscillator and an envelope, through amp, filter
+and reverb; and the Microphone (off) through compressor, filter and reverb. Reset patch brings it back.
+
+## Polyphony
+
+A Keyboard node has 1 to 8 voices (Voices, default 8). Each voice has its own Pitch, Gate and Velocity, and
+every node fed by it runs once per voice, so one column of Oscillator, Envelope, Amp and Filter plays chords.
+
+- A node's voice count is the widest of its connected inputs (1 with none). Reverb, Compressor and Output
+  always merge to 1 voice: they sum the voices they read, without scaling, like a real polysynth (the
+  limiter still protects). A mono source feeding a polyphonic node reaches every voice (an LFO, say).
+- A polyphonic node shows a small "×N" badge at its right end; the Keyboard's label also says `Keyboard ×8`.
+- A new note takes a free voice, the one released longest ago; with all voices busy it steals the voice
+  holding the oldest note. Glide is per voice.
+- Voices 1 is the classic mono synth: last-note priority, a held note comes back without retriggering.
+- Lowering Voices (or deleting a polyphonic Keyboard) fades the removed voices out over 20 ms.
+- The scope of a polyphonic node shows the sum of its voices.
+
+## Loops
+
+The Keyboard inspector's Loop menu plays one of 20 short presets by itself, at the node's Tempo; the keys
+play on top. Picking a loop also sets the Tempo to the loop's own (change it after if you like; Off leaves
+the Tempo as it is), and the line under the menu says what the loop is good for exercising. Loop notes use
+the node's Octave, and a loop starts at beat 0 when picked and again when audio is switched back on. The Keyboard's label shows the loop's name while one plays.
+
+Classical (opening bars of public-domain scores, arranged for one keyboard):
+
+1. Bach, Prelude in C major, BWV 846: dense 16th arpeggios over held notes.
+2. Bach, Invention No. 1 in C, BWV 772: two independent lines in counterpoint.
+3. Mozart, Sonata in C, K. 545: a tune over an Alberti bass.
+4. Beethoven, Für Elise: melody and broken-chord bass with gaps (release and reverb tails).
+5. Satie, Gymnopédie No. 1: slow bass and chords, a sparse melody (long sustain and release).
+6. Chopin, Prelude in E minor, Op. 28 No. 4: soft repeated chords under a held melody.
+7. Pachelbel, Canon in D: a sustained progression of bass and chords, then a melody on top.
+8. Debussy, Clair de lune: soft thirds over long held notes (slow attack, long release).
+
+Synth (original patterns):
+
+9. Acid bassline: 16ths with velocity accents, slides by overlapping notes (glide).
+10. Trance arpeggio: fast up/down arpeggios over a held root.
+11. Offbeat techno stabs: short minor chords on the offbeat.
+12. Synthwave octave bass: 8ths jumping an octave.
+13. Slow pad progression: four-note chords held a bar each (sustain, release, reverb).
+14. Berlin-school sequence: a long 16th sequence that drifts and shifts; sweep the filter by hand.
+15. Funk bass: syncopation with quiet ghost notes (velocity dynamics).
+16. Chiptune arpeggios: 32nd-note chord arpeggios (very fast retrigger).
+
+Unusual (few notes, odd behaviour):
+
+17. Ratchet: one note 1, 2, 4, 8, 16 times a beat and back (retrigger limits).
+18. Leaps: C1 to C7 jumps with overlaps (glide extremes, filter modulation range).
+19. Drone and pings: a long low drone, rare high pings, long silences (release and tails).
+20. Voice stealer: a 10-note cluster over a held chord, more notes than 8 voices (stealing).
 
 ## Playing
 
-- Computer keys, tracker layout, one note at a time (last-note priority): lower octave
-  `Z S X D C V G B H N J M`, upper octave `Q 2 W 3 E R 5 T 6 Y 7 U I`; `-` / `=` shift the octave.
-- The Keyboard node's inspector has a clickable piano strip.
+- Computer keys, tracker layout: lower octave `Z S X D C V G B H N J M`, upper octave
+  `Q 2 W 3 E R 5 T 6 Y 7 U I`; `-` / `=` shift the octave. Hold several keys for a chord (as many notes as
+  the Keyboard has voices; at Voices 1, last-note priority). Keys play at the first Keyboard's Velocity.
+- The Keyboard node's inspector has a clickable piano strip; it lights the held keys (dimmer for a held key
+  whose voice was stolen).
+- Every Keyboard node hears the keys. Switching audio off, leaving the window or clicking into a field
+  releases every held key.
 - Notes are ignored while a text field, slider or menu has focus.
 - Browsers need a click or key press before sound: the Audio button, or the first note key, starts it.
 - The Microphone node asks for the microphone only when you enable it, with echo cancellation, noise

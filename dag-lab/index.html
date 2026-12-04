@@ -181,6 +181,24 @@
             letter-spacing: -0.2px; /* "Osc saw 220 Hz" fits a 4-wide node at zoom 1 */
         }
 
+        /* "×8" on a polyphonic node: at the right end, between the bands where output tabs straddle the top
+           edge (this node's inputs) and the bottom edge (the node below), so it never meets one; the label
+           ellipsizes before it. Dims with its node. */
+        .node .vbadge {
+            position: absolute;
+            right: 3px;
+            top: 5px;
+            height: 9px;
+            padding: 0 2px;
+            border-radius: 2px;
+            background: rgba(0, 0, 0, 0.45);
+            color: #e6e6e6;
+            font: bold 8px/9px "Helvetica Neue", Arial, sans-serif;
+            letter-spacing: 0;
+            pointer-events: none;
+        }
+        .node.poly .label { padding-right: 17px; }
+
         /* Category colours: sources, control, effects, output */
         .cat-source  { --node-bg: #2c5c57; }
         .cat-control { --node-bg: #635329; }
@@ -319,6 +337,8 @@
         .prow-top .unit { color: #999; font-size: 11px; min-width: 30px; }
         .prow-top select { max-width: 130px; }
         .prow input[type=range] { width: 100%; margin: 2px 0 0; box-sizing: border-box; }
+        .prow select.loop-sel { display: block; width: 100%; max-width: 100%; margin: 3px 0 0; box-sizing: border-box; }
+        .prow .loop-hint { margin: 3px 0 0; }
         .irow { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto; gap: 6px; align-items: center; font-size: 12px; margin-bottom: 4px; }
         .irow > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .irow .slot { color: #999; }
@@ -661,29 +681,9 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
     // Label of the C at strip key `i` (0, 12, 24) with the Keyboard node's octave applied: MIDI 48 is C3.
     const pianoCLabel = (i, octave) => 'C' + (Math.floor((BASE_NOTE + i) / 12) - 1 + Math.round(octave || 0));
 
-    class MonoKeys {
-        constructor() { this.held = []; }
-        press(note) {
-            if (this.held.includes(note)) return null;
-            this.held.push(note);
-            return { type: 'on', note, retrigger: true };
-        }
-        release(note) {
-            const i = this.held.indexOf(note);
-            if (i < 0) return null;
-            const wasTop = i === this.held.length - 1;
-            this.held.splice(i, 1);
-            if (!wasTop) return null;
-            return this.held.length ? { type: 'on', note: this.held[this.held.length - 1], retrigger: false } : { type: 'off' };
-        }
-        releaseAll() {
-            if (!this.held.length) return null;
-            this.held = [];
-            return { type: 'off' };
-        }
-    }
-
-    // Held notes for polyphony: the engine allocates voices, so this only tracks which keys are down.
+    // Keys held on the computer keyboard and the piano strip. The engine's Keyboard nodes allocate voices
+    // (and do last-note priority at Voices 1), so this only dedupes presses (auto-repeat) and lists the
+    // notes to release when the editor loses the keys (blur, focus into a field, Audio off).
     class HeldKeys {
         constructor() { this.held = []; }
         press(note) {
@@ -703,6 +703,9 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
             return all;
         }
     }
+
+    // Velocity sent with every key press: the first Keyboard node's (live or not), 0.8 without one.
+    const keysVelocity = (nodes) => { const kb = nodes.find((n) => n.type === 'keyboard'); return kb ? kb.params.velocity : 0.8; };
 
     function remapPicksForDuplicate(clones, idMap) {
         for (const c of clones) {
@@ -974,6 +977,20 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
         return new Float32Array(out);
     }
 
+    // Picking loop k in the Keyboard inspector: [param key, value] pairs to set, in order. A loop brings its
+    // own tempo (the user can change it after); Off (or an index past the table) leaves the tempo as is.
+    function loopPickParams(k) {
+        k = Math.round(k);
+        const l = k >= 1 ? LOOPS[k - 1] : null;
+        return l ? [['loop', k], ['tempo', l.bpm]] : [['loop', 0]];
+    }
+    // The Loop menu's groups, in table order: {label, items: [{value: index + 1, name}]}.
+    function loopGroups() {
+        const groups = [['classical', 'Classical'], ['synth', 'Synth'], ['unusual', 'Unusual']].map(([category, label]) => ({ category, label, items: [] }));
+        LOOPS.forEach((l, i) => { const g = groups.find((x) => x.category === l.category); if (g) g.items.push({ value: i + 1, name: l.name }); });
+        return groups.map(({ label, items }) => ({ label, items }));
+    }
+
     // ---------------------------------------------------------------- labels
     const SHORT = { keyboard: 'Keyboard', osc: 'Osc', mic: 'Mic', env: 'Env', amp: 'Amp', mix: 'Mix', filter: 'Filter', comp: 'Comp', reverb: 'Reverb', output: 'Output' };
     const fmtHz = (f) => (f >= 1000 ? String(f >= 10000 ? Math.round(f / 1000) : parseFloat((f / 1000).toFixed(1))) + ' kHz'
@@ -1082,15 +1099,6 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
             // amp: id,type,voices,pc,1 param,slotCount,(-1,0),(-1,0)
             eq(Array.from(lb.slice(2, 12)), [1, 4, 1, 1, 1, 2, -1, 0, -1, 0]);
         };
-        T.monokeys_last_note = () => {
-            const k = new MonoKeys();
-            eq(k.press(60), { type: 'on', note: 60, retrigger: true });
-            eq(k.press(64), { type: 'on', note: 64, retrigger: true });
-            eq(k.release(64), { type: 'on', note: 60, retrigger: false });
-            eq(k.release(60), { type: 'off' });
-            k.press(60);
-            eq(k.press(60), null);
-        };
         T.voices_keyboard_param = () => {
             const kb = nd('keyboard', 0, 0, 4, 1); kb.params.voices = 6;
             eq(resolveGraph([kb]).voices[1], 6);
@@ -1130,6 +1138,27 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
             eq(k.releaseAll(), [60, 62]);
             eq(k.releaseAll(), []);
             eq(k.release(60), false);
+        };
+        T.loop_pick_params = () => {
+            eq(loopPickParams(0), [['loop', 0]], 'Off leaves the tempo as is');
+            eq(loopPickParams(1), [['loop', 1], ['tempo', LOOPS[0].bpm]]);
+            eq(loopPickParams(20), [['loop', 20], ['tempo', LOOPS[19].bpm]]);
+            eq(loopPickParams(21), [['loop', 0]], 'past the table: Off');
+            eq(loopPickParams(-1), [['loop', 0]]);
+            eq(loopPickParams(2.6), [['loop', 3], ['tempo', LOOPS[2].bpm]], 'a whole index');
+        };
+        T.loop_groups_menu = () => {
+            const g = loopGroups();
+            eq(g.map((x) => x.label), ['Classical', 'Synth', 'Unusual']);
+            eq(g.map((x) => x.items.length), [8, 8, 4]);
+            eq(g.flatMap((x) => x.items.map((it) => it.value)), Array.from({ length: 20 }, (_, i) => i + 1), 'value = index + 1, in table order');
+            eq(g[2].items[0].name, LOOPS[16].name);
+        };
+        T.keys_velocity_first_keyboard = () => {
+            eq(keysVelocity([]), 0.8, 'no Keyboard: the default');
+            const a = nd('keyboard', 0, 0, 4, 1), b = nd('keyboard', 4, 0, 4, 2), o = nd('osc', 0, 1, 4, 3);
+            a.params.velocity = 0.3; b.params.velocity = 0.9;
+            eq(keysVelocity([o, a, b]), 0.3, 'the first Keyboard in the patch');
         };
         T.demo_keyboard_defaults = () => {
             const kb = demoPatch()[0];
@@ -1172,12 +1201,6 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
             eq([0, 12, 24].map((i) => pianoCLabel(i, 1)), ['C4', 'C5', 'C6']);
             eq([pianoCLabel(0, -3), pianoCLabel(24, 3)], ['C0', 'C8']);
             eq(pianoCLabel(0, 1.4), 'C4', 'octave is an integer step');
-        };
-        T.monokeys_release_all = () => {
-            const k = new MonoKeys();
-            k.press(60); k.press(62);
-            eq(k.releaseAll(), { type: 'off' });
-            eq(k.release(62), null);
         };
         T.duplicate_remaps_picks = () => {
             const kb = nd('keyboard', 0, 0, 4, 1), e = nd('env', 0, 1, 4, 2); e.pick[1] = 1;
@@ -1350,11 +1373,33 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
             ED.enqueue(q, { t: 'tap', id: 1, out: 0 });
             const notes = q.filter(isNote);
             eq(notes.length, 256, 'capped at 256 note events');
-            eq([notes[0].i, notes[255].i], [44, 299], 'the oldest are dropped');
+            eq(notes.filter((x) => x.t === 'off').length, 150, 'every off kept');
+            eq([notes[0].i, notes[255].i], [1, 299], 'the oldest ons are dropped');
+            eq(notes.filter((x) => x.t === 'on').map((x) => x.i)[0], 88, 'the newest ons kept');
             eq([q[0].t, q[q.length - 1].t, q.length], ['graph', 'tap', 258], 'other messages kept');
             const q2 = [];
             for (let i = 0; i < 1000; i++) { ED.enqueue(q2, { t: 'on', note: 60 + (i % 5), velocity: 1 }); ED.enqueue(q2, { t: 'off', note: 60 + (i % 5) }); ED.enqueue(q2, { t: 'graph', buf: i }); ED.enqueue(q2, { t: 'loops', buf: i }); }
             ok(q2.length <= 258, 'bounded: ' + q2.length);
+        };
+        T.queue_cap_keeps_offs = () => {
+            // Audio suspended: five keys whose ons already reached the engine are released, then a burst of
+            // taps overflows the cap. Their offs must survive (a dropped off would leave a stuck note).
+            const ED = EngineDriver, q = [];
+            for (let n = 60; n < 65; n++) ED.enqueue(q, { t: 'off', note: n });
+            for (let i = 0; i < 400; i++) ED.enqueue(q, { t: i % 2 ? 'off' : 'on', note: 30 + ((i >> 1) % 20), velocity: 1, i });
+            const notes = q.filter(isNote);
+            eq(notes.length, 256);
+            eq(notes.slice(0, 5).map((x) => x.t + x.note), ['off60', 'off61', 'off62', 'off63', 'off64'], 'the early offs survive');
+            eq(notes.filter((x) => x.t === 'off').length, 205, 'no off dropped while an on is queued');
+            const last = notes.filter((x) => x.t === 'on').pop();
+            eq(last.i, 398, 'the newest on kept');
+            // Only offs queued: a new on is the only on, so it is the one dropped; another off drops the oldest off.
+            const q2 = [];
+            for (let i = 0; i < 256; i++) ED.enqueue(q2, { t: 'off', note: i % 128, i });
+            ED.enqueue(q2, { t: 'on', note: 60, velocity: 1 });
+            eq([q2.length, q2[0].i, q2[255].i], [256, 0, 255], 'an on over a full queue of offs is dropped');
+            ED.enqueue(q2, { t: 'off', note: 1, i: 256 });
+            eq([q2.length, q2[0].i, q2[255].i], [256, 1, 256], 'with no on queued the oldest off goes');
         };
         T.queue_keeps_last_loops = () => {
             const ED = EngineDriver, q = [];
@@ -1604,8 +1649,11 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
         // ---- messages waiting for the next render (or for the engine to exist): bounded, in order.
         // A graph carries every current param value, so it supersedes earlier graphs and params; a param
         // supersedes the same param; a tap the earlier tap; a loop table the earlier one. Notes are an
-        // ordered FIFO of raw on/off events, never merged, capped at MAX_NOTES (the oldest dropped) — the
-        // engine takes at most 256 note events per block, and one drain never holds more than the cap.
+        // ordered FIFO of raw on/off events, never merged, capped at MAX_NOTES — the engine takes at most 256
+        // note events per block, and one drain never holds more than the cap. Over the cap the oldest on goes
+        // (the new one counts, so a lone on over a queue of offs is itself dropped): an off may belong to an
+        // on the engine already has, and dropping it would leave a stuck note. Only with no on queued does
+        // the oldest off go.
         static enqueue(q, m) {
             const MAX_NOTES = 256;
             const t = m && m.t;
@@ -1615,17 +1663,21 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
             else if (t === 'param') keep = (x) => !(x.t === 'param' && x.id === m.id && x.index === m.index);
             else if (t === 'tap') keep = (x) => x.t !== 'tap';
             else if (t === 'loops') keep = (x) => x.t !== 'loops';
-            else if (t === 'on' || t === 'off') {
-                let drop = 1 - MAX_NOTES;
-                for (const x of q) if (isNote(x)) drop++;
-                if (drop > 0) keep = (x) => !(isNote(x) && drop-- > 0);
-            }
             if (keep) {
                 let j = 0;
                 for (const x of q) if (!x || keep(x)) q[j++] = x;
                 q.length = j;
             }
             q.push(m);
+            if (t === 'on' || t === 'off') {
+                let notes = 0;
+                for (const x of q) if (isNote(x)) notes++;
+                if (notes > MAX_NOTES) {
+                    let i = q.findIndex((x) => x && x.t === 'on');
+                    if (i < 0) i = q.findIndex(isNote);
+                    q.splice(i, 1);
+                }
+            }
             return q;
         }
         // Applies queued messages in order, but stops before an off whose note had an on applied in the same
@@ -1736,7 +1788,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
             return r;
         }
     }
-    globalThis.SynthCore = { NODE_TYPES, GRID, MAX_NODES, makeNode, nodeLabel, LOOPS, encodeLoops, resolveGraph, encodeGraph, KEYMAP, BASE_NOTE, noteForCode, stepOctave, pianoCLabel, MonoKeys, HeldKeys, remapPicksForDuplicate, loadPatch, demoPatch, SynthTests, EngineDriver };
+    globalThis.SynthCore = { NODE_TYPES, GRID, MAX_NODES, makeNode, nodeLabel, LOOPS, encodeLoops, resolveGraph, encodeGraph, KEYMAP, BASE_NOTE, noteForCode, stepOctave, pianoCLabel, HeldKeys, keysVelocity, loopPickParams, loopGroups, remapPicksForDuplicate, loadPatch, demoPatch, SynthTests, EngineDriver };
 })();
 </script>
 
@@ -2080,7 +2132,17 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
             text.textContent = label;
             const right = document.createElement('div');
             right.className = `resize-handle right${rightActive ? ' active' : ''}`;
-            el.append(left, text, right);
+            el.append(left, text);
+            const nv = resolved.voices[node.id] || 1;
+            if (nv > 1) {
+                el.classList.add('poly');
+                const b = document.createElement('span');
+                b.className = 'vbadge';
+                b.textContent = '\u00d7' + nv;
+                el.title += ` (${nv} voices)`;
+                el.appendChild(b);
+            }
+            el.append(right);
             contentLayer.appendChild(el);
         });
         renderTabs();
@@ -2167,9 +2229,12 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
         const index = t.params.findIndex(p => p.key === key);
         if (index < 0 || !isFinite(value)) return;
         const v = clampParam(t.params[index], value);
+        const changed = node.params[key] !== v;
         node.params[key] = v;
         window.synthHost.send({ t: 'param', id: node.id, index, value: v });
         updateNodeLabel(node);
+        // A Keyboard's voice count changes the voice counts downstream: the graph (and the ×N badges) follow.
+        if (changed && node.type === 'keyboard' && key === 'voices') { rewire(false); updatePiano(); }
         if (inspected && inspected.node === node) {
             if (inspected.sync[key]) inspected.sync[key]();
             if (inspected.sync._all) inspected.sync._all();
@@ -2258,7 +2323,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
             root.appendChild(el('div', 'insp-sec', 'Parameters'));
             for (const p of t.params) {
                 if (node.type === 'mic' && p.key === 'enabled') continue;
-                root.appendChild(buildParamRow(node, p));
+                root.appendChild(node.type === 'keyboard' && p.key === 'loop' ? buildLoopRow(node, p) : buildParamRow(node, p));
             }
         }
         if (node.type === 'osc') {
@@ -2336,6 +2401,43 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
             if (document.activeElement !== num) num.value = fmtParam(p, v);
             if (document.activeElement !== slider) slider.value = toSlider(p, v);
         };
+        return row;
+    }
+
+    // Keyboard Loop: a menu of the preset loops in three groups, with what the picked loop exercises below.
+    // Picking a loop also sets the Tempo to the loop's own; Off stops it and leaves the Tempo as is.
+    function buildLoopRow(node, p) {
+        const row = el('div', 'prow loop-row');
+        row.dataset.key = p.key;
+        const id = `p-${node.id}-${p.key}`;
+        const lab = el('label', null, p.label);
+        lab.htmlFor = id;
+        row.appendChild(el('div', 'prow-top')).appendChild(lab);
+        const sel = document.createElement('select');
+        sel.id = id;
+        sel.className = 'loop-sel';
+        sel.appendChild(new Option('Off', '0'));
+        for (const g of SynthCore.loopGroups()) {
+            const og = document.createElement('optgroup');
+            og.label = g.label;
+            for (const it of g.items) og.appendChild(new Option(it.name, String(it.value)));
+            sel.appendChild(og);
+        }
+        const hint = el('div', 'note loop-hint');
+        row.append(sel, hint);
+        sel.addEventListener('change', () => {
+            const k = Number(sel.value);
+            for (const [key, v] of SynthCore.loopPickParams(k)) setParam(node, key, v);
+            if (k && !window.synthHost.running) startAudio();
+        });
+        blurAfterPointer(sel);
+        inspected.sync[p.key] = () => {
+            const k = node.params[p.key], l = k >= 1 ? SynthCore.LOOPS[k - 1] : null;
+            sel.value = String(l ? k : 0);
+            hint.textContent = l ? l.exercises : 'Plays a preset by itself; the keys play on top.';
+            hint.title = l ? `${l.name}: ${l.bpm} BPM, ${l.beats} beats` : '';
+        };
+        inspected.sync[p.key]();
         return row;
     }
 
@@ -2574,27 +2676,25 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
     }
 
     /**
-     * PLAYING: computer keys (tracker layout) and the piano strip, both through one MonoKeys
+     * PLAYING: computer keys (tracker layout) and the piano strip, both through one HeldKeys. Every press and
+     * release goes to the engine as a raw {t:'on', note, velocity} / {t:'off', note}; the Keyboard nodes
+     * allocate their voices (chords when Voices > 1, last-note priority at 1).
      */
-    const monoKeys = new SynthCore.MonoKeys();
+    const heldKeys = new SynthCore.HeldKeys();
 
-    function emitKey(ev) {
-        if (ev) {
-            if (ev.type === 'on') {
-                const kb = nodes.find(n => n.type === 'keyboard'); // first in the patch, live or not
-                window.synthHost.send({ t: 'on', note: ev.note, velocity: kb ? kb.params.velocity : 0.8, retrigger: ev.retrigger });
-            } else {
-                window.synthHost.send({ t: 'off' });
-            }
-        }
-        updatePiano();
-    }
     function playNote(note) {
         if (!window.synthHost.running) startAudio();
-        emitKey(monoKeys.press(note));
+        if (heldKeys.press(note)) window.synthHost.send({ t: 'on', note, velocity: SynthCore.keysVelocity(nodes) });
+        updatePiano();
     }
-    const stopNote = (note) => emitKey(monoKeys.release(note));
-    const releaseAllNotes = () => emitKey(monoKeys.releaseAll());
+    function stopNote(note) {
+        if (heldKeys.release(note)) window.synthHost.send({ t: 'off', note });
+        updatePiano();
+    }
+    function releaseAllNotes() {
+        for (const note of heldKeys.releaseAll()) window.synthHost.send({ t: 'off', note });
+        updatePiano();
+    }
 
     // Text fields, sliders and selects keep their keys; checkboxes and buttons don't block playing.
     function blocksKeys(t) {
@@ -2670,13 +2770,17 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
         setTimeout(updatePiano);
         return strip;
     }
+    // Held keys light up; the newest `voices` of them sound (the engine steals the oldest note's voice), the
+    // rest show as held only — at Voices 1 that is the last-pressed key.
     function updatePiano() {
         if (!inspected || !inspected.piano) return;
-        const held = monoKeys.held, top = held[held.length - 1];
+        const held = heldKeys.held, voices = Math.max(1, inspected.node.params.voices | 0);
+        const sounding = held.slice(-voices);
         for (const k of inspected.piano.children) {
             const n = Number(k.dataset.note);
-            k.classList.toggle('sounding', n === top);
-            k.classList.toggle('held', n !== top && held.includes(n));
+            const on = sounding.includes(n);
+            k.classList.toggle('sounding', on);
+            k.classList.toggle('held', !on && held.includes(n));
         }
     }
 
@@ -2696,8 +2800,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
         return p;
     }
     function stopAudio() {
-        monoKeys.releaseAll(); // the host itself sends {t:'off'} and closes the microphone
-        updatePiano();
+        releaseAllNotes(); // one {t:'off', note} per held key, queued before the context suspends
         let micOff = false;
         for (const n of nodes) if (n.type === 'mic' && n.params.enabled) { setParam(n, 'enabled', 0); micOff = true; }
         if (micOff) rewire();
@@ -3531,6 +3634,9 @@ registerProcessor('dag-synth', DagSynthProcessor);
 
         async start() {
             this._started = true;
+            // Audio on again (the engine already exists, suspended): a fresh copy of the loop table makes every
+            // Keyboard restart its loop at beat 0 instead of resuming mid-bar. A new engine gets it in _build.
+            if (this._sink) this._sink({ t: 'loops', buf: SynthCore.encodeLoops(SynthCore.LOOPS) });
             if (!this._building) {
                 this._building = this._build().catch((e) => {
                     this._building = null;
