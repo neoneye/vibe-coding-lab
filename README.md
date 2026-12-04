@@ -186,6 +186,7 @@ Dirac's belt trick: a 360 degree turn leaves a twist, 720 degrees undoes it. A s
 - [audio-fft-transcribe](audio-fft-transcribe/) -- live microphone spectrogram of the last 10 seconds with speech-to-text from the Web Speech API.
 - [audio-singularity](audio-singularity/) -- see highlights.
 - [audio-text-to-speech-amiga](audio-text-to-speech-amiga/) -- a recreation of the Amiga "Say" formant synthesizer with speed, pitch, mouth and throat knobs.
+- [bat-echolocation](bat-echolocation/) -- how bats see with sound. Six bats (pipistrelle, big brown bat, Daubenton's bat, greater horseshoe bat, noctule, spotted bat) and three other echolocators (bottlenose dolphin, oilbird, a human tongue click), synthesised at their true ultrasonic frequencies, one call with its echo or a whole hunt from search to the terminal buzz, made audible the three ways bat detectors do it: time expansion, frequency division and heterodyne (or no conversion, to hear the silence), with spectrograms of what the bat sends out and what you hear. Also a slowed-down top view of a call and its echoes from a moth and a tree with the delay turned into distance, detection range against call frequency (ISO 9613-1 air absorption and sphere targets), horseshoe-bat Doppler shift compensation, a hearing-range chart, other echolocating animals, the moths' countermeasures and the history from Spallanzani to Griffin. The physics and the conversions are checked by `node test.mjs`.
 
 ### Games
 
