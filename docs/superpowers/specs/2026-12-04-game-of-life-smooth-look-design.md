@@ -60,7 +60,7 @@ The owner wants the graphics smoothed out. Today every living cell is a separate
 - The surface is rebuilt at most once per animation frame, as the cells are today.
 - Slicing works in both looks.
 
-**Defaults:** Look Fluid, Colour ferrofluid, Backdrop light. Tuned by eye at 32³ on the default A15 lattice: Blob size 1.0, Smoothness 1.0, Detail 2, Roughness 0.12; Cells look Gap 16%, Roundness 0.
+**Defaults:** Look Cells, Colour by position, Backdrop light (the owner's choice after trying it, 2026-12-04; `?look=fluid` opens the Fluid look). Tuned by eye at 32³ on the default A15 lattice: Blob size 1.0, Smoothness 1.0, Detail 2, Roughness 0.12; Cells look Gap 16%, Roundness 0.
 
 ## As built (builder's calls)
 
