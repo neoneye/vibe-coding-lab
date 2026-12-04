@@ -5,6 +5,7 @@ use crate::node::{flush, Ctx, Dsp, KeyState};
 use crate::nodes::{make_node, TYPE_OUTPUT};
 
 pub const MAX_FRAMES: usize = 4096;
+pub const MAX_VOICES: usize = 8;
 const MAX_SLOTS: usize = 4;
 const CROSSFADE_MS: f32 = 20.0;
 const MAX_BAD: usize = 8;
@@ -12,6 +13,7 @@ const MAX_BAD: usize = 8;
 const DC_BLOCK_HZ: f32 = 5.0;
 
 type Link = Option<(u32, usize)>;
+/// (position of the source entry, output index)
 type Resolved = Option<(usize, usize)>;
 
 struct Slot {
@@ -27,10 +29,77 @@ struct Slot {
 struct Entry {
     id: u32,
     code: u32,
-    dsp: Option<Box<dyn Dsp>>,
+    /// 1..=MAX_VOICES
+    voices: usize,
+    /// outputs per voice
+    nout: usize,
+    /// One instance per voice, or one for all voices when `shared`; empty for an absent type.
+    dsps: Vec<Box<dyn Dsp>>,
+    shared: bool,
+    /// Voice-major: `outs[v * nout + o]`.
     outs: Vec<Vec<f32>>,
     slots: Vec<Slot>,
+    /// Voice-major: `inbufs[v * slots.len() + k]`.
     inbufs: Vec<Vec<f32>>,
+    /// Fade-in gain of each voice's outputs, 0..1; < 1 only for voices added to an existing
+    /// node (a mono source broadcast into them would otherwise step in).
+    vfade: [f32; MAX_VOICES],
+}
+
+/// How consumer voice `v` (of `cv`) reads a slot whose source has `sv` voices.
+enum Read {
+    Voice(usize),
+    Sum,
+    Silence,
+}
+
+#[inline]
+fn read_rule(sv: usize, cv: usize, v: usize) -> Read {
+    if sv == cv {
+        Read::Voice(v)
+    } else if sv == 1 {
+        Read::Voice(0)
+    } else if cv == 1 {
+        Read::Sum
+    } else if v < sv {
+        Read::Voice(v)
+    } else {
+        Read::Silence
+    }
+}
+
+/// Fills `buf` with consumer voice `v` of a settled slot.
+fn read_block(left: &[Entry], r: Resolved, cv: usize, v: usize, buf: &mut [f32]) {
+    let n = buf.len();
+    let Some((p, o)) = r else {
+        buf.fill(0.0);
+        return;
+    };
+    let s = &left[p];
+    match read_rule(s.voices, cv, v) {
+        Read::Voice(u) => buf.copy_from_slice(&s.outs[u * s.nout + o][..n]),
+        Read::Sum => {
+            buf.copy_from_slice(&s.outs[o][..n]);
+            for u in 1..s.voices {
+                for (d, x) in buf.iter_mut().zip(&s.outs[u * s.nout + o][..n]) {
+                    *d += *x;
+                }
+            }
+        }
+        Read::Silence => buf.fill(0.0),
+    }
+}
+
+/// Sample `k` of consumer voice `v` of a slot source (used while a crossfade runs).
+#[inline]
+fn read_sample(left: &[Entry], r: Resolved, cv: usize, v: usize, k: usize) -> f32 {
+    let Some((p, o)) = r else { return 0.0 };
+    let s = &left[p];
+    match read_rule(s.voices, cv, v) {
+        Read::Voice(u) => s.outs[u * s.nout + o][k],
+        Read::Sum => (0..s.voices).map(|u| s.outs[u * s.nout + o][k]).sum(),
+        Read::Silence => 0.0,
+    }
 }
 
 pub struct Engine {
@@ -58,13 +127,14 @@ fn rd(b: &[f32], pos: &mut usize) -> Option<f32> {
 struct Decoded {
     id: u32,
     code: u32,
+    voices: usize,
     params: Vec<f32>,
     links: Vec<Link>,
 }
 
 fn decode(buf: &[f32]) -> Option<Vec<Decoded>> {
     let mut p = 0;
-    if rd(buf, &mut p)? != 1.0 {
+    if rd(buf, &mut p)? != 2.0 {
         return None;
     }
     let n = rd(buf, &mut p)? as usize;
@@ -72,10 +142,12 @@ fn decode(buf: &[f32]) -> Option<Vec<Decoded>> {
     for _ in 0..n {
         let id = rd(buf, &mut p)?;
         let code = rd(buf, &mut p)?;
+        let voices = rd(buf, &mut p)?;
         let pc = rd(buf, &mut p)? as usize;
-        if id < 0.0 || code < 0.0 || pc > buf.len() {
+        if id < 0.0 || code < 0.0 || !(voices >= 1.0) || pc > buf.len() {
             return None;
         }
+        let voices = (voices as usize).min(MAX_VOICES);
         let mut params = Vec::with_capacity(pc);
         for _ in 0..pc {
             params.push(rd(buf, &mut p)?);
@@ -90,7 +162,7 @@ fn decode(buf: &[f32]) -> Option<Vec<Decoded>> {
             let o = rd(buf, &mut p)?;
             links.push(if s < 0.0 || o < 0.0 { None } else { Some((s as u32, o as usize)) });
         }
-        v.push(Decoded { id: id as u32, code: code as u32, params, links });
+        v.push(Decoded { id: id as u32, code: code as u32, voices, params, links });
     }
     Some(v)
 }
@@ -129,10 +201,14 @@ impl Engine {
                 continue; // duplicate id: first wins
             }
             let (mut entry, created) = match old.remove(&d.id) {
-                Some(e) if e.code == d.code => (e, false),
-                _ => (self.new_entry(d.id, d.code, d.links.len()), true),
+                Some(mut e) if e.code == d.code => {
+                    // voices 0..min(old, new) keep their state; added voices fade in
+                    set_voices(&mut e, d.voices, self.sr, true);
+                    (e, false)
+                }
+                _ => (self.new_entry(d.id, d.code, d.voices, d.links.len()), true),
             };
-            if let Some(dsp) = entry.dsp.as_mut() {
+            for dsp in entry.dsps.iter_mut() {
                 for (i, v) in d.params.iter().enumerate() {
                     if v.is_finite() {
                         dsp.set_param(i, *v);
@@ -168,30 +244,37 @@ impl Engine {
                     o.1 = res(o.0);
                 }
             }
-            earlier.insert(d.id, (entries.len(), entry.outs.len()));
+            earlier.insert(d.id, (entries.len(), entry.nout));
             entries.push(entry);
         }
         self.entries = entries;
         self.entries.len()
     }
 
-    fn new_entry(&self, id: u32, code: u32, link_count: usize) -> Entry {
-        let (dsp, nouts, nslots) = match make_node(code, self.sr) {
-            Some((d, o, s)) => (Some(d), o, s),
-            None => (None, 0, link_count.min(MAX_SLOTS)),
+    fn new_entry(&self, id: u32, code: u32, voices: usize, link_count: usize) -> Entry {
+        let (dsps, nout, nslots) = match make_node(code, self.sr, 0) {
+            Some((d, o, s)) => (vec![d], o, s),
+            None => (Vec::new(), 0, link_count),
         };
         let nslots = nslots.min(MAX_SLOTS);
-        Entry {
+        let mut e = Entry {
             id,
             code,
-            dsp,
-            outs: (0..nouts).map(|_| vec![0.0; MAX_FRAMES]).collect(),
+            voices: 1,
+            nout,
+            shared: dsps.first().map_or(false, |d| d.shared_voices()),
+            dsps,
+            outs: (0..nout).map(|_| vec![0.0; MAX_FRAMES]).collect(),
             // a freshly created slot starts settled (fade = 1): no fade-in on creation
             slots: (0..nslots)
                 .map(|_| Slot { cur: None, cur_r: None, olds: Vec::new(), fade: 1.0 })
                 .collect(),
             inbufs: (0..nslots).map(|_| vec![0.0; MAX_FRAMES]).collect(),
-        }
+            vfade: [1.0; MAX_VOICES],
+        };
+        // a new node starts with all its voices settled
+        set_voices(&mut e, voices, self.sr, false);
+        e
     }
 
     pub fn set_param(&mut self, id: u32, index: usize, value: f32) {
@@ -199,7 +282,7 @@ impl Engine {
             if !value.is_finite() {
                 return;
             }
-            if let Some(d) = e.dsp.as_mut() {
+            for d in e.dsps.iter_mut() {
                 d.set_param(index, value);
             }
         }
@@ -231,10 +314,20 @@ impl Engine {
         &self.tap_buf[..self.tap_len]
     }
 
-    /// Test hook: a node's recursive state (see `Dsp::state`).
+    /// Test hook: a node's recursive state (see `Dsp::state`), its voices concatenated.
     #[cfg(test)]
     pub fn node_state(&self, id: u32) -> Vec<f32> {
-        self.entries.iter().find(|e| e.id == id).and_then(|e| e.dsp.as_ref()).map_or(Vec::new(), |d| d.state())
+        self.entries.iter().find(|e| e.id == id).map_or(Vec::new(), |e| e.dsps.iter().flat_map(|d| d.state()).collect())
+    }
+
+    /// Test hook: one voice of one output over the last block (empty when absent).
+    #[cfg(test)]
+    pub fn node_out(&self, id: u32, out: usize, voice: usize) -> Vec<f32> {
+        self.entries
+            .iter()
+            .find(|e| e.id == id)
+            .filter(|e| out < e.nout && voice < e.voices)
+            .map_or(Vec::new(), |e| e.outs[voice * e.nout + out][..self.tap_len].to_vec())
     }
 
     pub fn stats(&self) -> &[f32] {
@@ -250,67 +343,96 @@ impl Engine {
         }
         for i in 0..self.entries.len() {
             let (left, rest) = self.entries.split_at_mut(i);
-            let Entry { id, dsp, outs, slots, inbufs, .. } = &mut rest[0];
-            let src = |r: (usize, usize)| &left[r.0].outs[r.1][..frames];
-            for (slot, buf) in slots.iter_mut().zip(inbufs.iter_mut()) {
-                let buf = &mut buf[..frames];
+            let Entry { id, voices, nout, dsps, shared, outs, slots, inbufs, vfade, .. } = &mut rest[0];
+            let (cv, nout, ns) = (*voices, *nout, slots.len());
+            for (k, slot) in slots.iter_mut().enumerate() {
                 if slot.fade >= 1.0 {
-                    match slot.cur_r {
-                        Some(r) => buf.copy_from_slice(src(r)),
-                        None => buf.fill(0.0),
+                    for v in 0..cv {
+                        read_block(left, slot.cur_r, cv, v, &mut inbufs[v * ns + k][..frames]);
                     }
                 } else {
-                    let mut f = slot.fade;
-                    for (k, o) in buf.iter_mut().enumerate() {
-                        f = (f + inc).min(1.0);
-                        let mut acc = slot.cur_r.map_or(0.0, |r| src(r)[k]) * f;
-                        for (_, r, w) in slot.olds.iter() {
-                            if let Some(r) = r {
-                                acc += src(*r)[k] * w * (1.0 - f);
+                    // every voice of the slot fades with the same weights
+                    let f0 = slot.fade;
+                    let mut f_end = f0;
+                    for v in 0..cv {
+                        let mut f = f0;
+                        for (n, o) in inbufs[v * ns + k][..frames].iter_mut().enumerate() {
+                            f = (f + inc).min(1.0);
+                            let mut acc = read_sample(left, slot.cur_r, cv, v, n) * f;
+                            for (_, r, w) in slot.olds.iter() {
+                                if r.is_some() {
+                                    acc += read_sample(left, *r, cv, v, n) * w * (1.0 - f);
+                                }
                             }
+                            *o = acc;
                         }
-                        *o = acc;
+                        f_end = f;
                     }
-                    slot.fade = f;
-                    if f >= 1.0 {
+                    slot.fade = f_end;
+                    if f_end >= 1.0 {
                         slot.olds.clear();
                     }
                 }
             }
-            if let Some(d) = dsp.as_mut() {
-                let ns = slots.len();
-                let empty: &[f32] = &[];
-                let mut refs: [&[f32]; MAX_SLOTS] = [empty; MAX_SLOTS];
-                let mut conn = [false; MAX_SLOTS];
-                for k in 0..ns {
-                    refs[k] = &inbufs[k][..frames];
-                    conn[k] = slots[k].cur_r.is_some();
+            if dsps.is_empty() {
+                continue;
+            }
+            let empty: &[f32] = &[];
+            let mut conn = [false; MAX_SLOTS];
+            for k in 0..ns {
+                conn[k] = slots[k].cur_r.is_some();
+            }
+            if *shared {
+                let mut refs: [&[f32]; MAX_SLOTS * MAX_VOICES] = [empty; MAX_SLOTS * MAX_VOICES];
+                for (r, b) in refs.iter_mut().zip(inbufs.iter()) {
+                    *r = &b[..frames];
                 }
-                d.process(&self.ctx, &refs[..ns], &conn[..ns], outs, frames);
-                let mut flagged = false;
-                for o in outs.iter_mut() {
-                    for x in o[..frames].iter_mut() {
-                        if !x.is_finite() {
-                            *x = 0.0;
-                            flagged = true;
+                dsps[0].process(&self.ctx, &refs[..cv * ns], &conn[..ns], &mut outs[..cv * nout], frames);
+            } else {
+                for (v, d) in dsps.iter_mut().enumerate().take(cv) {
+                    let mut refs: [&[f32]; MAX_SLOTS] = [empty; MAX_SLOTS];
+                    for k in 0..ns {
+                        refs[k] = &inbufs[v * ns + k][..frames];
+                    }
+                    d.process(&self.ctx, &refs[..ns], &conn[..ns], &mut outs[v * nout..(v + 1) * nout], frames);
+                }
+            }
+            for (v, g) in vfade.iter_mut().enumerate().take(cv) {
+                if *g < 1.0 {
+                    let g0 = *g;
+                    for o in outs[v * nout..(v + 1) * nout].iter_mut() {
+                        let mut f = g0;
+                        for x in o[..frames].iter_mut() {
+                            f = (f + inc).min(1.0);
+                            *x *= f;
                         }
+                        *g = f;
                     }
                 }
-                if flagged {
-                    if bad < MAX_BAD {
-                        self.stats[2 + bad] = *id as f32;
+            }
+            let mut flagged = false;
+            for o in outs[..cv * nout].iter_mut() {
+                for x in o[..frames].iter_mut() {
+                    if !x.is_finite() {
+                        *x = 0.0;
+                        flagged = true;
                     }
-                    bad += 1;
                 }
+            }
+            if flagged {
+                if bad < MAX_BAD {
+                    self.stats[2 + bad] = *id as f32;
+                }
+                bad += 1;
             }
         }
         self.ctx.keys.retrigger = false;
 
         let out = &mut self.out[..frames];
         out.fill(0.0);
-        for e in self.entries.iter().filter(|e| e.code == TYPE_OUTPUT) {
-            if let Some(o) = e.outs.first() {
-                for (d, s) in out.iter_mut().zip(&o[..frames]) {
+        for e in self.entries.iter().filter(|e| e.code == TYPE_OUTPUT && e.nout > 0) {
+            for v in 0..e.voices {
+                for (d, s) in out.iter_mut().zip(&e.outs[v * e.nout][..frames]) {
                     *d += *s;
                 }
             }
@@ -328,18 +450,43 @@ impl Engine {
         self.stats[1] = bad as f32;
 
         self.tap_len = frames;
-        let mut found = false;
+        // the tap of a polyphonic node is the sum of its voices
+        let tap = &mut self.tap_buf[..frames];
+        tap.fill(0.0);
         if let Some((id, o)) = self.tap_sel {
-            if let Some(e) = self.entries.iter().find(|e| e.id == id) {
-                if let Some(b) = e.outs.get(o) {
-                    self.tap_buf[..frames].copy_from_slice(&b[..frames]);
-                    found = true;
+            if let Some(e) = self.entries.iter().find(|e| e.id == id && o < e.nout) {
+                for v in 0..e.voices {
+                    for (d, s) in tap.iter_mut().zip(&e.outs[v * e.nout + o][..frames]) {
+                        *d += *s;
+                    }
                 }
             }
         }
-        if !found {
-            self.tap_buf[..frames].fill(0.0);
-        }
         &self.out[..frames]
     }
+}
+
+/// Sets a node's voice count: voices 0..min(old, n) keep their state, added voices get
+/// fresh instances and zeroed buffers (fading in when `fade_new`), dropped voices go.
+fn set_voices(e: &mut Entry, n: usize, sr: f32, fade_new: bool) {
+    let old = e.voices;
+    if e.shared {
+        e.dsps[0].set_voices(n);
+    } else if !e.dsps.is_empty() {
+        e.dsps.truncate(n);
+        for v in e.dsps.len()..n {
+            if let Some((d, _, _)) = make_node(e.code, sr, v) {
+                e.dsps.push(d);
+            }
+        }
+    }
+    let ns = e.slots.len();
+    e.outs.truncate(n * e.nout);
+    e.outs.resize_with(n * e.nout, || vec![0.0; MAX_FRAMES]);
+    e.inbufs.truncate(n * ns);
+    e.inbufs.resize_with(n * ns, || vec![0.0; MAX_FRAMES]);
+    for v in old..n {
+        e.vfade[v] = if fade_new { 0.0 } else { 1.0 };
+    }
+    e.voices = n;
 }

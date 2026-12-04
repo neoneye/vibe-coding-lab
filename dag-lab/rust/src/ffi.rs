@@ -126,8 +126,8 @@ mod tests {
         engine_new(48000.0);
         assert!(!engine_input_ptr().is_null());
         let p = buf_alloc(3);
-        // mic -> output: [version, 2 nodes, mic(id 1), output(id 2)]
-        let g = [1.0, 2.0, 1.0, 2.0, 2.0, 1.0, 1.0, 0.0, 2.0, 9.0, 1.0, 0.7, 1.0, 1.0, 0.0];
+        // mic -> output: [version 2, 2 nodes, mic(id 1, 1 voice), output(id 2, 1 voice)]
+        let g = [2.0, 2.0, 1.0, 2.0, 1.0, 2.0, 1.0, 1.0, 0.0, 2.0, 9.0, 1.0, 1.0, 0.7, 1.0, 1.0, 0.0];
         let p2 = buf_alloc(g.len() as u32);
         let _ = p;
         unsafe { std::slice::from_raw_parts_mut(p2, g.len()).copy_from_slice(&g) };

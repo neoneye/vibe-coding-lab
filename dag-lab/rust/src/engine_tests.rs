@@ -1,16 +1,18 @@
 use crate::engine::Engine;
-use crate::nodes::{TYPE_AMP, TYPE_MIX, TYPE_OUTPUT, TYPE_TEST};
+use crate::nodes::{TYPE_AMP, TYPE_FILTER, TYPE_MIC, TYPE_MIX, TYPE_OUTPUT, TYPE_TEST};
 
 const RATES: [f32; 3] = [44100.0, 48000.0, 96000.0];
 
 /// Graph buffer builder: nodes as (id, code, params, links).
 type N = (f32, u32, Vec<f32>, Vec<(f32, f32)>);
 
-fn graph(nodes: &[N]) -> Vec<f32> {
-    let mut b = vec![1.0, nodes.len() as f32];
-    for (id, code, params, links) in nodes {
+/// Graph buffer v2: nodes as ((id, code, params, links), voices).
+fn graph_v(nodes: &[(N, usize)]) -> Vec<f32> {
+    let mut b = vec![2.0, nodes.len() as f32];
+    for ((id, code, params, links), voices) in nodes {
         b.push(*id);
         b.push(*code as f32);
+        b.push(*voices as f32);
         b.push(params.len() as f32);
         b.extend_from_slice(params);
         b.push(links.len() as f32);
@@ -20,6 +22,11 @@ fn graph(nodes: &[N]) -> Vec<f32> {
         }
     }
     b
+}
+
+/// Graph buffer v2 with every node at 1 voice.
+fn graph(nodes: &[N]) -> Vec<f32> {
+    graph_v(&nodes.iter().map(|n| (n.clone(), 1)).collect::<Vec<_>>())
 }
 
 fn konst(id: f32, v: f32) -> N {
@@ -335,4 +342,227 @@ fn smoother_to_zero_is_exact_zero() {
     e.process(128);
     let m = e.tap().iter().fold(0.0f32, |m, x| m.max(x.abs()));
     assert!(m == 0.0, "amp after 60 s: {m:e}");
+}
+
+// ---- Graph v2 and voices ----
+
+/// TestNode kind 4: outputs the constant `voice index + 1`.
+fn vconst(id: f32) -> N {
+    (id, TYPE_TEST, vec![4.0], vec![])
+}
+fn amp(id: f32, audio: f32, level: f32) -> N {
+    (id, TYPE_AMP, vec![1.0], vec![(audio, 0.0), (level, 0.0)])
+}
+/// Last block of one voice of one output (test hook).
+fn voice(e: &Engine, id: u32, v: usize) -> Vec<f32> {
+    e.node_out(id, 0, v)
+}
+
+#[test]
+fn v2_decode_rejects_v1() {
+    let mut e = Engine::new(48000.0);
+    let v1 = vec![1.0, 1.0, 5.0, TYPE_TEST as f32, 2.0, 0.0, 0.5, 0.0];
+    assert_eq!(e.set_graph(&v1), 0);
+    let mut v2 = graph(&[konst(5.0, 0.5)]);
+    assert_eq!(e.set_graph(&v2), 1);
+    // a v1 buffer does not replace the graph
+    v2[0] = 1.0;
+    assert_eq!(e.set_graph(&v2), 0);
+    e.set_tap(5, 0);
+    e.process(128);
+    assert!((e.tap()[127] - 0.5).abs() < 1e-6);
+}
+
+#[test]
+fn poly_per_voice() {
+    let mut e = Engine::new(48000.0);
+    e.set_graph(&graph_v(&[(vconst(1.0), 3), (amp(2.0, 1.0, -1.0), 3)]));
+    e.set_tap(2, 0);
+    e.process(128);
+    for v in 0..3 {
+        let o = voice(&e, 2, v);
+        assert_eq!(o.len(), 128);
+        assert!(o.iter().all(|x| (x - (v as f32 + 1.0)).abs() < 1e-6), "voice {v}: {}", o[0]);
+    }
+    assert!(e.tap().iter().all(|x| (x - 6.0).abs() < 1e-5), "tap sums voices: {}", e.tap()[0]);
+}
+
+#[test]
+fn flush_per_voice() {
+    // a Mic impulse scaled per voice (1, 2, 3, 4) into a 4-voice Filter
+    let sr = 48000.0;
+    let mut e = Engine::new(sr);
+    e.set_graph(&graph_v(&[
+        ((1.0, TYPE_MIC, vec![1.0, 1.0], vec![]), 1),
+        (vconst(2.0), 4),
+        (amp(3.0, 1.0, 2.0), 4),
+        ((4.0, TYPE_FILTER, vec![1200.0, 0.95, 0.0], vec![(3.0, 0.0), (-1.0, 0.0)]), 4),
+    ]));
+    e.input_mut().fill(0.0);
+    e.input_mut()[0] = 1.0;
+    e.process(128);
+    let s = e.node_state(4);
+    assert_eq!(s.len(), 8);
+    for v in 0..4 {
+        assert!(s[2 * v].abs() > 1e-4, "voice {v} got the burst");
+    }
+    e.input_mut().fill(0.0);
+    for _ in 0..(60.0 * sr) as usize / 4096 {
+        e.process(4096);
+    }
+    let s = e.node_state(4);
+    assert!(s.iter().all(|x| *x == 0.0), "state after 60 s: {s:?}");
+    e.process(128);
+    for v in 0..4 {
+        assert!(e.node_out(4, 0, v).iter().all(|x| *x == 0.0), "voice {v} output");
+    }
+}
+
+#[test]
+fn poly_to_merge_sums() {
+    let sr = 48000.0;
+    let mut e = Engine::new(sr);
+    e.set_graph(&graph_v(&[(vconst(1.0), 3), ((2.0, TYPE_OUTPUT, vec![1.0], vec![(1.0, 0.0)]), 1)]));
+    e.set_tap(2, 0);
+    run(&mut e, 20, 128); // past the Output's 20 ms fade-in
+    assert!(e.tap().iter().all(|x| (x - 6.0).abs() < 1e-4), "Output = 1 + 2 + 3: {}", e.tap()[0]);
+    assert!(voice(&e, 2, 0).iter().all(|x| (x - 6.0).abs() < 1e-4));
+}
+
+#[test]
+fn mono_broadcast() {
+    let mut e = Engine::new(48000.0);
+    e.set_graph(&graph_v(&[(vconst(1.0), 4), (konst(2.0, 0.5), 1), (amp(3.0, 1.0, 2.0), 4)]));
+    e.set_tap(3, 0);
+    e.process(128);
+    for v in 0..4 {
+        let want = (v as f32 + 1.0) * 0.5;
+        assert!(voice(&e, 3, v).iter().all(|x| (x - want).abs() < 1e-6), "voice {v}");
+    }
+    assert!(e.tap().iter().all(|x| (x - 5.0).abs() < 1e-5));
+}
+
+#[test]
+fn fewer_voices_silent() {
+    let mut e = Engine::new(48000.0);
+    e.set_graph(&graph_v(&[(vconst(1.0), 2), (amp(2.0, 1.0, -1.0), 4)]));
+    e.set_tap(2, 0);
+    e.process(128);
+    let want = [1.0, 2.0, 0.0, 0.0];
+    for v in 0..4 {
+        assert!(voice(&e, 2, v).iter().all(|x| *x == want[v]), "voice {v}: {}", voice(&e, 2, v)[0]);
+    }
+}
+
+#[test]
+fn crossfade_per_voice_no_jump() {
+    for sr in RATES {
+        let mut e = Engine::new(sr);
+        // 1: 4 voices (1, 2, 3, 4); 5: 1 voice 0.5 (broadcast); 6: 2 voices (1, 2)
+        let build = |src: f32| {
+            graph_v(&[
+                (vconst(1.0), 4),
+                (konst(5.0, 0.5), 1),
+                (vconst(6.0), 2),
+                (amp(3.0, src, -1.0), 4),
+            ])
+        };
+        e.set_graph(&build(1.0));
+        e.set_tap(3, 0);
+        let mut per: Vec<Vec<f32>> = vec![Vec::new(); 4];
+        let step = |e: &mut Engine, blocks: usize, per: &mut Vec<Vec<f32>>| {
+            for _ in 0..blocks {
+                e.process(128);
+                for (v, p) in per.iter_mut().enumerate() {
+                    p.extend(voice(e, 3, v));
+                }
+            }
+        };
+        step(&mut e, 10, &mut per);
+        e.set_graph(&build(5.0));
+        step(&mut e, 2, &mut per); // rewire again mid-fade
+        e.set_graph(&build(6.0));
+        step(&mut e, 40, &mut per);
+        let want = [1.0, 2.0, 0.0, 0.0];
+        for (v, p) in per.iter().enumerate() {
+            assert!(max_step(p) < 0.01, "sr {sr} voice {v} step {}", max_step(p));
+            assert!((p.last().unwrap() - want[v]).abs() < 1e-4, "sr {sr} voice {v} ends at {}", p.last().unwrap());
+        }
+        // the fade really started from the old per-voice values
+        assert!((per[3][1279] - 4.0).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn voice_count_change_keeps_state() {
+    let sr = 48000.0;
+    let mut e = Engine::new(sr);
+    // ramp source (kind 1, per-voice counters) into a resonant filter, both N voices
+    let build = |n: usize| {
+        graph_v(&[
+            ((1.0, TYPE_TEST, vec![1.0, 0.0], vec![]), n),
+            ((2.0, TYPE_FILTER, vec![1200.0, 0.9, 0.0], vec![(1.0, 0.0), (-1.0, 0.0)]), n),
+            (amp(3.0, 1.0, -1.0), n),
+        ])
+    };
+    e.set_graph(&build(8));
+    e.set_tap(1, 0);
+    run(&mut e, 10, 128);
+    let ramp = e.tap()[127] / 8.0;
+    let s8 = e.node_state(2);
+    assert_eq!(s8.len(), 16);
+    // 8 -> 4: voices 0..3 keep their state exactly
+    e.set_graph(&build(4));
+    assert_eq!(e.node_state(2), s8[..8].to_vec());
+    e.process(128);
+    assert!((e.tap()[0] - 4.0 * (ramp + 0.001)).abs() < 1e-3, "ramps continue: {} vs {}", e.tap()[0], 4.0 * (ramp + 0.001));
+    let s4 = e.node_state(2);
+    // 4 -> 8: voices 0..3 keep their state, new voices start silent
+    e.set_graph(&build(8));
+    let s = e.node_state(2);
+    assert_eq!(s[..8].to_vec(), s4);
+    assert!(s[8..].iter().all(|x| *x == 0.0));
+    e.process(128);
+    for v in 4..8 {
+        let o = voice(&e, 3, v);
+        assert!(o[0].abs() < 1e-3, "new voice {v} starts at {}", o[0]);
+    }
+    let mut per: Vec<Vec<f32>> = vec![Vec::new(); 8];
+    for _ in 0..10 {
+        e.process(128);
+        for (v, p) in per.iter_mut().enumerate() {
+            p.extend(voice(&e, 1, v));
+        }
+    }
+    for v in 4..8 {
+        assert!(per[v].last().unwrap().abs() > 0.1, "new voice {v} runs: {}", per[v].last().unwrap());
+    }
+
+    // a mono source broadcast into voices added to an existing node: they fade in (20 ms)
+    let build = |n: usize| graph_v(&[(konst(1.0, 0.5), 1), (amp(2.0, 1.0, -1.0), n)]);
+    e.set_graph(&build(2));
+    e.set_tap(2, 0);
+    let mut o = run_tap(&mut e, 4, 128);
+    assert!((o.last().unwrap() - 1.0).abs() < 1e-5);
+    e.set_graph(&build(4));
+    o.extend(run_tap(&mut e, 20, 128));
+    assert!(max_step(&o) < 0.01, "added voices step {}", max_step(&o));
+    assert!((o.last().unwrap() - 2.0).abs() < 1e-5, "4 voices of 0.5: {}", o.last().unwrap());
+}
+
+#[test]
+fn nan_flag_poly() {
+    let mut e = Engine::new(48000.0);
+    // kind 5: voice 1 outputs NaN, the others voice index + 1
+    e.set_graph(&graph_v(&[((7.0, TYPE_TEST, vec![5.0], vec![]), 3), (out(8.0, 7.0), 1)]));
+    e.set_tap(7, 0);
+    let o = e.process(128).to_vec();
+    assert!(o.iter().all(|x| x.is_finite()));
+    assert!(voice(&e, 7, 1).iter().all(|x| *x == 0.0));
+    assert!(voice(&e, 7, 0).iter().all(|x| *x == 1.0));
+    assert!(voice(&e, 7, 2).iter().all(|x| *x == 3.0));
+    assert!(e.tap().iter().all(|x| *x == 4.0));
+    assert_eq!(e.stats()[1], 1.0, "node flagged once");
+    assert_eq!(e.stats()[2], 7.0);
+    assert_eq!(e.stats()[3], 0.0);
 }

@@ -27,8 +27,10 @@ pub const TYPE_OUTPUT: u32 = 9;
 pub const TYPE_TEST: u32 = 99;
 
 /// Returns (node, output count, slot count); `None` for codes not implemented (the
-/// engine then treats the node as absent: its outputs read as zeros).
-pub fn make_node(type_code: u32, sr: f32) -> Option<(Box<dyn Dsp>, usize, usize)> {
+/// engine then treats the node as absent: its outputs read as zeros). `voice` is the voice
+/// index the instance runs (only the test node uses it).
+pub fn make_node(type_code: u32, sr: f32, voice: usize) -> Option<(Box<dyn Dsp>, usize, usize)> {
+    let _ = voice;
     match type_code {
         TYPE_KEYBOARD => Some((Box::new(keyboard::Keyboard::new(sr)), 3, 0)),
         TYPE_OSC => Some((Box::new(oscillator::Oscillator::new(sr)), 1, 2)),
@@ -42,7 +44,7 @@ pub fn make_node(type_code: u32, sr: f32) -> Option<(Box<dyn Dsp>, usize, usize)
         // Output keeps one internal (volume-scaled) output that the engine sums.
         TYPE_OUTPUT => Some((Box::new(output::Output::new(sr)), 1, 1)),
         #[cfg(test)]
-        TYPE_TEST => Some((Box::new(test_node::TestNode::new(sr)), 1, 0)),
+        TYPE_TEST => Some((Box::new(test_node::TestNode::new(sr, voice)), 1, 0)),
         _ => None,
     }
 }

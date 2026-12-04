@@ -5,11 +5,13 @@ const RATES: [f32; 3] = [44100.0, 48000.0, 96000.0];
 
 type N = (f32, u32, Vec<f32>, Vec<(f32, f32)>);
 
+/// Graph buffer v2 with every node at 1 voice.
 fn graph(nodes: &[N]) -> Vec<f32> {
-    let mut b = vec![1.0, nodes.len() as f32];
+    let mut b = vec![2.0, nodes.len() as f32];
     for (id, code, params, links) in nodes {
         b.push(*id);
         b.push(*code as f32);
+        b.push(1.0);
         b.push(params.len() as f32);
         b.extend_from_slice(params);
         b.push(links.len() as f32);
