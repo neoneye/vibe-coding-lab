@@ -67,7 +67,7 @@ impl Dsp for Filter {
                 self.a2 = self.g * self.a1;
                 self.a3 = self.g * self.a2;
             }
-            let x = if connected[0] { inputs[0][i] } else { 0.0 };
+            let x = if connected[0] && inputs[0][i].is_finite() { inputs[0][i] } else { 0.0 };
             let v3 = x - self.ic2;
             let v1 = self.a1 * self.ic1 + self.a2 * v3;
             let v2 = self.ic2 + self.a2 * self.ic1 + self.a3 * v3;

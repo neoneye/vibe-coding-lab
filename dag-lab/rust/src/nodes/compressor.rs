@@ -1,8 +1,7 @@
 use crate::node::{Ctx, Dsp};
 use crate::smooth::Smoothed;
 
-/// Feed-forward compressor. Detector: linear peak follower on |x| (one-pole, attack
-/// when rising, release when falling), converted to dB. Gain computer: standard
+/// Feed-forward compressor. Detector: peak hold on |x| with exponential release decay, one-pole attack smoothing, converted to dB. Gain computer: standard
 /// quadratic soft knee. Detects on slot 1 (sidechain) when connected, else slot 0.
 /// Output 1 is `1 − compression gain` (makeup is not part of the gain reduction).
 pub struct Compressor {
@@ -14,6 +13,7 @@ pub struct Compressor {
     attack_coef: f32,
     release_coef: f32,
     env: f32,
+    peak: f32,
 }
 
 fn coef(sr: f32, ms: f32) -> f32 {
@@ -31,6 +31,7 @@ impl Compressor {
             attack_coef: coef(sr, 5.0),
             release_coef: coef(sr, 150.0),
             env: 0.0,
+            peak: 0.0,
         }
     }
 }
@@ -56,8 +57,14 @@ impl Dsp for Compressor {
             let mk = self.makeup.next();
             let x = inputs[det][i].abs();
             let x = if x.is_finite() { x } else { 0.0 };
-            let c = if x > self.env { self.attack_coef } else { self.release_coef };
-            self.env = c * self.env + (1.0 - c) * x;
+            // Peak hold decaying with the release constant, then a one-pole attack
+            // smoother on the rising side: the level tracks the peak, not the mean.
+            self.peak = (self.peak * self.release_coef).max(x);
+            if self.peak > self.env {
+                self.env = self.attack_coef * self.env + (1.0 - self.attack_coef) * self.peak;
+            } else {
+                self.env = self.peak;
+            }
             let level = 20.0 * self.env.max(1e-9).log10();
             let over = level - t;
             let red_db = if 2.0 * over < -w {

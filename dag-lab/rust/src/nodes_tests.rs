@@ -515,3 +515,70 @@ fn comp_sidechain() {
     render(&mut e, secs(sr, 0.6));
     assert!(db(peak(&render(&mut e, 4800))) < -18.0);
 }
+
+#[test]
+fn comp_static_curve_non_default_threshold_ratio() {
+    for sr in RATES {
+        // threshold -18, ratio 8, input -6 dB: 12 dB over -> 12*(1-1/8) = 10.5 dB reduction
+        let p = [-18.0, 8.0, 0.0, 5.0, 150.0, 0.0];
+        let mut e = Engine::new(sr);
+        e.set_graph(&graph(&[sine_src(1.0, amp_of_db(-6.0), 1000.0), comp_node(2.0, p, (1.0, 0.0), NONE)]));
+        e.set_tap(2, 0);
+        render(&mut e, secs(sr, 0.6));
+        let got = db(peak(&render(&mut e, secs(sr, 0.1))));
+        assert!((got + 16.5).abs() < 0.5, "sr {sr}: {got}");
+    }
+}
+
+/// Times (ms) for the gain reduction to reach 63 % of its final value after a loud step,
+/// and to fall to 37 % of it after the signal stops.
+fn comp_step_times(sr: f32, attack: f32, release: f32) -> (f32, f32) {
+    let p = [-24.0, 4.0, 0.0, attack, release, 0.0];
+    let mut e = Engine::new(sr);
+    e.set_graph(&graph(&[sine_src(1.0, 0.0, 1000.0), comp_node(2.0, p, (1.0, 0.0), NONE)]));
+    e.set_tap(2, 1);
+    render(&mut e, 1024);
+    e.set_param(1, 1, amp_of_db(-6.0));
+    let up = render(&mut e, secs(sr, 3.0));
+    let final_gr = up[up.len() - 1];
+    let t_att = up.iter().position(|&g| g >= 0.63 * final_gr).unwrap() as f32 / sr * 1000.0;
+    e.set_param(1, 1, 0.0);
+    let down = render(&mut e, secs(sr, 5.0));
+    let t_rel = down.iter().position(|&g| g <= 0.37 * final_gr).unwrap() as f32 / sr * 1000.0;
+    (t_att, t_rel)
+}
+
+#[test]
+fn comp_attack_and_release_times() {
+    for sr in RATES {
+        let (a, r) = comp_step_times(sr, 20.0, 400.0);
+        assert!(a > 3.0 && a < 40.0, "sr {sr} attack time {a} ms");
+        assert!(r > 100.0 && r < 800.0, "sr {sr} release time {r} ms");
+        let (a2, r2) = comp_step_times(sr, 2.0, 50.0);
+        assert!(a2 < a * 0.5, "shorter attack param is faster: {a2} vs {a}");
+        assert!(r2 < r * 0.5, "shorter release param is faster: {r2} vs {r}");
+    }
+}
+
+#[test]
+fn filter_nan_input_recovers() {
+    let sr = 48000.0;
+    let mut e = Engine::new(sr);
+    e.set_graph(&graph(&[
+        sine_src(1.0, 0.5, 440.0),
+        (3.0, TYPE_TEST, vec![2.0, 0.0, 0.0], vec![]),
+        filter_node(2.0, [1000.0, 0.5, 0.0], (3.0, 0.0), NONE),
+    ]));
+    e.set_tap(2, 0);
+    let o = render(&mut e, 1024);
+    assert!(o.iter().all(|x| x.is_finite()), "NaN input must not reach the output");
+    // swap the NaN source for a clean one: the filter state is not poisoned
+    e.set_graph(&graph(&[
+        sine_src(1.0, 0.5, 440.0),
+        (3.0, TYPE_TEST, vec![3.0, 0.5, 440.0], vec![]),
+        filter_node(2.0, [1000.0, 0.5, 0.0], (3.0, 0.0), NONE),
+    ]));
+    render(&mut e, 2048);
+    let o = render(&mut e, 1024);
+    assert!(o.iter().all(|x| x.is_finite()) && peak(&o) > 0.3);
+}
