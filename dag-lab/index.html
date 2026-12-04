@@ -651,7 +651,50 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
         };
         return { run, tests: T };
     })();
-    globalThis.SynthCore = { NODE_TYPES, makeNode, resolveGraph, encodeGraph, KEYMAP, MonoKeys, remapPicksForDuplicate, loadPatch, demoPatch, SynthTests };
+    // Self-contained (no outer names): Task 7 injects EngineDriver.toString() into the AudioWorklet.
+    class EngineDriver {
+        constructor(instance, sampleRate) {
+            this.x = instance.exports;
+            this.x.engine_new(sampleRate);
+            this.frames = 0;
+            this.peak = 0;
+            this.bad = new Set();
+        }
+        f32(ptr, len) { return new Float32Array(this.x.memory.buffer, ptr, len); }
+        handle(msg) {
+            const x = this.x;
+            switch (msg.t) {
+                case 'graph': {
+                    const p = x.buf_alloc(msg.buf.length);
+                    this.f32(p, msg.buf.length).set(msg.buf);
+                    x.engine_set_graph(msg.buf.length);
+                    break;
+                }
+                case 'param': x.engine_set_param(msg.id, msg.index, msg.value); break;
+                case 'on': x.engine_note_on(msg.note, msg.velocity, msg.retrigger ? 1 : 0); break;
+                case 'off': x.engine_note_off(); break;
+                case 'tap': x.engine_set_tap(msg.id, msg.out); break;
+            }
+        }
+        render(frames, micIn) {
+            const x = this.x;
+            if (micIn) this.f32(x.engine_input_ptr(), 4096).set(micIn.length > 4096 ? micIn.subarray(0, 4096) : micIn);
+            const out = this.f32(x.engine_process(frames), frames).slice();
+            this.frames = frames;
+            const s = this.f32(x.engine_stats_ptr(), 10);
+            if (s[0] > this.peak) this.peak = s[0];
+            const n = Math.min(s[1], 8);
+            for (let i = 0; i < n; i++) this.bad.add(s[2 + i]);
+            return out;
+        }
+        stats() {
+            const r = { peak: this.peak, bad: [...this.bad], tap: this.f32(this.x.engine_tap_ptr(), this.frames).slice() };
+            this.peak = 0;
+            this.bad.clear();
+            return r;
+        }
+    }
+    globalThis.SynthCore = { NODE_TYPES, makeNode, resolveGraph, encodeGraph, KEYMAP, MonoKeys, remapPicksForDuplicate, loadPatch, demoPatch, SynthTests, EngineDriver };
 })();
 </script>
 
