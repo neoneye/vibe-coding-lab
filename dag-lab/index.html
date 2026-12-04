@@ -563,6 +563,19 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
     // ---------------------------------------------------------------- catalogue
     const A_OUT = (name) => ({ name, kind: 'audio', domain: 'audio' });
     const P = (key, label, min, max, def, unit, scale, extra) => Object.assign({ key, label, min, max, def, unit: unit || '', scale: scale || 'lin' }, extra || {});
+
+    // Drum Machine: 11 synthesized voices, a 32-step pattern packed into hidden integer words (2 bits a step, 8 steps a word).
+    const DRUM_VOICES = [{ key: 'kick', label: 'Kick', out: 'B' }, { key: 'snare', label: 'Snare', out: 'C' }, { key: 'ltom', label: 'Low Tom', out: 'D' }, { key: 'mtom', label: 'Mid Tom', out: 'E' }, { key: 'htom', label: 'High Tom', out: 'F' }, { key: 'rim', label: 'Rimshot', out: 'G' }, { key: 'clap', label: 'Clap', out: 'H' }, { key: 'chh', label: 'Closed Hat', out: 'I' }, { key: 'ohh', label: 'Open Hat', out: 'J' }, { key: 'cym', label: 'Cymbal', out: 'K' }, { key: 'cow', label: 'Cowbell', out: 'L' }];
+    const DRUM_PARAM_BASE = 9, DRUM_PATTERN_BASE = 53;
+    const drumParams = () => {
+        const ps = [P('run', 'Run', 0, 1, 1, '', 'lin', { step: 1 }), P('model', 'Model', 0, 1, 0, '', 'lin', { step: 1, options: ['808', '909'] }),
+            P('tempo', 'Tempo', 40, 300, 120, 'BPM'), P('shuffle', 'Shuffle', 0, 1, 0), P('flam', 'Flam', 0, 30, 0, 'ms'), P('accent', 'Accent', 0, 1, 0.5),
+            P('length', 'Length', 1, 32, 16, '', 'lin', { step: 1 }), P('volume', 'Volume', 0, 1, 0.8), P('preset', 'Preset', 0, 16, 0, '', 'lin', { step: 1 })];
+        for (const v of DRUM_VOICES) ps.push(P(v.key + 'Tune', v.label + ' tune', -12, 12, 0, 'st'), P(v.key + 'Decay', v.label + ' decay', 0, 1, 0.5),
+            P(v.key + 'Tone', v.label + ' tone', 0, 1, 0.5), P(v.key + 'Level', v.label + ' level', 0, 1, 0.8));
+        DRUM_VOICES.forEach((v, k) => { for (let h = 0; h < 4; h++) ps.push(P('pw' + k + '_' + h, v.label + ' pattern ' + h, 0, 65535, 0, '', 'lin', { step: 1, hidden: true })); });
+        return ps;
+    };
     const NODE_TYPES = {
         keyboard: { code: 0, label: 'Keyboard', category: 'source', slots: [],
             outputs: [{ name: 'Pitch', kind: 'pitch', domain: 'audio' }, { name: 'Gate', kind: 'gate', domain: 'audio' }, { name: 'Velocity', kind: 'level', domain: 'audio' }],
@@ -575,6 +588,8 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
                 P('modDepth', 'Mod depth', 0, 4, 0, 'oct'), P('level', 'Level', 0, 1, 0.5)] },
         mic: { code: 2, label: 'Microphone', category: 'source', slots: [], outputs: [A_OUT('Audio')],
             params: [P('enabled', 'Enabled', 0, 1, 0, '', 'lin', { step: 1 }), P('gain', 'Gain', 0, 4, 1)] },
+        drums: { code: 10, label: 'Drum Machine', category: 'source', slots: [],
+            outputs: [A_OUT('Mix'), ...DRUM_VOICES.map((v) => A_OUT(v.out + ' ' + v.label))], params: drumParams() },
         env: { code: 3, label: 'Envelope', category: 'control', slots: ['Gate'], outputs: [{ name: 'Level', kind: 'level', domain: 'audio' }],
             params: [P('attack', 'Attack', 0.001, 5, 0.01, 's', 'log'), P('decay', 'Decay', 0.001, 5, 0.2, 's', 'log'), P('sustain', 'Sustain', 0, 1, 0.6),
                 P('release', 'Release', 0.001, 10, 0.4, 's', 'log'), P('amount', 'Amount', 0, 1, 1)] },
@@ -667,6 +682,33 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
         }
         out[1] = count;
         return Float32Array.from(out);
+    }
+
+    // ---------------------------------------------------------------- drum pattern
+    // Step s (0..31) of voice k: 2 bits at (s & 7) * 2 of word pw<k>_<s >> 3>. 0 off, 1 on, 2 accent (3 reads as accent).
+    function drumStep(node, k, s) {
+        const w = node.params['pw' + k + '_' + (s >> 3)] | 0;
+        const v = (w >> (2 * (s & 7))) & 3;
+        return v === 0 ? 0 : v === 1 ? 1 : 2;
+    }
+    function setDrumStep(node, k, s, state) {
+        const key = 'pw' + k + '_' + (s >> 3), sh = 2 * (s & 7);
+        const value = (((node.params[key] | 0) & ~(3 << sh)) | ((state & 3) << sh)) & 65535;
+        node.params[key] = value;
+        return { index: DRUM_PATTERN_BASE + 4 * k + (s >> 3), value };
+    }
+    // Params a preset sets: run, model, tempo, shuffle, flam, length, the preset index (1-based) and all 44 pattern words.
+    function drumPresetParams(preset, index) {
+        const out = { run: 1, model: preset.model, tempo: preset.bpm, shuffle: preset.shuffle, flam: preset.flam, length: preset.length, preset: index + 1 };
+        DRUM_VOICES.forEach((v, k) => {
+            const row = (preset.rows && preset.rows[v.key]) || '';
+            for (let h = 0; h < 4; h++) {
+                let w = 0;
+                for (let b = 0; b < 8; b++) { const c = row[h * 8 + b]; w |= (c === 'x' ? 1 : c === 'X' ? 2 : 0) << (2 * b); }
+                out['pw' + k + '_' + h] = w;
+            }
+        });
+        return out;
     }
 
     // ---------------------------------------------------------------- keyboard
@@ -994,7 +1036,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
     }
 
     // ---------------------------------------------------------------- labels
-    const SHORT = { keyboard: 'Keyboard', osc: 'Osc', mic: 'Mic', env: 'Env', amp: 'Amp', mix: 'Mix', filter: 'Filter', comp: 'Comp', reverb: 'Reverb', output: 'Output' };
+    const SHORT = { keyboard: 'Keyboard', drums: 'Drum Machine', osc: 'Osc', mic: 'Mic', env: 'Env', amp: 'Amp', mix: 'Mix', filter: 'Filter', comp: 'Comp', reverb: 'Reverb', output: 'Output' };
     const fmtHz = (f) => (f >= 1000 ? String(f >= 10000 ? Math.round(f / 1000) : parseFloat((f / 1000).toFixed(1))) + ' kHz'
         : String(f >= 10 ? Math.round(f) : parseFloat(f.toPrecision(2))) + ' Hz');
     const pct = (v) => Math.round(v * 100) + '%';
@@ -1014,6 +1056,14 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
                     parts.push('· ' + (lp && lp.name ? lp.name : 'Loop ' + p.loop));
                 }
                 setting = parts.join(' ');
+                break;
+            }
+            case 'drums': {
+                if (p.preset) {
+                    const dp = globalThis.SynthCore && globalThis.SynthCore.DRUM_PRESETS && globalThis.SynthCore.DRUM_PRESETS[p.preset - 1];
+                    setting = '· ' + (dp && dp.name ? dp.name : 'Preset ' + p.preset);
+                }
+                if (!p.run) setting += (setting ? ' ' : '') + '· stopped';
                 break;
             }
             case 'osc': {
@@ -1267,10 +1317,71 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
             eq(pick(11), {}); // negative; string value
             eq(pick(12), {});
         };
+        T.drums_type = () => {
+            const t = NODE_TYPES.drums;
+            eq([t.code, t.label, t.category, t.slots], [10, 'Drum Machine', 'source', []]);
+            eq(t.outputs.map((o) => o.name), ['Mix', 'B Kick', 'C Snare', 'D Low Tom', 'E Mid Tom', 'F High Tom', 'G Rimshot', 'H Clap', 'I Closed Hat', 'J Open Hat', 'K Cymbal', 'L Cowbell']);
+            ok(t.outputs.every((o) => o.kind === 'audio' && o.domain === 'audio'));
+            eq(t.params.length, 97);
+            const row = (i) => { const p = t.params[i]; return [p.key, p.min, p.max, p.def]; };
+            eq(row(0), ['run', 0, 1, 1]); eq(row(1), ['model', 0, 1, 0]); eq(row(2), ['tempo', 40, 300, 120]); eq(row(3), ['shuffle', 0, 1, 0]);
+            eq(row(4), ['flam', 0, 30, 0]); eq(row(5), ['accent', 0, 1, 0.5]); eq(row(6), ['length', 1, 32, 16]); eq(row(7), ['volume', 0, 1, 0.8]); eq(row(8), ['preset', 0, 16, 0]);
+            eq(row(9), ['kickTune', -12, 12, 0]); eq(row(10), ['kickDecay', 0, 1, 0.5]); eq(row(11), ['kickTone', 0, 1, 0.5]); eq(row(12), ['kickLevel', 0, 1, 0.8]);
+            eq(row(49), ['cowTune', -12, 12, 0]); eq(row(52), ['cowLevel', 0, 1, 0.8]);
+            eq(row(9 + 4 * 7 + 3), ['chhLevel', 0, 1, 0.8]);
+            eq(row(53), ['pw0_0', 0, 65535, 0]); eq(row(96), ['pw10_3', 0, 65535, 0]);
+            for (let i = 0; i < 97; i++) { const p = t.params[i]; eq(!!p.hidden, i >= 53, 'hidden at ' + i); if (i >= 53) eq(p.step, 1); }
+            eq([0, 1, 6, 8].map((i) => t.params[i].step), [1, 1, 1, 1]);
+        };
+        T.drums_new_node_empty = () => {
+            const n = nd('drums', 0, 0, 4, 1);
+            for (let i = 53; i < 97; i++) eq(n.params[NODE_TYPES.drums.params[i].key], 0);
+            eq(n.params.run, 1);
+        };
+        T.drum_step_roundtrip = () => {
+            const n = nd('drums', 0, 0, 4, 1);
+            const r = setDrumStep(n, 3, 17, 2);
+            eq(r, { index: 53 + 4 * 3 + 2, value: 8 });
+            eq(n.params.pw3_2, 8);
+            eq(drumStep(n, 3, 17), 2);
+            for (let s = 0; s < 32; s++) if (s !== 17) eq(drumStep(n, 3, s), 0);
+            for (let k = 0; k < 11; k++) if (k !== 3) eq(drumStep(n, k, 17), 0);
+            setDrumStep(n, 3, 16, 1); eq(drumStep(n, 3, 16), 1); eq(drumStep(n, 3, 17), 2);
+            eq(setDrumStep(n, 3, 17, 0), { index: 67, value: 1 });
+            eq(drumStep(n, 3, 17), 0);
+            setDrumStep(n, 3, 16, 0); eq(n.params.pw3_2, 0);
+            setDrumStep(n, 10, 31, 2); eq(n.params.pw10_3, 2 << 14); eq(drumStep(n, 10, 31), 2);
+        };
+        T.drums_voices_one = () => {
+            const d = nd('drums', 0, 0, 4, 1), a = nd('amp', 0, 1, 4, 2);
+            const r = resolveGraph([d, a]);
+            eq([r.voices[1], r.voices[2]], [1, 1]);
+        };
+        T.drums_encode = () => {
+            const d = nd('drums', 0, 0, 4, 1), o = nd('output', 0, 1, 4, 2);
+            const ns = [d, o], b = encodeGraph(ns, resolveGraph(ns), null);
+            eq([b[2], b[3], b[4], b[5]], [1, 10, 1, 97]);
+            eq(Array.from(b.slice(6, 9)), [1, 0, 120]);
+        };
+        T.drums_label = () => {
+            const n = nd('drums', 0, 0, 4, 1);
+            eq(nodeLabel(n), 'Drum Machine');
+            n.params.run = 0; eq(nodeLabel(n), 'Drum Machine · stopped');
+            n.params.run = 1; n.params.preset = 3;
+            const dp = globalThis.SynthCore && globalThis.SynthCore.DRUM_PRESETS;
+            eq(nodeLabel(n), 'Drum Machine · ' + (dp && dp[2] ? dp[2].name : 'Preset 3'));
+        };
+        T.load_patch_partial_drums = () => {
+            const ns = loadNodes([raw({ id: 1, type: 'drums', params: { run: 0, tempo: 90, pw2_1: 5 } })]);
+            const p = ns[0].params;
+            eq([p.run, p.tempo, p.pw2_1], [0, 90, 5]);
+            eq([p.kickDecay, p.length, p.volume, p.pw10_3, p.cowLevel], [0.5, 16, 0.8, 0, 0.8]);
+            eq(Object.keys(p).length, 97);
+        };
         T.categories_match_spec = () => {
             const cat = {};
             for (const [k, t] of Object.entries(NODE_TYPES)) (cat[t.category] = cat[t.category] || []).push(k);
-            eq(cat, { source: ['keyboard', 'osc', 'mic'], control: ['env', 'amp', 'mix'], effect: ['filter', 'comp', 'reverb'], output: ['output'] });
+            eq(cat, { source: ['keyboard', 'osc', 'mic', 'drums'], control: ['env', 'amp', 'mix'], effect: ['filter', 'comp', 'reverb'], output: ['output'] });
         };
         T.node_label = () => {
             const n = (type, params) => Object.assign(makeNode(type, 0, 0, 1), { params: Object.assign(makeNode(type, 0, 0, 1).params, params || {}) });
@@ -1792,7 +1903,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
             return r;
         }
     }
-    globalThis.SynthCore = { NODE_TYPES, GRID, MAX_NODES, makeNode, nodeLabel, LOOPS, encodeLoops, resolveGraph, encodeGraph, KEYMAP, BASE_NOTE, noteForCode, stepOctave, pianoCLabel, HeldKeys, keysVelocity, loopPickParams, loopGroups, remapPicksForDuplicate, loadPatch, demoPatch, SynthTests, EngineDriver };
+    globalThis.SynthCore = { NODE_TYPES, GRID, MAX_NODES, makeNode, nodeLabel, LOOPS, encodeLoops, DRUM_VOICES, drumStep, setDrumStep, drumPresetParams, resolveGraph, encodeGraph, KEYMAP, BASE_NOTE, noteForCode, stepOctave, pianoCLabel, HeldKeys, keysVelocity, loopPickParams, loopGroups, remapPicksForDuplicate, loadPatch, demoPatch, SynthTests, EngineDriver };
 })();
 </script>
 
@@ -2328,10 +2439,10 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
             root.appendChild(buildPiano(node));
         }
 
-        if (t.params.some(p => !(node.type === 'mic' && p.key === 'enabled'))) {
+        if (t.params.some(p => !p.hidden && !(node.type === 'mic' && p.key === 'enabled'))) {
             root.appendChild(el('div', 'insp-sec', 'Parameters'));
             for (const p of t.params) {
-                if (node.type === 'mic' && p.key === 'enabled') continue;
+                if (p.hidden || (node.type === 'mic' && p.key === 'enabled')) continue;
                 root.appendChild(node.type === 'keyboard' && p.key === 'loop' ? buildLoopRow(node, p) : buildParamRow(node, p));
             }
         }
