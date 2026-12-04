@@ -94,6 +94,58 @@ if (!w || !w[1]) {
     let big = null, bigErr = null;
     try { big = dm.render(5000, null); } catch (e) { bigErr = e; }
     checks.push([`render(5000) clamps (${big ? big.length : bigErr && bigErr.message} <= 4096)`, !bigErr && big.length <= 4096]);
+    // Disconnect/delete with a note held: nodes that leave the graph keep running in an intermediate graph
+    // until the consumers' 20 ms crossfades (and a deleted Output's fade-out) are done, so nothing clicks.
+    const cutTrial = (edit) => {
+      const dc = new EngineDriver(instance, 48000);
+      const ns = demoPatch();
+      dc.handle({ t: "graph", buf: encodeGraph(ns, resolveGraph(ns), null) });
+      dc.handle({ t: "on", note: 57, velocity: 1, retrigger: 1 });
+      let prev = 0, steady = 0;
+      for (let i = 0; i < 100; i++) for (const v of dc.render(128, null)) { steady = Math.max(steady, Math.abs(v - prev)); prev = v; }
+      const { nodes: n2, tap } = edit(ns);
+      const fin = encodeGraph(n2, resolveGraph(n2), tap);
+      dc.handle({ t: "graph", buf: fin });
+      let step = 0;
+      for (let i = 0; i < 40; i++) for (const v of dc.render(128, null)) { step = Math.max(step, Math.abs(v - prev)); prev = v; }
+      return { steady, step, settled: dc.cur === fin };
+    };
+    for (const [name, edit] of [
+      ["move Output away", (ns) => { ns.find((n) => n.id === 7).x += 20; return { nodes: ns, tap: 7 }; }],
+      ["delete Reverb", (ns) => ({ nodes: ns.filter((n) => n.id !== 6), tap: null })],
+      ["move Reverb away while tapped", (ns) => { ns.find((n) => n.id === 6).x += 20; return { nodes: ns, tap: 6 }; }],
+      ["delete Output", (ns) => ({ nodes: ns.filter((n) => n.id !== 7), tap: null })],
+    ]) {
+      const r = cutTrial(edit);
+      checks.push([`${name}: max step ${r.step.toFixed(4)} <= 0.05 (steady ${r.steady.toFixed(4)}), final graph applied`, r.step <= 0.05 && r.settled]);
+    }
+    // A second Output under the sounding chain fades in (engine), no jump.
+    {
+      const dn = new EngineDriver(instance, 48000);
+      const ns = demoPatch();
+      ns.find((n) => n.id === 7).w = 4;
+      dn.handle({ t: "graph", buf: encodeGraph(ns, resolveGraph(ns), null) });
+      dn.handle({ t: "on", note: 57, velocity: 1, retrigger: 1 });
+      let prev = 0;
+      for (let i = 0; i < 100; i++) for (const v of dn.render(128, null)) prev = v;
+      ns.push(makeNode("output", 6, 7, 99));
+      dn.handle({ t: "graph", buf: encodeGraph(ns, resolveGraph(ns), null) });
+      let step = 0;
+      for (let i = 0; i < 20; i++) for (const v of dn.render(128, null)) { step = Math.max(step, Math.abs(v - prev)); prev = v; }
+      checks.push([`new Output fades in: max step ${step.toFixed(4)} <= 0.05`, step <= 0.05]);
+    }
+    // First note after load: on+off queued before the engine is ready still give one block with the gate high.
+    {
+      const df = new EngineDriver(instance, 48000);
+      const ns = demoPatch();
+      const q = [];
+      EngineDriver.enqueue(q, { t: "graph", buf: encodeGraph(ns, resolveGraph(ns), null) });
+      EngineDriver.enqueue(q, { t: "on", note: 57, velocity: 1, retrigger: 1 });
+      EngineDriver.enqueue(q, { t: "off" });
+      let firstPeak = 0;
+      for (let i = 0; i < 188; i++) { EngineDriver.drain(q, (m) => df.handle(m)); for (const v of df.render(128, null)) firstPeak = Math.max(firstPeak, Math.abs(v)); }
+      checks.push([`quick first note sounds (peak ${firstPeak.toFixed(4)} > 0.01), queue drained`, firstPeak > 0.01 && q.length === 0]);
+    }
     for (const [n, p] of checks) { console.log((p ? "PASS wasm " : "FAIL wasm ") + n); if (!p) ok = false; }
   } catch (e) {
     console.log("FAIL wasm smoke - " + e.message);

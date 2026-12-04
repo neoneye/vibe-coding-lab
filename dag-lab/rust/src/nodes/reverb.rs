@@ -110,7 +110,7 @@ impl Dsp for Reverb {
             _ => {}
         }
     }
-    fn process(&mut self, _ctx: &Ctx, inputs: &[&[f32]], connected: &[bool], outputs: &mut [Vec<f32>], frames: usize) {
+    fn process(&mut self, _ctx: &Ctx, inputs: &[&[f32]], _connected: &[bool], outputs: &mut [Vec<f32>], frames: usize) {
         let k = self.sr / 48000.0;
         let mut v = [0.0f32; LINES];
         for i in 0..frames {
@@ -120,7 +120,8 @@ impl Dsp for Reverb {
             let mix = self.mix.next();
             let scale = SCALE_MIN + SCALE_SPAN * size;
             let rt_inv = (-size * RT_OCTAVES).exp2() / RT_MIN; // 1 / RT60 seconds
-            let dry = if connected[0] && inputs[0][i].is_finite() { inputs[0][i] } else { 0.0 };
+            // the slot buffer, not `connected`: an input being disconnected is still fading out
+            let dry = if inputs[0][i].is_finite() { inputs[0][i] } else { 0.0 };
 
             // predelay
             self.pre[self.pre_w] = flush(dry);

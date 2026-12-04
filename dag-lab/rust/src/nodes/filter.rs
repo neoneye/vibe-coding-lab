@@ -47,12 +47,12 @@ impl Dsp for Filter {
             _ => {}
         }
     }
-    fn process(&mut self, _ctx: &Ctx, inputs: &[&[f32]], connected: &[bool], outputs: &mut [Vec<f32>], frames: usize) {
+    fn process(&mut self, _ctx: &Ctx, inputs: &[&[f32]], _connected: &[bool], outputs: &mut [Vec<f32>], frames: usize) {
         let max_fc = 0.45 * self.sr;
         for i in 0..frames {
             let base = self.cutoff.next();
             let res = self.resonance.next();
-            let m = if connected[1] { inputs[1][i] } else { 0.0 };
+            let m = inputs[1][i];
             let mut fc = base * (self.mod_depth * m).exp2();
             if !fc.is_finite() {
                 fc = 20.0;
@@ -67,7 +67,8 @@ impl Dsp for Filter {
                 self.a2 = self.g * self.a1;
                 self.a3 = self.g * self.a2;
             }
-            let x = if connected[0] && inputs[0][i].is_finite() { inputs[0][i] } else { 0.0 };
+            // the slot buffer, not `connected`: an input being disconnected is still fading out
+            let x = if inputs[0][i].is_finite() { inputs[0][i] } else { 0.0 };
             let v3 = x - self.ic2;
             let v1 = self.a1 * self.ic1 + self.a2 * v3;
             let v2 = self.ic2 + self.a2 * self.ic1 + self.a3 * v3;

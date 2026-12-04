@@ -40,9 +40,11 @@ inspector (audio, pitch, gate, level) are a guide, not a rule. Oscillators use P
 filter is a state-variable filter (all four responses at once), the compressor has a soft knee, and the
 reverb is an 8-line feedback delay network. The engine is mono, played on both channels.
 
-The output always goes through a limiter at -1 dBFS and a hard clip, so no patch can blast. Parameters are
-smoothed (about 10 ms) and rewiring crossfades (20 ms), so edits don't click. Nodes that don't reach an
-Output (and a Microphone that is off) are drawn dimmed and not computed.
+The output always goes through a 5 Hz DC blocker, a limiter at -1 dBFS and a hard clip, so no patch can
+blast. Parameters are smoothed (about 10 ms), rewiring crossfades (20 ms), a new Output fades in (20 ms),
+and a node that leaves the graph (deleted, or no longer reaching an Output) keeps running for 30 ms while
+everything that read it fades out, so edits don't click. Nodes that don't reach an Output (and a
+Microphone that is off) are drawn dimmed and not computed.
 
 The demo patch has two columns: Keyboard into an oscillator and an envelope, through amp, filter and reverb;
 and the Microphone (off) through compressor, filter and reverb. Reset patch brings it back.

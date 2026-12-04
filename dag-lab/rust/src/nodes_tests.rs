@@ -776,3 +776,34 @@ fn env_decay_to_zero_sustain_is_exact_zero() {
     let o = render(&mut e, 128);
     assert_silent("envelope", &[o], &e.node_state(2));
 }
+
+// ---- Disconnecting an audio input fades (the engine crossfades the slot to silence) ----
+
+fn disconnect_step(node: impl Fn((f32, f32)) -> N, out: usize) -> f32 {
+    let sr = 48000.0;
+    let mut e = Engine::new(sr);
+    let src = sine_src(1.0, 0.5, 100.0);
+    e.set_graph(&graph(&[src.clone(), node((1.0, 0.0))]));
+    e.set_tap(2, out);
+    // 4920 frames: the 100 Hz sine is near its peak when the input is cut
+    let mut o = render(&mut e, 4920);
+    e.set_graph(&graph(&[src, node(NONE)]));
+    o.extend(render(&mut e, 4800));
+    o[4800..].windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()))
+}
+
+#[test]
+fn filter_input_disconnect_fades() {
+    for out in 0..4 {
+        let s = disconnect_step(|a| filter_node(2.0, [1200.0, 0.2, 0.0], a, NONE), out);
+        assert!(s < 0.02, "filter output {out} step {s}");
+    }
+}
+
+#[test]
+fn reverb_input_disconnect_fades() {
+    for out in 0..2 {
+        let s = disconnect_step(|a| reverb_node(2.0, [0.6, 0.4, 0.0, 0.3], a), out);
+        assert!(s < 0.02, "reverb output {out} step {s}");
+    }
+}
