@@ -249,9 +249,9 @@ if (!w || !w[1]) {
     }
     {
       // Deleting a Keyboard that plays loop 10 mid-note: its consumers fade, no click, silence soon after.
-      // Voices 1: with more, the delete drops its consumers to 1 voice, the one edit the spec allows to click.
+      // 8 voices: the delete drops its consumers to 1 voice, and their removed voices fade out over 20 ms.
       const kb = makeNode("keyboard", 0, 0, 1); kb.w = 8;
-      Object.assign(kb.params, { loop: 10, tempo: LOOPS[9].bpm, voices: 1 });
+      Object.assign(kb.params, { loop: 10, tempo: LOOPS[9].bpm, voices: 8 });
       const osc = makeNode("osc", 0, 1, 2); osc.params.wave = 0; osc.params.level = 0.2;
       const env = makeNode("env", 4, 1, 3); env.pick[1] = 1; env.params.release = 0.02;
       const amp = makeNode("amp", 0, 2, 4); amp.w = 8;

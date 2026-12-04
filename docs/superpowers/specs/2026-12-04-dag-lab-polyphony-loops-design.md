@@ -68,8 +68,8 @@ swing/groove settings, stereo, more than 8 voices.
   NaN/Inf zeroing and flagging, subnormal flushing and the intermediate/final graph hold all work per
   voice. Parameters apply to every voice of a node.
 - A voice count change on an existing node keeps the voices that still exist; new voices start silent
-  (gate off). Removing voices while they sound may click — **the one edit allowed to click** (rare and
-  deliberate; my call).
+  (gate off). Removed voices keep running for 20 ms while their output fades to 0, then go (ruling R8:
+  lowering Voices or deleting a polyphonic Keyboard no longer clicks).
 - The tap/scope of a polyphonic node shows the **sum of its voices**.
 - Merge nodes sum voices without scaling (like a real polysynth); the limiter still protects. The demo
   patch's oscillator level is lowered so an 8-note chord does not live in the limiter.

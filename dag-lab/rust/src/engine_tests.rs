@@ -1,5 +1,5 @@
 use crate::engine::Engine;
-use crate::nodes::{TYPE_AMP, TYPE_FILTER, TYPE_MIC, TYPE_MIX, TYPE_OUTPUT, TYPE_TEST};
+use crate::nodes::{TYPE_AMP, TYPE_FILTER, TYPE_MIC, TYPE_MIX, TYPE_OSC, TYPE_OUTPUT, TYPE_TEST};
 
 const RATES: [f32; 3] = [44100.0, 48000.0, 96000.0];
 
@@ -511,12 +511,17 @@ fn voice_count_change_keeps_state() {
     let ramp = e.tap()[127] / 8.0;
     let s8 = e.node_state(2);
     assert_eq!(s8.len(), 16);
-    // 8 -> 4: voices 0..3 keep their state exactly
+    // 8 -> 4: voices 0..3 keep their state exactly (4..7 drain for 20 ms, then go)
     e.set_graph(&build(4));
-    assert_eq!(e.node_state(2), s8[..8].to_vec());
+    assert_eq!(e.node_state(2)[..8].to_vec(), s8[..8].to_vec());
     e.process(128);
-    assert!((e.tap()[0] - 4.0 * (ramp + 0.001)).abs() < 1e-3, "ramps continue: {} vs {}", e.tap()[0], 4.0 * (ramp + 0.001));
+    for v in 0..4 {
+        let x = voice(&e, 1, v)[0];
+        assert!((x - (ramp + 0.001)).abs() < 1e-4, "voice {v} ramp continues: {x} vs {}", ramp + 0.001);
+    }
+    run(&mut e, 10, 128); // past the drain
     let s4 = e.node_state(2);
+    assert_eq!(s4.len(), 8, "drained voices are gone");
     // 4 -> 8: voices 0..3 keep their state, new voices start silent
     e.set_graph(&build(8));
     let s = e.node_state(2);
@@ -592,16 +597,127 @@ fn source_voice_change_crossfades() {
             let want = 0.5 * (v as f32 + 1.0);
             assert!((p.last().unwrap() - want).abs() < 1e-4, "sr {sr} voice {v} ends at {}", p.last().unwrap());
         }
-        // lowering back: voice 0 still exists in the source, so it stays continuous
-        // (voices 1..3 losing their source is the one allowed click)
+        // lowering back: the source's removed voices drain while every consumer voice
+        // fades over to the broadcast of voice 0
         let mut per: Vec<Vec<f32>> = vec![Vec::new(); 4];
         step(&mut e, 1, &mut per);
         e.set_graph(&build(1));
         step(&mut e, 40, &mut per);
-        assert!(max_step(&per[0]) < 0.01, "sr {sr} lower: voice 0 step {}", max_step(&per[0]));
+        for (v, p) in per.iter().enumerate() {
+            assert!(max_step(p) < 0.01, "sr {sr} lower: voice {v} step {}", max_step(p));
+        }
         for (v, p) in per.iter().enumerate() {
             let want = 0.5 * (v as f32 + 1.0);
             assert!((p.last().unwrap() - want).abs() < 1e-4, "sr {sr} voice {v} back at {}", p.last().unwrap());
         }
+    }
+}
+
+// ---- Removed voices fade out (drain) ----
+
+#[test]
+fn voice_shrink_fades_out() {
+    for sr in RATES {
+        let mut e = Engine::new(sr);
+        let build = |n: usize| graph_v(&[(konst(1.0, 0.1), n), (amp(2.0, 1.0, -1.0), n), (out(3.0, 2.0), 1)]);
+        e.set_graph(&build(4));
+        e.set_tap(3, 0);
+        let mut master = run(&mut e, 40, 128);
+        let mut tap = Vec::new();
+        let mut per: Vec<Vec<f32>> = vec![Vec::new(); 4];
+        for v in 0..4 {
+            per[v].push(*voice(&e, 2, v).last().unwrap());
+        }
+        tap.push(*e.tap().last().unwrap());
+        assert!((tap[0] - 0.4).abs() < 1e-5);
+        e.set_graph(&build(1));
+        let n20 = (0.02 * sr) as usize;
+        for _ in 0..40 {
+            master.extend_from_slice(e.process(128));
+            tap.extend_from_slice(e.tap());
+            for (v, p) in per.iter_mut().enumerate() {
+                p.extend(voice(&e, 2, v));
+            }
+        }
+        assert!(max_step(&tap) < 0.01, "sr {sr} Output step {}", max_step(&tap));
+        assert!(max_step(&master) < 0.01, "sr {sr} master step {}", max_step(&master));
+        assert!((tap.last().unwrap() - 0.1).abs() < 1e-5, "sr {sr} settles on 1 voice: {}", tap.last().unwrap());
+        for (v, p) in per.iter().enumerate() {
+            assert!(max_step(p) < 0.01, "sr {sr} voice {v} step {}", max_step(p));
+        }
+        for v in 1..4 {
+            // per[v][0] is the last sample before the change
+            let p = &per[v][1..];
+            assert!(p.len() > n20 / 2, "sr {sr} voice {v} drains (ran {} samples)", p.len());
+            assert!(p.len() <= n20 + 128, "sr {sr} voice {v} is gone after the drain ({} samples)", p.len());
+            assert!(p[(n20 - 1).min(p.len() - 1)..].iter().all(|x| *x == 0.0), "sr {sr} voice {v} at 0 by 20 ms");
+        }
+    }
+}
+
+#[test]
+fn voice_regrow_during_drain() {
+    for sr in RATES {
+        let mut e = Engine::new(sr);
+        // ramp source (kind 1: every voice counts +0.001 per sample) scaled by 0.01
+        let build = |n: usize| {
+            graph_v(&[
+                ((1.0, TYPE_TEST, vec![1.0, 0.0], vec![]), n),
+                ((2.0, TYPE_AMP, vec![0.01], vec![(1.0, 0.0), (-1.0, 0.0)]), n),
+                (out(3.0, 2.0), 1),
+            ])
+        };
+        e.set_graph(&build(8));
+        e.set_tap(3, 0);
+        run(&mut e, 10, 128);
+        let mut tap = vec![*e.tap().last().unwrap()];
+        let mut per: Vec<Vec<f32>> = (0..8).map(|v| vec![*voice(&e, 2, v).last().unwrap()]).collect();
+        let go = |e: &mut Engine, frames: usize, blocks: usize, tap: &mut Vec<f32>, per: &mut Vec<Vec<f32>>| {
+            for _ in 0..blocks {
+                e.process(frames);
+                tap.extend_from_slice(e.tap());
+                for (v, p) in per.iter_mut().enumerate() {
+                    p.extend(voice(e, 2, v));
+                }
+            }
+        };
+        e.set_graph(&build(2));
+        go(&mut e, (0.008 * sr) as usize, 1, &mut tap, &mut per);
+        e.set_graph(&build(8));
+        go(&mut e, 128, 30, &mut tap, &mut per);
+        assert!(max_step(&tap) < 0.01, "sr {sr} Output step {}", max_step(&tap));
+        for (v, p) in per.iter().enumerate() {
+            assert!(max_step(p) < 0.01, "sr {sr} voice {v} step {}", max_step(p));
+        }
+        // the draining voices were reused: their ramps kept counting with voice 0's
+        let s = e.node_out(1, 0, 0);
+        for v in 2..8 {
+            let x = e.node_out(1, 0, v);
+            assert!((x[127] - s[127]).abs() < 1e-4, "sr {sr} voice {v} ramp {} vs {}", x[127], s[127]);
+        }
+    }
+}
+
+#[test]
+fn shrink_into_merge_continuous() {
+    for sr in RATES {
+        let mut e = Engine::new(sr);
+        // sine 50 Hz, level 0.05
+        let build = |n: usize| {
+            graph_v(&[
+                ((1.0, TYPE_OSC, vec![0.0, 0.5, 50.0, 0.0, 0.0, 0.0, 0.0, 0.05], vec![(-1.0, 0.0), (-1.0, 0.0)]), n),
+                (out(2.0, 1.0), 1),
+            ])
+        };
+        e.set_graph(&build(8));
+        e.set_tap(2, 0);
+        let mut o = run_tap(&mut e, 40, 128);
+        let before = o.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        assert!(before > 0.3, "8 voices sound: {before}");
+        e.set_graph(&build(1));
+        o.extend(run_tap(&mut e, 80, 128));
+        assert!(max_step(&o) < 0.01, "sr {sr} Output step {}", max_step(&o));
+        let after = o[o.len() - 2000..].iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        assert!((after - 0.05).abs() < 0.005, "sr {sr} one voice left: {after}");
     }
 }

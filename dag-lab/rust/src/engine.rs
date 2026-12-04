@@ -38,8 +38,12 @@ struct Slot {
 struct Entry {
     id: u32,
     code: u32,
-    /// 1..=MAX_VOICES
+    /// 1..=MAX_VOICES, the count the graph asks for.
     voices: usize,
+    /// Voices running: `voices` plus removed voices still draining (fading out over
+    /// CROSSFADE_MS). Consumers read up to `run`; `process` lowers it once a draining voice
+    /// is silent, and buffers past it are freed by the next `set_voices` (never in `process`).
+    run: usize,
     /// outputs per voice
     nout: usize,
     /// One instance per voice, or one for all voices when `shared`; empty for an absent type.
@@ -50,13 +54,14 @@ struct Entry {
     slots: Vec<Slot>,
     /// Voice-major: `inbufs[v * slots.len() + k]`.
     inbufs: Vec<Vec<f32>>,
-    /// Fade-in gain of each voice's outputs, 0..1; < 1 only for voices added to an existing
-    /// node (a mono source broadcast into them would otherwise step in).
+    /// Output gain of each voice, 0..1. It ramps up to 1 for voices below `voices` (voices
+    /// added to an existing node fade in: a mono source broadcast into them would otherwise
+    /// step in) and down to 0 for draining voices (`voices..run`).
     vfade: [f32; MAX_VOICES],
 }
 
-/// How consumer voice `v` (of `cv`) reads a slot whose source had `sv` voices when
-/// linked (the source may have fewer now: voices it no longer has read as silence).
+/// How consumer voice `v` (of `cv` running) reads a slot whose source had `sv` voices
+/// when linked (the source may run fewer now: voices it no longer has read as silence).
 enum Read {
     Voice(usize),
     Sum,
@@ -87,10 +92,10 @@ fn read_block(left: &[Entry], r: Resolved, sv: usize, cv: usize, v: usize, buf: 
     };
     let s = &left[p];
     match read_rule(sv, cv, v) {
-        Read::Voice(u) if u < s.voices => buf.copy_from_slice(&s.outs[u * s.nout + o][..n]),
+        Read::Voice(u) if u < s.run => buf.copy_from_slice(&s.outs[u * s.nout + o][..n]),
         Read::Sum => {
             buf.copy_from_slice(&s.outs[o][..n]);
-            for u in 1..sv.min(s.voices) {
+            for u in 1..sv.min(s.run) {
                 for (d, x) in buf.iter_mut().zip(&s.outs[u * s.nout + o][..n]) {
                     *d += *x;
                 }
@@ -106,8 +111,8 @@ fn read_sample(left: &[Entry], r: Resolved, sv: usize, cv: usize, v: usize, k: u
     let Some((p, o)) = r else { return 0.0 };
     let s = &left[p];
     match read_rule(sv, cv, v) {
-        Read::Voice(u) if u < s.voices => s.outs[u * s.nout + o][k],
-        Read::Sum => (0..sv.min(s.voices)).map(|u| s.outs[u * s.nout + o][k]).sum(),
+        Read::Voice(u) if u < s.run => s.outs[u * s.nout + o][k],
+        Read::Sum => (0..sv.min(s.run)).map(|u| s.outs[u * s.nout + o][k]).sum(),
         Read::Voice(_) | Read::Silence => 0.0,
     }
 }
@@ -329,6 +334,7 @@ impl Engine {
             id,
             code,
             voices: 1,
+            run: 1,
             nout,
             shared: dsps.first().map_or(false, |d| d.shared_voices()),
             dsps,
@@ -402,16 +408,17 @@ impl Engine {
     /// Test hook: a node's recursive state (see `Dsp::state`), its voices concatenated.
     #[cfg(test)]
     pub fn node_state(&self, id: u32) -> Vec<f32> {
-        self.entries.iter().find(|e| e.id == id).map_or(Vec::new(), |e| e.dsps.iter().flat_map(|d| d.state()).collect())
+        self.entries.iter().find(|e| e.id == id).map_or(Vec::new(), |e| e.dsps.iter().take(e.run).flat_map(|d| d.state()).collect())
     }
 
-    /// Test hook: one voice of one output over the last block (empty when absent).
+    /// Test hook: one voice of one output over the last block (empty when absent or no
+    /// longer running).
     #[cfg(test)]
     pub fn node_out(&self, id: u32, out: usize, voice: usize) -> Vec<f32> {
         self.entries
             .iter()
             .find(|e| e.id == id)
-            .filter(|e| out < e.nout && voice < e.voices)
+            .filter(|e| out < e.nout && voice < e.run)
             .map_or(Vec::new(), |e| e.outs[voice * e.nout + out][..self.tap_len].to_vec())
     }
 
@@ -428,8 +435,14 @@ impl Engine {
         }
         for i in 0..self.entries.len() {
             let (left, rest) = self.entries.split_at_mut(i);
-            let Entry { id, voices, nout, dsps, shared, outs, slots, inbufs, vfade, .. } = &mut rest[0];
-            let (cv, nout, ns) = (*voices, *nout, slots.len());
+            let Entry { id, voices, run, nout, dsps, shared, outs, slots, inbufs, vfade, .. } = &mut rest[0];
+            // a draining voice that ended the last block silent stops (consumers later in this
+            // block read silence for it, which is what it ended on)
+            while *run > *voices && vfade[*run - 1] <= 0.0 {
+                *run -= 1;
+            }
+            // `cv` is the running count: draining voices read their inputs like the others
+            let (cv, voices, nout, ns) = (*run, *voices, *nout, slots.len());
             for (k, slot) in slots.iter_mut().enumerate() {
                 if slot.fade >= 1.0 {
                     for v in 0..cv {
@@ -483,17 +496,25 @@ impl Engine {
                 }
             }
             for (v, g) in vfade.iter_mut().enumerate().take(cv) {
-                if *g < 1.0 {
-                    let g0 = *g;
-                    for o in outs[v * nout..(v + 1) * nout].iter_mut() {
-                        let mut f = g0;
-                        for x in o[..frames].iter_mut() {
-                            f = (f + inc).min(1.0);
-                            *x *= f;
-                        }
-                        *g = f;
+                let up = v < voices;
+                if up && *g >= 1.0 {
+                    continue;
+                }
+                let g0 = *g;
+                // the drain lands on exactly 0 after CROSSFADE_MS (no rounding residue)
+                let ramp = |f: f32| if up { (f + inc).min(1.0) } else if f - inc < 0.5 * inc { 0.0 } else { f - inc };
+                for o in outs[v * nout..(v + 1) * nout].iter_mut() {
+                    let mut f = g0;
+                    for x in o[..frames].iter_mut() {
+                        f = ramp(f);
+                        *x *= f;
                     }
                 }
+                let mut f = g0;
+                for _ in 0..frames {
+                    f = ramp(f);
+                }
+                *g = f;
             }
             let mut flagged = false;
             for o in outs[..cv * nout].iter_mut() {
@@ -516,7 +537,7 @@ impl Engine {
         let out = &mut self.out[..frames];
         out.fill(0.0);
         for e in self.entries.iter().filter(|e| e.code == TYPE_OUTPUT && e.nout > 0) {
-            for v in 0..e.voices {
+            for v in 0..e.run {
                 for (d, s) in out.iter_mut().zip(&e.outs[v * e.nout][..frames]) {
                     *d += *s;
                 }
@@ -540,7 +561,7 @@ impl Engine {
         tap.fill(0.0);
         if let Some((id, o)) = self.tap_sel {
             if let Some(e) = self.entries.iter().find(|e| e.id == id && o < e.nout) {
-                for v in 0..e.voices {
+                for v in 0..e.run {
                     for (d, s) in tap.iter_mut().zip(&e.outs[v * e.nout + o][..frames]) {
                         *d += *s;
                     }
@@ -551,29 +572,37 @@ impl Engine {
     }
 }
 
-/// Sets a node's voice count: voices 0..min(old, n) keep their state, added voices get
-/// fresh instances and zeroed buffers (fading in when `fade_new`), dropped voices go.
+/// Sets a node's voice count. Voices 0..min(running, n) keep their state; removed voices
+/// keep running while they drain (gain ramping to 0 in `process`); a node growing again
+/// during a drain reuses its draining voices (their gain ramps back up from where it is);
+/// voices beyond those get fresh instances and zeroed buffers (fading in when `fade_new`).
+/// A shared-voices node (Keyboard) drops removed voices at once (its consumers drain) and
+/// starts its new voices silent itself: no gain ramps.
 fn set_voices(e: &mut Entry, n: usize, sr: f32, fade_new: bool) {
-    let old = e.voices;
+    // `live`: voices whose state stays; `keep`: voices running from now on. Voices past
+    // `live` (a finished drain) are freed here, since `process` only lowers `run`.
+    // A shared-voices node and an absent type (nothing to drain) change at once.
+    let at_once = e.shared || e.dsps.is_empty();
+    let (live, keep) = if at_once { (e.voices.min(n), n) } else { (e.run, e.run.max(n)) };
     if e.shared {
         e.dsps[0].set_voices(n);
     } else if !e.dsps.is_empty() {
-        e.dsps.truncate(n);
-        for v in e.dsps.len()..n {
+        e.dsps.truncate(live);
+        for v in live..keep {
             if let Some((d, _, _)) = make_node(e.code, sr, v) {
                 e.dsps.push(d);
             }
         }
     }
     let ns = e.slots.len();
-    e.outs.truncate(n * e.nout);
-    e.outs.resize_with(n * e.nout, || vec![0.0; MAX_FRAMES]);
-    e.inbufs.truncate(n * ns);
-    e.inbufs.resize_with(n * ns, || vec![0.0; MAX_FRAMES]);
-    // a shared-voices node (Keyboard) starts its new voices silent itself: no fade-in here
+    e.outs.truncate(live * e.nout);
+    e.outs.resize_with(keep * e.nout, || vec![0.0; MAX_FRAMES]);
+    e.inbufs.truncate(live * ns);
+    e.inbufs.resize_with(keep * ns, || vec![0.0; MAX_FRAMES]);
     let fade = fade_new && !e.shared;
-    for v in old..n {
+    for v in live..keep {
         e.vfade[v] = if fade { 0.0 } else { 1.0 };
     }
     e.voices = n;
+    e.run = keep;
 }
