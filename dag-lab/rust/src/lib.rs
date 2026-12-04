@@ -1,4 +1,5 @@
 pub mod engine;
+pub mod ffi;
 pub mod limiter;
 pub mod node;
 pub mod nodes;
@@ -14,3 +15,6 @@ mod engine_tests;
 
 #[cfg(test)]
 mod nodes_tests;
+
+#[cfg(test)]
+mod bench_tests;

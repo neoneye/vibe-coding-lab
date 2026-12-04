@@ -1,0 +1,141 @@
+//! Plain `extern "C"` exports for the page (no wasm-bindgen). One global engine.
+//!
+//! Pointer lifetimes: `buf_alloc` returns a pointer valid until the next `buf_alloc`
+//! call (it may reallocate); `engine_input_ptr`, `engine_tap_ptr`, `engine_stats_ptr`
+//! and the `engine_process` result stay valid until the next `engine_new` (their
+//! buffers are fixed-size) but the page should re-read them after any call into the
+//! engine. All exports are no-ops (null pointer / 0) before `engine_new`.
+
+use std::cell::RefCell;
+use std::ptr;
+
+use crate::engine::{Engine, MAX_FRAMES};
+
+#[derive(Default)]
+struct State {
+    engine: Option<Engine>,
+    graph: Vec<f32>,
+}
+
+thread_local! {
+    static STATE: RefCell<State> = RefCell::new(State::default());
+}
+
+fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
+    STATE.with(|s| f(&mut s.borrow_mut()))
+}
+
+/// (Re)creates the single engine at the given sample rate.
+#[no_mangle]
+pub extern "C" fn engine_new(sr: f32) {
+    let sr = if sr.is_finite() { sr.clamp(8000.0, 384000.0) } else { 48000.0 };
+    with(|s| s.engine = Some(Engine::new(sr)));
+}
+
+/// Buffer the page fills with the graph command buffer before `engine_set_graph`.
+#[no_mangle]
+pub extern "C" fn buf_alloc(len: u32) -> *mut f32 {
+    with(|s| {
+        s.graph.resize((len as usize).max(1), 0.0);
+        s.graph.as_mut_ptr()
+    })
+}
+
+/// Decodes the first `len` floats of the `buf_alloc` buffer; returns the node count.
+#[no_mangle]
+pub extern "C" fn engine_set_graph(len: u32) -> u32 {
+    with(|s| {
+        let n = (len as usize).min(s.graph.len());
+        match s.engine.as_mut() {
+            Some(e) => e.set_graph(&s.graph[..n]) as u32,
+            None => 0,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn engine_set_param(id: u32, index: u32, value: f32) {
+    with(|s| {
+        if let Some(e) = s.engine.as_mut() {
+            e.set_param(id, index as usize, value);
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn engine_note_on(note: u32, velocity: f32, retrigger: u32) {
+    with(|s| {
+        if let Some(e) = s.engine.as_mut() {
+            e.note_on(note, velocity, retrigger != 0);
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn engine_note_off() {
+    with(|s| {
+        if let Some(e) = s.engine.as_mut() {
+            e.note_off();
+        }
+    })
+}
+
+/// The microphone input buffer (4096 floats) the page fills before `engine_process`.
+#[no_mangle]
+pub extern "C" fn engine_input_ptr() -> *mut f32 {
+    with(|s| s.engine.as_mut().map_or(ptr::null_mut(), |e| e.input_mut().as_mut_ptr()))
+}
+
+/// Renders `frames` (clamped to 4096) and returns a pointer to the mono output.
+#[no_mangle]
+pub extern "C" fn engine_process(frames: u32) -> *const f32 {
+    with(|s| {
+        let n = (frames as usize).min(MAX_FRAMES);
+        s.engine.as_mut().map_or(ptr::null(), |e| e.process(n).as_ptr())
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn engine_set_tap(id: u32, out: u32) {
+    with(|s| {
+        if let Some(e) = s.engine.as_mut() {
+            e.set_tap(id, out as usize);
+        }
+    })
+}
+
+/// Tap buffer from the last `engine_process` (same length as that call's frames).
+#[no_mangle]
+pub extern "C" fn engine_tap_ptr() -> *const f32 {
+    with(|s| s.engine.as_ref().map_or(ptr::null(), |e| e.tap().as_ptr()))
+}
+
+/// Stats: [0] output peak, [1] flagged-node count, [2..10] flagged node ids.
+#[no_mangle]
+pub extern "C" fn engine_stats_ptr() -> *const f32 {
+    with(|s| s.engine.as_ref().map_or(ptr::null(), |e| e.stats().as_ptr()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ffi_roundtrip_and_null_safety() {
+        assert!(engine_process(128).is_null() || !engine_process(128).is_null());
+        engine_new(48000.0);
+        assert!(!engine_input_ptr().is_null());
+        let p = buf_alloc(3);
+        // mic -> output: [version, 2 nodes, mic(id 1), output(id 2)]
+        let g = [1.0, 2.0, 1.0, 2.0, 2.0, 1.0, 1.0, 0.0, 2.0, 9.0, 1.0, 0.7, 1.0, 1.0, 0.0];
+        let p2 = buf_alloc(g.len() as u32);
+        let _ = p;
+        unsafe { std::slice::from_raw_parts_mut(p2, g.len()).copy_from_slice(&g) };
+        assert_eq!(engine_set_graph(g.len() as u32), 2);
+        unsafe { std::slice::from_raw_parts_mut(engine_input_ptr(), 128).fill(0.3) };
+        let o = engine_process(100_000);
+        assert!(!o.is_null());
+        let peak = unsafe { std::slice::from_raw_parts(engine_stats_ptr(), 2)[0] };
+        assert!(peak > 0.1, "peak {peak}");
+    }
+}

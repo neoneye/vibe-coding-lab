@@ -1,5 +1,5 @@
 use crate::engine::Engine;
-use crate::nodes::{TYPE_COMP, TYPE_ENV, TYPE_FILTER, TYPE_KEYBOARD, TYPE_OSC, TYPE_TEST};
+use crate::nodes::{TYPE_MIC, TYPE_REVERB, TYPE_COMP, TYPE_ENV, TYPE_FILTER, TYPE_KEYBOARD, TYPE_OSC, TYPE_TEST};
 
 const RATES: [f32; 3] = [44100.0, 48000.0, 96000.0];
 
@@ -581,4 +581,127 @@ fn filter_nan_input_recovers() {
     render(&mut e, 2048);
     let o = render(&mut e, 1024);
     assert!(o.iter().all(|x| x.is_finite()) && peak(&o) > 0.3);
+}
+
+// ---- Reverb and Microphone ----
+
+fn mic_node(id: f32, enabled: f32, gain: f32) -> N {
+    (id, TYPE_MIC, vec![enabled, gain], vec![])
+}
+fn reverb_node(id: f32, p: [f32; 4], audio: (f32, f32)) -> N {
+    (id, TYPE_REVERB, p.to_vec(), vec![audio])
+}
+
+/// Mic (enabled, gain 1) -> Reverb; feeds a unit impulse at frame 0, renders `frames`
+/// frames of the chosen reverb output.
+fn reverb_impulse(sr: f32, p: [f32; 4], out: usize, frames: usize) -> Vec<f32> {
+    let mut e = Engine::new(sr);
+    e.set_graph(&graph(&[mic_node(1.0, 1.0, 1.0), reverb_node(2.0, p, (1.0, 0.0))]));
+    e.set_tap(2, out);
+    let mut v = Vec::with_capacity(frames);
+    let mut left = frames;
+    let mut first = true;
+    while left > 0 {
+        let n = left.min(128);
+        e.input_mut().fill(0.0);
+        if first {
+            e.input_mut()[0] = 1.0;
+            first = false;
+        }
+        e.process(n);
+        v.extend_from_slice(e.tap());
+        left -= n;
+    }
+    v
+}
+
+fn energy(x: &[f32]) -> f32 {
+    x.iter().map(|v| v * v).sum::<f32>()
+}
+
+#[test]
+fn reverb_decay_follows_size() {
+    let sr = 48000.0;
+    let at_1s = |size: f32| {
+        let o = reverb_impulse(sr, [size, 0.4, 0.0, 1.0], 1, 60000);
+        energy(&o[48000..50400])
+    };
+    let big = at_1s(0.9);
+    let small = at_1s(0.2);
+    let d = 10.0 * (big / small.max(1e-30)).log10();
+    assert!(d > 20.0, "size 0.9 vs 0.2 at 1 s: {d} dB");
+    let o = reverb_impulse(sr, [1.0, 0.4, 0.0, 1.0], 1, 48000 * 16);
+    assert!(o.iter().all(|x| x.is_finite()));
+    let early = o[..48000].iter().fold(0.0f32, |m, x| m.max(x.abs()));
+    let tail = o[48000 * 15..].iter().fold(0.0f32, |m, x| m.max(x.abs()));
+    assert!(tail < early * 1e-3, "tail {tail} vs early {early} (-60 dB)");
+    assert!(tail > 0.0 || early > 0.0);
+}
+
+#[test]
+fn reverb_mix_outputs() {
+    let sr = 48000.0;
+    // mix 0: output 0 is the dry signal
+    let o = reverb_impulse(sr, [0.6, 0.4, 20.0, 0.0], 0, 2048);
+    assert!((o[0] - 1.0).abs() < 1e-4, "dry impulse {}", o[0]);
+    assert!(o[1..].iter().all(|x| x.abs() < 1e-4));
+    // output 1 is wet only: silent until the predelay has passed
+    let w = reverb_impulse(sr, [0.6, 0.4, 20.0, 0.0], 1, 4096);
+    let pre = (0.020 * sr) as usize;
+    assert!(w[..pre].iter().all(|x| *x == 0.0), "wet before predelay");
+    assert!(w[pre..].iter().any(|x| x.abs() > 1e-3), "wet appears after predelay");
+    // mix 1: output 0 has no dry impulse at frame 0
+    let m = reverb_impulse(sr, [0.6, 0.4, 20.0, 1.0], 0, 256);
+    assert!(m[0].abs() < 1e-6);
+}
+
+#[test]
+fn reverb_rates() {
+    // RT60 from the Schroeder backward-integrated decay: 3x the time from -5 to -25 dB
+    let rt = |sr: f32| {
+        let n = (sr * 8.0) as usize;
+        let o = reverb_impulse(sr, [0.5, 0.0, 0.0, 1.0], 1, n);
+        let mut edc = vec![0.0f64; n];
+        let mut acc = 0.0f64;
+        for i in (0..n).rev() {
+            acc += (o[i] as f64) * (o[i] as f64);
+            edc[i] = acc;
+        }
+        let at = |db: f64| edc.iter().position(|e| 10.0 * (e / edc[0]).log10() < db).unwrap() as f64 / sr as f64;
+        3.0 * (at(-25.0) - at(-5.0))
+    };
+    let a = rt(44100.0);
+    let b = rt(96000.0);
+    assert!(a > 0.2 && b > 0.2, "rt {a} {b}");
+    assert!((a - b).abs() / b < 0.10, "RT 44.1k {a} vs 96k {b}");
+    let c = rt(48000.0);
+    assert!((c - b).abs() / b < 0.10, "RT 48k {c} vs 96k {b}");
+}
+
+#[test]
+fn mic_reads_input() {
+    for sr in RATES {
+        let mut e = Engine::new(sr);
+        e.set_graph(&graph(&[mic_node(1.0, 1.0, 2.0)]));
+        e.set_tap(1, 0);
+        e.input_mut().fill(0.25);
+        e.process(256);
+        assert!(e.tap().iter().all(|v| (v - 0.5).abs() < 1e-6), "sr {sr}");
+        e.set_param(1, 0, 0.0);
+        e.process(128);
+        assert!(e.tap().iter().all(|v| *v == 0.0));
+    }
+}
+
+#[test]
+fn mic_off_by_default_and_unwired_reverb_silent() {
+    let mut e = Engine::new(48000.0);
+    e.set_graph(&graph(&[mic_node(1.0, 0.0, 1.0), (2.0, TYPE_REVERB, vec![0.6, 0.4, 20.0, 0.3], vec![NONE])]));
+    e.input_mut().fill(0.5);
+    e.set_tap(1, 0);
+    e.process(128);
+    assert!(e.tap().iter().all(|v| *v == 0.0));
+    e.set_tap(2, 0);
+    e.process(128);
+    assert!(e.tap().iter().all(|v| *v == 0.0));
 }

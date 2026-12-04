@@ -3,9 +3,11 @@ pub mod compressor;
 pub mod envelope;
 pub mod filter;
 pub mod keyboard;
+pub mod mic;
 pub mod mix;
 pub mod oscillator;
 pub mod output;
+pub mod reverb;
 #[cfg(test)]
 pub mod test_node;
 
@@ -13,11 +15,13 @@ use crate::node::Dsp;
 
 pub const TYPE_KEYBOARD: u32 = 0;
 pub const TYPE_OSC: u32 = 1;
+pub const TYPE_MIC: u32 = 2;
 pub const TYPE_ENV: u32 = 3;
 pub const TYPE_AMP: u32 = 4;
 pub const TYPE_MIX: u32 = 5;
 pub const TYPE_FILTER: u32 = 6;
 pub const TYPE_COMP: u32 = 7;
+pub const TYPE_REVERB: u32 = 8;
 pub const TYPE_OUTPUT: u32 = 9;
 #[cfg(test)]
 pub const TYPE_TEST: u32 = 99;
@@ -28,11 +32,13 @@ pub fn make_node(type_code: u32, sr: f32) -> Option<(Box<dyn Dsp>, usize, usize)
     match type_code {
         TYPE_KEYBOARD => Some((Box::new(keyboard::Keyboard::new(sr)), 3, 0)),
         TYPE_OSC => Some((Box::new(oscillator::Oscillator::new(sr)), 1, 2)),
+        TYPE_MIC => Some((Box::new(mic::Mic::new(sr)), 1, 0)),
         TYPE_ENV => Some((Box::new(envelope::Envelope::new(sr)), 1, 1)),
         TYPE_AMP => Some((Box::new(amp::Amp::new(sr)), 1, 2)),
         TYPE_MIX => Some((Box::new(mix::Mix::new(sr)), 1, 4)),
         TYPE_FILTER => Some((Box::new(filter::Filter::new(sr)), 4, 2)),
         TYPE_COMP => Some((Box::new(compressor::Compressor::new(sr)), 2, 2)),
+        TYPE_REVERB => Some((Box::new(reverb::Reverb::new(sr)), 2, 1)),
         // Output keeps one internal (volume-scaled) output that the engine sums.
         TYPE_OUTPUT => Some((Box::new(output::Output::new(sr)), 1, 1)),
         #[cfg(test)]
