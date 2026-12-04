@@ -1,5 +1,5 @@
 use crate::engine::Engine;
-use crate::nodes::{TYPE_ENV, TYPE_KEYBOARD, TYPE_OSC, TYPE_TEST};
+use crate::nodes::{TYPE_COMP, TYPE_ENV, TYPE_FILTER, TYPE_KEYBOARD, TYPE_OSC, TYPE_TEST};
 
 const RATES: [f32; 3] = [44100.0, 48000.0, 96000.0];
 
@@ -278,4 +278,240 @@ fn env_rising_edge_only() {
         let o = render(&mut e, secs(sr, 1.0));
         assert_eq!(attacks(&o), 2, "sr {sr}");
     }
+}
+
+// ---- Filter and Compressor ----
+
+fn sine_src(id: f32, amp: f32, freq: f32) -> N {
+    (id, TYPE_TEST, vec![3.0, amp, freq], vec![])
+}
+fn filter_node(id: f32, p: [f32; 3], audio: (f32, f32), modsrc: (f32, f32)) -> N {
+    (id, TYPE_FILTER, p.to_vec(), vec![audio, modsrc])
+}
+fn rms(x: &[f32]) -> f32 {
+    (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt()
+}
+fn db(x: f32) -> f32 {
+    20.0 * x.log10()
+}
+/// Gain in dB of filter output `out` for a sine of `freq`, measured after settling.
+fn filter_gain_db(sr: f32, freq: f32, p: [f32; 3], out: usize, modv: Option<f32>) -> f32 {
+    let mut nodes = vec![sine_src(1.0, 1.0, freq)];
+    let mut modlink = NONE;
+    if let Some(m) = modv {
+        nodes.push(konst(3.0, m));
+        modlink = (3.0, 0.0);
+    }
+    nodes.push(filter_node(2.0, p, (1.0, 0.0), modlink));
+    let mut e = Engine::new(sr);
+    e.set_graph(&graph(&nodes));
+    e.set_tap(2, out);
+    render(&mut e, secs(sr, 0.3));
+    let o = render(&mut e, secs(sr, 0.2));
+    db(rms(&o) * std::f32::consts::SQRT_2)
+}
+
+#[test]
+fn filter_lowpass_minus3db() {
+    for sr in RATES {
+        let p = [1000.0, 0.0, 0.0];
+        let g = filter_gain_db(sr, 1000.0, p, 0, None);
+        assert!((g + 3.0).abs() < 1.0, "sr {sr} at cutoff {g}");
+        let g = filter_gain_db(sr, 100.0, p, 0, None);
+        assert!(g > -0.5 && g < 0.0, "sr {sr} 100 Hz {g}");
+        let g = filter_gain_db(sr, 10000.0, p, 0, None);
+        assert!(g < -35.0, "sr {sr} 10 kHz {g}");
+    }
+}
+
+#[test]
+fn filter_highpass() {
+    for sr in RATES {
+        let p = [1000.0, 0.0, 0.0];
+        let g = filter_gain_db(sr, 1000.0, p, 1, None);
+        assert!((g + 3.0).abs() < 1.0, "sr {sr} at cutoff {g}");
+        let g = filter_gain_db(sr, 10000.0, p, 1, None);
+        assert!(g > -0.5 && g < 0.0, "sr {sr} 10 kHz {g}");
+        let g = filter_gain_db(sr, 100.0, p, 1, None);
+        assert!(g < -35.0, "sr {sr} 100 Hz {g}");
+    }
+}
+
+#[test]
+fn filter_four_outputs() {
+    let sr = 48000.0;
+    let (cutoff, res) = (1500.0f32, 0.6f32);
+    let k = std::f32::consts::SQRT_2 * (1.0 - 0.985 * res);
+    let mut outs = vec![];
+    for out in 0..4 {
+        let mut e = Engine::new(sr);
+        e.set_graph(&graph(&[sine_src(1.0, 0.8, 700.0), filter_node(2.0, [cutoff, res, 0.0], (1.0, 0.0), NONE)]));
+        e.set_tap(2, out);
+        outs.push(render(&mut e, 4000));
+    }
+    let mut e = Engine::new(sr);
+    e.set_graph(&graph(&[sine_src(1.0, 0.8, 700.0)]));
+    e.set_tap(1, 0);
+    let input = render(&mut e, 4000);
+    for i in 0..4000 {
+        let sum = outs[0][i] + outs[1][i] + k * outs[2][i];
+        assert!((sum - input[i]).abs() < 1e-3, "i {i}: {sum} vs {}", input[i]);
+        // notch = LP + HP
+        assert!((outs[3][i] - outs[0][i] - outs[1][i]).abs() < 1e-3);
+    }
+    // the band-pass is not the low-pass
+    assert!(outs[2].iter().zip(&outs[0]).any(|(a, b)| (a - b).abs() > 0.05));
+}
+
+#[test]
+fn filter_mod_and_clamp() {
+    for sr in RATES {
+        let p = [1000.0, 0.0, 1.0];
+        let g = filter_gain_db(sr, 2000.0, p, 0, Some(1.0));
+        assert!((g + 3.0).abs() < 1.0, "sr {sr} mod doubles cutoff: {g}");
+        let g = filter_gain_db(sr, 1000.0, p, 0, Some(1.0));
+        assert!(g > -1.5, "1 kHz passes when cutoff is 2 kHz: {g}");
+        // cutoff 20000 stays finite and bounded
+        let mut e = Engine::new(sr);
+        e.set_graph(&graph(&[sine_src(1.0, 1.0, 5000.0), filter_node(2.0, [20000.0, 0.5, 0.0], (1.0, 0.0), NONE)]));
+        for out in 0..4 {
+            e.set_tap(2, out);
+            let o = render(&mut e, 4096);
+            assert!(o.iter().all(|x| x.is_finite() && x.abs() < 10.0), "sr {sr} out {out}");
+        }
+        assert_eq!(e.stats()[2], 0.0);
+        // clamp: cutoff 20000 behaves like 0.45*sr, mod can push beyond without blowing up
+        let g = filter_gain_db(sr, 1000.0, [20000.0, 0.0, 8.0], 0, Some(1.0));
+        assert!(g.is_finite() && g > -1.0 && g < 1.0, "{g}");
+    }
+}
+
+#[test]
+fn filter_fast_sweep_stable() {
+    for sr in RATES {
+        let mut e = Engine::new(sr);
+        e.set_graph(&graph(&[
+            sine_src(1.0, 1.0, 1000.0),
+            sine_src(3.0, 1.0, 137.0),
+            filter_node(2.0, [632.0, 0.95, 5.0], (1.0, 0.0), (3.0, 0.0)),
+        ]));
+        for out in 0..4 {
+            e.set_tap(2, out);
+            let o = render(&mut e, secs(sr, 1.0));
+            assert!(o.iter().all(|x| x.is_finite()), "sr {sr} out {out}");
+            let m = o.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!(m < 10.0, "sr {sr} out {out} max {m}");
+        }
+    }
+}
+
+/// threshold, ratio, knee, attack, release, makeup
+fn comp_node(id: f32, p: [f32; 6], audio: (f32, f32), side: (f32, f32)) -> N {
+    (id, TYPE_COMP, p.to_vec(), vec![audio, side])
+}
+fn amp_of_db(d: f32) -> f32 {
+    10f32.powf(d / 20.0)
+}
+fn peak(x: &[f32]) -> f32 {
+    x.iter().fold(0.0f32, |m, v| m.max(v.abs()))
+}
+const COMP: [f32; 6] = [-24.0, 4.0, 0.0, 5.0, 150.0, 0.0];
+
+#[test]
+fn comp_static_curve() {
+    for sr in RATES {
+        for (level, expect) in [(-12.0f32, -21.0f32), (-30.0, -30.0)] {
+            let mut e = Engine::new(sr);
+            e.set_graph(&graph(&[sine_src(1.0, amp_of_db(level), 1000.0), comp_node(2.0, COMP, (1.0, 0.0), NONE)]));
+            e.set_tap(2, 0);
+            render(&mut e, secs(sr, 0.6));
+            let o = render(&mut e, secs(sr, 0.1));
+            let got = db(peak(&o));
+            assert!((got - expect).abs() < 0.5, "sr {sr} in {level} dB -> {got} (want {expect})");
+        }
+    }
+}
+
+#[test]
+fn comp_makeup_and_knee() {
+    let sr = 48000.0;
+    // makeup 6 dB lifts a below-threshold signal by 6 dB
+    let mut p = COMP;
+    p[5] = 6.0;
+    let mut e = Engine::new(sr);
+    e.set_graph(&graph(&[sine_src(1.0, amp_of_db(-30.0), 1000.0), comp_node(2.0, p, (1.0, 0.0), NONE)]));
+    e.set_tap(2, 0);
+    render(&mut e, secs(sr, 0.6));
+    let g = db(peak(&render(&mut e, 4800)));
+    assert!((g + 24.0).abs() < 0.5, "{g}");
+    // soft knee: at threshold with a 12 dB knee the reduction is (1-1/4)*(6^2)/(2*12) = 1.125 dB
+    let mut p = COMP;
+    p[2] = 12.0;
+    let mut e = Engine::new(sr);
+    e.set_graph(&graph(&[sine_src(1.0, amp_of_db(-24.0), 1000.0), comp_node(2.0, p, (1.0, 0.0), NONE)]));
+    e.set_tap(2, 0);
+    render(&mut e, secs(sr, 0.6));
+    let g = db(peak(&render(&mut e, 4800)));
+    assert!((g + 24.0 + 1.125).abs() < 0.4, "{g}");
+}
+
+#[test]
+fn comp_gain_reduction_output() {
+    let sr = 48000.0;
+    let mut e = Engine::new(sr);
+    e.set_graph(&graph(&[sine_src(1.0, amp_of_db(-6.0), 1000.0), comp_node(2.0, COMP, (1.0, 0.0), NONE)]));
+    e.set_tap(2, 1);
+    render(&mut e, secs(sr, 0.6));
+    let gr = render(&mut e, 480);
+    e.set_tap(2, 0);
+    let out = render(&mut e, 480);
+    let mut e2 = Engine::new(sr);
+    e2.set_graph(&graph(&[sine_src(1.0, amp_of_db(-6.0), 1000.0)]));
+    e2.set_tap(1, 0);
+    render(&mut e2, secs(sr, 0.6) + 480);
+    let inp = render(&mut e2, 480);
+    // the gain reduction is steady and positive; compare at the loudest samples
+    let mut checked = 0;
+    for i in 0..480 {
+        if inp[i].abs() > 0.3 {
+            let g = 1.0 - out[i] / inp[i];
+            assert!((g - gr[i]).abs() < 0.01, "i {i}: {g} vs {}", gr[i]);
+            checked += 1;
+        }
+    }
+    assert!(checked > 100);
+    assert!(gr[0] > 0.3 && gr[0] < 0.8, "{}", gr[0]);
+}
+
+#[test]
+fn comp_sidechain() {
+    let sr = 48000.0;
+    // quiet main (-40 dB) alone: no reduction
+    let mut e = Engine::new(sr);
+    e.set_graph(&graph(&[
+        sine_src(1.0, amp_of_db(-40.0), 500.0),
+        sine_src(3.0, amp_of_db(-6.0), 1000.0),
+        comp_node(2.0, COMP, (1.0, 0.0), NONE),
+    ]));
+    e.set_tap(2, 0);
+    render(&mut e, secs(sr, 0.6));
+    let alone = peak(&render(&mut e, 4800));
+    // loud sidechain ducks it
+    let mut e = Engine::new(sr);
+    e.set_graph(&graph(&[
+        sine_src(1.0, amp_of_db(-40.0), 500.0),
+        sine_src(3.0, amp_of_db(-6.0), 1000.0),
+        comp_node(2.0, COMP, (1.0, 0.0), (3.0, 0.0)),
+    ]));
+    e.set_tap(2, 0);
+    render(&mut e, secs(sr, 0.6));
+    let ducked = peak(&render(&mut e, 4800));
+    assert!((db(alone) + 40.0).abs() < 0.5, "{}", db(alone));
+    assert!(db(alone) - db(ducked) > 10.0, "{} vs {}", db(alone), db(ducked));
+    // empty sidechain: detects on the main signal
+    let mut e = Engine::new(sr);
+    e.set_graph(&graph(&[sine_src(1.0, amp_of_db(-12.0), 1000.0), comp_node(2.0, COMP, (1.0, 0.0), NONE)]));
+    e.set_tap(2, 0);
+    render(&mut e, secs(sr, 0.6));
+    assert!(db(peak(&render(&mut e, 4800))) < -18.0);
 }
