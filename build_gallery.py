@@ -13,6 +13,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 INDEX_PATH = os.path.join(SCRIPT_DIR, "index.html")
 SITEMAP_PATH = os.path.join(SCRIPT_DIR, "sitemap.xml")
 YAML_PATH = os.path.join(SCRIPT_DIR, "gallery.yaml")
+TAGS_PATH = os.path.join(SCRIPT_DIR, "gallery-tags.yaml")
 # Where GitHub Pages serves this repo. Every page names its address here as <link rel="canonical">, so that
 # foo/ and foo/index.html count as one page for search engines and link previews.
 SITE_URL = "https://neoneye.github.io/vibe-coding-lab/"
@@ -80,31 +81,91 @@ def find_projects():
     return projects
 
 
-def build_grid_html(projects, overrides):
-    """Build the HTML for the gallery grid."""
-    cards = []
-    for project in projects:
-        dirname = project["dir"]
-        title = overrides.get(dirname, auto_title(dirname))
-        screenshot = project["screenshot"]
-        if screenshot:
-            img = f'    <img src="{dirname}/{screenshot}" alt="{title}" loading="lazy">'
-        else:
-            img = f'    <img src="" alt="{title}" loading="lazy">'
-        card = (
-            f'  <a class="card" href="{dirname}/index.html">\n'
-            f'{img}\n'
-            f'    <div class="label">{title}</div>\n'
-            f'  </a>'
-        )
-        cards.append(card)
-    return (
-        "<!-- BEGIN GALLERY -->\n"
-        '<div class="grid">\n'
-        + "\n".join(cards)
-        + "\n</div>\n"
-        "<!-- END GALLERY -->"
-    )
+def load_tags():
+    """Read gallery-tags.yaml: the pinned folders, the tags in button order (id -> label) and each folder's tag ids."""
+    pinned, labels, tags = [], {}, {}
+    if not os.path.exists(TAGS_PATH):
+        return pinned, labels, tags
+    with open(TAGS_PATH, encoding="utf-8") as f:
+        for number, line in enumerate(f, 1):
+            line = line.strip()
+            if not line or line.startswith("#") or ":" not in line:
+                continue
+            key, value = (part.strip() for part in line.split(":", 1))
+            items = [v.strip() for v in value.split(",") if v.strip()]
+            if key == "pinned":
+                pinned = items
+            elif key.startswith("tag "):
+                labels[key[4:].strip()] = value
+            else:
+                tags[key] = items
+    return pinned, labels, tags
+
+
+def check_tags(projects, pinned, labels, tags):
+    """Warn about anything in gallery-tags.yaml that does not match the folders, so nothing drops out unnoticed."""
+    dirs = {p["dir"] for p in projects}
+    for p in projects:
+        if not tags.get(p["dir"]):
+            print(f"WARNING: {p['dir']} has no tags in gallery-tags.yaml")
+    for dirname, ids in tags.items():
+        if dirname not in dirs:
+            print(f"WARNING: gallery-tags.yaml has tags for {dirname}, which is not a project folder")
+        for tag in ids:
+            if tag not in labels:
+                print(f"WARNING: gallery-tags.yaml: {dirname} has unknown tag '{tag}'")
+    for dirname in pinned:
+        if dirname not in dirs:
+            print(f"WARNING: gallery-tags.yaml pins {dirname}, which is not a project folder")
+
+
+def read_description(dirname):
+    """The project's <meta name="description">, unescaped, or ''."""
+    with open(os.path.join(SCRIPT_DIR, dirname, "index.html"), encoding="utf-8") as f:
+        match = DESCRIPTION_RE.search(f.read())
+    return html.unescape(match.group(1)) if match else ""
+
+
+def card_html(project, title, ids, labels, pinned=False):
+    dirname, screenshot = project["dir"], project["screenshot"]
+    esc = html.escape(title, quote=True)
+    src = f"{dirname}/{screenshot}" if screenshot else ""
+    tag_text = " · ".join(html.escape(labels[t]) for t in ids if t in labels)
+    lines = [
+        f'  <a class="card" href="{dirname}/index.html" data-tags="{" ".join(ids)}">',
+        f'    <img src="{src}" alt="{esc}" loading="{"eager" if pinned else "lazy"}">',
+        f'    <div class="label">{esc}</div>',
+    ]
+    if pinned:
+        description = read_description(dirname)
+        if description:
+            lines.append(f'    <p class="about">{html.escape(description)}</p>')
+    if tag_text:
+        lines.append(f'    <div class="tags">{tag_text}</div>')
+    lines.append("  </a>")
+    return "\n".join(lines)
+
+
+def build_grid_html(projects, overrides, pinned=(), labels=None, tags=None):
+    """Build the HTML for the gallery: the pinned projects, a row of tag filters and the grid of every project.
+    The filters work by the data-tags on each card (script in index.html); without script every card shows."""
+    labels, tags = labels or {}, tags or {}
+    by_dir = {p["dir"]: p for p in projects}
+    title_of = lambda d: overrides.get(d, auto_title(d))
+    pinned_cards = [card_html(by_dir[d], title_of(d), tags.get(d, []), labels, pinned=True) for d in pinned if d in by_dir]
+    cards = [card_html(p, title_of(p["dir"]), tags.get(p["dir"], []), labels) for p in projects]
+    counts = {t: sum(1 for p in projects if t in tags.get(p["dir"], [])) for t in labels}
+    buttons = [f'  <button type="button" data-tag="" aria-pressed="true">All <span>{len(projects)}</span></button>']
+    buttons += [f'  <button type="button" data-tag="{t}" aria-pressed="false">{html.escape(label)} <span>{counts[t]}</span></button>'
+                for t, label in labels.items() if counts[t]]
+    parts = ["<!-- BEGIN GALLERY -->"]
+    if pinned_cards:
+        parts += ['<section class="pinned" aria-label="Pinned">', '<h2>Pinned</h2>', '<div class="grid pinned-grid">',
+                  *pinned_cards, "</div>", "</section>"]
+    if labels:
+        parts += ['<nav class="filters" aria-label="Filter by tag">', *buttons, "</nav>"]
+    parts += ['<div class="grid" id="all">', *cards, "</div>", "<!-- END GALLERY -->"]
+    return "\n".join(parts)
 
 
 BEGIN_MARKER = "<!-- BEGIN GALLERY -->"
@@ -331,7 +392,9 @@ def main():
         screenshot_status = p["screenshot"] or "NO SCREENSHOT"
         print(f"  {p['dir']:40s} -> {title}{marker}  [{screenshot_status}]")
 
-    grid_html = build_grid_html(projects, overrides)
+    pinned, labels, tags = load_tags()
+    check_tags(projects, pinned, labels, tags)
+    grid_html = build_grid_html(projects, overrides, pinned, labels, tags)
     rebuild_index(grid_html)
     print(f"\nRebuilt index.html with {len(projects)} gallery entries.")
 
