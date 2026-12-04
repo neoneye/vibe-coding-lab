@@ -545,7 +545,8 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgA39/fQBgCX9/f39/
     const NODE_TYPES = {
         keyboard: { code: 0, label: 'Keyboard', category: 'source', slots: [],
             outputs: [{ name: 'Pitch', kind: 'pitch', domain: 'audio' }, { name: 'Gate', kind: 'gate', domain: 'audio' }, { name: 'Velocity', kind: 'level', domain: 'audio' }],
-            params: [P('octave', 'Octave', -3, 3, 0, '', 'lin', { step: 1 }), P('glide', 'Glide', 0, 1000, 0, 'ms'), P('velocity', 'Velocity', 0, 1, 0.8)] },
+            params: [P('octave', 'Octave', -3, 3, 0, '', 'lin', { step: 1 }), P('glide', 'Glide', 0, 1000, 0, 'ms'), P('velocity', 'Velocity', 0, 1, 0.8),
+                P('voices', 'Voices', 1, 8, 8, '', 'lin', { step: 1 }), P('loop', 'Loop', 0, 20, 0, '', 'lin', { step: 1 }), P('tempo', 'Tempo', 40, 240, 120, 'BPM', 'lin', { step: 1 })] },
         osc: { code: 1, label: 'Oscillator', category: 'source', slots: ['Pitch', 'Pitch mod'], outputs: [A_OUT('Audio')],
             params: [P('wave', 'Wave', 0, 3, 1, '', 'lin', { step: 1, options: ['Sine', 'Saw', 'Square', 'Noise'] }), P('duty', 'Duty', 0.01, 0.99, 0.5),
                 P('freq', 'Frequency', 0.01, 20000, 220, 'Hz', 'log'), P('octave', 'Octave', -4, 4, 0, '', 'lin', { step: 1 }),
@@ -602,7 +603,21 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgA39/fQBgCX9/f39/
         const live = new Set();
         const visit = (id) => { if (live.has(id)) return; live.add(id); for (const l of links[id] || []) if (l) visit(l.srcId); };
         for (const n of nodes) if (n.type === 'output') visit(n.id);
-        return { order, links, extras, live };
+        // Voices per node: a Keyboard has its own count; Reverb, Compressor and Output merge to 1;
+        // everything else follows the widest of its connected inputs (1 with none).
+        const byId = new Map(nodes.map((n) => [n.id, n]));
+        const voices = {};
+        const voicesOf = (id) => {
+            if (id in voices) return voices[id];
+            voices[id] = 1; // guards a cycle
+            const n = byId.get(id);
+            let v = 1;
+            if (n.type === 'keyboard') v = Math.max(1, Math.min(8, Math.round(n.params.voices) || 1));
+            else if (n.type !== 'reverb' && n.type !== 'comp' && n.type !== 'output') for (const l of links[id]) if (l) v = Math.max(v, voicesOf(l.srcId));
+            return (voices[id] = v);
+        };
+        for (const n of nodes) voicesOf(n.id);
+        return { order, links, extras, live, voices };
     }
 
     function ancestors(links, id, into) {
@@ -617,12 +632,12 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgA39/fQBgCX9/f39/
         const byId = new Map(nodes.map((n) => [n.id, n]));
         const include = new Set(resolved.live);
         if (tapId != null && byId.has(tapId)) ancestors(resolved.links, tapId, include);
-        const out = [1, 0];
+        const out = [2, 0];
         let count = 0;
         for (const id of resolved.order) {
             if (!include.has(id)) continue;
             const n = byId.get(id), t = NODE_TYPES[n.type];
-            out.push(n.id, t.code, t.params.length);
+            out.push(n.id, t.code, resolved.voices[id], t.params.length);
             for (const p of t.params) out.push(n.params[p.key]);
             const ls = resolved.links[id];
             out.push(ls.length);
@@ -668,6 +683,27 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgA39/fQBgCX9/f39/
         }
     }
 
+    // Held notes for polyphony: the engine allocates voices, so this only tracks which keys are down.
+    class HeldKeys {
+        constructor() { this.held = []; }
+        press(note) {
+            if (this.held.includes(note)) return false;
+            this.held.push(note);
+            return true;
+        }
+        release(note) {
+            const i = this.held.indexOf(note);
+            if (i < 0) return false;
+            this.held.splice(i, 1);
+            return true;
+        }
+        releaseAll() {
+            const all = this.held;
+            this.held = [];
+            return all;
+        }
+    }
+
     function remapPicksForDuplicate(clones, idMap) {
         for (const c of clones) {
             const next = {};
@@ -682,6 +718,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgA39/fQBgCX9/f39/
         const mk = (type, x, y, w, id) => { const n = makeNode(type, x + 2, y + 2, id); n.w = w; return n; };
         const kb = mk('keyboard', 0, 0, 8, 1);
         const osc = mk('osc', 0, 1, 4, 2);
+        osc.params.level = 0.2; // a four-note chord through the demo chain peaks near -6 dBFS (tuned when measured)
         const env = mk('env', 4, 1, 4, 3);
         env.pick[kb.id] = 1;
         const amp = mk('amp', 0, 2, 8, 4);
@@ -757,7 +794,17 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgA39/fQBgCX9/f39/
         const t = NODE_TYPES[n.type], p = n.params;
         let setting = '';
         switch (n.type) {
-            case 'keyboard': setting = p.octave ? (p.octave > 0 ? '+' : '') + p.octave : ''; break;
+            case 'keyboard': {
+                const parts = [];
+                if (p.octave) parts.push((p.octave > 0 ? '+' : '') + p.octave);
+                if (p.voices !== 1) parts.push('×' + p.voices);
+                if (p.loop) {
+                    const lp = globalThis.SynthCore && globalThis.SynthCore.LOOPS && globalThis.SynthCore.LOOPS[p.loop - 1];
+                    parts.push('· ' + (lp && lp.name ? lp.name : 'Loop ' + p.loop));
+                }
+                setting = parts.join(' ');
+                break;
+            }
             case 'osc': {
                 setting = (WAVE_SHORT[p.wave] || '') + (p.wave === 3 ? '' : ' ' + fmtHz(p.freq));
                 break;
@@ -820,7 +867,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgA39/fQBgCX9/f39/
             const r = resolveGraph(nodes);
             ok(r.live.has(1) && r.live.has(2) && r.live.has(3));
             ok(!r.live.has(4) && !r.live.has(5));
-            const ids = (buf) => { const s = []; let p = 2; for (let i = 0; i < buf[1]; i++) { s.push(buf[p]); const pc = buf[p + 2]; const sc = buf[p + 3 + pc]; p += 4 + pc + 2 * sc; } return s; };
+            const ids = (buf) => { const s = []; let p = 2; for (let i = 0; i < buf[1]; i++) { s.push(buf[p]); const pc = buf[p + 3]; const sc = buf[p + 4 + pc]; p += 5 + pc + 2 * sc; } return s; };
             eq(ids(encodeGraph(nodes, r, null)), [1, 2, 3]);
             eq(ids(encodeGraph(nodes, r, 5)), [1, 4, 2, 5, 3].sort((x, y) => r.order.indexOf(x) - r.order.indexOf(y)));
         };
@@ -829,16 +876,19 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgA39/fQBgCX9/f39/
             const r = resolveGraph(nodes);
             const b = encodeGraph(nodes, r, null);
             ok(b instanceof Float32Array);
-            eq(b[0], 1);
+            eq(b[0], 2);
             eq(b[1], r.live.size);
-            eq(b[3], 0); // first node: id at [2], typeCode at [3]
-            const pc = b[4]; // keyboard has no slots
-            eq(b[5 + pc], 0);
+            eq(b[3], 0); // first node: id at [2], typeCode at [3], voices at [4], paramCount at [5]
+            eq(b[4], 8, 'voices follow the typeCode');
+            const pc = b[5]; // keyboard has no slots
+            eq(pc, 6, 'the keyboard record carries 6 params');
+            eq(Array.from(b.slice(6, 12)), [0, 0, Math.fround(0.8), 8, 0, 120]);
+            eq(b[6 + pc], 0);
             // an empty slot encodes -1, 0
             const lone = [nd('amp', 0, 0, 4, 1), nd('output', 0, 1, 4, 2)];
             const lb = encodeGraph(lone, resolveGraph(lone), null);
-            // amp: id,type,pc,1 param,slotCount,(-1,0),(-1,0)
-            eq(Array.from(lb.slice(2, 11)), [1, 4, 1, 1, 2, -1, 0, -1, 0]);
+            // amp: id,type,voices,pc,1 param,slotCount,(-1,0),(-1,0)
+            eq(Array.from(lb.slice(2, 12)), [1, 4, 1, 1, 1, 2, -1, 0, -1, 0]);
         };
         T.monokeys_last_note = () => {
             const k = new MonoKeys();
@@ -848,6 +898,74 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgA39/fQBgCX9/f39/
             eq(k.release(60), { type: 'off' });
             k.press(60);
             eq(k.press(60), null);
+        };
+        T.voices_keyboard_param = () => {
+            const kb = nd('keyboard', 0, 0, 4, 1); kb.params.voices = 6;
+            eq(resolveGraph([kb]).voices[1], 6);
+        };
+        T.voices_merge_types = () => {
+            const kb = nd('keyboard', 0, 0, 4, 1); kb.params.voices = 8;
+            const o = nd('osc', 0, 1, 4, 2), a = nd('amp', 0, 2, 4, 3), rv = nd('reverb', 0, 3, 4, 4), out = nd('output', 0, 4, 4, 5);
+            const r = resolveGraph([kb, o, a, rv, out]);
+            eq([1, 2, 3, 4, 5].map((i) => r.voices[i]), [8, 8, 8, 1, 1]);
+            const kb2 = nd('keyboard', 0, 0, 4, 1), o2 = nd('osc', 0, 1, 4, 2), c = nd('comp', 0, 2, 4, 3);
+            eq(resolveGraph([kb2, o2, c]).voices[3], 1, 'compressor merges');
+        };
+        T.voices_max_of_inputs = () => {
+            const kb = nd('keyboard', 0, 0, 4, 1), o = nd('osc', 0, 1, 4, 2), free = nd('osc', 4, 0, 4, 3), amp = nd('amp', 0, 2, 8, 4);
+            const o2 = nd('osc', 4, 1, 4, 5);
+            // amp Audio slot: osc 2 (8 voices); Level slot: osc 5 (fed by free osc 3, mono)
+            const r = resolveGraph([kb, o, free, o2, amp]);
+            eq(r.voices[3], 1, 'a free osc is mono');
+            eq(r.voices[5], 1);
+            eq(r.voices[4], 8, 'poly audio + mono level');
+            const mic = nd('mic', 0, 0, 4, 9);
+            eq(resolveGraph([mic]).voices[9], 1);
+        };
+        T.voices_two_keyboards = () => {
+            const a = nd('keyboard', 0, 0, 4, 1), b = nd('keyboard', 4, 0, 4, 2), m = nd('mix', 0, 1, 8, 3);
+            a.params.voices = 8; b.params.voices = 4;
+            eq(resolveGraph([a, b, m]).voices[3], 8);
+        };
+        T.heldkeys = () => {
+            const k = new HeldKeys();
+            eq(k.press(60), true);
+            eq(k.press(60), false);
+            eq(k.release(61), false);
+            eq(k.press(64), true);
+            eq(k.release(64), true);
+            k.press(62);
+            eq(k.releaseAll(), [60, 62]);
+            eq(k.releaseAll(), []);
+            eq(k.release(60), false);
+        };
+        T.demo_keyboard_defaults = () => {
+            const kb = demoPatch()[0];
+            eq([kb.params.voices, kb.params.loop, kb.params.tempo], [8, 0, 120]);
+            eq(NODE_TYPES.keyboard.params.map((p) => p.key), ['octave', 'glide', 'velocity', 'voices', 'loop', 'tempo']);
+        };
+        T.load_patch_old_keyboard = () => {
+            const old = JSON.stringify([{ id: 1, type: 'keyboard', x: 0, y: 0, w: 4, params: { octave: 1, glide: 20, velocity: 0.5 } }]);
+            const kb = loadPatch(old)[0];
+            eq([kb.params.octave, kb.params.glide, kb.params.velocity], [1, 20, 0.5]);
+            eq([kb.params.voices, kb.params.loop, kb.params.tempo], [8, 0, 120]);
+        };
+        T.label_keyboard_voices_loop = () => {
+            const kb = nd('keyboard', 0, 0, 4, 1);
+            eq(nodeLabel(kb), 'Keyboard ×8');
+            kb.params.voices = 1; eq(nodeLabel(kb), 'Keyboard');
+            kb.params.voices = 4; kb.params.octave = 1; kb.params.loop = 3;
+            ok(/^Keyboard \+1 ×4 · \S/.test(nodeLabel(kb)), nodeLabel(kb));
+        };
+        T.transition_v2_keeps_voices = () => {
+            const ED = EngineDriver;
+            const prev = demoBuf(), next = demoBuf((ns) => { ns.find((n) => n.id === 7).x += 20; }, 7);
+            const mid = ED.decodeGraph(ED.transitionGraph(prev, next));
+            eq(mid.find((n) => n.id === 1).voices, 8);
+            eq(mid.find((n) => n.id === 6).voices, 1);
+            eq(mid.find((n) => n.id === 2).voices, 8);
+            eq(ED.decodeGraph(Float32Array.from([1, 0])), null, 'v1 buffers are rejected');
+            eq(Array.from(ED.encodeNodes(mid)).length, ED.transitionGraph(prev, next).length);
         };
         T.keymap_notes_and_octave = () => {
             eq(BASE_NOTE, 48);
@@ -946,8 +1064,8 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgA39/fQBgCX9/f39/
             eq(nodeLabel(n('mic')), 'Mic off');
             eq(nodeLabel(n('mic', { enabled: 1 })), 'Mic on');
             eq(nodeLabel(n('env')), 'Env');
-            eq(nodeLabel(n('keyboard')), 'Keyboard');
-            eq(nodeLabel(n('keyboard', { octave: 1 })), 'Keyboard +1');
+            eq(nodeLabel(n('keyboard')), 'Keyboard ×8');
+            eq(nodeLabel(n('keyboard', { octave: 1 })), 'Keyboard +1 ×8');
             eq(nodeLabel(n('comp')), 'Comp 4:1');
             eq(nodeLabel(n('output')), 'Output 70%');
             const named = n('amp'); named.name = 'Lead VCA';
@@ -967,7 +1085,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgA39/fQBgCX9/f39/
             eq(ED.transitionGraph(demoBuf(), demoBuf()), null);
             const plus = demoBuf((ns) => { ns.push(nd('osc', 30, 0, 4, 50)); ns.push(nd('output', 30, 1, 4, 51)); });
             eq(ED.transitionGraph(demoBuf(), plus), null, 'only added nodes');
-            eq(ED.transitionGraph(Float32Array.from([2, 0]), demoBuf()), null, 'undecodable previous graph');
+            eq(ED.transitionGraph(Float32Array.from([1, 0]), demoBuf()), null, 'undecodable previous graph');
         };
         T.transition_keeps_dropped_chain = () => {
             const ED = EngineDriver;
@@ -1063,15 +1181,15 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgA39/fQBgCX9/f39/
     })();
     // Self-contained (no outer names): Task 7 injects EngineDriver.toString() into the AudioWorklet.
     class EngineDriver {
-        // ---- graph buffers: [1, count, per node: id, code, paramCount, ...params, slotCount, ...(srcId, srcOut)]
+        // ---- graph buffers (v2): [2, count, per node: id, code, voices, paramCount, ...params, slotCount, ...(srcId, srcOut)]
         static decodeGraph(buf) {
-            if (!buf || buf.length < 2 || buf[0] !== 1) return null;
+            if (!buf || buf.length < 2 || buf[0] !== 2) return null;
             const n = buf[1], nodes = [];
             let p = 2;
             for (let i = 0; i < n; i++) {
-                if (p + 3 > buf.length) return null;
-                const id = buf[p], code = buf[p + 1], pc = buf[p + 2];
-                p += 3;
+                if (p + 4 > buf.length) return null;
+                const id = buf[p], code = buf[p + 1], voices = buf[p + 2], pc = buf[p + 3];
+                p += 4;
                 if (p + pc + 1 > buf.length) return null;
                 const params = Array.from(buf.slice(p, p + pc));
                 p += pc;
@@ -1080,14 +1198,14 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgA39/fQBgCX9/f39/
                 const links = [];
                 for (let k = 0; k < sc; k++) links.push([buf[p + 2 * k], buf[p + 2 * k + 1]]);
                 p += 2 * sc;
-                nodes.push({ id, code, params, links });
+                nodes.push({ id, code, voices, params, links });
             }
             return nodes;
         }
         static encodeNodes(nodes) {
-            const out = [1, nodes.length];
+            const out = [2, nodes.length];
             for (const n of nodes) {
-                out.push(n.id, n.code, n.params.length, ...n.params, n.links.length);
+                out.push(n.id, n.code, n.voices, n.params.length, ...n.params, n.links.length);
                 for (const [s, o] of n.links) out.push(s, o);
             }
             return Float32Array.from(out);
@@ -1103,7 +1221,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgA39/fQBgCX9/f39/
             if (!prev || !next) return null;
             const nextIds = new Set(next.map((n) => n.id));
             const dropped = prev.filter((n) => !nextIds.has(n.id))
-                .map((n) => (n.code === OUTPUT_CODE ? { id: n.id, code: n.code, params: n.params, links: n.links.map(() => [-1, 0]) } : n));
+                .map((n) => (n.code === OUTPUT_CODE ? { id: n.id, code: n.code, voices: n.voices, params: n.params, links: n.links.map(() => [-1, 0]) } : n));
             if (!dropped.length) return null;
             const prevLinks = new Map(prev.map((n) => [n.id, n.links]));
             const all = next.concat(dropped);
@@ -1240,7 +1358,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgA39/fQBgCX9/f39/
             return r;
         }
     }
-    globalThis.SynthCore = { NODE_TYPES, GRID, MAX_NODES, makeNode, nodeLabel, resolveGraph, encodeGraph, KEYMAP, BASE_NOTE, noteForCode, stepOctave, pianoCLabel, MonoKeys, remapPicksForDuplicate, loadPatch, demoPatch, SynthTests, EngineDriver };
+    globalThis.SynthCore = { NODE_TYPES, GRID, MAX_NODES, makeNode, nodeLabel, resolveGraph, encodeGraph, KEYMAP, BASE_NOTE, noteForCode, stepOctave, pianoCLabel, MonoKeys, HeldKeys, remapPicksForDuplicate, loadPatch, demoPatch, SynthTests, EngineDriver };
 })();
 </script>
 
