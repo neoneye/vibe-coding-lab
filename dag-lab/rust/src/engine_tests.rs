@@ -566,3 +566,42 @@ fn nan_flag_poly() {
     assert_eq!(e.stats()[2], 7.0);
     assert_eq!(e.stats()[3], 0.0);
 }
+
+#[test]
+fn source_voice_change_crossfades() {
+    // the link stays, only the source's voice count changes: each consumer voice fades
+    // from the old read rule (broadcast of voice 0) to the new one (its own voice)
+    for sr in RATES {
+        let mut e = Engine::new(sr);
+        let build = |n: usize| graph_v(&[(konst(1.0, 0.5), n), (vconst(2.0), 4), (amp(3.0, 1.0, 2.0), 4)]);
+        e.set_graph(&build(1));
+        let mut per: Vec<Vec<f32>> = vec![Vec::new(); 4];
+        let step = |e: &mut Engine, blocks: usize, per: &mut Vec<Vec<f32>>| {
+            for _ in 0..blocks {
+                e.process(128);
+                for (v, p) in per.iter_mut().enumerate() {
+                    p.extend(voice(e, 3, v));
+                }
+            }
+        };
+        step(&mut e, 10, &mut per);
+        e.set_graph(&build(4));
+        step(&mut e, 40, &mut per);
+        for (v, p) in per.iter().enumerate() {
+            assert!(max_step(p) < 0.01, "sr {sr} raise: voice {v} step {}", max_step(p));
+            let want = 0.5 * (v as f32 + 1.0);
+            assert!((p.last().unwrap() - want).abs() < 1e-4, "sr {sr} voice {v} ends at {}", p.last().unwrap());
+        }
+        // lowering back: voice 0 still exists in the source, so it stays continuous
+        // (voices 1..3 losing their source is the one allowed click)
+        let mut per: Vec<Vec<f32>> = vec![Vec::new(); 4];
+        step(&mut e, 1, &mut per);
+        e.set_graph(&build(1));
+        step(&mut e, 40, &mut per);
+        assert!(max_step(&per[0]) < 0.01, "sr {sr} lower: voice 0 step {}", max_step(&per[0]));
+        for (v, p) in per.iter().enumerate() {
+            let want = 0.5 * (v as f32 + 1.0);
+            assert!((p.last().unwrap() - want).abs() < 1e-4, "sr {sr} voice {v} back at {}", p.last().unwrap());
+        }
+    }
+}

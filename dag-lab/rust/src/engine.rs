@@ -19,9 +19,13 @@ type Resolved = Option<(usize, usize)>;
 struct Slot {
     cur: Link,
     cur_r: Resolved,
+    /// Voice count of `cur`'s source when it was linked: the read rule uses it, so a source
+    /// changing its voice count under an unchanged link crossfades like a rewire.
+    cur_sv: usize,
     /// Sources being faded out, with their weight at the start of the fade (weights sum
-    /// to 1 together with the incoming source's 0). Rewiring mid-fade keeps the blend.
-    olds: Vec<(Link, Resolved, f32)>,
+    /// to 1 together with the incoming source's 0) and the voice count they are read
+    /// with. Rewiring mid-fade keeps the blend.
+    olds: Vec<(Link, Resolved, f32, usize)>,
     /// 0..1; 1 = crossfade finished.
     fade: f32,
 }
@@ -46,7 +50,8 @@ struct Entry {
     vfade: [f32; MAX_VOICES],
 }
 
-/// How consumer voice `v` (of `cv`) reads a slot whose source has `sv` voices.
+/// How consumer voice `v` (of `cv`) reads a slot whose source had `sv` voices when
+/// linked (the source may have fewer now: voices it no longer has read as silence).
 enum Read {
     Voice(usize),
     Sum,
@@ -68,37 +73,37 @@ fn read_rule(sv: usize, cv: usize, v: usize) -> Read {
     }
 }
 
-/// Fills `buf` with consumer voice `v` of a settled slot.
-fn read_block(left: &[Entry], r: Resolved, cv: usize, v: usize, buf: &mut [f32]) {
+/// Fills `buf` with consumer voice `v` of a settled slot read with source voice count `sv`.
+fn read_block(left: &[Entry], r: Resolved, sv: usize, cv: usize, v: usize, buf: &mut [f32]) {
     let n = buf.len();
     let Some((p, o)) = r else {
         buf.fill(0.0);
         return;
     };
     let s = &left[p];
-    match read_rule(s.voices, cv, v) {
-        Read::Voice(u) => buf.copy_from_slice(&s.outs[u * s.nout + o][..n]),
+    match read_rule(sv, cv, v) {
+        Read::Voice(u) if u < s.voices => buf.copy_from_slice(&s.outs[u * s.nout + o][..n]),
         Read::Sum => {
             buf.copy_from_slice(&s.outs[o][..n]);
-            for u in 1..s.voices {
+            for u in 1..sv.min(s.voices) {
                 for (d, x) in buf.iter_mut().zip(&s.outs[u * s.nout + o][..n]) {
                     *d += *x;
                 }
             }
         }
-        Read::Silence => buf.fill(0.0),
+        Read::Voice(_) | Read::Silence => buf.fill(0.0),
     }
 }
 
 /// Sample `k` of consumer voice `v` of a slot source (used while a crossfade runs).
 #[inline]
-fn read_sample(left: &[Entry], r: Resolved, cv: usize, v: usize, k: usize) -> f32 {
+fn read_sample(left: &[Entry], r: Resolved, sv: usize, cv: usize, v: usize, k: usize) -> f32 {
     let Some((p, o)) = r else { return 0.0 };
     let s = &left[p];
-    match read_rule(s.voices, cv, v) {
-        Read::Voice(u) => s.outs[u * s.nout + o][k],
-        Read::Sum => (0..s.voices).map(|u| s.outs[u * s.nout + o][k]).sum(),
-        Read::Silence => 0.0,
+    match read_rule(sv, cv, v) {
+        Read::Voice(u) if u < s.voices => s.outs[u * s.nout + o][k],
+        Read::Sum => (0..sv.min(s.voices)).map(|u| s.outs[u * s.nout + o][k]).sum(),
+        Read::Voice(_) | Read::Silence => 0.0,
     }
 }
 
@@ -194,8 +199,8 @@ impl Engine {
         };
         let mut old: HashMap<u32, Entry> = self.entries.drain(..).map(|e| (e.id, e)).collect();
         let mut entries: Vec<Entry> = Vec::with_capacity(decoded.len());
-        // id -> (position, output count) of nodes earlier in the buffer
-        let mut earlier: HashMap<u32, (usize, usize)> = HashMap::new();
+        // id -> (position, output count, voices) of nodes earlier in the buffer
+        let mut earlier: HashMap<u32, (usize, usize, usize)> = HashMap::new();
         for d in decoded {
             if earlier.contains_key(&d.id) {
                 continue; // duplicate id: first wins
@@ -217,34 +222,37 @@ impl Engine {
             }
             for (k, slot) in entry.slots.iter_mut().enumerate() {
                 let want = d.links.get(k).copied().flatten().filter(|(id, o)| {
-                    earlier.get(id).map_or(false, |(_, n)| *o < *n)
+                    earlier.get(id).map_or(false, |(_, n, _)| *o < *n)
                 });
-                if want != slot.cur {
+                let want_sv = want.and_then(|(id, _)| earlier.get(&id)).map_or(1, |(_, _, sv)| *sv);
+                // a rewire, or the same link whose source changed its voice count
+                if want != slot.cur || want_sv != slot.cur_sv {
                     if created {
                         // a new node starts settled on its links: no fade-in
                         slot.cur = want;
                     } else {
                         // weights now: old ones scale by (1 - fade), the current one is `fade`
                         let keep = 1.0 - slot.fade;
-                        let mut olds: Vec<(Link, Resolved, f32)> = slot
+                        let mut olds: Vec<(Link, Resolved, f32, usize)> = slot
                             .olds
                             .iter()
-                            .map(|(l, _, w)| (*l, None, w * keep))
+                            .map(|(l, _, w, sv)| (*l, None, w * keep, *sv))
                             .collect();
-                        olds.push((slot.cur, None, slot.fade));
-                        olds.retain(|(_, _, w)| *w > 1e-4);
+                        olds.push((slot.cur, None, slot.fade, slot.cur_sv));
+                        olds.retain(|(_, _, w, _)| *w > 1e-4);
                         slot.olds = olds;
                         slot.cur = want;
                         slot.fade = 0.0;
                     }
+                    slot.cur_sv = want_sv;
                 }
-                let res = |l: Link| l.and_then(|(id, o)| earlier.get(&id).filter(|(_, n)| o < *n).map(|(p, _)| (*p, o)));
+                let res = |l: Link| l.and_then(|(id, o)| earlier.get(&id).filter(|(_, n, _)| o < *n).map(|(p, _, _)| (*p, o)));
                 slot.cur_r = res(slot.cur);
                 for o in slot.olds.iter_mut() {
                     o.1 = res(o.0);
                 }
             }
-            earlier.insert(d.id, (entries.len(), entry.nout));
+            earlier.insert(d.id, (entries.len(), entry.nout, entry.voices));
             entries.push(entry);
         }
         self.entries = entries;
@@ -267,7 +275,7 @@ impl Engine {
             outs: (0..nout).map(|_| vec![0.0; MAX_FRAMES]).collect(),
             // a freshly created slot starts settled (fade = 1): no fade-in on creation
             slots: (0..nslots)
-                .map(|_| Slot { cur: None, cur_r: None, olds: Vec::new(), fade: 1.0 })
+                .map(|_| Slot { cur: None, cur_r: None, cur_sv: 1, olds: Vec::new(), fade: 1.0 })
                 .collect(),
             inbufs: (0..nslots).map(|_| vec![0.0; MAX_FRAMES]).collect(),
             vfade: [1.0; MAX_VOICES],
@@ -348,7 +356,7 @@ impl Engine {
             for (k, slot) in slots.iter_mut().enumerate() {
                 if slot.fade >= 1.0 {
                     for v in 0..cv {
-                        read_block(left, slot.cur_r, cv, v, &mut inbufs[v * ns + k][..frames]);
+                        read_block(left, slot.cur_r, slot.cur_sv, cv, v, &mut inbufs[v * ns + k][..frames]);
                     }
                 } else {
                     // every voice of the slot fades with the same weights
@@ -358,10 +366,10 @@ impl Engine {
                         let mut f = f0;
                         for (n, o) in inbufs[v * ns + k][..frames].iter_mut().enumerate() {
                             f = (f + inc).min(1.0);
-                            let mut acc = read_sample(left, slot.cur_r, cv, v, n) * f;
-                            for (_, r, w) in slot.olds.iter() {
+                            let mut acc = read_sample(left, slot.cur_r, slot.cur_sv, cv, v, n) * f;
+                            for (_, r, w, sv) in slot.olds.iter() {
                                 if r.is_some() {
-                                    acc += read_sample(left, *r, cv, v, n) * w * (1.0 - f);
+                                    acc += read_sample(left, *r, *sv, cv, v, n) * w * (1.0 - f);
                                 }
                             }
                             *o = acc;
@@ -485,8 +493,10 @@ fn set_voices(e: &mut Entry, n: usize, sr: f32, fade_new: bool) {
     e.outs.resize_with(n * e.nout, || vec![0.0; MAX_FRAMES]);
     e.inbufs.truncate(n * ns);
     e.inbufs.resize_with(n * ns, || vec![0.0; MAX_FRAMES]);
+    // a shared-voices node (Keyboard) starts its new voices silent itself: no fade-in here
+    let fade = fade_new && !e.shared;
     for v in old..n {
-        e.vfade[v] = if fade_new { 0.0 } else { 1.0 };
+        e.vfade[v] = if fade { 0.0 } else { 1.0 };
     }
     e.voices = n;
 }
