@@ -203,18 +203,20 @@ if (!w || !w[1]) {
     }
     {
       // Every loop for 4 s at its own tempo through the demo voice chain (Keyboard → … → Output).
-      const fails = [];
+      const fails = [], peaks = [];
       for (let k = 1; k <= LOOPS.length; k++) {
         const d = new EngineDriver(instance, 48000);
         const ns = demoPatch().filter((n) => n.id <= 7);
         Object.assign(ns[0].params, { loop: k, tempo: LOOPS[k - 1].bpm });
         d.handle(LOOPS_MSG);
         d.handle({ t: "graph", buf: graphOf(ns) });
-        d.handle({ t: "tap", id: 1, out: 1 }); // the Keyboard gate (voices summed)
+        // the Output node (before the master limiter, which would hide an overload): sounding, below its ceiling
+        d.handle({ t: "tap", id: 7, out: 0 });
         const r = run(d, 1500);
-        if (!(r.finite && r.master <= 0.8913 + 1e-6 && r.tap >= 0.5)) fails.push(`${k}: finite ${r.finite} peak ${r.master.toFixed(4)} gate ${r.tap}`);
+        peaks.push(r.tap);
+        if (!(r.finite && r.tap > 0.05 && r.tap < 0.8913)) fails.push(`${k}: finite ${r.finite} Output peak ${r.tap.toFixed(4)}`);
       }
-      checks.push([`every_loop_renders: 20 loops x 4 s finite, peak <= 0.8913, a note sounded${fails.length ? " - " + fails.join("; ") : ""}`, fails.length === 0]);
+      checks.push([`every_loop_renders: 20 loops x 4 s finite, Output (pre-limiter) peak in (0.05, 0.8913): ${Math.min(...peaks).toFixed(3)}..${Math.max(...peaks).toFixed(3)}${fails.length ? " - " + fails.join("; ") : ""}`, fails.length === 0]);
     }
     {
       // Stale parameters: two Osc → Output chains muted by param, one Output deleted: the intermediate graph

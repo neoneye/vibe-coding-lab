@@ -68,8 +68,11 @@ swing/groove settings, stereo, more than 8 voices.
   NaN/Inf zeroing and flagging, subnormal flushing and the intermediate/final graph hold all work per
   voice. Parameters apply to every voice of a node.
 - A voice count change on an existing node keeps the voices that still exist; new voices start silent
-  (gate off). Removed voices keep running for 20 ms while their output fades to 0, then go (ruling R8:
-  lowering Voices or deleting a polyphonic Keyboard no longer clicks).
+  (gate off). A Keyboard drops its removed voices at once; every other node keeps its removed voices
+  running for 20 ms while their output fades to 0, then drops them (ruling R8: lowering Voices or deleting
+  a polyphonic Keyboard no longer clicks). Neither kind of voice picks up a note from the edit: a voice a
+  node gains reads nothing from the sources it had before, and a voice it is removing reads nothing from
+  the sources it gets (a held note broadcast from a mono Keyboard would otherwise sound or retrigger there).
 - The tap/scope of a polyphonic node shows the **sum of its voices**.
 - Merge nodes sum voices without scaling (like a real polysynth); the limiter still protects. The demo
   patch's oscillator level is lowered so an 8-note chord does not live in the limiter.
@@ -137,8 +140,10 @@ Unusual (few notes, odd behaviour):
 
 - Keyboard inspector: Voices slider, a **Loop** `<select>` with optgroups Classical / Synth / Unusual (and
   Off), Tempo slider; a one-line "exercises" hint under the Loop menu.
-- Keyboard label on the grid: `Keyboard ×8` and the loop name when one plays (ellipsis when long).
-- "×N" badges on polyphonic nodes (top-right corner, not colliding with output tabs at the top-left).
+- Keyboard label on the grid: `Keyboard`, or `Keyboard · <loop name>` when one plays (ellipsis when
+  long); the voice count is the ×N badge, not label text, and the node's tooltip adds "(8 voices)".
+- "×N" badges on polyphonic nodes (at the right end of the node, between the bands where output tabs
+  straddle its top and bottom edges); the label keeps equal room on both sides, so it stays centred.
 - The piano strip and computer keys play chords when voices > 1.
 - Demo patch: Keyboard voices 8, Loop Off; oscillator level lowered (builder picks the value so a
   four-note chord through the demo chain peaks around −6 dBFS).

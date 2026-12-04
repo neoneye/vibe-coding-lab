@@ -57,7 +57,7 @@ every node fed by it runs once per voice, so one column of Oscillator, Envelope,
 - A node's voice count is the widest of its connected inputs (1 with none). Reverb, Compressor and Output
   always merge to 1 voice: they sum the voices they read, without scaling, like a real polysynth (the
   limiter still protects). A mono source feeding a polyphonic node reaches every voice (an LFO, say).
-- A polyphonic node shows a small "×N" badge at its right end; the Keyboard's label also says `Keyboard ×8`.
+- A polyphonic node shows a small "×N" badge at its right end, and its tooltip ends in "(8 voices)".
 - A new note takes a free voice, the one released longest ago; with all voices busy it steals the voice
   holding the oldest note. Glide is per voice.
 - Voices 1 is the classic mono synth: last-note priority, a held note comes back without retriggering.
@@ -69,7 +69,8 @@ every node fed by it runs once per voice, so one column of Oscillator, Envelope,
 The Keyboard inspector's Loop menu plays one of 20 short presets by itself, at the node's Tempo; the keys
 play on top. Picking a loop also sets the Tempo to the loop's own (change it after if you like; Off leaves
 the Tempo as it is), and the line under the menu says what the loop is good for exercising. Loop notes use
-the node's Octave, and a loop starts at beat 0 when picked and again when audio is switched back on. The Keyboard's label shows the loop's name while one plays.
+the node's Octave, and a loop starts at beat 0 when picked and again when audio is switched back on. The
+Keyboard's label shows the loop's name while one plays.
 
 Classical (opening bars of public-domain scores, arranged for one keyboard):
 
