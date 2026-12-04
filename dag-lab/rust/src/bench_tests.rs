@@ -56,7 +56,7 @@ fn bench_demo_patch() {
     let sr = 48000.0;
     let mut e = Engine::new(sr);
     assert_eq!(e.set_graph(&demo_patch()), 12);
-    e.note_on(57, 0.8, true);
+    e.note_on(57, 0.8);
     // deterministic noise for the mic input
     let mut seed: u32 = 12345;
     let blocks = (10.0 * sr / 128.0) as usize;
@@ -79,6 +79,47 @@ fn bench_demo_patch() {
     assert!(ratio < 0.10, "render ratio {ratio}");
 }
 
+/// The 8-voice chain with its Keyboard playing loop 1 of a dense test table: 16th notes,
+/// each a beat long (4 overlapping, the last ones wrapping into the next pass), 4 beats.
+#[test]
+fn bench_dense_loop() {
+    let sr = 48000.0;
+    let none = (-1.0, 0.0);
+    let g = graph_v(&[
+        ((1.0, TYPE_KEYBOARD, vec![0.0, 0.0, 0.8, 8.0, 1.0, 120.0], vec![]), 8),
+        ((2.0, TYPE_OSC, vec![1.0, 0.5, 220.0, 0.0, 0.0, 0.0, 0.0, 0.2], vec![(1.0, 0.0), none]), 8),
+        ((3.0, TYPE_ENV, vec![0.01, 0.2, 0.6, 0.4, 1.0], vec![(1.0, 1.0)]), 8),
+        ((4.0, TYPE_AMP, vec![1.0], vec![(2.0, 0.0), (3.0, 0.0)]), 8),
+        ((5.0, TYPE_FILTER, vec![1200.0, 0.2, 0.0], vec![(4.0, 0.0), none]), 8),
+        ((6.0, TYPE_REVERB, vec![0.6, 0.4, 20.0, 0.3], vec![(5.0, 0.0)]), 1),
+        ((7.0, TYPE_OUTPUT, vec![0.7], vec![(6.0, 0.0)]), 1),
+    ]);
+    let mut loops = vec![1.0, 1.0, 4.0, 16.0];
+    for i in 0..16 {
+        loops.extend_from_slice(&[i as f32 * 0.25, 1.0, (48 + (i * 5) % 24) as f32, 0.8]);
+    }
+    let mut e = Engine::new(sr);
+    assert_eq!(e.set_graph(&g), 7);
+    assert_eq!(e.set_loops(&loops), 1);
+    e.set_tap(1, 1);
+    let blocks = (10.0 * sr / 128.0) as usize;
+    let mut peak = 0.0f32;
+    let mut gates_max = 0.0f32;
+    let t = Instant::now();
+    for _ in 0..blocks {
+        let o = e.process(128);
+        peak = o.iter().fold(peak, |m, v| m.max(v.abs()));
+        gates_max = e.tap().iter().fold(gates_max, |m, v| m.max(*v));
+    }
+    let elapsed = t.elapsed().as_secs_f64();
+    let ratio = elapsed / 10.0;
+    println!("bench_dense_loop: {:.3} s for 10 s of audio, ratio {:.4}", elapsed, ratio);
+    assert!(peak > 0.01, "patch is audible: {peak}");
+    assert_eq!(gates_max, 4.0, "four notes overlap");
+    assert!(e.stats()[1] == 0.0, "no node flagged");
+    assert!(ratio < 0.10, "render ratio {ratio}");
+}
+
 /// 8 voices of Keyboard -> Osc(saw) + Envelope -> Amp -> Filter, merged by Reverb -> Output.
 #[test]
 fn bench_poly_chain() {
@@ -95,7 +136,7 @@ fn bench_poly_chain() {
     ]);
     let mut e = Engine::new(sr);
     assert_eq!(e.set_graph(&g), 7);
-    e.note_on(57, 0.8, true);
+    e.note_on(57, 0.8);
     let blocks = (10.0 * sr / 128.0) as usize;
     let mut peak = 0.0f32;
     let t = Instant::now();

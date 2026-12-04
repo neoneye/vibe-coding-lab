@@ -1,12 +1,17 @@
 use std::collections::HashMap;
 
 use crate::limiter::Limiter;
-use crate::node::{flush, Ctx, Dsp, KeyState};
+use crate::node::{flush, Ctx, Dsp, KeyEvent, LoopData};
 use crate::nodes::{make_node, TYPE_OUTPUT};
 
 pub const MAX_FRAMES: usize = 4096;
 pub const MAX_VOICES: usize = 8;
 const MAX_SLOTS: usize = 4;
+/// Key events kept between two blocks (extras are dropped: no allocation while running).
+pub const MAX_EVENTS: usize = 256;
+/// Shortest loop accepted by `set_loops` (bounds the sequencer's wraps per sample).
+const MIN_LOOP_BEATS: f32 = 1.0 / 16.0;
+const MAX_LOOP_BEATS: f32 = 1024.0;
 const CROSSFADE_MS: f32 = 20.0;
 const MAX_BAD: usize = 8;
 /// Corner of the master-bus DC blocker (one-pole high-pass before the limiter).
@@ -172,11 +177,66 @@ fn decode(buf: &[f32]) -> Option<Vec<Decoded>> {
     Some(v)
 }
 
+/// Decodes a loops buffer `[1, count, per loop: beats, noteCount, (start, length, note,
+/// velocity) × noteCount]`; `None` when malformed (see `LoopData` for the rules).
+fn decode_loops(buf: &[f32]) -> Option<Vec<LoopData>> {
+    let mut p = 0;
+    if rd(buf, &mut p)? != 1.0 {
+        return None;
+    }
+    let count = rd(buf, &mut p)?;
+    if !(count >= 0.0) || count as usize > buf.len() {
+        return None;
+    }
+    let mut loops = Vec::with_capacity(count as usize);
+    for _ in 0..count as usize {
+        let beats = rd(buf, &mut p)?;
+        let nc = rd(buf, &mut p)?;
+        if !(MIN_LOOP_BEATS..=MAX_LOOP_BEATS).contains(&beats) || !(nc >= 0.0) || nc as usize > buf.len() {
+            return None;
+        }
+        let mut notes = Vec::with_capacity(nc as usize);
+        for _ in 0..nc as usize {
+            let (start, len, note, vel) = (rd(buf, &mut p)?, rd(buf, &mut p)?, rd(buf, &mut p)?, rd(buf, &mut p)?);
+            let ok = (0.0..beats).contains(&start)
+                && len > 0.0
+                && len <= beats
+                && (0.0..=127.0).contains(&note)
+                && note.fract() == 0.0
+                && vel.is_finite();
+            if !ok {
+                return None;
+            }
+            notes.push((start, len, note as u8, vel.clamp(0.0, 1.0)));
+        }
+        // stable insertion sort by start (chord notes keep their order); the page sends
+        // sorted data, so this is one pass, and it keeps std's large sort out of the wasm
+        for i in 1..notes.len() {
+            let mut j = i;
+            while j > 0 && notes[j - 1].0 > notes[j].0 {
+                notes.swap(j - 1, j);
+                j -= 1;
+            }
+        }
+        loops.push(LoopData { beats, notes });
+    }
+    if p != buf.len() {
+        return None;
+    }
+    Some(loops)
+}
+
 impl Engine {
     pub fn new(sr: f32) -> Engine {
         Engine {
             sr,
-            ctx: Ctx { sr, keys: KeyState { note: 48.0, ..KeyState::default() }, mic: vec![0.0; MAX_FRAMES] },
+            ctx: Ctx {
+                sr,
+                events: Vec::with_capacity(MAX_EVENTS),
+                loops: Vec::new(),
+                loops_gen: 0,
+                mic: vec![0.0; MAX_FRAMES],
+            },
             entries: Vec::new(),
             limiter: Limiter::new(sr),
             dc_r: (-2.0 * std::f32::consts::PI * DC_BLOCK_HZ / sr).exp(),
@@ -296,18 +356,35 @@ impl Engine {
         }
     }
 
-    pub fn note_on(&mut self, note: u32, velocity: f32, retrigger: bool) {
-        let k = &mut self.ctx.keys;
-        k.note = note as f32;
-        k.velocity = velocity;
-        k.gate = true;
-        if retrigger {
-            k.retrigger = true;
+    /// Queues a key press for every Keyboard node (applied at the next block's start).
+    /// Notes above 127 are ignored.
+    pub fn note_on(&mut self, note: u32, velocity: f32) {
+        let velocity = if velocity.is_finite() { velocity.clamp(0.0, 1.0) } else { 0.0 };
+        self.push_event(true, note, velocity);
+    }
+
+    /// Queues a key release (releases that note from the keys only, never a loop note).
+    pub fn note_off(&mut self, note: u32) {
+        self.push_event(false, note, 0.0);
+    }
+
+    fn push_event(&mut self, on: bool, note: u32, velocity: f32) {
+        if note <= 127 && self.ctx.events.len() < MAX_EVENTS {
+            self.ctx.events.push(KeyEvent { on, note: note as u8, velocity });
         }
     }
 
-    pub fn note_off(&mut self) {
-        self.ctx.keys.gate = false;
+    /// Replaces the loop table; returns the loop count (0 and the old table kept when the
+    /// buffer is malformed).
+    pub fn set_loops(&mut self, buf: &[f32]) -> usize {
+        match decode_loops(buf) {
+            Some(l) => {
+                self.ctx.loops = l;
+                self.ctx.loops_gen = self.ctx.loops_gen.wrapping_add(1);
+                self.ctx.loops.len()
+            }
+            None => 0,
+        }
     }
 
     pub fn input_mut(&mut self) -> &mut [f32] {
@@ -434,7 +511,7 @@ impl Engine {
                 bad += 1;
             }
         }
-        self.ctx.keys.retrigger = false;
+        self.ctx.events.clear();
 
         let out = &mut self.out[..frames];
         out.fill(0.0);

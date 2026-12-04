@@ -1,11 +1,19 @@
-/// Keyboard state shared by every Keyboard node. `retrigger` is read during the block
-/// and cleared by the engine at block end.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct KeyState {
-    pub note: f32,
+/// A raw key press or release from the page. The engine collects them between blocks;
+/// every Keyboard node applies them at the start of the next block.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KeyEvent {
+    pub on: bool,
+    pub note: u8,
     pub velocity: f32,
-    pub gate: bool,
-    pub retrigger: bool,
+}
+
+/// One preset loop: its length in beats and its notes as (start beat, length in beats,
+/// MIDI note, velocity), sorted by start; every start is in `0..beats`, every length in
+/// `(0, beats]` (a note may end in the next pass).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LoopData {
+    pub beats: f32,
+    pub notes: Vec<(f32, f32, u8, f32)>,
 }
 
 /// Values below this are flushed to exactly 0 in recursive DSP state: a decaying state
@@ -23,7 +31,12 @@ pub fn flush(x: f32) -> f32 {
 
 pub struct Ctx {
     pub sr: f32,
-    pub keys: KeyState,
+    /// Key events for this block (applied at its start), cleared by the engine after it.
+    pub events: Vec<KeyEvent>,
+    /// The loop table; Keyboard `loop` value k plays `loops[k - 1]`.
+    pub loops: Vec<LoopData>,
+    /// Bumped by every accepted `set_loops`: a Keyboard restarts its loop on a new table.
+    pub loops_gen: u32,
     pub mic: Vec<f32>,
 }
 

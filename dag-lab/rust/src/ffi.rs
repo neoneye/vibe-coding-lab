@@ -1,7 +1,7 @@
 //! Plain `extern "C"` exports for the page (no wasm-bindgen). One global engine.
 //!
-//! Pointer lifetimes: `buf_alloc` returns a pointer valid until the next `buf_alloc`
-//! call (it may reallocate); `engine_input_ptr`, `engine_tap_ptr`, `engine_stats_ptr`
+//! Pointer lifetimes: `buf_alloc` / `loops_alloc` return a pointer valid until the next
+//! call of the same function (it may reallocate); `engine_input_ptr`, `engine_tap_ptr`, `engine_stats_ptr`
 //! and the `engine_process` result stay valid until the next `engine_new` (their
 //! buffers are fixed-size) but the page should re-read them after any call into the
 //! engine. All exports are no-ops (null pointer / 0) before `engine_new`.
@@ -15,6 +15,7 @@ use crate::engine::{Engine, MAX_FRAMES};
 struct State {
     engine: Option<Engine>,
     graph: Vec<f32>,
+    loops: Vec<f32>,
 }
 
 thread_local! {
@@ -62,20 +63,44 @@ pub extern "C" fn engine_set_param(id: u32, index: u32, value: f32) {
     })
 }
 
+/// A raw key press (every Keyboard node receives it at the next block's start).
 #[no_mangle]
-pub extern "C" fn engine_note_on(note: u32, velocity: f32, retrigger: u32) {
+pub extern "C" fn engine_note_on(note: u32, velocity: f32) {
     with(|s| {
         if let Some(e) = s.engine.as_mut() {
-            e.note_on(note, velocity, retrigger != 0);
+            e.note_on(note, velocity);
         }
     })
 }
 
+/// A raw key release of `note` (keys only: a loop's note of the same pitch keeps playing).
 #[no_mangle]
-pub extern "C" fn engine_note_off() {
+pub extern "C" fn engine_note_off(note: u32) {
     with(|s| {
         if let Some(e) = s.engine.as_mut() {
-            e.note_off();
+            e.note_off(note);
+        }
+    })
+}
+
+/// Buffer the page fills with the loops buffer before `engine_set_loops`.
+#[no_mangle]
+pub extern "C" fn loops_alloc(len: u32) -> *mut f32 {
+    with(|s| {
+        s.loops.resize((len as usize).max(1), 0.0);
+        s.loops.as_mut_ptr()
+    })
+}
+
+/// Decodes the first `len` floats of the `loops_alloc` buffer into the loop table;
+/// returns the loop count (0 when malformed: the old table is kept).
+#[no_mangle]
+pub extern "C" fn engine_set_loops(len: u32) -> u32 {
+    with(|s| {
+        let n = (len as usize).min(s.loops.len());
+        match s.engine.as_mut() {
+            Some(e) => e.set_loops(&s.loops[..n]) as u32,
+            None => 0,
         }
     })
 }
@@ -137,5 +162,43 @@ mod tests {
         assert!(!o.is_null());
         let peak = unsafe { std::slice::from_raw_parts(engine_stats_ptr(), 2)[0] };
         assert!(peak > 0.1, "peak {peak}");
+    }
+
+    fn load(p: *mut f32, data: &[f32]) {
+        unsafe { std::slice::from_raw_parts_mut(p, data.len()).copy_from_slice(data) };
+    }
+
+    fn tap_all(v: f32) -> bool {
+        unsafe { std::slice::from_raw_parts(engine_tap_ptr(), 128) }.iter().all(|&g| g == v)
+    }
+
+    #[test]
+    fn ffi_notes_and_loops() {
+        assert_eq!(engine_set_loops(0), 0, "no engine yet");
+        engine_new(48000.0);
+        // keyboard (id 1, 1 voice, loop 1) -> output (id 2)
+        let g = [
+            2.0, 2.0, 1.0, 0.0, 1.0, 6.0, 0.0, 0.0, 0.8, 1.0, 1.0, 120.0, 0.0, 2.0, 9.0, 1.0, 1.0, 0.7, 1.0, 1.0,
+            1.0,
+        ];
+        load(buf_alloc(g.len() as u32), &g);
+        assert_eq!(engine_set_graph(g.len() as u32), 2);
+        engine_set_tap(1, 1);
+        engine_note_on(60, 0.8);
+        engine_process(128);
+        assert!(tap_all(1.0), "note on");
+        engine_note_off(60);
+        engine_process(128);
+        assert!(tap_all(0.0), "note off; loop 1 without a table is silent");
+        let l = [1.0, 1.0, 4.0, 1.0, 0.0, 1.0, 64.0, 0.5];
+        load(loops_alloc(l.len() as u32), &l);
+        assert_eq!(engine_set_loops(l.len() as u32), 1);
+        engine_process(128);
+        assert!(tap_all(1.0), "loop 1 plays");
+        load(loops_alloc(2), &[9.0, 9.0]);
+        assert_eq!(engine_set_loops(2), 0, "malformed");
+        assert_eq!(engine_set_loops(1000), 0, "len past the buffer is clamped, then malformed");
+        engine_process(128);
+        assert!(tap_all(1.0), "the old table is kept");
     }
 }

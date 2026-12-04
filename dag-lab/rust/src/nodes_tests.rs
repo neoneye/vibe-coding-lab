@@ -69,14 +69,14 @@ fn keyboard_outputs() {
         let mut e = kbd_engine(sr, 0.0, 0.0, 0);
         let o = render(&mut e, 256);
         assert!((o[255] - 130.8128).abs() < 0.01, "C3 before any note: {}", o[255]);
-        e.note_on(69, 0.8, true);
+        e.note_on(69, 0.8);
         let o = render(&mut e, 256);
         assert!((o[255] - 440.0).abs() < 0.01, "sr {sr} pitch {}", o[255]);
         e.set_tap(1, 1);
         assert!(render(&mut e, 128).iter().all(|&g| g == 1.0));
         e.set_tap(1, 2);
         assert!(render(&mut e, 128).iter().all(|&v| (v - 0.8).abs() < 1e-6));
-        e.note_off();
+        e.note_off(69);
         e.set_tap(1, 1);
         assert!(render(&mut e, 128).iter().all(|&g| g == 0.0));
     }
@@ -93,7 +93,7 @@ fn keyboard_before_any_note() {
 #[test]
 fn keyboard_octave_param() {
     let mut e = kbd_engine(48000.0, 1.0, 0.0, 0);
-    e.note_on(69, 0.8, true);
+    e.note_on(69, 0.8);
     let o = render(&mut e, 256);
     assert!((o[255] - 880.0).abs() < 0.02, "{}", o[255]);
 }
@@ -102,9 +102,9 @@ fn keyboard_octave_param() {
 fn keyboard_glide() {
     for sr in RATES {
         let mut e = kbd_engine(sr, 0.0, 100.0, 0);
-        e.note_on(69, 0.8, true);
+        e.note_on(69, 0.8);
         render(&mut e, secs(sr, 2.0));
-        e.note_on(81, 0.8, true);
+        e.note_on(81, 0.8);
         let o = render(&mut e, secs(sr, 1.0) + 1);
         let at = o[secs(sr, 0.1)];
         let want = 440.0 * 2f32.powf(0.632_120_6);
@@ -117,17 +117,438 @@ fn keyboard_glide() {
 #[test]
 fn keyboard_retrigger_edge() {
     let mut e = kbd_engine(48000.0, 0.0, 0.0, 1);
-    e.note_on(60, 0.8, true);
+    e.note_on(60, 0.8);
     render(&mut e, 256);
-    e.note_on(62, 0.8, true);
+    e.note_on(62, 0.8);
     let o = render(&mut e, 128);
     assert_eq!(o[0], 0.0);
     assert_eq!(o.iter().filter(|&&g| g == 0.0).count(), 1, "exactly one low sample");
     let o = render(&mut e, 128);
     assert!(o.iter().all(|&g| g == 1.0), "retrigger is cleared after the block");
-    e.note_on(64, 0.8, false);
+    // releasing the newest note returns to the still-held 60 without a retrigger
+    e.note_off(62);
     let o = render(&mut e, 128);
-    assert!(o.iter().all(|&g| g == 1.0), "legato: no dip");
+    assert!(o.iter().all(|&g| g == 1.0), "return to a held note: no dip");
+    e.set_tap(1, 0);
+    let o = render(&mut e, 128);
+    assert!((o[127] - 261.6256).abs() < 0.01, "back on 60: {}", o[127]);
+    // releasing a note that is not the newest changes nothing
+    e.note_on(64, 0.8);
+    render(&mut e, 128);
+    e.note_off(60);
+    e.set_tap(1, 1);
+    assert!(render(&mut e, 128).iter().all(|&g| g == 1.0), "older note released: gate stays");
+    e.note_off(64);
+    assert!(render(&mut e, 128).iter().all(|&g| g == 0.0), "last note released");
+}
+
+// ---- Polyphonic Keyboard and loop sequencer ----
+
+/// Graph buffer v2: nodes as ((id, code, params, links), voices).
+fn graph_v(nodes: &[(N, usize)]) -> Vec<f32> {
+    let mut b = vec![2.0, nodes.len() as f32];
+    for ((id, code, params, links), voices) in nodes {
+        b.push(*id);
+        b.push(*code as f32);
+        b.push(*voices as f32);
+        b.push(params.len() as f32);
+        b.extend_from_slice(params);
+        b.push(links.len() as f32);
+        for (s, o) in links {
+            b.push(*s);
+            b.push(*o);
+        }
+    }
+    b
+}
+
+/// Keyboard with all six params (octave 0, velocity 0.8) at `voices` voices.
+fn pkbd(id: f32, voices: usize, glide: f32, lp: f32, tempo: f32) -> (N, usize) {
+    ((id, TYPE_KEYBOARD, vec![0.0, glide, 0.8, voices as f32, lp, tempo], vec![]), voices)
+}
+
+fn poly_engine(sr: f32, voices: usize, glide: f32, lp: f32, tempo: f32) -> Engine {
+    let mut e = Engine::new(sr);
+    e.set_graph(&graph_v(&[pkbd(1.0, voices, glide, lp, tempo)]));
+    e
+}
+
+/// Loops buffer: per loop (beats, notes as (start, length, note, velocity)).
+fn loops_buf(loops: &[(f32, Vec<(f32, f32, f32, f32)>)]) -> Vec<f32> {
+    let mut b = vec![1.0, loops.len() as f32];
+    for (beats, notes) in loops {
+        b.push(*beats);
+        b.push(notes.len() as f32);
+        for (s, l, n, v) in notes {
+            b.extend_from_slice(&[*s, *l, *n, *v]);
+        }
+    }
+    b
+}
+
+fn midi_hz(n: f32) -> f32 {
+    440.0 * 2f32.powf((n - 69.0) / 12.0)
+}
+
+/// Keyboard 1, output `out` of voice `v` over the last block.
+fn kv(e: &Engine, out: usize, v: usize) -> Vec<f32> {
+    e.node_out(1, out, v)
+}
+
+/// Sample indices where `x` rises above 0.5 (true) or falls below it (false).
+fn edges(x: &[f32]) -> Vec<(usize, bool)> {
+    let mut v = Vec::new();
+    let mut prev = false;
+    for (i, &g) in x.iter().enumerate() {
+        let hi = g > 0.5;
+        if hi != prev {
+            v.push((i, hi));
+        }
+        prev = hi;
+    }
+    v
+}
+
+#[test]
+fn poly_chord() {
+    let mut e = poly_engine(48000.0, 8, 0.0, 0.0, 120.0);
+    for n in [60, 64, 67] {
+        e.note_on(n, 0.8);
+    }
+    e.process(128);
+    let mut hz = Vec::new();
+    for v in 0..8 {
+        let g = kv(&e, 1, v);
+        if g[0] == 1.0 {
+            assert!(g.iter().all(|&x| x == 1.0), "voice {v} gate steady");
+            hz.push(kv(&e, 0, v)[127]);
+            assert!((kv(&e, 2, v)[127] - 0.8).abs() < 1e-6);
+        } else {
+            assert!(g.iter().all(|&x| x == 0.0), "voice {v} silent");
+        }
+    }
+    hz.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert_eq!(hz.len(), 3, "{hz:?}");
+    for (h, want) in hz.iter().zip([261.6256, 329.6276, 391.9954]) {
+        assert!((h - want).abs() < 0.02, "{h} want {want}");
+    }
+}
+
+#[test]
+fn poly_release_by_note() {
+    let mut e = poly_engine(48000.0, 8, 0.0, 0.0, 120.0);
+    for n in [60, 64, 67] {
+        e.note_on(n, 0.8);
+    }
+    e.process(128);
+    e.note_off(64);
+    e.process(128);
+    let mut on = Vec::new();
+    for v in 0..8 {
+        let g = kv(&e, 1, v);
+        let hz = kv(&e, 0, v)[127];
+        if (hz - midi_hz(64.0)).abs() < 0.02 {
+            assert!(g.iter().all(|&x| x == 0.0), "64 released");
+        } else if g[127] == 1.0 {
+            on.push(hz);
+        }
+    }
+    assert_eq!(on.len(), 2, "60 and 67 still sound: {on:?}");
+}
+
+#[test]
+fn poly_free_voice_preference() {
+    let mut e = poly_engine(48000.0, 3, 0.0, 0.0, 120.0);
+    for n in [60, 62, 64] {
+        e.note_on(n, 0.8);
+    }
+    e.process(128);
+    assert!((kv(&e, 0, 1)[127] - midi_hz(62.0)).abs() < 0.02, "62 on voice 1");
+    e.note_off(62);
+    e.process(128);
+    e.note_off(60);
+    e.process(128);
+    e.note_on(65, 0.8);
+    e.process(128);
+    assert!((kv(&e, 0, 1)[127] - midi_hz(65.0)).abs() < 0.02, "voice 1 was released longest ago");
+    assert!(kv(&e, 1, 1).iter().all(|&g| g == 1.0), "free voice: no dip");
+    assert!(kv(&e, 1, 0).iter().all(|&g| g == 0.0), "voice 0 stays released");
+    assert!((kv(&e, 0, 0)[127] - midi_hz(60.0)).abs() < 0.02, "voice 0 keeps its pitch");
+}
+
+#[test]
+fn poly_steal_oldest() {
+    let mut e = poly_engine(48000.0, 8, 0.0, 0.0, 120.0);
+    for n in 60..68 {
+        e.note_on(n, 0.8);
+        e.process(16);
+    }
+    e.note_on(72, 0.8);
+    e.process(128);
+    let mut stolen = None;
+    for v in 0..8 {
+        let g = kv(&e, 1, v);
+        let lows = g.iter().filter(|&&x| x == 0.0).count();
+        if (kv(&e, 0, v)[127] - midi_hz(72.0)).abs() < 0.05 {
+            assert_eq!(g[0], 0.0, "stolen voice dips on the first sample");
+            assert_eq!(lows, 1, "exactly one low sample");
+            stolen = Some(v);
+        } else {
+            assert_eq!(lows, 0, "voice {v} untouched");
+        }
+    }
+    let v = stolen.expect("72 sounds");
+    assert_eq!(v, 0, "60 (the oldest) was on voice 0");
+    // releasing the stolen note does nothing; releasing 72 frees the voice
+    e.note_off(60);
+    e.process(128);
+    assert!(kv(&e, 1, 0).iter().all(|&g| g == 1.0));
+    e.note_off(72);
+    e.process(128);
+    assert!(kv(&e, 1, 0).iter().all(|&g| g == 0.0));
+}
+
+#[test]
+fn source_separation() {
+    for voices in [1, 8] {
+        let sr = 48000.0;
+        let mut e = poly_engine(sr, voices, 0.0, 1.0, 120.0);
+        // loop note 60 from beat 0.5 to 1 in a 2-beat loop
+        assert_eq!(e.set_loops(&loops_buf(&[(2.0, vec![(0.5, 0.5, 60.0, 0.5)])])), 1);
+        e.set_tap(1, 1);
+        e.note_on(60, 0.8);
+        let o = render(&mut e, 36000);
+        let both = if voices == 1 { 1.0 } else { 2.0 };
+        assert_eq!(o[100], 1.0, "voices {voices}: key");
+        assert_eq!(o[20000], both, "voices {voices}: key + loop");
+        assert!(o[24000..].iter().all(|&g| g == 1.0), "voices {voices}: loop off leaves the key held");
+        for v in 0..voices {
+            if kv(&e, 1, v)[0] == 1.0 {
+                assert_eq!(kv(&e, 2, v)[0], 0.8, "voices {voices}: the sounding voice is the key's");
+            }
+        }
+        if voices == 1 {
+            e.set_tap(1, 2);
+            let o = render(&mut e, 128);
+            assert!(o.iter().all(|&v| (v - 0.8).abs() < 1e-6), "back on the key's velocity");
+            e.set_tap(1, 1);
+        } else {
+            render(&mut e, 128);
+        }
+        e.note_off(60);
+        let o = render(&mut e, 128);
+        assert!(o.iter().all(|&g| g == 0.0), "voices {voices}: key released");
+        // a key off never releases the loop's note of the same pitch
+        render(&mut e, 62000 - 36256); // into the second pass's loop note (60000..72000)
+        e.note_on(60, 0.8);
+        render(&mut e, 128);
+        e.note_off(60);
+        let o = render(&mut e, 128);
+        assert!(o.iter().all(|&g| g == 1.0), "voices {voices}: key off keeps the loop note");
+    }
+}
+
+#[test]
+fn loop_timing() {
+    for (sr, bpm) in [(48000.0f32, 120.0f32), (44100.0, 120.0), (96000.0, 120.0), (48000.0, 90.0), (44100.0, 77.0)] {
+        for beat in [1.0f32, 0.123, 2.718] {
+            let mut e = poly_engine(sr, 8, 0.0, 1.0, bpm);
+            e.set_loops(&loops_buf(&[(4.0, vec![(beat, 0.5, 60.0, 0.9)])]));
+            e.set_tap(1, 1);
+            let spb = 60.0 / bpm as f64 * sr as f64;
+            let o = render(&mut e, (4.0 * spb) as usize);
+            let on = (beat as f64 * spb).round() as usize;
+            let off = ((beat as f64 + 0.5) * spb).round() as usize;
+            assert_eq!(edges(&o), vec![(on, true), (off, false)], "sr {sr} bpm {bpm} beat {beat}");
+        }
+    }
+    // the velocity output carries the loop note's own velocity
+    let mut e = poly_engine(48000.0, 1, 0.0, 1.0, 120.0);
+    e.set_loops(&loops_buf(&[(4.0, vec![(0.0, 1.0, 60.0, 0.3)])]));
+    e.set_tap(1, 2);
+    assert!(render(&mut e, 128).iter().all(|&v| (v - 0.3).abs() < 1e-6));
+}
+
+#[test]
+fn loop_wrap_noteoff() {
+    let mut e = poly_engine(48000.0, 8, 0.0, 1.0, 120.0);
+    e.set_loops(&loops_buf(&[(4.0, vec![(3.5, 1.0, 60.0, 0.8)])]));
+    e.set_tap(1, 1);
+    let o = render(&mut e, 200_000);
+    assert_eq!(edges(&o), vec![(84000, true), (108000, false), (180000, true)]);
+}
+
+#[test]
+fn loop_change_releases() {
+    let sr = 48000.0;
+    let mut e = poly_engine(sr, 8, 0.0, 1.0, 120.0);
+    e.set_loops(&loops_buf(&[
+        (4.0, vec![(0.0, 3.0, 60.0, 0.8)]),
+        (4.0, vec![(1.0, 1.0, 64.0, 0.8)]),
+    ]));
+    e.set_tap(1, 1);
+    e.note_on(67, 0.8);
+    let o = render(&mut e, 20000);
+    assert_eq!(o[19999], 2.0, "key + loop 1");
+    e.set_param(1, 4, 2.0);
+    let o = render(&mut e, 30000);
+    assert!(o[..24000].iter().all(|&g| g == 1.0), "loop 1 released at once, the key stays");
+    assert_eq!(edges(&o.iter().map(|g| g - 1.0).collect::<Vec<_>>()), vec![(24000, true)], "loop 2 restarts at beat 0");
+    // Off releases the loop's notes too
+    e.set_param(1, 4, 0.0);
+    let o = render(&mut e, 128);
+    assert!(o.iter().all(|&g| g == 1.0), "only the key");
+    // the same value again (every graph change resends params) is not a change: the
+    // loop-1 note (beats 0..3) still ends 72000 samples after its start
+    e.set_param(1, 4, 1.0);
+    render(&mut e, 10000);
+    e.set_param(1, 4, 1.0);
+    let o = render(&mut e, 70000);
+    assert_eq!(edges(&o.iter().map(|g| g - 1.0).collect::<Vec<_>>()), vec![(0, true), (62000, false)], "no restart");
+}
+
+#[test]
+fn tempo_change_keeps_position() {
+    let mut e = poly_engine(48000.0, 8, 0.0, 1.0, 120.0);
+    e.set_loops(&loops_buf(&[(4.0, vec![(2.0, 0.5, 60.0, 0.8)])]));
+    e.set_tap(1, 1);
+    let o = render(&mut e, 24000); // beat 1
+    assert!(o.iter().all(|&g| g == 0.0));
+    e.set_param(1, 5, 60.0);
+    let o = render(&mut e, 80000);
+    // one beat left at 60 BPM, then half a beat
+    assert_eq!(edges(&o), vec![(48000, true), (72000, false)]);
+}
+
+#[test]
+fn loop_without_table_silent() {
+    let mut e = poly_engine(48000.0, 8, 0.0, 1.0, 120.0);
+    e.set_tap(1, 1);
+    assert!(render(&mut e, 96000).iter().all(|&g| g == 0.0), "no table");
+    // the position did not advance: the table starts the loop at beat 0
+    e.set_loops(&loops_buf(&[(4.0, vec![(0.5, 0.5, 60.0, 0.8)])]));
+    let o = render(&mut e, 30000);
+    assert_eq!(edges(&o), vec![(12000, true), (24000, false)]);
+    // a loop index past the table is silent
+    e.set_param(1, 4, 3.0);
+    assert!(render(&mut e, 96000).iter().all(|&g| g == 0.0), "loop 3 of 1");
+}
+
+#[test]
+fn voices_shrink_drops_notes() {
+    for small in [2, 1] {
+        let mut e = poly_engine(48000.0, 8, 0.0, 0.0, 120.0);
+        for n in 60..66 {
+            e.note_on(n, 0.8);
+        }
+        e.set_tap(1, 1);
+        assert_eq!(render(&mut e, 128)[127], 6.0);
+        e.set_graph(&graph_v(&[pkbd(1.0, small, 0.0, 0.0, 120.0)]));
+        let o = render(&mut e, 128);
+        assert_eq!(o[127], small as f32, "voices {small}: the kept voices keep sounding");
+        for n in 60..66 {
+            e.note_off(n);
+        }
+        assert!(render(&mut e, 128).iter().all(|&g| g == 0.0), "voices {small}: no stuck gate");
+        e.set_graph(&graph_v(&[pkbd(1.0, 8, 0.0, 0.0, 120.0)]));
+        assert!(render(&mut e, 128).iter().all(|&g| g == 0.0), "voices {small}: regrown voices silent");
+    }
+}
+
+#[test]
+fn mono_loop_chord_last_note() {
+    let mut e = poly_engine(48000.0, 1, 0.0, 1.0, 120.0);
+    e.set_loops(&loops_buf(&[(4.0, vec![(0.0, 2.0, 60.0, 0.5), (0.0, 1.0, 64.0, 0.6), (0.0, 1.0, 67.0, 0.7)])]));
+    let mut gate = Vec::new();
+    let mut hz = Vec::new();
+    let mut vel = Vec::new();
+    for _ in 0..(50000 / 125) {
+        e.process(125);
+        gate.extend(kv(&e, 1, 0));
+        hz.extend(kv(&e, 0, 0));
+        vel.extend(kv(&e, 2, 0));
+    }
+    assert!((hz[1000] - midi_hz(67.0)).abs() < 0.02, "last note of the chord: {}", hz[1000]);
+    assert!((vel[1000] - 0.7).abs() < 1e-6);
+    assert!((hz[30000] - midi_hz(60.0)).abs() < 0.02, "back to the held 60: {}", hz[30000]);
+    assert!((vel[30000] - 0.5).abs() < 1e-6);
+    assert_eq!(edges(&gate), vec![(0, true), (48000, false)], "no retrigger on return");
+}
+
+#[test]
+fn set_loops_malformed_returns_0() {
+    let mut e = poly_engine(48000.0, 8, 0.0, 1.0, 120.0);
+    let good = loops_buf(&[(4.0, vec![(0.0, 1.0, 60.0, 0.8)]), (2.0, vec![])]);
+    assert_eq!(e.set_loops(&good), 2);
+    let bad: Vec<Vec<f32>> = vec![
+        vec![],
+        vec![1.0],
+        vec![2.0, 1.0, 4.0, 0.0],                              // version
+        vec![1.0, 2.0, 4.0, 0.0],                              // count past the end
+        vec![1.0, 1.0, 4.0, 1.0, 0.0, 1.0, 60.0],              // truncated note
+        vec![1.0, 1.0, 4.0, 0.0, 9.0],                         // trailing data
+        vec![1.0, 1.0, 0.0, 0.0],                              // beats 0
+        vec![1.0, 1.0, f32::NAN, 0.0],                         // beats NaN
+        vec![1.0, 1.0, 4.0, 1.0, 0.0, 1.0, 128.0, 0.8],        // note out of range
+        vec![1.0, 1.0, 4.0, 1.0, 0.0, 1.0, 60.5, 0.8],         // fractional note
+        vec![1.0, 1.0, 4.0, 1.0, 4.0, 1.0, 60.0, 0.8],         // start at the end
+        vec![1.0, 1.0, 4.0, 1.0, -0.5, 1.0, 60.0, 0.8],        // negative start
+        vec![1.0, 1.0, 4.0, 1.0, 0.0, 0.0, 60.0, 0.8],         // zero length
+        vec![1.0, 1.0, 4.0, 1.0, 0.0, 5.0, 60.0, 0.8],         // longer than the loop
+        vec![1.0, 1.0, 4.0, 1.0, 0.0, 1.0, 60.0, f32::NAN],    // velocity NaN
+        vec![1.0, 1.0, 4.0, -1.0],                             // negative note count
+    ];
+    for b in &bad {
+        assert_eq!(e.set_loops(b), 0, "{b:?}");
+    }
+    // the old table is kept
+    e.set_tap(1, 1);
+    assert!(render(&mut e, 128).iter().all(|&g| g == 1.0), "loop 1 still plays");
+}
+
+#[test]
+fn poly_glide_per_voice() {
+    let sr = 48000.0;
+    let mut e = poly_engine(sr, 2, 100.0, 0.0, 120.0);
+    e.note_on(60, 0.8);
+    e.note_on(64, 0.8);
+    for _ in 0..(2 * 48000 / 128) {
+        e.process(128);
+    }
+    assert!((kv(&e, 0, 0)[127] - midi_hz(60.0)).abs() < 0.01, "first notes snap");
+    e.note_off(60);
+    e.note_on(67, 0.8);
+    let mut v0 = Vec::new();
+    let mut v1 = Vec::new();
+    for _ in 0..(48000 / 128) {
+        e.process(128);
+        v0.extend(kv(&e, 0, 0));
+        v1.extend(kv(&e, 0, 1));
+    }
+    let at = v0[4799];
+    let want = midi_hz(60.0) * 2f32.powf(7.0 / 12.0 * 0.632_120_6);
+    assert!((at / want - 1.0).abs() < 0.01, "voice 0 at 100 ms {at} want {want}");
+    assert!(v0.windows(2).all(|w| w[1] >= w[0] - 1e-3), "monotonic");
+    assert!((v0[v0.len() - 1] - midi_hz(67.0)).abs() < 0.1);
+    assert!(v1.iter().all(|&h| (h - midi_hz(64.0)).abs() < 1e-3), "voice 1 unaffected");
+}
+
+#[test]
+fn new_keyboard_ignores_held_keys() {
+    let mut e = Engine::new(48000.0);
+    e.set_graph(&graph_v(&[pkbd(1.0, 8, 0.0, 0.0, 120.0)]));
+    e.note_on(60, 0.8);
+    e.process(128);
+    e.set_graph(&graph_v(&[pkbd(1.0, 8, 0.0, 0.0, 120.0), pkbd(2.0, 8, 0.0, 0.0, 120.0)]));
+    e.set_tap(2, 1);
+    assert!(render(&mut e, 1024).iter().all(|&g| g == 0.0), "the new Keyboard is silent");
+    e.set_tap(1, 1);
+    assert!(render(&mut e, 128).iter().all(|&g| g == 1.0), "the old one keeps its note");
+    e.note_on(64, 0.8);
+    e.set_tap(2, 1);
+    assert!(render(&mut e, 128).iter().all(|&g| g == 1.0), "the next on reaches the new one");
+    e.set_tap(1, 1);
+    assert!(render(&mut e, 128).iter().all(|&g| g == 2.0), "and the old one");
 }
 
 #[test]
@@ -145,7 +566,7 @@ fn osc_frequency() {
             kbd(1.0, 0.0, 0.0),
             osc(2.0, [1.0, 0.5, 220.0, 0.0, 12.0, 0.0, 0.0, 0.5], (1.0, 0.0), NONE),
         ]));
-        e.note_on(69, 0.8, true);
+        e.note_on(69, 0.8);
         e.set_tap(2, 0);
         let o = render(&mut e, secs(sr, 1.0));
         let n = up_crossings(&o) as f32;
@@ -223,7 +644,7 @@ fn env_adsr() {
         let mut e = Engine::new(sr);
         e.set_graph(&env_graph(0.01, 0.2, 0.6, 0.4));
         e.set_tap(2, 0);
-        e.note_on(60, 0.8, true);
+        e.note_on(60, 0.8);
         let o = render(&mut e, secs(sr, 0.01) + 1);
         assert!(o[secs(sr, 0.01)] >= 0.99, "sr {sr} attack end {}", o[secs(sr, 0.01)]);
         assert!(o[secs(sr, 0.005)] > 0.4 && o[secs(sr, 0.005)] < 0.6, "linear ramp");
@@ -233,7 +654,7 @@ fn env_adsr() {
         render(&mut e, secs(sr, 0.5));
         let o3 = render(&mut e, 1);
         assert!((o3[0] - 0.6).abs() < 0.005, "holds sustain");
-        e.note_off();
+        e.note_off(60);
         let o = render(&mut e, secs(sr, 0.4) + 2);
         assert!(o[0] < 0.601 && o[0] > 0.55, "release starts from sustain: {}", o[0]);
         assert!(o[o.len() - 1] < 0.01 * 0.6 * 1.02, "sr {sr} released {}", o[o.len() - 1]);
@@ -247,13 +668,13 @@ fn env_restarts_from_current_level() {
     let mut e = Engine::new(sr);
     e.set_graph(&env_graph(0.1, 0.2, 0.6, 1.0));
     e.set_tap(2, 0);
-    e.note_on(60, 0.8, true);
+    e.note_on(60, 0.8);
     render(&mut e, secs(sr, 0.03));
-    e.note_off();
+    e.note_off(60);
     render(&mut e, secs(sr, 0.1));
     let before = render(&mut e, 1)[0];
     assert!(before > 0.1 && before < 0.5, "{before}");
-    e.note_on(60, 0.8, true);
+    e.note_on(60, 0.8);
     let o = render(&mut e, 256);
     assert!(o.iter().all(|&x| x >= before * 0.99), "no reset to 0");
     let max_step = o.windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
@@ -267,7 +688,7 @@ fn env_rising_edge_only() {
         let mut e = Engine::new(sr);
         e.set_graph(&env_graph(0.01, 0.2, 0.6, 0.05));
         e.set_tap(2, 0);
-        e.note_on(60, 0.8, true);
+        e.note_on(60, 0.8);
         let o = render(&mut e, secs(sr, 1.0));
         assert_eq!(attacks(&o), 1, "held gate triggers once");
 
@@ -771,7 +1192,7 @@ fn env_decay_to_zero_sustain_is_exact_zero() {
     let mut e = Engine::new(sr);
     e.set_graph(&env_graph(0.01, 0.2, 0.0, 0.4));
     e.set_tap(2, 0);
-    e.note_on(60, 0.8, true);
+    e.note_on(60, 0.8);
     for _ in 0..(60.0 * sr) as usize / 4096 {
         e.process(4096);
     }
@@ -808,4 +1229,62 @@ fn reverb_input_disconnect_fades() {
         let s = disconnect_step(|a| reverb_node(2.0, [0.6, 0.4, 0.0, 0.3], a), out);
         assert!(s < 0.02, "reverb output {out} step {s}");
     }
+}
+
+#[test]
+fn poly_same_note_reuses_its_voice() {
+    let mut e = poly_engine(48000.0, 8, 0.0, 0.0, 120.0);
+    e.set_tap(1, 1);
+    e.note_on(60, 0.8);
+    render(&mut e, 128);
+    e.note_on(60, 0.8);
+    let o = render(&mut e, 128);
+    assert_eq!(o[0], 0.0, "retriggered");
+    assert!(o[1..].iter().all(|&g| g == 1.0), "one voice, not two");
+    e.note_off(60);
+    assert!(render(&mut e, 128).iter().all(|&g| g == 0.0), "one off releases it");
+}
+
+#[test]
+fn loop_touching_notes_retrigger() {
+    // same pitch end-to-start (R4): the note-off goes first, so the second note retriggers
+    let table = loops_buf(&[(4.0, vec![(0.0, 1.0, 60.0, 0.8), (1.0, 1.0, 60.0, 0.8)])]);
+    let mut e = poly_engine(48000.0, 1, 0.0, 1.0, 120.0);
+    e.set_loops(&table);
+    e.set_tap(1, 1);
+    let o = render(&mut e, 60000);
+    assert_eq!(edges(&o), vec![(0, true), (24000, false), (24001, true), (48000, false)], "mono dips one sample");
+    let mut e = poly_engine(48000.0, 8, 0.0, 1.0, 120.0);
+    e.set_loops(&table);
+    let (mut v0, mut v1) = (Vec::new(), Vec::new());
+    for _ in 0..(60000 / 120) {
+        e.process(120);
+        v0.extend(kv(&e, 1, 0));
+        v1.extend(kv(&e, 1, 1));
+    }
+    assert_eq!(edges(&v0), vec![(0, true), (24000, false)], "first note released");
+    assert_eq!(edges(&v1), vec![(24000, true), (48000, false)], "second note on a fresh voice");
+}
+
+#[test]
+fn set_loops_sorts_notes() {
+    let mut e = poly_engine(48000.0, 8, 0.0, 1.0, 120.0);
+    e.set_loops(&loops_buf(&[(4.0, vec![(2.0, 0.5, 64.0, 0.8), (1.0, 0.5, 60.0, 0.8)])]));
+    e.set_tap(1, 1);
+    let o = render(&mut e, 96000);
+    assert_eq!(edges(&o), vec![(24000, true), (36000, false), (48000, true), (60000, false)]);
+}
+
+#[test]
+fn loop_no_drift() {
+    // 40 passes: every note-on stays on round(beat · 60 / tempo · sr) from the loop start
+    let (sr, bpm, beat) = (44100.0f32, 77.0f32, 0.123f32);
+    let mut e = poly_engine(sr, 8, 0.0, 1.0, bpm);
+    e.set_loops(&loops_buf(&[(4.0, vec![(beat, 0.5, 60.0, 0.9)])]));
+    e.set_tap(1, 1);
+    let spb = 60.0 / bpm as f64 * sr as f64;
+    let o = render(&mut e, (160.0 * spb) as usize);
+    let ons: Vec<usize> = edges(&o).into_iter().filter(|e| e.1).map(|e| e.0).collect();
+    let want: Vec<usize> = (0..40).map(|p| ((p as f64 * 4.0 + beat as f64) * spb).round() as usize).collect();
+    assert_eq!(ons, want);
 }
