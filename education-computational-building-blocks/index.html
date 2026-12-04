@@ -363,9 +363,9 @@ body:has(dialog[open]) { overflow: hidden; }
   <p id="statusline"></p>
 </header>
 <div id="controls">
-  <input id="search" type="search" placeholder="Search building blocks… (name, symbol, category, growth, kind) — press / to focus">
+  <input id="search" type="search" placeholder="Search building blocks… (name, symbol, inventor, theme, category, growth, kind) — press / to focus">
   <div class="chip-row" id="view-chips"><span class="row-label">View</span><button class="fchip" data-view="landmarks">Landmarks</button><button class="fchip" data-view="core">Core</button><button class="fchip active" data-view="atlas">Full atlas</button><span class="mini-note" id="atlas-note">all 263 entries source-checked</span></div>
-  <div class="chip-row" id="quality-chips"><span class="row-label">Quality</span><button class="fchip active" data-quality="all">All</button><button class="fchip" data-quality="checked">Source-checked</button><button class="fchip" data-quality="draft">Review debt</button></div>
+  <div class="chip-row" id="quality-chips"><span class="row-label">Quality</span><button class="fchip active" data-quality="all">All</button><button class="fchip" data-quality="checked">Source-checked</button><button class="fchip" data-quality="draft" id="draft-chip">Review debt</button></div>
   <div class="chip-row" id="cat-chips"><span class="row-label">Category</span></div>
   <div class="chip-row" id="class-chips"><span class="row-label">Growth</span><span class="mini-note">coarse</span></div>
   <div class="chip-row" id="sort-chips"><span class="row-label">Sort</span><button class="fchip active" data-mode="learn">Learning path</button><button class="fchip" data-mode="year">Timeline</button><button class="fchip" data-mode="maturity">Maturity</button><button class="fchip" id="reset-filters">Reset</button></div>
@@ -375,8 +375,8 @@ body:has(dialog[open]) { overflow: hidden; }
       <figure><button class="tile w2" style="--hue:48" tabindex="-1"><span class="num">2</span><span class="sym">Kr</span><span class="name">Important</span><span class="cx">standard</span></button><figcaption>important — standard</figcaption></figure>
       <figure><button class="tile w1" style="--hue:48" tabindex="-1"><span class="num">3</span><span class="sym">Kg</span><span class="name">Specialized</span></button><figcaption>specialized — faded</figcaption></figure>
       <figure><button class="tile w1 synthetic" style="--hue:48" tabindex="-1"><span class="num">4</span><span class="sym">BNW</span><span class="name">Frontier</span></button><figcaption>research / speculative — dashed glow</figcaption></figure>
-      <figure><button class="tile w2 basic" style="--hue:48" tabindex="-1"><span class="num">5</span><span class="sym">Sl</span><span class="name">Review debt</span><span class="cx">dotted</span></button><figcaption>reserved marker — no live cards currently use it</figcaption></figure>
-      <figure><button class="tile w2 unchecked" style="--hue:48" tabindex="-1"><span class="num">6</span><span class="sym">VW</span><span class="name">Draft</span><span class="cx">unchecked</span></button><figcaption>draft marker — no live cards currently use it</figcaption></figure>
+      <figure class="draft-key"><button class="tile w2 basic" style="--hue:48" tabindex="-1"><span class="num">5</span><span class="sym">Sl</span><span class="name">Review debt</span><span class="cx">dotted</span></button><figcaption>reserved marker — no live cards currently use it</figcaption></figure>
+      <figure class="draft-key"><button class="tile w2 unchecked" style="--hue:48" tabindex="-1"><span class="num">6</span><span class="sym">VW</span><span class="name">Draft</span><span class="cx">unchecked</span></button><figcaption>draft marker — no live cards currently use it</figcaption></figure>
       <figure><button class="tile w2 hit" style="--hue:28" tabindex="-1"><span class="num">6</span><span class="sym">Bs</span><span class="name">Filter match</span><span class="cx">ring</span></button><figcaption>matches your filter — ring</figcaption></figure>
       <figure><button class="tile w2 dim" style="--hue:28" tabindex="-1"><span class="num">7</span><span class="sym">Sl</span><span class="name">No match</span><span class="cx">dimmed</span></button><figcaption>filtered out — dimmed</figcaption></figure>
     </div>
@@ -6409,10 +6409,16 @@ function openCard(el) {
   history.replaceState(null, "", "#" + el.symbol);
 }
 
+// ◀ ▶ walk the tiles in the order the board shows them (learning path or timeline),
+// skipping tiles the view hides and, while a filter is on, the ones it dims
 function step(delta) {
   if (!currentEl) return;
-  const i = (currentEl.num - 1 + delta + ELEMENTS.length) % ELEMENTS.length;
-  openCard(ELEMENTS[i]);
+  const tiles = [...app.querySelectorAll(".tile")].filter((t) => !t.classList.contains("off"));
+  const lit = tiles.filter((t) => !t.classList.contains("dim"));
+  let order = lit.some((t) => t.dataset.symbol === currentEl.symbol) ? lit : tiles;
+  if (!order.some((t) => t.dataset.symbol === currentEl.symbol)) order = [...app.querySelectorAll(".tile")];
+  const at = order.findIndex((t) => t.dataset.symbol === currentEl.symbol);
+  openCard(bySymbol[order[(at + delta + order.length) % order.length].dataset.symbol]);
 }
 
 app.addEventListener("click", (e) => {
@@ -6449,7 +6455,9 @@ function applyFilters() {
     const matchQ = !q || el.name.toLowerCase().includes(q) || el.symbol.toLowerCase() === q
       || CATEGORIES[el.category].name.toLowerCase().includes(q)
       || el.growthBucket.toLowerCase().includes(q)
-      || el.kind.toLowerCase().includes(q);
+      || el.kind.toLowerCase().includes(q)
+      || String(el.inventor || "").toLowerCase().includes(q)
+      || (el.themes || []).some((t) => t.toLowerCase().includes(q));
     const matchCls = !state.cls || el.growthBucket === state.cls;
     const matchCat = !state.cat || el.category === state.cat;
     const matchQual = state.quality === "all"
@@ -6493,6 +6501,13 @@ for (const chip of qualityChips) {
 
 applyFilters(); // default: full atlas, learning-path order
 
+// the quality row (its review-debt chip) and the two draft tiles in the key only appear while some card is not source-checked
+if (ELEMENTS.every((e) => e.reviewStatus === "source-checked")) {
+  document.getElementById("quality-chips").hidden = true;   // All and Source-checked would show the same cards
+  for (const f of document.querySelectorAll("#legend .draft-key")) f.hidden = true;
+}
+[...document.querySelectorAll("#legend figure:not([hidden]) .num")].forEach((n, i) => { n.textContent = i + 1; });
+
 // editorial audit, surfaced rather than hidden
 const auditLine = document.getElementById("audit-line");
 const openWarnings = auditWarnings(ELEMENTS);
@@ -6500,7 +6515,7 @@ const openWarnings = auditWarnings(ELEMENTS);
   const uncheckedLandmarks = ELEMENTS.filter((e) => e.landmark && e.reviewStatus !== "source-checked").length;
   const uncheckedCore = ELEMENTS.filter((e) => e.canonicality === "core" && e.reviewStatus !== "source-checked").length;
   const noSources = ELEMENTS.filter((e) => !e.sources || !e.sources.length).length;
-  auditLine.innerHTML = `<strong>Editorial audit</strong> — ${openWarnings.length} open warnings · ` +
+  auditLine.innerHTML = `<strong>Editorial audit</strong> — ${openWarnings.length} open warning${openWarnings.length === 1 ? "" : "s"} · ` +
     `unchecked landmarks: ${uncheckedLandmarks} · unchecked core: ${uncheckedCore} · cards without sources: ${noSources}. ` +
     `The contract: every core entry carries problem, mechanism, caveat, and sources — enforced by the repository's dataset tests (node test.mjs).`;
 }
@@ -6552,7 +6567,8 @@ makeToggleRow(
 
 makeToggleRow(
   document.getElementById("cat-chips"),
-  Object.entries(CATEGORIES).map(([key, cat]) => {
+  CATEGORY_ORDER.filter((key) => CATEGORIES[key]).map((key) => {
+    const cat = CATEGORIES[key];
     const chip = document.createElement("button");
     chip.className = "fchip cat" + (cat.gray ? " gray" : "");
     chip.style.setProperty("--hue", cat.hue);
