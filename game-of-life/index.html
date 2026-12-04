@@ -116,7 +116,7 @@
     <div class="inline"><select id="soundPreset" style="flex: 1; min-width: 0"></select><button id="soundReset" title="Every sound setting back to the chosen preset (Sound stays on or off)">Reset</button></div>
   </label>
   <label>Mix <select id="mix" title="Add: each cell plays (f(t + x) + f(t + y) + f(t + z)) / 3. Multiply: each cell plays f(t + x)·f(t + y)·f(t + z)."><option value="add">Add: (f(t+x)+f(t+y)+f(t+z))/3</option><option value="multiply">Multiply: f(t+x)·f(t+y)·f(t+z)</option></select></label>
-  <label>Wave <select id="wave"><option value="sineDuty">Sine with duty</option><option value="tri">Saw/triangle</option><option value="square">Square</option></select></label>
+  <label>Wave <select id="wave"><option value="sineDuty">Sine with duty</option><option value="tri">Saw/triangle</option><option value="square">Square</option><option value="noise">White noise</option></select></label>
   <label><span class="lab">Duty <b id="dutyVal"></b></span><input type="range" id="duty" min="5" max="95" value="50"></label>
   <div class="row" title="Each cell's envelope: attack and decay when it is born, sustain while it is alive, release when it dies. Times are for a full 0–100% swing.">
     <label><span class="lab">Attack <b id="attackVal"></b></span><input type="range" id="attack" min="0" max="2000" step="10" value="250"></label>
@@ -148,7 +148,7 @@
     <label><span class="lab">Tail <b id="decayTimeVal"></b></span><input type="range" id="decayTime" min="0.2" max="8" step="0.1" value="2"></label>
   </div>
   <canvas id="scope" title="One cycle of the summed wave (after gain), and each harmonic in dB below the strongest (48 dB range)"></canvas>
-  <p class="hint">Add: each cell plays (f(t+x)+f(t+y)+f(t+z))/3. Sine with duty at 50% is a plain sine, so only the loudness changes; other duties and waves show the pattern as timbre. Multiply: each cell plays f(t+x)·f(t+y)·f(t+z), so even a sine has a timbre. Each cell has an ADSR envelope: attack and decay when born, sustain while alive, release when it dies. FM slides the pitch from Dead to Alive as the share of living cells grows. Cutoff, resonance, echo and reverb shape the summed sound after the mix; the scope shows it before them.</p>
+  <p class="hint">Add: each cell plays (f(t+x)+f(t+y)+f(t+z))/3. Sine with duty at 50% is a plain sine, so only the loudness changes; other duties and waves show the pattern as timbre. White noise is one fixed cycle of random steps repeated at the pitch: hiss when low, a buzzy tone when high. Multiply: each cell plays f(t+x)·f(t+y)·f(t+z), so even a sine has a timbre. Each cell has an ADSR envelope: attack and decay when born, sustain while alive, release when it dies. FM slides the pitch from Dead to Alive as the share of living cells grows. Cutoff, resonance, echo and reverb shape the summed sound after the mix; the scope shows it before them.</p>
   <label class="check"><input type="checkbox" id="rotate"> Auto-rotate</label>
   <p class="keys">Space play/pause · . step · R reseed · drag to orbit, scroll to zoom</p>
 </aside>
@@ -553,7 +553,7 @@ const GOL = (() => {
 // B phase bins so H_k costs B·K per update instead of cells·K (error ≤ 1/B of a cycle).
 const GOL_SOUND = (() => {
   const B = 4096, TAU = 2 * Math.PI;
-  const SHAPES = ['sineDuty', 'tri', 'square'];   // sine with duty 50% is the plain sine
+  const SHAPES = ['sineDuty', 'tri', 'square', 'noise'];   // sine with duty 50% is the plain sine
   const COS = new Float64Array(B), SIN = new Float64Array(B);
   for (let b = 0; b < B; b++) { COS[b] = Math.cos(TAU * b / B); SIN[b] = Math.sin(TAU * b / B); }
   const mean = pts => [0, 1, 2].map(d => pts.reduce((s, p) => s + p[d], 0) / pts.length);
@@ -653,8 +653,36 @@ const GOL_SOUND = (() => {
   // One period of the base wave, t in [0,1), values in -1..1, duty d in (0,1): the duty is where the wave turns from its
   // first half to its second. Sine with duty: a positive half-sine over [0,d), a negative one over [d,1); an unknown
   // shape is sine with duty.
+  // White noise ignores the duty: one fixed cycle of NOISE_M random steps (seeded, zero mean, peak 1), flat in power to
+  // the band limit within 1.3 dB (each step's sinc), so a low pitch sounds as hiss and a high one as a buzzy tone.
+  // At band limit K its first K harmonics are scaled up to the whole cycle's power, as if the cycle held 2K samples:
+  // otherwise a 440 Hz tone (K ≈ 55 of 4095) would keep about 1% of the power and be all but silent.
+  const NOISE_M = 8192, NOISE = (() => {
+    const rng = GOL.mulberry32(0x5eed), v = new Float64Array(NOISE_M);
+    for (let j = 0; j < NOISE_M; j++) v[j] = 2 * rng() - 1;
+    const m = v.reduce((a, x) => a + x, 0) / NOISE_M;
+    let peak = 0;
+    for (let j = 0; j < NOISE_M; j++) { v[j] -= m; peak = Math.max(peak, Math.abs(v[j])); }
+    for (let j = 0; j < NOISE_M; j++) v[j] /= peak;
+    return v;
+  })();
+  let noiseC = null;   // its c_k, k = 1..NOISE_M/2 − 1, from one FFT on first use
+  function noiseCoeffs() {
+    if (noiseC) return noiseC;
+    // step j covers [j/M, (j+1)/M): c_k = D_k·(1 − e^{−iθ})/(i2πk), θ = 2πk/M, D_k = Σ_j v_j e^{−iθj}
+    const P = cycleHarmonics(NOISE, NOISE_M / 2 - 1), K = NOISE_M / 2 - 1;
+    const re = new Float64Array(K + 1), im = new Float64Array(K + 1), cum = new Float64Array(K + 1);
+    for (let k = 1; k <= K; k++) {
+      const dr = NOISE_M * P.real[k] / 2, di = -NOISE_M * P.imag[k] / 2, th = TAU * k / NOISE_M, w = TAU * k;
+      const fr = Math.sin(th) / w, fi = -(1 - Math.cos(th)) / w;   // (1 − e^{−iθ})/(iω)
+      re[k] = dr * fr - di * fi; im[k] = dr * fi + di * fr;
+      cum[k] = cum[k - 1] + re[k] * re[k] + im[k] * im[k];
+    }
+    return (noiseC = { re, im, cum });
+  }
   function waveSample(shape, d, t) {
     switch (shape) {
+      case 'noise': return NOISE[Math.min(NOISE_M - 1, Math.floor(t * NOISE_M))];
       case 'tri': return t < d ? -1 + 2 * t / d : 1 - 2 * (t - d) / (1 - d);
       case 'square': return t < d ? 1 : -1;
       default: return t < d ? Math.sin(Math.PI * t / d) : -Math.sin(Math.PI * (t - d) / (1 - d));
@@ -674,6 +702,11 @@ const GOL_SOUND = (() => {
   }
   function waveCoeffs(shape, d, K) {
     const re = new Float64Array(K + 1), im = new Float64Array(K + 1);
+    if (shape === 'noise') {   // harmonics past the table's (beyond 4095, sample rates over 160 kHz) stay 0
+      const c = noiseCoeffs(), n = Math.min(K, c.re.length - 1), g = Math.sqrt(c.cum[c.re.length - 1] / c.cum[n]);
+      for (let k = 1; k <= n; k++) { re[k] = g * c.re[k]; im[k] = g * c.im[k]; }
+      return { re, im };
+    }
     for (let k = 1; k <= K; k++) {
       const w = TAU * k, er = 1 - Math.cos(w * d), ei = Math.sin(w * d);   // 1 − E
       if (shape === 'square') { re[k] = 2 * ei / w; im[k] = -2 * er / w; }
@@ -691,8 +724,8 @@ const GOL_SOUND = (() => {
   // band-limited factor tables (Kf harmonics, so the product stays below 3·Kf), T samples with 3·Kf < T/2 (no
   // aliasing), then an FFT gives the PeriodicWave arrays up to the band limit.
   const PRODUCT_BUDGET = 4e6;   // cells × samples per update
-  // Constant part of the wave: square 2d−1, saw/triangle 0, sine with duty 2(2d−1)/π.
-  const waveDC = (shape, d) => shape === 'square' ? 2 * d - 1 : shape === 'tri' ? 0 : 2 * (2 * d - 1) / Math.PI;
+  // Constant part of the wave: square 2d−1, saw/triangle and white noise 0, sine with duty 2(2d−1)/π.
+  const waveDC = (shape, d) => shape === 'square' ? 2 * d - 1 : shape === 'tri' || shape === 'noise' ? 0 : 2 * (2 * d - 1) / Math.PI;
   // One cycle of the wave band-limited to Kf harmonics, with its DC part, at L points.
   function waveTable(shape, d, Kf, L) {
     const c = waveCoeffs(shape, d, Kf), out = new Float64Array(L), dc = waveDC(shape, d);
@@ -1826,6 +1859,41 @@ GolTests.add('sound: every shape matches a fine numeric integral of its own samp
   }
 });
 
+GolTests.add('sound: white noise is one fixed cycle of random steps in −1..1, zero mean, the duty ignored', () => {
+  const S = GOL_SOUND, M = 8192;
+  assert(S.SHAPES.includes('noise'), S.SHAPES.join());
+  let sum = 0, peak = 0, sq = 0;
+  for (let j = 0; j < M; j++) {
+    const t = (j + 0.5) / M, v = S.waveSample('noise', 0.5, t);
+    assert(v === S.waveSample('noise', 0.2, t) && v === S.waveSample('noise', 0.5, j / M), `step ${j} is not one fixed value`);
+    sum += v; sq += v * v; peak = Math.max(peak, Math.abs(v));
+  }
+  assert(Math.abs(sum / M) < 1e-12 && S.waveDC('noise', 0.3) === 0, `mean ${sum / M}`);
+  assert(Math.abs(peak - 1) < 1e-12, `peak ${peak}`);
+  assert(Math.abs(Math.sqrt(sq / M) - 1 / Math.sqrt(3)) < 0.03, `rms ${Math.sqrt(sq / M)} (uniform: 0.577)`);
+  // the full band (K = M/2 − 1) is the exact series of those steps
+  const F = 1 << 16, c = S.waveCoeffs('noise', 0.5, M / 2 - 1);
+  for (const k of [1, 2, 5, 120, 300]) {
+    let re = 0, im = 0;
+    for (let m = 0; m < F; m++) { const t = (m + 0.5) / F, y = S.waveSample('noise', 0.5, t); re += y * Math.cos(2 * Math.PI * k * t); im -= y * Math.sin(2 * Math.PI * k * t); }
+    re /= F; im /= F;
+    assert(Math.hypot(c.re[k] - re, c.im[k] - im) < 1e-6, `k=${k}: (${c.re[k]}, ${c.im[k]}) vs (${re}, ${im})`);
+  }
+});
+
+GolTests.add('sound: white noise is flat to the band limit and keeps its power at every band limit', () => {
+  const S = GOL_SOUND, K = 2400, c = S.waveCoeffs('noise', 0.7, K), p = k => c.re[k] ** 2 + c.im[k] ** 2;
+  const band = (a, b) => { let s = 0; for (let k = a; k < b; k++) s += p(k); return s / (b - a); };
+  const lo = band(1, 400), mid = band(1000, 1400), hi = band(2000, 2400);
+  assert(mid / lo > 0.75 && mid / lo < 1.25 && hi / lo > 0.65 && hi / lo < 1.25, `band power ${lo} ${mid} ${hi}`);
+  const power = K => { const c = S.waveCoeffs('noise', 0.2, K); let s = 0; for (let k = 1; k <= K; k++) s += 2 * (c.re[k] ** 2 + c.im[k] ** 2); return s; };
+  for (const K of [27, 55, 1200, 4095]) assert(Math.abs(Math.sqrt(power(K)) / Math.sqrt(power(4095)) - 1) < 0.25, `K=${K}: rms ${Math.sqrt(power(K))} vs ${Math.sqrt(power(4095))}`);
+  const a = S.waveCoeffs('noise', 0.2, 50), b = S.waveCoeffs('noise', 0.9, 50), r = a.re[1] / c.re[1];
+  for (let k = 1; k <= 50; k++) assert(a.re[k] === b.re[k] && Math.abs(a.re[k] - r * c.re[k]) < 1e-12 && Math.abs(a.im[k] - r * c.im[k]) < 1e-12, `k=${k}: not one fixed spectrum, scaled`);
+  const t = bestMs(() => S.waveCoeffs('noise', 0.5, 1200));
+  assert(t < 4, `noise coefficients ${t.toFixed(1)} ms`);
+});
+
 GolTests.add('sound: coefficients and one scope cycle at 20 Hz (K = 1200) fit in a frame', () => {
   const S = GOL_SOUND, K = 1200, c = S.waveCoeffs('tri', 0.3, K);
   const tc = bestMs(() => S.waveCoeffs('sineDuty', 0.42, K));
@@ -2562,7 +2630,8 @@ function syncSound() {
   $('soundPreset').value = s.preset;
   $('mix').value = s.mix;
   $('wave').value = s.shape;
-  $('duty').value = Math.round(s.duty * 100); $('dutyVal').textContent = pct(s.duty);
+  $('duty').value = Math.round(s.duty * 100); $('dutyVal').textContent = s.shape === 'noise' ? '—' : pct(s.duty);
+  $('duty').disabled = s.shape === 'noise';   // white noise has no duty
   for (const k of ['attack', 'decay', 'release']) { $(k).value = s[`${k}Ms`]; $(`${k}Val`).textContent = `${s[`${k}Ms`]} ms`; }
   $('sustain').value = Math.round(s.sustain * 100); $('sustainVal').textContent = pct(s.sustain);
   $('freq').value = s.freq; $('freqVal').textContent = `${s.freq} Hz`;
