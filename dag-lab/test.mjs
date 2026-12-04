@@ -48,6 +48,29 @@ if (!w || !w[1]) {
     const s = d.stats();
     checks.push(["stats shape", typeof s.peak === "number" && Array.isArray(s.bad) && s.tap instanceof Float32Array]);
     checks.push(["no bad ids", s.bad.length === 0]);
+    // Mic input must not leak into a later render that supplies none (Task 7 ruling).
+    const { makeNode } = core;
+    const mic = makeNode("mic", 0, 0, 1);
+    mic.params.enabled = 1;
+    const out = makeNode("output", 0, 1, 2);
+    out.params.volume = 1;
+    const mg = [mic, out];
+    const dm = new EngineDriver(instance, 48000);
+    dm.handle({ t: "graph", buf: encodeGraph(mg, resolveGraph(mg), null) });
+    const sine = new Float32Array(128).map((_, i) => 0.5 * Math.sin(2 * Math.PI * i / 32));
+    let micPeak = 0;
+    for (let i = 0; i < 20; i++) for (const v of dm.render(128, sine)) micPeak = Math.max(micPeak, Math.abs(v));
+    checks.push([`mic passes through (peak ${micPeak.toFixed(4)} > 0.1)`, micPeak > 0.1]);
+    let stale = 0;
+    for (let i = 0; i < 20; i++) for (const v of dm.render(128, null)) stale = Math.max(stale, Math.abs(v));
+    checks.push([`null mic is silent (peak ${stale.toExponential(2)} < 1e-6)`, stale < 1e-6]);
+    dm.render(128, sine);
+    let shortTail = 0;
+    for (const v of dm.render(128, sine.subarray(0, 64)).subarray(64)) shortTail = Math.max(shortTail, Math.abs(v));
+    checks.push([`short mic is zero-filled (peak ${shortTail.toExponential(2)} < 1e-6)`, shortTail < 1e-6]);
+    let big = null, bigErr = null;
+    try { big = dm.render(5000, null); } catch (e) { bigErr = e; }
+    checks.push([`render(5000) clamps (${big ? big.length : bigErr && bigErr.message} <= 4096)`, !bigErr && big.length <= 4096]);
     for (const [n, p] of checks) { console.log((p ? "PASS wasm " : "FAIL wasm ") + n); if (!p) ok = false; }
   } catch (e) {
     console.log("FAIL wasm smoke - " + e.message);

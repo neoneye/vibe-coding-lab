@@ -304,6 +304,7 @@
         <button id="add-node-btn">Add Node (Generator)</button>
         <button id="add-filter-btn">Add Node (Filter)</button>
         <div style="flex:1"></div>
+        <span id="audio-status" style="font-size: 11px; color: #f87; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto;" role="status"></span>
         <span style="font-size: 10px; color: #888;">Shift+Click to multi-select | Drag empty space to Box Select</span>
     </div>
 
@@ -678,7 +679,12 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
         }
         render(frames, micIn) {
             const x = this.x;
-            if (micIn) this.f32(x.engine_input_ptr(), 4096).set(micIn.length > 4096 ? micIn.subarray(0, 4096) : micIn);
+            frames = Math.max(0, Math.min(4096, frames | 0)); // engine buffers hold 4096 frames
+            // Mic samples beyond what was supplied are zeroed so no stale audio is replayed.
+            const inp = this.f32(x.engine_input_ptr(), frames);
+            const got = micIn ? Math.min(micIn.length, frames) : 0;
+            if (got) inp.set(micIn.subarray(0, got));
+            inp.fill(0, got);
             const out = this.f32(x.engine_process(frames), frames).slice();
             this.frames = frames;
             const s = this.f32(x.engine_stats_ptr(), 10);
@@ -1580,6 +1586,243 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
             updateInspector();
         }
     }
+
+    /**
+     * AUDIO HOST
+     * Runs SynthCore.EngineDriver (the wasm engine) in an AudioWorklet. When the worklet module
+     * cannot load (a Blob-URL addModule rejects under file://), the same driver runs on the main
+     * thread in a ScriptProcessorNode. `?fallback` in the URL forces the fallback (debug switch).
+     */
+    const SYNTH_PROCESSOR_SRC = `
+class DagSynthProcessor extends AudioWorkletProcessor {
+    constructor(options) {
+        super();
+        this.driver = null;
+        this.queue = [];
+        const perf = globalThis.performance;
+        this.now = perf && typeof perf.now === 'function' ? () => perf.now() : null;
+        this.window = Math.max(128, Math.round(sampleRate / 30));
+        this.winFrames = 0;
+        this.winBusy = 0;
+        this.port.onmessage = (e) => { if (this.driver) this.apply(e.data); else this.queue.push(e.data); };
+        WebAssembly.instantiate(options.processorOptions.wasm, {}).then(({ instance }) => {
+            this.driver = new EngineDriver(instance, sampleRate);
+            for (const m of this.queue) this.apply(m);
+            this.queue = null;
+            this.port.postMessage({ t: 'ready' });
+        }).catch((err) => this.port.postMessage({ t: 'error', message: 'wasm: ' + ((err && err.message) || err) }));
+    }
+    apply(m) { // a bad message is reported, never allowed to stop the engine
+        try { this.driver.handle(m); }
+        catch (err) { this.port.postMessage({ t: 'error', message: 'message ' + (m && m.t) + ': ' + ((err && err.message) || err) }); }
+    }
+    process(inputs, outputs) {
+        const out = outputs[0];
+        if (!this.driver || !out || !out.length) return true; // silence until the engine is ready
+        const frames = out[0].length;
+        const mic = inputs[0] && inputs[0].length ? inputs[0][0] : null;
+        const t0 = this.now ? this.now() : 0;
+        const y = this.driver.render(frames, mic);
+        if (this.now) this.winBusy += this.now() - t0;
+        for (const ch of out) ch.set(y);
+        this.winFrames += frames;
+        if (this.winFrames >= this.window) {
+            const s = this.driver.stats();
+            const load = this.now ? this.winBusy / 1000 / (this.winFrames / sampleRate) : null;
+            this.port.postMessage({ t: 'stats', peak: s.peak, load, bad: s.bad, tap: s.tap }, [s.tap.buffer]);
+            this.winFrames = 0;
+            this.winBusy = 0;
+        }
+        return true;
+    }
+}
+registerProcessor('dag-synth', DagSynthProcessor);
+`;
+
+    class SynthHost {
+        constructor() {
+            this.ctx = null;
+            this.node = null;
+            this.ready = false;        // engine instantiated (in whichever path is live)
+            this.lastStats = null;     // {peak, load, bad, tap}
+            this.error = null;
+            this.onMicLost = null;     // called when the mic track ends (device unplugged)
+            this.forceFallback = new URLSearchParams(location.search).has('fallback');
+            this._mode = null;
+            this._started = false;
+            this._building = null;
+            this._queue = [];          // messages sent before an engine exists, applied in order
+            this._sink = null;
+            this._listeners = new Set();
+            this._mic = null;          // {stream, src}
+            this._micGen = 0;
+        }
+        get running() { return this._started && !!this.ctx && this.ctx.state === 'running'; }
+        get mode() { return this._mode; }
+        onStats(cb) { this._listeners.add(cb); return () => this._listeners.delete(cb); }
+        send(msg) { if (this._sink) this._sink(msg); else this._queue.push(msg); }
+
+        async start() {
+            this._started = true;
+            if (!this._building) {
+                this._building = this._build().catch((e) => {
+                    this._building = null;
+                    this._started = false;
+                    this._report('Audio failed to start: ' + ((e && e.message) || e));
+                    throw e;
+                });
+            }
+            await this._building;
+            // Without a user gesture resume() can stay pending; don't hang the caller on it.
+            if (this._started && this.ctx.state !== 'running') {
+                await Promise.race([this.ctx.resume().catch(() => {}), new Promise((r) => setTimeout(r, 1000))]);
+            }
+        }
+
+        async stop() {
+            this._started = false;
+            if (this._building) { try { await this._building; } catch (e) { return; } }
+            if (!this._started && this.ctx && this.ctx.state === 'running') await this.ctx.suspend();
+        }
+
+        async _build() {
+            const b64 = globalThis.SYNTH_WASM_BASE64;
+            if (!b64) throw new Error('the synth engine is not embedded in this page');
+            const bin = atob(b64);
+            const wasm = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) wasm[i] = bin.charCodeAt(i);
+            const ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+            this.ctx = ctx;
+            let node = null, sink = null;
+            if (!this.forceFallback && ctx.audioWorklet) {
+                try { [node, sink] = await this._buildWorklet(ctx, wasm); }
+                catch (e) { console.warn('AudioWorklet unavailable, using ScriptProcessorNode:', e); }
+            }
+            if (!node) [node, sink] = this._buildFallback(ctx, wasm);
+            node.connect(ctx.destination);
+            this.node = node;
+            const q = this._queue;
+            this._queue = [];
+            for (const m of q) sink(m);
+            this._sink = sink;
+            const micErr = this._connectMic();
+            if (micErr) this._micLost(micErr);
+        }
+
+        async _buildWorklet(ctx, wasm) {
+            const src = SynthCore.EngineDriver.toString() + '\n' + SYNTH_PROCESSOR_SRC;
+            const url = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
+            try { await ctx.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
+            const node = new AudioWorkletNode(ctx, 'dag-synth', {
+                numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2],
+                channelCount: 1, channelCountMode: 'explicit', channelInterpretation: 'speakers',
+                processorOptions: { wasm: wasm.buffer },
+            });
+            node.port.onmessage = (e) => {
+                const d = e.data;
+                if (d.t === 'stats') this._emit({ peak: d.peak, load: d.load, bad: d.bad, tap: d.tap });
+                else if (d.t === 'ready') this.ready = true;
+                else if (d.t === 'error') this._report('Audio engine: ' + d.message);
+            };
+            node.onprocessorerror = (e) => this._report('Audio engine stopped: processor error' + (e && e.message ? ' (' + e.message + ')' : ''));
+            this._mode = 'worklet';
+            return [node, (m) => node.port.postMessage(m)];
+        }
+
+        _buildFallback(ctx, wasm) {
+            const node = ctx.createScriptProcessor(2048, 1, 2);
+            const pending = [];
+            let driver = null, dead = false, winFrames = 0, winBusy = 0;
+            const win = Math.round(ctx.sampleRate / 30);
+            const apply = (m) => {
+                try { driver.handle(m); }
+                catch (e) { this._report('Audio engine: message ' + (m && m.t) + ': ' + ((e && e.message) || e)); }
+            };
+            WebAssembly.instantiate(wasm, {}).then(({ instance }) => {
+                driver = new SynthCore.EngineDriver(instance, ctx.sampleRate);
+                for (const m of pending) apply(m);
+                pending.length = 0;
+                this.ready = true;
+            }).catch((e) => this._report('Audio engine: wasm: ' + ((e && e.message) || e)));
+            node.onaudioprocess = (ev) => {
+                const L = ev.outputBuffer.getChannelData(0), R = ev.outputBuffer.getChannelData(1);
+                if (!driver) { L.fill(0); R.fill(0); return; }
+                let y;
+                const t0 = performance.now();
+                try { y = driver.render(L.length, ev.inputBuffer.getChannelData(0)); }
+                catch (e) { driver = null; dead = true; this._report('Audio engine stopped: ' + ((e && e.message) || e)); L.fill(0); R.fill(0); return; }
+                winBusy += performance.now() - t0;
+                L.set(y);
+                R.set(y);
+                winFrames += L.length;
+                if (winFrames >= win) {
+                    const s = driver.stats();
+                    this._emit({ peak: s.peak, load: winBusy / 1000 / (winFrames / ctx.sampleRate), bad: s.bad, tap: s.tap });
+                    winFrames = 0;
+                    winBusy = 0;
+                }
+            };
+            this._mode = 'fallback';
+            return [node, (m) => { if (driver) apply(m); else if (!dead) pending.push(m); }];
+        }
+
+        // Mic on: getUserMedia → MediaStreamSource → processor input. Never throws.
+        async setMic(enabled) {
+            const gen = ++this._micGen;
+            if (!enabled) { this._dropMic(); return { ok: true }; }
+            if (this._mic) return { ok: true };
+            const md = navigator.mediaDevices;
+            if (!md || !md.getUserMedia) return { ok: false, error: 'Microphone access is not available here (needs https, localhost or file://)' };
+            let stream;
+            try {
+                stream = await md.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+            } catch (e) {
+                const name = e && e.name;
+                const error = name === 'NotAllowedError' ? 'Microphone permission denied'
+                    : name === 'NotFoundError' ? 'No microphone found'
+                    : (e && e.message) || String(e);
+                return { ok: false, error };
+            }
+            if (gen !== this._micGen) { stream.getTracks().forEach((t) => t.stop()); return { ok: false, error: 'Microphone request was cancelled' }; }
+            this._mic = { stream, src: null };
+            for (const t of stream.getAudioTracks()) {
+                t.addEventListener('ended', () => { if (this._mic && this._mic.stream === stream) this._micLost('Microphone disconnected'); });
+            }
+            const err = this._connectMic();
+            if (err) { this._dropMic(); return { ok: false, error: err }; }
+            return { ok: true };
+        }
+        _connectMic() { // returns an error message or null
+            if (!this._mic || this._mic.src || !this.ctx || !this.node) return null;
+            try {
+                this._mic.src = this.ctx.createMediaStreamSource(this._mic.stream);
+                this._mic.src.connect(this.node);
+                return null;
+            } catch (e) { return 'Microphone: ' + ((e && e.message) || e); }
+        }
+        _dropMic() {
+            if (!this._mic) return;
+            if (this._mic.src) this._mic.src.disconnect();
+            this._mic.stream.getTracks().forEach((t) => t.stop());
+            this._mic = null;
+        }
+        _micLost(error) {
+            this._dropMic();
+            if (this.onMicLost) this.onMicLost(error); else this._report(error);
+        }
+
+        _emit(s) {
+            this.lastStats = s;
+            for (const cb of this._listeners) { try { cb(s); } catch (e) { console.error(e); } }
+        }
+        _report(msg) {
+            this.error = msg;
+            console.error(msg);
+            const el = document.getElementById('audio-status');
+            if (el) { el.textContent = msg; el.title = msg; }
+        }
+    }
+    window.synthHost = new SynthHost();
 
     // Start
     init();
