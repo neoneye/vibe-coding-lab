@@ -98,7 +98,8 @@ param smoothing, limiter behind.
 
 ## Pattern data
 
-- Stored on the node in the saved patch (`node.pattern`: per voice a step array of 0/1/2, length 32).
+- Stored on the node in the saved patch. (Plan decision: packed into 44 hidden integer params, 2 bits per step,
+  so it rides the existing param/graph paths; JS helpers read and write single steps.)
 - Reaches the engine through a path the builder chooses (extra node data in the graph buffer, or its own
   message like the loop table) — it must survive graph rewires and the 30 ms intermediate graph, and an edit
   must not restart or click.
