@@ -80,12 +80,16 @@ if (!w || !w[1]) {
     let micPeak = 0;
     for (let i = 0; i < 20; i++) for (const v of dm.render(128, sine)) micPeak = Math.max(micPeak, Math.abs(v));
     checks.push([`mic passes through (peak ${micPeak.toFixed(4)} > 0.1)`, micPeak > 0.1]);
+    // Observed on the Mic node's tap: the master bus has a DC blocker whose decay is a tail, not a leak.
+    dm.handle({ t: "tap", id: 1, out: 0 });
+    const micTap = (n) => new Float32Array(instance.exports.memory.buffer, instance.exports.engine_tap_ptr(), n);
     let stale = 0;
-    for (let i = 0; i < 20; i++) for (const v of dm.render(128, null)) stale = Math.max(stale, Math.abs(v));
+    for (let i = 0; i < 20; i++) { dm.render(128, null); for (const v of micTap(128)) stale = Math.max(stale, Math.abs(v)); }
     checks.push([`null mic is silent (peak ${stale.toExponential(2)} < 1e-6)`, stale < 1e-6]);
     dm.render(128, sine);
     let shortTail = 0;
-    for (const v of dm.render(128, sine.subarray(0, 64)).subarray(64)) shortTail = Math.max(shortTail, Math.abs(v));
+    dm.render(128, sine.subarray(0, 64));
+    for (const v of micTap(128).subarray(64)) shortTail = Math.max(shortTail, Math.abs(v));
     checks.push([`short mic is zero-filled (peak ${shortTail.toExponential(2)} < 1e-6)`, shortTail < 1e-6]);
     let big = null, bigErr = null;
     try { big = dm.render(5000, null); } catch (e) { bigErr = e; }

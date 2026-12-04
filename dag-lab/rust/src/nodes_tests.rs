@@ -705,3 +705,74 @@ fn mic_off_by_default_and_unwired_reverb_silent() {
     e.process(128);
     assert!(e.tap().iter().all(|v| *v == 0.0));
 }
+
+// ---- Subnormals: recursive state settles to exactly 0 in silence ----
+
+/// Feeds one unit impulse from an enabled Mic (id 1) into `node` (id 2), renders 60 s of
+/// silence, then returns every output of node 2 over one block plus its internal state.
+fn after_impulse_60s(node: N, nouts: usize) -> (Vec<Vec<f32>>, Vec<f32>) {
+    let sr = 48000.0;
+    let mut e = Engine::new(sr);
+    e.set_graph(&graph(&[mic_node(1.0, 1.0, 1.0), node]));
+    e.input_mut().fill(0.0);
+    e.input_mut()[0] = 1.0;
+    e.process(128);
+    e.input_mut().fill(0.0);
+    for _ in 0..(60.0 * sr) as usize / 4096 {
+        e.process(4096);
+    }
+    let mut outs = Vec::new();
+    for o in 0..nouts {
+        e.set_tap(2, o);
+        e.process(128);
+        outs.push(e.tap().to_vec());
+    }
+    (outs, e.node_state(2))
+}
+
+fn assert_silent(label: &str, outs: &[Vec<f32>], state: &[f32]) {
+    for (o, v) in outs.iter().enumerate() {
+        let m = v.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        assert!(m == 0.0, "{label} output {o} after 60 s: {m:e}");
+    }
+    let m = state.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+    assert!(m == 0.0, "{label} state after 60 s: {m:e}");
+}
+
+#[test]
+fn filter_silence_is_exact_zero() {
+    for res in [0.2, 0.95] {
+        let (o, s) = after_impulse_60s(filter_node(2.0, [1200.0, res, 0.0], (1.0, 0.0), NONE), 4);
+        assert_eq!(s.len(), 2);
+        assert_silent("filter", &o, &s);
+    }
+}
+
+#[test]
+fn reverb_silence_is_exact_zero() {
+    let (o, s) = after_impulse_60s(reverb_node(2.0, [0.6, 0.4, 20.0, 0.3], (1.0, 0.0)), 2);
+    assert!(s.len() > 8);
+    assert_silent("reverb", &o, &s);
+}
+
+#[test]
+fn comp_silence_is_exact_zero() {
+    let (o, s) = after_impulse_60s(comp_node(2.0, [-24.0, 4.0, 6.0, 5.0, 150.0, 6.0], (1.0, 0.0), NONE), 2);
+    assert_eq!(s.len(), 2);
+    assert_silent("compressor", &o, &s);
+}
+
+#[test]
+fn env_decay_to_zero_sustain_is_exact_zero() {
+    // gate held with sustain 0: the decay approaches 0 and must land on it
+    let sr = 48000.0;
+    let mut e = Engine::new(sr);
+    e.set_graph(&env_graph(0.01, 0.2, 0.0, 0.4));
+    e.set_tap(2, 0);
+    e.note_on(60, 0.8, true);
+    for _ in 0..(60.0 * sr) as usize / 4096 {
+        e.process(4096);
+    }
+    let o = render(&mut e, 128);
+    assert_silent("envelope", &[o], &e.node_state(2));
+}

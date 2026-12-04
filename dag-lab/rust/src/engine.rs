@@ -1,13 +1,15 @@
 use std::collections::HashMap;
 
 use crate::limiter::Limiter;
-use crate::node::{Ctx, Dsp, KeyState};
+use crate::node::{flush, Ctx, Dsp, KeyState};
 use crate::nodes::{make_node, TYPE_OUTPUT};
 
 pub const MAX_FRAMES: usize = 4096;
 const MAX_SLOTS: usize = 4;
 const CROSSFADE_MS: f32 = 20.0;
 const MAX_BAD: usize = 8;
+/// Corner of the master-bus DC blocker (one-pole high-pass before the limiter).
+const DC_BLOCK_HZ: f32 = 5.0;
 
 type Link = Option<(u32, usize)>;
 type Resolved = Option<(usize, usize)>;
@@ -36,6 +38,10 @@ pub struct Engine {
     ctx: Ctx,
     entries: Vec<Entry>,
     limiter: Limiter,
+    /// DC blocker: pole and the previous input/output sample.
+    dc_r: f32,
+    dc_x1: f32,
+    dc_y1: f32,
     out: Vec<f32>,
     tap_sel: Option<(u32, usize)>,
     tap_buf: Vec<f32>,
@@ -96,6 +102,9 @@ impl Engine {
             ctx: Ctx { sr, keys: KeyState { note: 48.0, ..KeyState::default() }, mic: vec![0.0; MAX_FRAMES] },
             entries: Vec::new(),
             limiter: Limiter::new(sr),
+            dc_r: (-2.0 * std::f32::consts::PI * DC_BLOCK_HZ / sr).exp(),
+            dc_x1: 0.0,
+            dc_y1: 0.0,
             out: vec![0.0; MAX_FRAMES],
             tap_sel: None,
             tap_buf: vec![0.0; MAX_FRAMES],
@@ -222,6 +231,12 @@ impl Engine {
         &self.tap_buf[..self.tap_len]
     }
 
+    /// Test hook: a node's recursive state (see `Dsp::state`).
+    #[cfg(test)]
+    pub fn node_state(&self, id: u32) -> Vec<f32> {
+        self.entries.iter().find(|e| e.id == id).and_then(|e| e.dsp.as_ref()).map_or(Vec::new(), |d| d.state())
+    }
+
     pub fn stats(&self) -> &[f32] {
         &self.stats
     }
@@ -299,6 +314,14 @@ impl Engine {
                     *d += *s;
                 }
             }
+        }
+        // Pitch, Gate or Envelope straight into an Output is DC: keep it off the speakers.
+        for s in out.iter_mut() {
+            let x = *s;
+            let y = flush(x - self.dc_x1 + self.dc_r * self.dc_y1);
+            self.dc_x1 = x;
+            self.dc_y1 = y;
+            *s = y;
         }
         self.limiter.process(out);
         self.stats[0] = out.iter().fold(0.0f32, |m, x| m.max(x.abs()));

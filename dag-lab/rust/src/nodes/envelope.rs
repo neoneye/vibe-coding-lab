@@ -1,4 +1,4 @@
-use crate::node::{Ctx, Dsp};
+use crate::node::{flush, Ctx, Dsp};
 use crate::smooth::Smoothed;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -78,7 +78,7 @@ impl Dsp for Envelope {
                         self.stage = Stage::Decay;
                     }
                 }
-                Stage::Decay => self.level += (self.sustain - self.level) * dc,
+                Stage::Decay => self.level = flush(self.level + (self.sustain - self.level) * dc),
                 Stage::Release => {
                     self.level -= self.level * rc;
                     if self.level < 1e-5 {
@@ -89,5 +89,9 @@ impl Dsp for Envelope {
             }
             outputs[0][i] = self.level * self.amount.next();
         }
+    }
+    #[cfg(test)]
+    fn state(&self) -> Vec<f32> {
+        vec![self.level]
     }
 }

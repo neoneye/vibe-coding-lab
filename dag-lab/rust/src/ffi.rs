@@ -132,7 +132,7 @@ mod tests {
         let _ = p;
         unsafe { std::slice::from_raw_parts_mut(p2, g.len()).copy_from_slice(&g) };
         assert_eq!(engine_set_graph(g.len() as u32), 2);
-        unsafe { std::slice::from_raw_parts_mut(engine_input_ptr(), 128).fill(0.3) };
+        unsafe { std::slice::from_raw_parts_mut(engine_input_ptr(), 4096).fill(0.3) };
         let o = engine_process(100_000);
         assert!(!o.is_null());
         let peak = unsafe { std::slice::from_raw_parts(engine_stats_ptr(), 2)[0] };

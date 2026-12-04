@@ -1,4 +1,4 @@
-use crate::node::{Ctx, Dsp};
+use crate::node::{flush, Ctx, Dsp};
 use crate::smooth::Smoothed;
 
 /// Feed-forward compressor. Detector: peak hold on |x| with exponential release decay, one-pole attack smoothing, converted to dB. Gain computer: standard
@@ -59,9 +59,9 @@ impl Dsp for Compressor {
             let x = if x.is_finite() { x } else { 0.0 };
             // Peak hold decaying with the release constant, then a one-pole attack
             // smoother on the rising side: the level tracks the peak, not the mean.
-            self.peak = (self.peak * self.release_coef).max(x);
+            self.peak = flush((self.peak * self.release_coef).max(x));
             if self.peak > self.env {
-                self.env = self.attack_coef * self.env + (1.0 - self.attack_coef) * self.peak;
+                self.env = flush(self.attack_coef * self.env + (1.0 - self.attack_coef) * self.peak);
             } else {
                 self.env = self.peak;
             }
@@ -78,5 +78,9 @@ impl Dsp for Compressor {
             outputs[0][i] = inputs[0][i] * gain * 10f32.powf(mk / 20.0);
             outputs[1][i] = 1.0 - gain;
         }
+    }
+    #[cfg(test)]
+    fn state(&self) -> Vec<f32> {
+        vec![self.peak, self.env]
     }
 }

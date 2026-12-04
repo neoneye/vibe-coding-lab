@@ -1,4 +1,4 @@
-use crate::node::{Ctx, Dsp};
+use crate::node::{flush, Ctx, Dsp};
 use crate::smooth::Smoothed;
 
 const LINES: usize = 8;
@@ -38,7 +38,7 @@ impl Line {
         let eta = (1.0 - fr) / (1.0 + fr);
         let a = self.buf[self.w.wrapping_sub(di) & self.mask];
         let b = self.buf[self.w.wrapping_sub(di + 1) & self.mask];
-        let y = eta * a + b - eta * self.ap;
+        let y = flush(eta * a + b - eta * self.ap);
         self.ap = y;
         y
     }
@@ -123,7 +123,7 @@ impl Dsp for Reverb {
             let dry = if connected[0] && inputs[0][i].is_finite() { inputs[0][i] } else { 0.0 };
 
             // predelay
-            self.pre[self.pre_w] = dry;
+            self.pre[self.pre_w] = flush(dry);
             let d = pre_samples.max(0.0);
             let di = d as usize;
             let fr = d - di as f32;
@@ -139,7 +139,7 @@ impl Dsp for Reverb {
                 let len_sec = l.base_sec * scale;
                 let g = (-LOG2_1000 * len_sec * rt_inv).exp2();
                 let y = l.read(len_sec * 48000.0 * k) * g;
-                l.lp = y + (l.lp - y) * damp;
+                l.lp = flush(y + (l.lp - y) * damp);
                 v[n] = l.lp;
                 sum += l.lp;
                 wet += l.lp * l.sign;
@@ -148,12 +148,22 @@ impl Dsp for Reverb {
             let h = sum * (2.0 / LINES as f32);
             for (n, l) in self.lines.iter_mut().enumerate() {
                 let w = l.w;
-                l.buf[w] = v[n] - h + x * 0.35 * l.sign;
+                l.buf[w] = flush(v[n] - h + x * 0.35 * l.sign);
                 l.w = (w + 1) & l.mask;
             }
             let wet = wet * 0.35;
             outputs[0][i] = dry * (1.0 - mix) + wet * mix;
             outputs[1][i] = wet;
         }
+    }
+    #[cfg(test)]
+    fn state(&self) -> Vec<f32> {
+        let mut v: Vec<f32> = self.pre.clone();
+        for l in &self.lines {
+            v.push(l.lp);
+            v.push(l.ap);
+            v.extend_from_slice(&l.buf);
+        }
+        v
     }
 }

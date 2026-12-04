@@ -28,7 +28,9 @@ impl Smoothed {
     }
     #[inline]
     pub fn next(&mut self) -> f32 {
-        self.cur += (self.target - self.cur) * self.coef;
+        let d = self.target - self.cur;
+        // land exactly on the target: the tail of a glide to 0 would stay subnormal
+        self.cur = if d.abs() < crate::node::FLUSH_BELOW { self.target } else { self.cur + d * self.coef };
         self.cur
     }
 }
