@@ -1,5 +1,6 @@
 pub mod amp;
 pub mod compressor;
+pub mod drums;
 pub mod envelope;
 pub mod filter;
 pub mod keyboard;

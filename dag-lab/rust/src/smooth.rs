@@ -26,6 +26,10 @@ impl Smoothed {
             self.fresh = false;
         }
     }
+    /// The current (smoothed) value.
+    pub fn value(&self) -> f32 {
+        self.cur
+    }
     #[inline]
     pub fn next(&mut self) -> f32 {
         let d = self.target - self.cur;
