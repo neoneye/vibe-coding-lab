@@ -718,7 +718,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
         const mk = (type, x, y, w, id) => { const n = makeNode(type, x + 2, y + 2, id); n.w = w; return n; };
         const kb = mk('keyboard', 0, 0, 8, 1);
         const osc = mk('osc', 0, 1, 4, 2);
-        osc.params.level = 0.2; // a four-note chord through the demo chain peaks near -6 dBFS (tuned when measured)
+        osc.params.level = 0.4; // a four-note chord through the demo chain peaks near -6 dBFS (0.49 at the Output, measured)
         const env = mk('env', 4, 1, 4, 3);
         env.pick[kb.id] = 1;
         const amp = mk('amp', 0, 2, 8, 4);
@@ -1330,36 +1330,124 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
             ED.enqueue(q, { t: 'tap', id: 4, out: 1 });
             eq(q, [{ t: 'graph', buf: 'g2' }, { t: 'param', id: 3, index: 1, value: 6 }, { t: 'tap', id: 4, out: 1 }]);
         };
-        T.queue_compacts_notes = () => {
-            const ED = EngineDriver;
-            const q = [];
-            ED.enqueue(q, { t: 'on', note: 60, velocity: 1, retrigger: true });
-            ED.enqueue(q, { t: 'off' });
-            ED.enqueue(q, { t: 'on', note: 62, velocity: 0.5, retrigger: false });
-            ED.enqueue(q, { t: 'off' });
-            eq(q, [{ t: 'on', note: 62, velocity: 0.5, retrigger: true }, { t: 'off' }], 'last on (retrigger kept) + off');
-            ED.enqueue(q, { t: 'on', note: 64, velocity: 1, retrigger: false });
-            eq(q, [{ t: 'on', note: 64, velocity: 1, retrigger: true }]);
-            const q2 = [];
-            for (let i = 0; i < 1000; i++) { ED.enqueue(q2, { t: 'on', note: 60 + (i % 5), velocity: 1, retrigger: true }); ED.enqueue(q2, { t: 'off' }); ED.enqueue(q2, { t: 'graph', buf: i }); }
-            ok(q2.length <= 3, 'bounded: ' + q2.length);
-        };
-        T.queue_drain_holds_off_after_on = () => {
-            const ED = EngineDriver, q = [], got = [];
+        const isNote = (m) => m && (m.t === 'on' || m.t === 'off');
+        T.queue_notes_fifo = () => {
+            // A chord tap: every on and off kept, in order, never merged across note numbers.
+            const ED = EngineDriver, q = [];
+            const msgs = [60, 64, 67].map((n) => ({ t: 'on', note: n, velocity: 0.8 })).concat([60, 64, 67].map((n) => ({ t: 'off', note: n })));
+            for (const m of msgs) ED.enqueue(q, m);
+            eq(q, msgs);
             ED.enqueue(q, { t: 'graph', buf: 'g' });
-            ED.enqueue(q, { t: 'on', note: 60, velocity: 1, retrigger: true });
-            ED.enqueue(q, { t: 'off' });
             ED.enqueue(q, { t: 'param', id: 1, index: 0, value: 1 });
-            ED.drain(q, (m) => got.push(m.t));
-            eq(got, ['graph', 'on'], 'first drain stops before the off');
-            ED.drain(q, (m) => got.push(m.t));
-            eq(got, ['graph', 'on', 'off', 'param']);
-            eq(q.length, 0);
-            const q2 = [{ t: 'off' }, { t: 'param', id: 1, index: 0, value: 1 }], g2 = [];
-            ED.drain(q2, (m) => g2.push(m.t));
-            eq(g2, ['off', 'param'], 'an off with no on before it drains at once');
+            ED.enqueue(q, { t: 'graph', buf: 'g2' });
+            eq(q.filter(isNote), msgs, 'graphs and params never drop notes');
+            eq(q.filter((m) => !isNote(m)), [{ t: 'graph', buf: 'g2' }]);
         };
-
+        T.queue_note_cap = () => {
+            const ED = EngineDriver, q = [];
+            ED.enqueue(q, { t: 'graph', buf: 'g' });
+            for (let i = 0; i < 300; i++) ED.enqueue(q, { t: i % 2 ? 'off' : 'on', note: 40 + ((i >> 1) % 80), velocity: 1, i });
+            ED.enqueue(q, { t: 'tap', id: 1, out: 0 });
+            const notes = q.filter(isNote);
+            eq(notes.length, 256, 'capped at 256 note events');
+            eq([notes[0].i, notes[255].i], [44, 299], 'the oldest are dropped');
+            eq([q[0].t, q[q.length - 1].t, q.length], ['graph', 'tap', 258], 'other messages kept');
+            const q2 = [];
+            for (let i = 0; i < 1000; i++) { ED.enqueue(q2, { t: 'on', note: 60 + (i % 5), velocity: 1 }); ED.enqueue(q2, { t: 'off', note: 60 + (i % 5) }); ED.enqueue(q2, { t: 'graph', buf: i }); ED.enqueue(q2, { t: 'loops', buf: i }); }
+            ok(q2.length <= 258, 'bounded: ' + q2.length);
+        };
+        T.queue_keeps_last_loops = () => {
+            const ED = EngineDriver, q = [];
+            ED.enqueue(q, { t: 'loops', buf: 'L1' });
+            ED.enqueue(q, { t: 'graph', buf: 'g' });
+            ED.enqueue(q, { t: 'on', note: 60, velocity: 1 });
+            ED.enqueue(q, { t: 'loops', buf: 'L2' });
+            eq(q, [{ t: 'graph', buf: 'g' }, { t: 'on', note: 60, velocity: 1 }, { t: 'loops', buf: 'L2' }]);
+        };
+        T.drain_per_note_rule = () => {
+            const ED = EngineDriver, tag = (m) => m.t + (m.note == null ? '' : m.note);
+            const run = (msgs) => {
+                const q = [], drains = [];
+                for (const m of msgs) ED.enqueue(q, m);
+                for (let k = 0; k < 4 && q.length; k++) { const got = []; ED.drain(q, (m) => got.push(tag(m))); drains.push(got); }
+                eq(q.length, 0, 'drained');
+                return drains;
+            };
+            const on = (note) => ({ t: 'on', note, velocity: 1 }), off = (note) => ({ t: 'off', note });
+            eq(run([{ t: 'graph', buf: 'g' }, on(60), on(64), off(60), off(64), { t: 'param', id: 1, index: 0, value: 1 }]),
+                [['graph', 'on60', 'on64'], ['off60', 'off64', 'param']], 'a chord tap renders one block with both gates high');
+            eq(run([on(60), off(64), on(67), off(60), on(60), off(60)]), [['on60', 'off64', 'on67'], ['off60', 'on60'], ['off60']], 'the rule is per note number');
+            eq(run([off(60), { t: 'param', id: 1, index: 0, value: 1 }]), [['off60', 'param']], 'an off with no on before it drains at once');
+            eq(run([on(60), { t: 'off' }, off(60)]), [['on60', 'off'], ['off60']], 'an off without a note never stops a drain');
+        };
+        T.patch_param_in_buffers = () => {
+            const ED = EngineDriver, b = demoBuf();
+            const ref = ED.decodeGraph(demoBuf());
+            ok(ED.patchParam(b, 7, 0, 0), 'Output volume');
+            ok(ED.patchParam(b, 2, 7, 0.25), 'Osc level');
+            ok(ED.patchParam(b, 12, 0, 0.5), 'the last node');
+            ok(ED.patchParam(b, 1, 4, 3), 'Keyboard loop');
+            const got = ED.decodeGraph(b);
+            const want = ref.map((n) => Object.assign({}, n, { params: n.params.slice() }));
+            want.find((n) => n.id === 7).params[0] = 0;
+            want.find((n) => n.id === 2).params[7] = Math.fround(0.25);
+            want.find((n) => n.id === 12).params[0] = 0.5;
+            want.find((n) => n.id === 1).params[4] = 3;
+            eq(got, want, 'only the named values change');
+            const before = Array.from(b);
+            eq(ED.patchParam(b, 99, 0, 1), false, 'absent node');
+            eq(ED.patchParam(b, 7, 1, 1), false, 'index past the node params');
+            eq(ED.patchParam(b, 7, -1, 1), false, 'negative index');
+            eq(ED.patchParam(null, 7, 0, 1), false, 'no buffer');
+            eq(ED.patchParam(Float32Array.from([1, 0]), 7, 0, 1), false, 'v1 buffer');
+            eq(ED.patchParam(Float32Array.from([2, 1, 7, 9, 1, 1]), 7, 0, 1), false, 'truncated buffer');
+            eq(ED.patchParam(Float32Array.from([2, 1e9, 3, 9, 1, -4, 0, 0, 0, 0]), 7, 0, 1), false, 'negative param count');
+            eq(ED.patchParam(Float32Array.from([2, 1e9, 3, 9, 1, 0, NaN, 7, 9, 1, 1, 0.5, 0]), 7, 0, 1), false, 'NaN slot count');
+            eq(Array.from(b), before, 'failed patches change nothing');
+        };
+        // A stand-in for the wasm instance: records the FFI calls EngineDriver.handle makes.
+        const fakeEngine = () => {
+            const calls = [], memory = { buffer: new ArrayBuffer(1 << 16) }, LOOPS_AT = 1 << 15;
+            const exports = {
+                memory,
+                engine_new: () => {},
+                buf_alloc: () => 0,
+                engine_set_graph: (len) => { calls.push(['graph', len]); return 1; },
+                engine_set_param: (id, index, value) => calls.push(['param', id, index, value]),
+                engine_note_on: (...a) => calls.push(['on', ...a]),
+                engine_note_off: (...a) => calls.push(['off', ...a]),
+                loops_alloc: () => LOOPS_AT,
+                engine_set_loops: (len) => { calls.push(['loops', Array.from(new Float32Array(memory.buffer, LOOPS_AT, len))]); return 1; },
+                engine_set_tap: (id, out) => calls.push(['tap', id, out]),
+            };
+            return { instance: { exports }, calls };
+        };
+        T.driver_notes_and_loops = () => {
+            const { instance, calls } = fakeEngine();
+            const d = new EngineDriver(instance, 48000);
+            d.handle({ t: 'on', note: 60, velocity: 0.5 });
+            d.handle({ t: 'off', note: 60 });
+            d.handle({ t: 'off' }); // the old shape: no note, nothing to release
+            d.handle({ t: 'loops', buf: encodeLoops([{ beats: 2, notes: [[0, 1, 60, 0.5]] }]) });
+            eq(calls, [['on', 60, 0.5], ['off', 60], ['loops', [1, 1, 2, 1, 0, 1, 60, 0.5]]]);
+        };
+        T.driver_param_patches_held_graphs = () => {
+            // The stale-parameter regression: a slider edit must survive a delete (intermediate graph) and the hold.
+            const ED = EngineDriver, { instance, calls } = fakeEngine();
+            const d = new EngineDriver(instance, 48000);
+            const node = (buf, id) => ED.decodeGraph(buf).find((n) => n.id === id);
+            d.handle({ t: 'graph', buf: demoBuf() });
+            d.handle({ t: 'param', id: 7, index: 0, value: 0 });
+            eq(node(d.cur, 7).params, [0], 'the running graph holds the slider value');
+            const next = demoBuf((ns) => ns.filter((n) => n.id !== 7 && n.id !== 4));
+            d.handle({ t: 'graph', buf: next });
+            ok(d.pendingFinal === next && node(d.cur, 4), 'an intermediate graph runs');
+            eq(node(d.cur, 7).params, [0], 'the deleted Output fades out muted');
+            d.handle({ t: 'param', id: 10, index: 0, value: 300 });
+            eq([node(d.cur, 10).params[0], node(d.pendingFinal, 10).params[0]], [300, 300], 'a param during the hold reaches the final graph');
+            d.handle({ t: 'param', id: 99, index: 0, value: 1 });
+            ok(calls.some((c) => c.join() === 'param,10,0,300') && calls.some((c) => c.join() === 'param,99,0,1'), 'the engine is still told');
+        };
         // ---- preset loops (the table the Keyboard node's sequencer plays)
         T.loops_count_and_categories = () => {
             eq(LOOPS.length, 20);
@@ -1492,39 +1580,64 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
             for (const n of all) visit(n);
             return EngineDriver.encodeNodes(order);
         }
-        // ---- messages waiting for the next render (or for the engine to exist): bounded, last state wins.
+        // Writes `value` into param `index` of node `id` in a graph buffer (in place); false when the buffer
+        // is malformed or has no such node or param. Keeps the held graphs in step with slider edits.
+        static patchParam(buf, id, index, value) {
+            if (!buf || buf.length < 2 || buf[0] !== 2 || !(index >= 0)) return false;
+            const n = buf[1];
+            let p = 2;
+            for (let i = 0; i < n; i++) { // every record moves p on by 5 or more, so this ends with the buffer
+                if (!(p + 4 <= buf.length)) return false;
+                const pc = buf[p + 3];
+                if (!(pc >= 0 && p + 5 + pc <= buf.length)) return false;
+                if (buf[p] === id) {
+                    if (index >= pc || index !== Math.floor(index)) return false;
+                    buf[p + 4 + index] = value;
+                    return true;
+                }
+                const sc = buf[p + 4 + pc];
+                if (!(sc >= 0)) return false;
+                p += 5 + pc + 2 * sc;
+            }
+            return false;
+        }
+        // ---- messages waiting for the next render (or for the engine to exist): bounded, in order.
         // A graph carries every current param value, so it supersedes earlier graphs and params; a param
-        // supersedes the same param; a tap the earlier tap. Notes compact to at most [on, off]: the newest
-        // on (retrigger if any dropped on had it, as the engine's sticky flag would) and a trailing off.
+        // supersedes the same param; a tap the earlier tap; a loop table the earlier one. Notes are an
+        // ordered FIFO of raw on/off events, never merged, capped at MAX_NOTES (the oldest dropped) — the
+        // engine takes at most 256 note events per block, and one drain never holds more than the cap.
         static enqueue(q, m) {
+            const MAX_NOTES = 256;
             const t = m && m.t;
-            let keep = null, rt = false;
+            const isNote = (x) => x && (x.t === 'on' || x.t === 'off');
+            let keep = null;
             if (t === 'graph') keep = (x) => x.t !== 'graph' && x.t !== 'param';
             else if (t === 'param') keep = (x) => !(x.t === 'param' && x.id === m.id && x.index === m.index);
             else if (t === 'tap') keep = (x) => x.t !== 'tap';
-            else if (t === 'on') keep = (x) => { if (x.t === 'on' && x.retrigger) rt = true; return x.t !== 'on' && x.t !== 'off'; };
-            else if (t === 'off') {
-                let last = -1;
-                for (let i = 0; i < q.length; i++) if (q[i] && q[i].t === 'on') last = i;
-                const lastOn = last >= 0 ? q[last] : null;
-                keep = (x) => x === lastOn || (x.t !== 'on' && x.t !== 'off');
+            else if (t === 'loops') keep = (x) => x.t !== 'loops';
+            else if (t === 'on' || t === 'off') {
+                let drop = 1 - MAX_NOTES;
+                for (const x of q) if (isNote(x)) drop++;
+                if (drop > 0) keep = (x) => !(isNote(x) && drop-- > 0);
             }
             if (keep) {
                 let j = 0;
                 for (const x of q) if (!x || keep(x)) q[j++] = x;
                 q.length = j;
             }
-            q.push(t === 'on' && rt && !m.retrigger ? Object.assign({}, m, { retrigger: true }) : m);
+            q.push(m);
             return q;
         }
-        // Applies queued messages in order, but stops before an off that follows an on applied in the same
-        // drain: the rest waits for the next render, so a quick tap still renders one block with the gate high.
+        // Applies queued messages in order, but stops before an off whose note had an on applied in the same
+        // drain: the rest waits for the next render, so a quick tap (or chord tap) still renders one block
+        // with every gate high.
         static drain(q, apply) {
-            let n = 0, on = false;
+            let n = 0;
+            const on = new Set();
             while (n < q.length) {
                 const m = q[n];
-                if (m && m.t === 'off' && on) break;
-                if (m && m.t === 'on') on = true;
+                if (m && m.t === 'off' && on.has(m.note)) break;
+                if (m && m.t === 'on') on.add(m.note);
                 n++;
                 apply(m);
             }
@@ -1536,6 +1649,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
             this.x.engine_new(sampleRate);
             this.cur = null;          // the graph buffer the engine runs now
             this.pendingFinal = null; // the graph to switch to once the intermediate one has run holdFrames
+            this.loopCount = 0;       // loops in the engine's table (engine_set_loops; 0 until a table arrives)
             this.holdLeft = 0;
             this.holdFrames = Math.ceil(0.03 * sampleRate); // > the engine's 20 ms slot crossfade and Output fade
             this.frames = 0;
@@ -1566,9 +1680,21 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB2gEfYAl/f39/f39/f38AYAF/AX9gA39/fQBg
                     }
                     break;
                 }
-                case 'param': x.engine_set_param(msg.id, msg.index, msg.value); break;
-                case 'on': x.engine_note_on(msg.note, msg.velocity, msg.retrigger ? 1 : 0); break;
-                case 'off': x.engine_note_off(); break;
+                case 'param':
+                    // The held graphs carry the value too: a later intermediate graph (built from `cur`) or
+                    // the final graph after the hold must not replay the value from before the edit.
+                    x.engine_set_param(msg.id, msg.index, msg.value);
+                    EngineDriver.patchParam(this.cur, msg.id, msg.index, msg.value);
+                    EngineDriver.patchParam(this.pendingFinal, msg.id, msg.index, msg.value);
+                    break;
+                case 'on': x.engine_note_on(msg.note, msg.velocity); break;
+                case 'off': if (typeof msg.note === 'number') x.engine_note_off(msg.note); break; // the old note-less off releases nothing
+                case 'loops': { // the preset loop table, kept by the engine for its lifetime
+                    const p = x.loops_alloc(msg.buf.length);
+                    this.f32(p, msg.buf.length).set(msg.buf);
+                    this.loopCount = x.engine_set_loops(msg.buf.length);
+                    break;
+                }
                 case 'tap': x.engine_set_tap(msg.id, msg.out); this.tapRing.fill(0); this.tapPos = 0; break;
             }
         }
@@ -3420,10 +3546,10 @@ registerProcessor('dag-synth', DagSynthProcessor);
             }
         }
 
-        // Audio off: release any held note and close the microphone (the UI turns its Mic nodes off).
+        // Audio off: close the microphone (the UI turns its Mic nodes off). Held notes are the editor's to
+        // release, with one {t:'off', note} per key it holds: the host does not know which notes are down.
         async stop() {
             this._started = false;
-            this.send({ t: 'off' });
             this._micGen++;
             this._dropMic();
             if (this._building) { try { await this._building; } catch (e) { return; } }
@@ -3446,6 +3572,9 @@ registerProcessor('dag-synth', DagSynthProcessor);
             if (!node) [node, sink] = this._buildFallback(ctx, wasm);
             node.connect(ctx.destination);
             this.node = node;
+            // Every new engine gets the loop table first (a Keyboard with Loop set stays silent until it has
+            // one), then whatever was queued before it existed.
+            sink({ t: 'loops', buf: SynthCore.encodeLoops(SynthCore.LOOPS) });
             const q = this._queue;
             this._queue = [];
             for (const m of q) sink(m);

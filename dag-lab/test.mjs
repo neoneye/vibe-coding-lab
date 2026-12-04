@@ -24,7 +24,7 @@ if (!w || !w[1]) {
     const d = new EngineDriver(instance, 48000);
     const nodes = demoPatch();
     d.handle({ t: "graph", buf: encodeGraph(nodes, resolveGraph(nodes), null) });
-    d.handle({ t: "on", note: 57, velocity: 1, retrigger: 1 });
+    d.handle({ t: "on", note: 57, velocity: 1 });
     let peak = 0, finite = true;
     for (let i = 0; i < 188; i++) { // 188 * 128 / 48000 ~ 0.5 s
       for (const v of d.render(128, null)) { if (!Number.isFinite(v)) finite = false; peak = Math.max(peak, Math.abs(v)); }
@@ -32,7 +32,7 @@ if (!w || !w[1]) {
     const checks = [];
     checks.push(["finite", finite]);
     checks.push([`peak ${peak.toFixed(4)} in (0.01, 0.8913]`, peak > 0.01 && peak <= 0.8913 + 1e-6]);
-    d.handle({ t: "off" });
+    d.handle({ t: "off", note: 57 });
     let tail = 0;
     for (let i = 0; i < 1875; i++) { // 5 s
       tail = 0;
@@ -50,7 +50,7 @@ if (!w || !w[1]) {
     checks.push(["no bad ids", s.bad.length === 0]);
     // Scope tap: a rolling 2048-sample window across blocks, cleared when the tap changes.
     d.handle({ t: "tap", id: 2, out: 0 }); // demo Osc (saw)
-    d.handle({ t: "on", note: 48, velocity: 1, retrigger: 1 });
+    d.handle({ t: "on", note: 48, velocity: 1 });
     for (let i = 0; i < 20; i++) d.render(128, null);
     const blk = new Float32Array(instance.exports.memory.buffer, instance.exports.engine_tap_ptr(), 128).slice();
     const t1 = d.stats().tap;
@@ -66,7 +66,7 @@ if (!w || !w[1]) {
     d.render(128, null);
     const t3 = d.stats().tap;
     checks.push(["tap change clears older samples", t3.subarray(0, 1920).every((v) => v === 0) && t3.subarray(1920).some((v) => v !== 0)]);
-    d.handle({ t: "off" });
+    d.handle({ t: "off", note: 48 });
     // Mic input must not leak into a later render that supplies none (Task 7 ruling).
     const { makeNode } = core;
     const mic = makeNode("mic", 0, 0, 1);
@@ -100,7 +100,7 @@ if (!w || !w[1]) {
       const dc = new EngineDriver(instance, 48000);
       const ns = demoPatch();
       dc.handle({ t: "graph", buf: encodeGraph(ns, resolveGraph(ns), null) });
-      dc.handle({ t: "on", note: 57, velocity: 1, retrigger: 1 });
+      dc.handle({ t: "on", note: 57, velocity: 1 });
       let prev = 0, steady = 0;
       for (let i = 0; i < 100; i++) for (const v of dc.render(128, null)) { steady = Math.max(steady, Math.abs(v - prev)); prev = v; }
       const { nodes: n2, tap } = edit(ns);
@@ -125,7 +125,7 @@ if (!w || !w[1]) {
       const ns = demoPatch();
       ns.find((n) => n.id === 7).w = 4;
       dn.handle({ t: "graph", buf: encodeGraph(ns, resolveGraph(ns), null) });
-      dn.handle({ t: "on", note: 57, velocity: 1, retrigger: 1 });
+      dn.handle({ t: "on", note: 57, velocity: 1 });
       let prev = 0;
       for (let i = 0; i < 100; i++) for (const v of dn.render(128, null)) prev = v;
       ns.push(makeNode("output", 6, 7, 99));
@@ -140,11 +140,139 @@ if (!w || !w[1]) {
       const ns = demoPatch();
       const q = [];
       EngineDriver.enqueue(q, { t: "graph", buf: encodeGraph(ns, resolveGraph(ns), null) });
-      EngineDriver.enqueue(q, { t: "on", note: 57, velocity: 1, retrigger: 1 });
-      EngineDriver.enqueue(q, { t: "off" });
+      EngineDriver.enqueue(q, { t: "on", note: 57, velocity: 1 });
+      EngineDriver.enqueue(q, { t: "off", note: 57 });
       let firstPeak = 0;
       for (let i = 0; i < 188; i++) { EngineDriver.drain(q, (m) => df.handle(m)); for (const v of df.render(128, null)) firstPeak = Math.max(firstPeak, Math.abs(v)); }
       checks.push([`quick first note sounds (peak ${firstPeak.toFixed(4)} > 0.01), queue drained`, firstPeak > 0.01 && q.length === 0]);
+    }
+    // ---- polyphony, raw notes, loops and the held-graph param patching (graph v2)
+    const { encodeLoops, LOOPS } = core;
+    const tapNow = (n) => new Float32Array(instance.exports.memory.buffer, instance.exports.engine_tap_ptr(), n);
+    const graphOf = (ns, tap) => encodeGraph(ns, resolveGraph(ns), tap == null ? null : tap);
+    const LOOPS_MSG = { t: "loops", buf: encodeLoops(LOOPS) };
+    // Renders `blocks` x 128 frames; returns the master and tap peaks, the largest tap step and finiteness.
+    const run = (d, blocks, prev = { tap: 0 }) => {
+      let master = 0, tap = 0, step = 0, finite = true;
+      for (let i = 0; i < blocks; i++) {
+        for (const v of d.render(128, null)) { if (!Number.isFinite(v)) finite = false; master = Math.max(master, Math.abs(v)); }
+        for (const v of tapNow(128)) { if (!Number.isFinite(v)) finite = false; tap = Math.max(tap, Math.abs(v)); step = Math.max(step, Math.abs(v - prev.tap)); prev.tap = v; }
+      }
+      return { master, tap, step, finite };
+    };
+    // A demo patch playing raw notes, measured at the demo Output's tap (id 7) over 0.5 s.
+    const demoPeak = (notes, velocity = 1, edit) => {
+      const d = new EngineDriver(instance, 48000);
+      const ns = demoPatch();
+      if (edit) edit(ns);
+      d.handle(LOOPS_MSG);
+      d.handle({ t: "graph", buf: graphOf(ns) });
+      d.handle({ t: "tap", id: 7, out: 0 });
+      for (const note of notes) d.handle({ t: "on", note, velocity });
+      return run(d, 188).tap;
+    };
+    {
+      const one = demoPeak([60]), chord = demoPeak([60, 64, 67]);
+      checks.push([`chord_sums: 3-note chord ${chord.toFixed(4)} > 2 x single note ${one.toFixed(4)}`, chord > 2 * one]);
+    }
+    {
+      // Voices 1: two held notes give one pitch, the last pressed (Keyboard pitch tap, Hz).
+      const d = new EngineDriver(instance, 48000);
+      const ns = demoPatch();
+      ns[0].params.voices = 1;
+      d.handle({ t: "graph", buf: graphOf(ns) });
+      d.handle({ t: "tap", id: 1, out: 0 });
+      d.handle({ t: "on", note: 60, velocity: 1 });
+      run(d, 10);
+      d.handle({ t: "on", note: 64, velocity: 1 });
+      run(d, 10);
+      const pitch = tapNow(128).slice(), want = 440 * 2 ** ((64 - 69) / 12);
+      const one = pitch.every((v) => v === pitch[0]) && Math.abs(pitch[0] / want - 1) < 1e-3;
+      checks.push([`mono_still_mono: voices 1 pitch ${pitch[0].toFixed(2)} Hz is one pitch, note 64 (${want.toFixed(2)})`, one]);
+    }
+    {
+      // Loop 1 via param messages (the loop table sent first, as the host does).
+      const d = new EngineDriver(instance, 48000);
+      d.handle(LOOPS_MSG);
+      d.handle({ t: "graph", buf: graphOf(demoPatch()) });
+      d.handle({ t: "param", id: 1, index: 4, value: 1 });
+      d.handle({ t: "param", id: 1, index: 5, value: 120 });
+      const r = run(d, 188);
+      const s = d.stats();
+      checks.push([`loop_plays: loop 1 peak ${r.master.toFixed(4)} > 0.01 within 0.5 s, no bad ids (${s.bad})`, r.master > 0.01 && s.bad.length === 0]);
+    }
+    {
+      // Every loop for 4 s at its own tempo through the demo voice chain (Keyboard → … → Output).
+      const fails = [];
+      for (let k = 1; k <= LOOPS.length; k++) {
+        const d = new EngineDriver(instance, 48000);
+        const ns = demoPatch().filter((n) => n.id <= 7);
+        Object.assign(ns[0].params, { loop: k, tempo: LOOPS[k - 1].bpm });
+        d.handle(LOOPS_MSG);
+        d.handle({ t: "graph", buf: graphOf(ns) });
+        d.handle({ t: "tap", id: 1, out: 1 }); // the Keyboard gate (voices summed)
+        const r = run(d, 1500);
+        if (!(r.finite && r.master <= 0.8913 + 1e-6 && r.tap >= 0.5)) fails.push(`${k}: finite ${r.finite} peak ${r.master.toFixed(4)} gate ${r.tap}`);
+      }
+      checks.push([`every_loop_renders: 20 loops x 4 s finite, peak <= 0.8913, a note sounded${fails.length ? " - " + fails.join("; ") : ""}`, fails.length === 0]);
+    }
+    {
+      // Stale parameters: two Osc → Output chains muted by param, one Output deleted: the intermediate graph
+      // and the held final graph must carry the slider values, so nothing blips.
+      const mk = (type, x, y, id) => makeNode(type, x, y, id);
+      const ns = [mk("osc", 0, 0, 1), mk("output", 0, 1, 2), mk("osc", 5, 0, 3), mk("output", 5, 1, 4)];
+      const d = new EngineDriver(instance, 48000);
+      d.handle({ t: "graph", buf: graphOf(ns) });
+      const loud = run(d, 20).master;
+      d.handle({ t: "param", id: 2, index: 0, value: 0 });
+      d.handle({ t: "param", id: 4, index: 0, value: 0 });
+      ns[1].params.volume = 0;
+      ns[3].params.volume = 0;
+      run(d, 20); // the volume smoothing settles
+      const muted = run(d, 20).master;
+      d.handle({ t: "graph", buf: graphOf(ns.filter((n) => n.id !== 2)) });
+      const after = run(d, 38).master;
+      checks.push([`stale_param_regression: muted ${muted.toExponential(2)}, after delete ${after.toExponential(2)} < 0.01 (loud ${loud.toFixed(3)})`, loud > 0.1 && muted < 0.01 && after < 0.01]);
+    }
+    {
+      // A chord tap queued before the engine is ready: the first block has both gates high.
+      const q = [];
+      for (const m of [{ t: "graph", buf: graphOf(demoPatch()) }, { t: "tap", id: 1, out: 1 }, { t: "on", note: 60, velocity: 1 }, { t: "on", note: 64, velocity: 1 }, { t: "off", note: 60 }, { t: "off", note: 64 }]) EngineDriver.enqueue(q, m);
+      const d = new EngineDriver(instance, 48000);
+      EngineDriver.drain(q, (m) => d.handle(m));
+      d.render(128, null);
+      const gates = Math.max(...tapNow(128));
+      d.handle({ t: "tap", id: 7, out: 0 });
+      let peak = 0;
+      for (let i = 0; i < 188; i++) { EngineDriver.drain(q, (m) => d.handle(m)); peak = Math.max(peak, run(d, 1).tap); }
+      checks.push([`quick_chord_tap: first block gates ${gates} = 2, peak ${peak.toFixed(4)} > 0.01, queue drained`, gates === 2 && peak > 0.01 && q.length === 0]);
+    }
+    {
+      // Deleting a Keyboard that plays loop 10 mid-note: its consumers fade, no click, silence soon after.
+      // Voices 1: with more, the delete drops its consumers to 1 voice, the one edit the spec allows to click.
+      const kb = makeNode("keyboard", 0, 0, 1); kb.w = 8;
+      Object.assign(kb.params, { loop: 10, tempo: LOOPS[9].bpm, voices: 1 });
+      const osc = makeNode("osc", 0, 1, 2); osc.params.wave = 0; osc.params.level = 0.2;
+      const env = makeNode("env", 4, 1, 3); env.pick[1] = 1; env.params.release = 0.02;
+      const amp = makeNode("amp", 0, 2, 4); amp.w = 8;
+      const out = makeNode("output", 0, 3, 5); out.w = 8;
+      const ns = [kb, osc, env, amp, out];
+      const d = new EngineDriver(instance, 48000);
+      d.handle(LOOPS_MSG);
+      d.handle({ t: "graph", buf: graphOf(ns) });
+      d.handle({ t: "tap", id: 5, out: 0 });
+      const prev = { tap: 0 };
+      const before = run(d, 113, prev); // 0.3 s: the loop's first bass note (4 beats) is still held
+      d.handle({ t: "graph", buf: graphOf(ns.filter((n) => n.id !== 1)) });
+      const fade = run(d, 38, prev); // ~100 ms
+      const tail = run(d, 19, prev); // the next ~50 ms
+      checks.push([`delete_looping_keyboard: sounding ${before.tap.toFixed(4)}, max step ${fade.step.toFixed(4)} <= 0.05 (steady ${before.step.toFixed(4)}), after 100 ms ${tail.tap.toExponential(2)} < 1e-3`,
+        before.tap > 0.05 && fade.step <= 0.05 && tail.step <= 0.05 && tail.tap < 1e-3]);
+    }
+    {
+      // The demo patch level: a four-note chord at the keys' velocity peaks between 0.35 and 0.7 at the Output.
+      const chord = demoPeak([57, 60, 64, 67], 0.8);
+      checks.push([`demo_chord_level: four-note chord peak ${chord.toFixed(4)} in [0.35, 0.7]`, chord >= 0.35 && chord <= 0.7]);
     }
     for (const [n, p] of checks) { console.log((p ? "PASS wasm " : "FAIL wasm ") + n); if (!p) ok = false; }
   } catch (e) {
