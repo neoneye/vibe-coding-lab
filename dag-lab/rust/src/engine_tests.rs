@@ -1,5 +1,7 @@
 use crate::engine::Engine;
-use crate::nodes::{TYPE_AMP, TYPE_FILTER, TYPE_MIC, TYPE_MIX, TYPE_OSC, TYPE_OUTPUT, TYPE_TEST};
+use crate::nodes::{
+    TYPE_AMP, TYPE_ENV, TYPE_FILTER, TYPE_KEYBOARD, TYPE_MIC, TYPE_MIX, TYPE_OSC, TYPE_OUTPUT, TYPE_REVERB, TYPE_TEST,
+};
 
 const RATES: [f32; 3] = [44100.0, 48000.0, 96000.0];
 
@@ -719,5 +721,169 @@ fn shrink_into_merge_continuous() {
         assert!(max_step(&o) < 0.01, "sr {sr} Output step {}", max_step(&o));
         let after = o[o.len() - 2000..].iter().fold(0.0f32, |m, x| m.max(x.abs()));
         assert!((after - 0.05).abs() < 0.005, "sr {sr} one voice left: {after}");
+    }
+}
+
+// ---- Voice-count edits with notes sounding (no phantom notes) ----
+
+/// Keyboard (n voices) → sine Osc + Envelope → Amp → Reverb (dry, the merge) → Output.
+fn voice_chain(n: usize) -> Vec<f32> {
+    graph_v(&[
+        ((1.0, TYPE_KEYBOARD, vec![0.0, 0.0, 0.8, n as f32, 0.0, 120.0], vec![]), n),
+        ((2.0, TYPE_OSC, vec![0.0, 0.5, 440.0, 0.0, 0.0, 0.0, 0.0, 0.1], vec![(1.0, 0.0), (-1.0, 0.0)]), n),
+        ((3.0, TYPE_ENV, vec![0.005, 0.05, 0.7, 0.3, 1.0], vec![(1.0, 1.0)]), n),
+        ((4.0, TYPE_AMP, vec![1.0], vec![(2.0, 0.0), (3.0, 0.0)]), n),
+        ((5.0, TYPE_REVERB, vec![0.5, 0.5, 0.0, 0.0], vec![(4.0, 0.0)]), 1),
+        ((6.0, TYPE_OUTPUT, vec![1.0], vec![(5.0, 0.0)]), 1),
+    ])
+}
+
+/// Sum over the running voices of the Envelope's last block, and the merge's (Reverb tap)
+/// peak and largest sample step over the block.
+fn chain_block(e: &mut Engine, prev: &mut f32) -> (f32, f32, f32) {
+    e.process(128);
+    let mut env = 0.0f32;
+    for v in 0..8 {
+        if let Some(x) = e.node_out(3, 0, v).last() {
+            env += x;
+        }
+    }
+    let (mut peak, mut step) = (0.0f32, 0.0f32);
+    for x in e.tap() {
+        peak = peak.max(x.abs());
+        step = step.max((x - *prev).abs());
+        *prev = *x;
+    }
+    (env, peak, step)
+}
+
+#[test]
+fn voice_count_edit_no_phantom_notes() {
+    // One note held: raising or lowering the Keyboard's Voices must not start notes in the
+    // consumers' added or draining voices (the envelope sum stays at one sustained note, and
+    // the merge's level holds).
+    for sr in RATES {
+        for (from, to) in [(1usize, 8usize), (1, 2), (8, 1), (2, 8)] {
+            let mut e = Engine::new(sr);
+            e.set_graph(&voice_chain(from));
+            e.set_tap(5, 0);
+            e.note_on(81, 0.8); // 880 Hz: a 128-frame block holds two periods or more
+            let mut prev = 0.0;
+            for _ in 0..(0.3 * sr) as usize / 128 {
+                chain_block(&mut e, &mut prev);
+            }
+            let mut steady = 0.0f32;
+            let mut env0 = 0.0;
+            for _ in 0..10 {
+                let (env, peak, _) = chain_block(&mut e, &mut prev);
+                steady = steady.max(peak);
+                env0 = env;
+            }
+            assert!((env0 - 0.7).abs() < 1e-3, "sr {sr} {from}->{to}: sustain {env0}");
+            e.set_graph(&voice_chain(to));
+            let (mut lo, mut hi, mut env_hi) = (f32::MAX, 0.0f32, 0.0f32);
+            for _ in 0..(0.3 * sr) as usize / 128 {
+                let (env, peak, _) = chain_block(&mut e, &mut prev);
+                lo = lo.min(peak);
+                hi = hi.max(peak);
+                env_hi = env_hi.max(env);
+            }
+            assert!(env_hi < 0.7 * 1.01, "sr {sr} {from}->{to}: envelope sum rose to {env_hi}");
+            assert!(hi < steady * 1.05 && lo > steady * 0.95, "sr {sr} {from}->{to}: merge level {lo}..{hi} vs steady {steady}");
+        }
+    }
+}
+
+#[test]
+fn voice_lower_with_chord_held() {
+    // An 8-note chord, then Voices 8 -> 2 or 8 -> 1: the Keyboard drops its removed voices
+    // at once and its consumers fade theirs out; the envelopes never rise (no retrigger) and
+    // the merge does not click.
+    for sr in RATES {
+        for to in [2usize, 1] {
+            let mut e = Engine::new(sr);
+            e.set_graph(&voice_chain(8));
+            e.set_tap(5, 0);
+            for n in [48, 52, 55, 59, 60, 64, 67, 71] {
+                e.note_on(n, 0.8);
+            }
+            let mut prev = 0.0;
+            let mut steady = 0.0f32;
+            let mut env_before = 0.0;
+            for i in 0..(0.3 * sr) as usize / 128 {
+                let (env, _, step) = chain_block(&mut e, &mut prev);
+                if i > 10 {
+                    steady = steady.max(step);
+                }
+                env_before = env;
+            }
+            assert!((env_before - 8.0 * 0.7).abs() < 1e-2, "sr {sr}: chord sustain {env_before}");
+            e.set_graph(&voice_chain(to));
+            let mut last = env_before;
+            let mut step = 0.0f32;
+            for _ in 0..(0.1 * sr) as usize / 128 {
+                let (env, _, s) = chain_block(&mut e, &mut prev);
+                assert!(env <= last + 1e-4, "sr {sr} 8->{to}: envelope sum rose {last} -> {env}");
+                last = env;
+                step = step.max(s);
+            }
+            assert!((last - to as f32 * 0.7).abs() < 1e-2, "sr {sr} 8->{to}: settles on {to} notes ({last})");
+            assert!(step < steady * 1.5 + 1e-3, "sr {sr} 8->{to}: merge step {step} (steady {steady})");
+        }
+    }
+}
+
+#[test]
+fn second_edit_during_drain_no_step() {
+    // A 4-voice source into a 4-voice Amp; rewire the Amp to a mono source (Amp -> 1 voice,
+    // its voices 1..4 drain), and 10 ms later to another mono source: the drain ends while
+    // the second slot fade runs, and the Output must not step.
+    for sr in RATES {
+        let mut e = Engine::new(sr);
+        let build = |src: f32, n: usize| {
+            graph_v(&[
+                (konst(1.0, 0.1), 4),
+                (konst(5.0, 0.1), 1),
+                (konst(6.0, 0.1), 1),
+                (amp(2.0, src, -1.0), n),
+                (out(3.0, 2.0), 1),
+            ])
+        };
+        e.set_graph(&build(1.0, 4));
+        e.set_tap(3, 0);
+        let mut o = run_tap(&mut e, 20, 128);
+        assert!((o.last().unwrap() - 0.4).abs() < 1e-5);
+        e.set_graph(&build(5.0, 1));
+        o.extend(run_tap(&mut e, 1, (0.01 * sr) as usize));
+        e.set_graph(&build(6.0, 1));
+        o.extend(run_tap(&mut e, 40, 128));
+        assert!(max_step(&o) < 0.01, "sr {sr} Output step {}", max_step(&o));
+        assert!((o.last().unwrap() - 0.1).abs() < 1e-5, "sr {sr} settles at {}", o.last().unwrap());
+    }
+}
+
+#[test]
+fn voice_edit_during_rewire_fade_no_step() {
+    // A rewire, then within the 20 ms fade a voice-count edit on the same node: the voices
+    // that drain keep reading what they read (case 1), and voices grown back mid-fade fade
+    // the new source in (case 2). The Output must not step either way.
+    for sr in RATES {
+        for case in 0..2 {
+            let mut e = Engine::new(sr);
+            let build = |src: f32, n: usize| {
+                graph_v(&[(konst(1.0, 0.1), 4), (konst(5.0, 0.2), 1), (amp(2.0, src, -1.0), n), (out(3.0, 2.0), 1)])
+            };
+            e.set_graph(&build(1.0, 4));
+            e.set_tap(3, 0);
+            let mut o = run_tap(&mut e, 20, 128);
+            let (first, second) = if case == 0 { ((5.0, 4), (5.0, 1)) } else { ((5.0, 1), (5.0, 4)) };
+            e.set_graph(&build(first.0, first.1));
+            o.extend(run_tap(&mut e, 1, (0.008 * sr) as usize));
+            e.set_graph(&build(second.0, second.1));
+            o.extend(run_tap(&mut e, 40, 128));
+            assert!(max_step(&o) < 0.01, "sr {sr} case {case} Output step {}", max_step(&o));
+            let want = 0.2 * second.1 as f32;
+            assert!((o.last().unwrap() - want).abs() < 1e-4, "sr {sr} case {case} settles at {}", o.last().unwrap());
+        }
     }
 }

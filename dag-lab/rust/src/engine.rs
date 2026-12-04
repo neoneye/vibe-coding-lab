@@ -27,10 +27,17 @@ struct Slot {
     /// Voice count of `cur`'s source when it was linked: the read rule uses it, so a source
     /// changing its voice count under an unchanged link crossfades like a rewire.
     cur_sv: usize,
+    /// Consumer voices below this read `cur`; the others read nothing from it. A rewire
+    /// sets it to the node's live voice count, so voices draining at that moment keep only
+    /// what they read before and fade out (a mono source broadcast into them would
+    /// otherwise start a note there).
+    cur_n: usize,
     /// Sources being faded out, with their weight at the start of the fade (weights sum
-    /// to 1 together with the incoming source's 0) and the voice count they are read
-    /// with. Rewiring mid-fade keeps the blend.
-    olds: Vec<(Link, Resolved, f32, usize)>,
+    /// to 1 together with the incoming source's 0), the voice count they are read with,
+    /// and the consumer voices that read them (below that count: the `cur_n` they had,
+    /// capped at the voices the node ran then, so a voice the node just gained gets
+    /// nothing from them). Rewiring mid-fade keeps the blend.
+    olds: Vec<(Link, Resolved, f32, usize, usize)>,
     /// 0..1; 1 = crossfade finished.
     fade: f32,
 }
@@ -270,8 +277,11 @@ impl Engine {
             if earlier.contains_key(&d.id) {
                 continue; // duplicate id: first wins
             }
+            // the voices the node ran until now
+            let mut prev_run = 0usize;
             let (mut entry, created) = match old.remove(&d.id) {
                 Some(mut e) if e.code == d.code => {
+                    prev_run = e.run;
                     // voices 0..min(old, new) keep their state; added voices fade in
                     set_voices(&mut e, d.voices, self.sr, true);
                     (e, false)
@@ -291,26 +301,34 @@ impl Engine {
                 });
                 let want_sv = want.and_then(|(id, _)| earlier.get(&id)).map_or(1, |(_, _, sv)| *sv);
                 // a rewire, or the same link whose source changed its voice count
-                if want != slot.cur || want_sv != slot.cur_sv {
-                    if created {
-                        // a new node starts settled on its links: no fade-in
-                        slot.cur = want;
-                    } else {
+                let rewire = want != slot.cur || want_sv != slot.cur_sv;
+                // after a rewire only the live voices read the new source; otherwise a node
+                // gaining voices extends the readers
+                let want_n = if rewire { d.voices } else { slot.cur_n.max(d.voices) };
+                if created {
+                    // a new node starts settled on its links (every voice reads them): no fade-in
+                    slot.cur = want;
+                } else {
+                    // more readers mid-fade fade the current source in for them like a rewire
+                    // (a draining voice grown back got only the old sources so far); in a
+                    // settled slot a voice outside the readers has finished draining (gain 0)
+                    if rewire || (want_n != slot.cur_n && slot.fade < 1.0) {
                         // weights now: old ones scale by (1 - fade), the current one is `fade`
                         let keep = 1.0 - slot.fade;
-                        let mut olds: Vec<(Link, Resolved, f32, usize)> = slot
+                        let mut olds: Vec<(Link, Resolved, f32, usize, usize)> = slot
                             .olds
                             .iter()
-                            .map(|(l, _, w, sv)| (*l, None, w * keep, *sv))
+                            .map(|(l, _, w, sv, n)| (*l, None, w * keep, *sv, *n))
                             .collect();
-                        olds.push((slot.cur, None, slot.fade, slot.cur_sv));
-                        olds.retain(|(_, _, w, _)| *w > 1e-4);
+                        olds.push((slot.cur, None, slot.fade, slot.cur_sv, slot.cur_n.min(prev_run)));
+                        olds.retain(|(_, _, w, _, _)| *w > 1e-4);
                         slot.olds = olds;
                         slot.cur = want;
                         slot.fade = 0.0;
                     }
-                    slot.cur_sv = want_sv;
+                    slot.cur_n = want_n;
                 }
+                slot.cur_sv = want_sv;
                 let res = |l: Link| l.and_then(|(id, o)| earlier.get(&id).filter(|(_, n, _)| o < *n).map(|(p, _, _)| (*p, o)));
                 slot.cur_r = res(slot.cur);
                 for o in slot.olds.iter_mut() {
@@ -341,7 +359,7 @@ impl Engine {
             outs: (0..nout).map(|_| vec![0.0; MAX_FRAMES]).collect(),
             // a freshly created slot starts settled (fade = 1): no fade-in on creation
             slots: (0..nslots)
-                .map(|_| Slot { cur: None, cur_r: None, cur_sv: 1, olds: Vec::new(), fade: 1.0 })
+                .map(|_| Slot { cur: None, cur_r: None, cur_sv: 1, cur_n: MAX_VOICES, olds: Vec::new(), fade: 1.0 })
                 .collect(),
             inbufs: (0..nslots).map(|_| vec![0.0; MAX_FRAMES]).collect(),
             vfade: [1.0; MAX_VOICES],
@@ -437,8 +455,10 @@ impl Engine {
             let (left, rest) = self.entries.split_at_mut(i);
             let Entry { id, voices, run, nout, dsps, shared, outs, slots, inbufs, vfade, .. } = &mut rest[0];
             // a draining voice that ended the last block silent stops (consumers later in this
-            // block read silence for it, which is what it ended on)
-            while *run > *voices && vfade[*run - 1] <= 0.0 {
+            // block read silence for it, which is what it ended on); not while a slot fade
+            // runs, since lowering `cv` mid-fade would change how the old sources are read
+            // (a poly source read as voice 0 would jump to the sum of its voices)
+            while *run > *voices && vfade[*run - 1] <= 0.0 && slots.iter().all(|s| s.fade >= 1.0) {
                 *run -= 1;
             }
             // `cv` is the running count: draining voices read their inputs like the others
@@ -446,19 +466,22 @@ impl Engine {
             for (k, slot) in slots.iter_mut().enumerate() {
                 if slot.fade >= 1.0 {
                     for v in 0..cv {
-                        read_block(left, slot.cur_r, slot.cur_sv, cv, v, &mut inbufs[v * ns + k][..frames]);
+                        let r = if v < slot.cur_n { slot.cur_r } else { None };
+                        read_block(left, r, slot.cur_sv, cv, v, &mut inbufs[v * ns + k][..frames]);
                     }
                 } else {
-                    // every voice of the slot fades with the same weights
+                    // every voice of the slot fades with the same weights; each source reaches
+                    // only its readers (see `cur_n` and `olds`)
                     let f0 = slot.fade;
                     let mut f_end = f0;
                     for v in 0..cv {
                         let mut f = f0;
                         for (n, o) in inbufs[v * ns + k][..frames].iter_mut().enumerate() {
                             f = (f + inc).min(1.0);
-                            let mut acc = read_sample(left, slot.cur_r, slot.cur_sv, cv, v, n) * f;
-                            for (_, r, w, sv) in slot.olds.iter() {
-                                if r.is_some() {
+                            let mut acc =
+                                if v < slot.cur_n { read_sample(left, slot.cur_r, slot.cur_sv, cv, v, n) * f } else { 0.0 };
+                            for (_, r, w, sv, readers) in slot.olds.iter() {
+                                if r.is_some() && v < *readers {
                                     acc += read_sample(left, *r, *sv, cv, v, n) * w * (1.0 - f);
                                 }
                             }

@@ -270,6 +270,29 @@ if (!w || !w[1]) {
         before.tap > 0.05 && fade.step <= 0.05 && tail.step <= 0.05 && tail.tap < 1e-3]);
     }
     {
+      // Voices edits with a note held (demo patch, A4): the consumers' added voices must not pick up the held
+      // note (raising) and their draining voices must not retrigger (lowering): the Output's level holds.
+      const level = [];
+      for (const [from, to] of [[1, 8], [1, 2], [8, 1]]) {
+        const d = new EngineDriver(instance, 48000);
+        const ns = demoPatch();
+        ns[0].params.voices = from;
+        d.handle({ t: "graph", buf: graphOf(ns) });
+        d.handle({ t: "tap", id: 7, out: 0 });
+        d.handle({ t: "on", note: 69, velocity: 0.8 });
+        const rms = () => { d.render(480, null); let s = 0; for (const v of tapNow(480)) s += v * v; return Math.sqrt(s / 480); }; // 10 ms
+        for (let i = 0; i < 100; i++) rms(); // 1 s: the reverb has built up
+        let lo = Infinity, hi = 0;
+        for (let i = 0; i < 30; i++) { const r = rms(); lo = Math.min(lo, r); hi = Math.max(hi, r); }
+        ns[0].params.voices = to;
+        d.handle({ t: "graph", buf: graphOf(ns) });
+        let elo = Infinity, ehi = 0;
+        for (let i = 0; i < 40; i++) { const r = rms(); elo = Math.min(elo, r); ehi = Math.max(ehi, r); }
+        level.push([`${from}->${to} ${elo.toFixed(3)}..${ehi.toFixed(3)} (steady ${lo.toFixed(3)}..${hi.toFixed(3)})`, ehi <= hi * 1.05 && elo >= lo * 0.95]);
+      }
+      checks.push([`voices_edit_level: Output RMS (10 ms) holds within 5 % while Voices change under a held note: ${level.map((l) => l[0]).join("; ")}`, level.every((l) => l[1])]);
+    }
+    {
       // The demo patch level: a four-note chord at the keys' velocity peaks between 0.35 and 0.7 at the Output.
       const chord = demoPeak([57, 60, 64, 67], 0.8);
       checks.push([`demo_chord_level: four-note chord peak ${chord.toFixed(4)} in [0.35, 0.7]`, chord >= 0.35 && chord <= 0.7]);
