@@ -201,3 +201,18 @@ Add to `GolTests` (Node, through `test.mjs`). The phase table, histogram, `H_k` 
   My calls:
   - Sound still starts off and Reset leaves it on or off, since browsers need a click before audio can start.
   - The hidden Frequency (used when FM is off) stays 440 Hz.
+- **A second preset** (the owner's request, 2026-12-04). The owner's second tuned panel is added. A **Sound preset** select now sits under the Sound checkbox, with the Reset button beside it.
+  - **Resonant hum** (the default) is the patch above.
+  - **Square sparks** is:
+    - Add, Square at 11% duty
+    - A 90 ms, D 70 ms, S 0%, R 170 ms
+    - FM on, Alive 2000 Hz, Dead 20 Hz
+    - Gain +39.5 dB
+    - cutoff 518 Hz (slider step 471), resonance 8 dB
+    - echo 16% at 80 ms
+    - reverb 71% with a 3.1 s tail
+
+  My calls:
+  - I named the presets.
+  - Choosing a preset sets every sound setting. Reset returns to the chosen preset, not always the first.
+  - Changing a slider does not change the picker.

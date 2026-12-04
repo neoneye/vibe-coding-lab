@@ -97,7 +97,10 @@
     </div>
   </label>
   <label>Colour <select id="colorMode"><option value="0">by position</option><option value="1">by state</option></select></label>
-  <div class="inline"><label class="check" style="flex: 1"><input type="checkbox" id="soundOn"> Sound</label><button id="soundReset" title="Every sound setting back to its default (Sound stays on or off)">Reset</button></div>
+  <label class="check"><input type="checkbox" id="soundOn"> Sound</label>
+  <label>Sound preset
+    <div class="inline"><select id="soundPreset" style="flex: 1; min-width: 0"></select><button id="soundReset" title="Every sound setting back to the chosen preset (Sound stays on or off)">Reset</button></div>
+  </label>
   <label>Mix <select id="mix" title="Add: each cell plays (f(t + x) + f(t + y) + f(t + z)) / 3. Multiply: each cell plays f(t + x)·f(t + y)·f(t + z)."><option value="add">Add: (f(t+x)+f(t+y)+f(t+z))/3</option><option value="multiply">Multiply: f(t+x)·f(t+y)·f(t+z)</option></select></label>
   <label>Wave <select id="wave"><option value="sineDuty">Sine with duty</option><option value="tri">Saw/triangle</option><option value="square">Square</option></select></label>
   <label><span class="lab">Duty <b id="dutyVal"></b></span><input type="range" id="duty" min="5" max="95" value="50"></label>
@@ -1746,11 +1749,19 @@ function updateReadout() {
 // phase-locked oscillators fed the summed harmonics as a PeriodicWave, crossfading 10 ms at each update.
 function createSound(scope, requestUpdate) {
   const S = GOL_SOUND, FADE = 0.01, AUTO_PEAK = 0.251;   // −12 dBFS
-  // The owner's chosen defaults (2026-12-04), which Reset returns to. The cutoff is the slider's own step nearest 211 Hz.
-  const DEFAULTS = Object.freeze({ mix: 'multiply', shape: 'sineDuty', duty: 0.47, freq: 440, gainDb: 45.5,
-    attackMs: 60, decayMs: 60, sustain: 0.12, releaseMs: 130, fm: true, fAlive: 867, fDead: 429,
-    cutoff: S.cutoffHz(0.341), resonance: 5, echo: 0.06, delayMs: 100, reverb: 0.36, decay: 5.1 });
-  const st = { on: false, ...DEFAULTS };
+  // The owner's tuned patches (2026-12-04); the first is the default. A cutoff is the slider's own step nearest the
+  // value the owner saw (211 Hz, 518 Hz). Reset returns to the chosen preset.
+  const PRESETS = [
+    { name: 'Resonant hum', mix: 'multiply', shape: 'sineDuty', duty: 0.47, freq: 440, gainDb: 45.5,
+      attackMs: 60, decayMs: 60, sustain: 0.12, releaseMs: 130, fm: true, fAlive: 867, fDead: 429,
+      cutoff: S.cutoffHz(0.341), resonance: 5, echo: 0.06, delayMs: 100, reverb: 0.36, decay: 5.1 },
+    { name: 'Square sparks', mix: 'add', shape: 'square', duty: 0.11, freq: 440, gainDb: 39.5,
+      attackMs: 90, decayMs: 70, sustain: 0, releaseMs: 170, fm: true, fAlive: 2000, fDead: 20,
+      cutoff: S.cutoffHz(0.471), resonance: 8, echo: 0.16, delayMs: 80, reverb: 0.71, decay: 3.1 },
+  ].map(p => Object.freeze(p));
+  const DEFAULTS = PRESETS[0];
+  const st = { on: false, preset: 0, ...DEFAULTS };
+  delete st.name;
   const hist = new Uint32Array(S.B);
   let ctx = null, oscs = null, fades = null, level = null, active = 0;
   let swapEnd = 0, timer = 0;   // an oscillator may only get a new wave once its fade-out has ended
@@ -1979,12 +1990,15 @@ function createSound(scope, requestUpdate) {
                         delayMs: cl(delayMs, 20, 1000), reverb: cl(reverb, 0, 1), decay: cl(decay, 0.2, 8) });
     if (ctx) applyFx(false);
   };
-  // Every sound setting back to DEFAULTS; Sound on/off stays as it is.
-  sound.reset = () => {
-    const d = DEFAULTS;
+  // Every sound setting to preset i; Sound on/off stays as it is.
+  sound.setPreset = i => {
+    st.preset = Math.max(0, Math.min(PRESETS.length - 1, i | 0));
+    const d = PRESETS[st.preset];
     sound.setMix(d.mix); sound.setShape(d.shape); sound.setDuty(d.duty); sound.setFreq(d.freq);
     sound.setAdsr(d); sound.setFm(d); sound.setFx(d); sound.setGainDb(d.gainDb);
   };
+  sound.reset = () => sound.setPreset(st.preset);   // back to the chosen preset
+  sound.presets = PRESETS;
   sound.defaults = DEFAULTS;
   sound.draw = draw;
   sound.nodes = () => ({ ctx, oscs, fades, level, active, fader, fx });   // for review in the console
@@ -2146,6 +2160,7 @@ $('rotate').addEventListener('change', e => { controls.autoRotate = e.target.che
 function syncSound() {
   const s = sound.settings;
   $('soundOn').checked = s.on;
+  $('soundPreset').value = s.preset;
   $('mix').value = s.mix;
   $('wave').value = s.shape;
   $('duty').value = Math.round(s.duty * 100); $('dutyVal').textContent = pct(s.duty);
@@ -2185,6 +2200,8 @@ $('decayTime').addEventListener('input', e => { sound.setFx({ decay: +e.target.v
 $('gain').addEventListener('input', e => { sound.setGainDb(+e.target.value); syncSound(); });
 $('autoGain').addEventListener('click', () => { sound.auto(); syncSound(); });
 $('soundReset').addEventListener('click', () => { sound.reset(); syncSound(); });
+$('soundPreset').append(...sound.presets.map((p, i) => new Option(p.name, i)));
+$('soundPreset').addEventListener('change', e => { sound.setPreset(+e.target.value); syncSound(); });
 $('panelToggle').addEventListener('click', () => document.body.classList.toggle('panel-open'));
 // Keys stay live while a slider, checkbox, button or other non-typing control has focus; only text entry and <select> keep them.
 const isTextEntry = el => {
