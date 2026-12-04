@@ -202,3 +202,45 @@ fn absent_node_type_reads_zero() {
     let o = run(&mut e, 2, 128);
     assert!(o.iter().all(|x| *x == 0.0));
 }
+
+#[test]
+fn rewire_mid_fade_no_jump() {
+    for sr in RATES {
+        let mut e = Engine::new(sr);
+        let build = |src: f32| {
+            graph(&[
+                konst(1.0, 0.0),
+                konst(2.0, 1.0),
+                konst(5.0, 0.5),
+                (3.0, TYPE_AMP, vec![1.0], vec![(src, 0.0), (-1.0, 0.0)]),
+                out(4.0, 3.0),
+            ])
+        };
+        e.set_graph(&build(1.0));
+        run(&mut e, 40, 128);
+        e.set_graph(&build(2.0));
+        let mut o = run(&mut e, 1, (0.005 * sr) as usize);
+        e.set_graph(&build(5.0));
+        o.extend(run(&mut e, 40, 128));
+        let max_step = o.windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
+        assert!(max_step < 0.01, "sr {sr} step {max_step}");
+        assert!((o.last().unwrap() - 0.5).abs() < 1e-3, "settles on the last source");
+    }
+}
+
+#[test]
+fn set_param_ignores_nan() {
+    let mut e = Engine::new(48000.0);
+    e.set_graph(&graph(&[
+        konst(1.0, 0.5),
+        (2.0, TYPE_AMP, vec![1.0], vec![(1.0, 0.0), (-1.0, 0.0)]),
+    ]));
+    e.set_tap(2, 0);
+    e.process(128);
+    let before = e.tap()[127];
+    e.set_param(2, 0, f32::NAN);
+    e.set_param(2, 0, f32::INFINITY);
+    e.process(128);
+    assert!((e.tap()[127] - before).abs() < 1e-6);
+    assert_eq!(e.stats()[1], 0.0);
+}

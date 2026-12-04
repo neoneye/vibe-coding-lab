@@ -14,9 +14,10 @@ type Resolved = Option<(usize, usize)>;
 
 struct Slot {
     cur: Link,
-    prev: Link,
     cur_r: Resolved,
-    prev_r: Resolved,
+    /// Sources being faded out, with their weight at the start of the fade (weights sum
+    /// to 1 together with the incoming source's 0). Rewiring mid-fade keeps the blend.
+    olds: Vec<(Link, Resolved, f32)>,
     /// 0..1; 1 = crossfade finished.
     fade: f32,
 }
@@ -92,7 +93,7 @@ impl Engine {
     pub fn new(sr: f32) -> Engine {
         Engine {
             sr,
-            ctx: Ctx { sr, keys: KeyState::default(), mic: vec![0.0; MAX_FRAMES] },
+            ctx: Ctx { sr, keys: KeyState { note: 48.0, ..KeyState::default() }, mic: vec![0.0; MAX_FRAMES] },
             entries: Vec::new(),
             limiter: Limiter::new(sr),
             out: vec![0.0; MAX_FRAMES],
@@ -124,7 +125,9 @@ impl Engine {
             };
             if let Some(dsp) = entry.dsp.as_mut() {
                 for (i, v) in d.params.iter().enumerate() {
-                    dsp.set_param(i, *v);
+                    if v.is_finite() {
+                        dsp.set_param(i, *v);
+                    }
                 }
             }
             for (k, slot) in entry.slots.iter_mut().enumerate() {
@@ -136,14 +139,25 @@ impl Engine {
                         // a new node starts settled on its links: no fade-in
                         slot.cur = want;
                     } else {
-                        slot.prev = slot.cur;
+                        // weights now: old ones scale by (1 - fade), the current one is `fade`
+                        let keep = 1.0 - slot.fade;
+                        let mut olds: Vec<(Link, Resolved, f32)> = slot
+                            .olds
+                            .iter()
+                            .map(|(l, _, w)| (*l, None, w * keep))
+                            .collect();
+                        olds.push((slot.cur, None, slot.fade));
+                        olds.retain(|(_, _, w)| *w > 1e-4);
+                        slot.olds = olds;
                         slot.cur = want;
                         slot.fade = 0.0;
                     }
                 }
                 let res = |l: Link| l.and_then(|(id, o)| earlier.get(&id).filter(|(_, n)| o < *n).map(|(p, _)| (*p, o)));
                 slot.cur_r = res(slot.cur);
-                slot.prev_r = res(slot.prev);
+                for o in slot.olds.iter_mut() {
+                    o.1 = res(o.0);
+                }
             }
             earlier.insert(d.id, (entries.len(), entry.outs.len()));
             entries.push(entry);
@@ -165,7 +179,7 @@ impl Engine {
             outs: (0..nouts).map(|_| vec![0.0; MAX_FRAMES]).collect(),
             // a freshly created slot starts settled (fade = 1): no fade-in on creation
             slots: (0..nslots)
-                .map(|_| Slot { cur: None, prev: None, cur_r: None, prev_r: None, fade: 1.0 })
+                .map(|_| Slot { cur: None, cur_r: None, olds: Vec::new(), fade: 1.0 })
                 .collect(),
             inbufs: (0..nslots).map(|_| vec![0.0; MAX_FRAMES]).collect(),
         }
@@ -173,6 +187,9 @@ impl Engine {
 
     pub fn set_param(&mut self, id: u32, index: usize, value: f32) {
         if let Some(e) = self.entries.iter_mut().find(|e| e.id == id) {
+            if !value.is_finite() {
+                return;
+            }
             if let Some(d) = e.dsp.as_mut() {
                 d.set_param(index, value);
             }
@@ -231,11 +248,18 @@ impl Engine {
                     let mut f = slot.fade;
                     for (k, o) in buf.iter_mut().enumerate() {
                         f = (f + inc).min(1.0);
-                        let a = slot.prev_r.map_or(0.0, |r| src(r)[k]);
-                        let b = slot.cur_r.map_or(0.0, |r| src(r)[k]);
-                        *o = a + (b - a) * f;
+                        let mut acc = slot.cur_r.map_or(0.0, |r| src(r)[k]) * f;
+                        for (_, r, w) in slot.olds.iter() {
+                            if let Some(r) = r {
+                                acc += src(*r)[k] * w * (1.0 - f);
+                            }
+                        }
+                        *o = acc;
                     }
                     slot.fade = f;
+                    if f >= 1.0 {
+                        slot.olds.clear();
+                    }
                 }
             }
             if let Some(d) = dsp.as_mut() {
