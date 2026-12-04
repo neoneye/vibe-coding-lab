@@ -349,6 +349,308 @@
 
     <div id="context-menu" class="context-menu" role="menu"></div>
 
+<script id="shared-code">
+/* Synth core: pure logic, no DOM access. Tested by test.mjs. */
+(function () {
+    // ---------------------------------------------------------------- catalogue
+    const A_OUT = (name) => ({ name, kind: 'audio', domain: 'audio' });
+    const P = (key, label, min, max, def, unit, scale, extra) => Object.assign({ key, label, min, max, def, unit: unit || '', scale: scale || 'lin' }, extra || {});
+    const NODE_TYPES = {
+        keyboard: { code: 0, label: 'Keyboard', category: 'control', slots: [],
+            outputs: [{ name: 'Pitch', kind: 'pitch', domain: 'audio' }, { name: 'Gate', kind: 'gate', domain: 'audio' }, { name: 'Velocity', kind: 'level', domain: 'audio' }],
+            params: [P('octave', 'Octave', -3, 3, 0, '', 'lin', { step: 1 }), P('glide', 'Glide', 0, 1000, 0, 'ms'), P('velocity', 'Velocity', 0, 1, 0.8)] },
+        osc: { code: 1, label: 'Oscillator', category: 'source', slots: ['Pitch', 'Pitch mod'], outputs: [A_OUT('Audio')],
+            params: [P('wave', 'Wave', 0, 3, 1, '', 'lin', { step: 1, options: ['Sine', 'Saw', 'Square', 'Noise'] }), P('duty', 'Duty', 0.01, 0.99, 0.5),
+                P('freq', 'Frequency', 0.01, 20000, 220, 'Hz', 'log'), P('octave', 'Octave', -4, 4, 0, '', 'lin', { step: 1 }),
+                P('semitone', 'Semitone', -12, 12, 0, '', 'lin', { step: 1 }), P('fine', 'Fine', -100, 100, 0, 'cents'),
+                P('modDepth', 'Mod depth', 0, 4, 0, 'oct'), P('level', 'Level', 0, 1, 0.5)] },
+        mic: { code: 2, label: 'Microphone', category: 'source', slots: [], outputs: [A_OUT('Audio')],
+            params: [P('enabled', 'Enabled', 0, 1, 0, '', 'lin', { step: 1 }), P('gain', 'Gain', 0, 4, 1)] },
+        env: { code: 3, label: 'Envelope', category: 'control', slots: ['Gate'], outputs: [{ name: 'Level', kind: 'level', domain: 'audio' }],
+            params: [P('attack', 'Attack', 0.001, 5, 0.01, 's', 'log'), P('decay', 'Decay', 0.001, 5, 0.2, 's', 'log'), P('sustain', 'Sustain', 0, 1, 0.6),
+                P('release', 'Release', 0.001, 10, 0.4, 's', 'log'), P('amount', 'Amount', 0, 1, 1)] },
+        amp: { code: 4, label: 'Amp', category: 'effect', slots: ['Audio', 'Level'], outputs: [A_OUT('Audio')], params: [P('gain', 'Gain', 0, 2, 1)] },
+        mix: { code: 5, label: 'Mixer', category: 'effect', slots: ['Audio 1', 'Audio 2', 'Audio 3', 'Audio 4'], outputs: [A_OUT('Audio')],
+            params: [1, 2, 3, 4].map((i) => P('level' + i, 'Level ' + i, 0, 2, 1)) },
+        filter: { code: 6, label: 'Filter', category: 'effect', slots: ['Audio', 'Cutoff mod'],
+            outputs: [A_OUT('Low-pass'), A_OUT('High-pass'), A_OUT('Band-pass'), A_OUT('Notch')],
+            params: [P('cutoff', 'Cutoff', 20, 20000, 1200, 'Hz', 'log'), P('resonance', 'Resonance', 0, 1, 0.2), P('modDepth', 'Mod depth', 0, 8, 0, 'oct')] },
+        comp: { code: 7, label: 'Compressor', category: 'effect', slots: ['Audio', 'Sidechain'], outputs: [A_OUT('Audio'), { name: 'Gain reduction', kind: 'level', domain: 'audio' }],
+            params: [P('threshold', 'Threshold', -60, 0, -24, 'dB'), P('ratio', 'Ratio', 1, 20, 4), P('knee', 'Knee', 0, 24, 6, 'dB'),
+                P('attack', 'Attack', 0.1, 200, 5, 'ms', 'log'), P('release', 'Release', 10, 2000, 150, 'ms', 'log'), P('makeup', 'Makeup', 0, 24, 6, 'dB')] },
+        reverb: { code: 8, label: 'Reverb', category: 'effect', slots: ['Audio'], outputs: [A_OUT('Mix'), A_OUT('Wet')],
+            params: [P('size', 'Size', 0, 1, 0.6), P('damping', 'Damping', 0, 1, 0.4), P('predelay', 'Pre-delay', 0, 200, 20, 'ms'), P('mix', 'Mix', 0, 1, 0.3)] },
+        output: { code: 9, label: 'Output', category: 'output', slots: ['Audio'], outputs: [], params: [P('volume', 'Volume', 0, 1, 0.7)] },
+    };
+
+    function makeNode(type, x, y, id) {
+        const t = NODE_TYPES[type];
+        const params = {};
+        for (const p of t.params) params[p.key] = p.def;
+        return { id, type, x, y, w: 4, name: t.label, params, pick: {} };
+    }
+
+    // ---------------------------------------------------------------- graph
+    // Inputs of a node = the nodes one row above whose span overlaps its own span, left to right.
+    function resolveGraph(nodes) {
+        const order = nodes.slice().sort((a, b) => a.y - b.y || a.x - b.x || a.id - b.id).map((n) => n.id);
+        const links = {}, extras = {};
+        for (const n of nodes) {
+            const t = NODE_TYPES[n.type];
+            const ins = nodes.filter((m) => m.y === n.y - 1 && m.x < n.x + n.w && n.x < m.x + m.w).sort((a, b) => a.x - b.x || a.id - b.id);
+            const slots = t.slots.map(() => null);
+            const ex = [];
+            ins.forEach((m, i) => {
+                const mt = NODE_TYPES[m.type];
+                const outs = mt.outputs;
+                const picked = m.id in n.pick ? n.pick[m.id] : 0;
+                const out = picked >= 0 && picked < outs.length ? picked : 0;
+                if (i >= slots.length) { ex.push(m.id); return; }
+                if (!outs.length || outs[out].domain !== 'audio') { ex.push(m.id); return; }
+                slots[i] = { srcId: m.id, out };
+            });
+            links[n.id] = slots;
+            extras[n.id] = ex;
+        }
+        const live = new Set();
+        const visit = (id) => { if (live.has(id)) return; live.add(id); for (const l of links[id] || []) if (l) visit(l.srcId); };
+        for (const n of nodes) if (n.type === 'output') visit(n.id);
+        return { order, links, extras, live };
+    }
+
+    function ancestors(links, id, into) {
+        const set = into || new Set();
+        if (set.has(id) || !links[id]) return set;
+        set.add(id);
+        for (const l of links[id]) if (l) ancestors(links, l.srcId, set);
+        return set;
+    }
+
+    function encodeGraph(nodes, resolved, tapId) {
+        const byId = new Map(nodes.map((n) => [n.id, n]));
+        const include = new Set(resolved.live);
+        if (tapId != null && byId.has(tapId)) ancestors(resolved.links, tapId, include);
+        const out = [1, 0];
+        let count = 0;
+        for (const id of resolved.order) {
+            if (!include.has(id)) continue;
+            const n = byId.get(id), t = NODE_TYPES[n.type];
+            out.push(n.id, t.code, t.params.length);
+            for (const p of t.params) out.push(n.params[p.key]);
+            const ls = resolved.links[id];
+            out.push(ls.length);
+            for (const l of ls) out.push(l ? l.srcId : -1, l ? l.out : 0);
+            count++;
+        }
+        out[1] = count;
+        return Float32Array.from(out);
+    }
+
+    // ---------------------------------------------------------------- keyboard
+    const KEYMAP = {
+        KeyZ: 0, KeyS: 1, KeyX: 2, KeyD: 3, KeyC: 4, KeyV: 5, KeyG: 6, KeyB: 7, KeyH: 8, KeyN: 9, KeyJ: 10, KeyM: 11,
+        KeyQ: 12, Digit2: 13, KeyW: 14, Digit3: 15, KeyE: 16, KeyR: 17, Digit5: 18, KeyT: 19, Digit6: 20, KeyY: 21, Digit7: 22, KeyU: 23, KeyI: 24,
+    };
+
+    class MonoKeys {
+        constructor() { this.held = []; }
+        press(note) {
+            if (this.held.includes(note)) return null;
+            this.held.push(note);
+            return { type: 'on', note, retrigger: true };
+        }
+        release(note) {
+            const i = this.held.indexOf(note);
+            if (i < 0) return null;
+            const wasTop = i === this.held.length - 1;
+            this.held.splice(i, 1);
+            if (!wasTop) return null;
+            return this.held.length ? { type: 'on', note: this.held[this.held.length - 1], retrigger: false } : { type: 'off' };
+        }
+        releaseAll() {
+            if (!this.held.length) return null;
+            this.held = [];
+            return { type: 'off' };
+        }
+    }
+
+    function remapPicksForDuplicate(clones, idMap) {
+        for (const c of clones) {
+            const next = {};
+            for (const k of Object.keys(c.pick)) next[k in idMap ? idMap[k] : k] = c.pick[k];
+            c.pick = next;
+        }
+    }
+
+    // ---------------------------------------------------------------- patches
+    function demoPatch() {
+        const mk = (type, x, y, w, id) => { const n = makeNode(type, x, y, id); n.w = w; return n; };
+        const kb = mk('keyboard', 0, 0, 8, 1);
+        const osc = mk('osc', 0, 1, 4, 2);
+        const env = mk('env', 4, 1, 4, 3);
+        env.pick[kb.id] = 1;
+        const amp = mk('amp', 0, 2, 8, 4);
+        const f1 = mk('filter', 0, 3, 8, 5);
+        const r1 = mk('reverb', 0, 4, 8, 6);
+        const o1 = mk('output', 0, 5, 8, 7);
+        const mic = mk('mic', 10, 0, 6, 8);
+        const comp = mk('comp', 10, 1, 6, 9);
+        const f2 = mk('filter', 10, 2, 6, 10);
+        const r2 = mk('reverb', 10, 3, 6, 11);
+        const o2 = mk('output', 10, 4, 6, 12);
+        return [kb, osc, env, amp, f1, r1, o1, mic, comp, f2, r2, o2];
+    }
+
+    const clampNum = (v, lo, hi, def) => (typeof v === 'number' && isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def);
+
+    function loadPatch(json) {
+        let data;
+        try { data = JSON.parse(json); } catch (e) { return demoPatch(); }
+        const raw = Array.isArray(data) ? data : data && Array.isArray(data.nodes) ? data.nodes : [];
+        const nodes = [], seen = new Set();
+        for (const r of raw) {
+            if (!r || typeof r !== 'object' || !Object.prototype.hasOwnProperty.call(NODE_TYPES, r.type)) continue;
+            if (!Number.isInteger(r.id) || r.id < 0 || r.id >= 1 << 24 || seen.has(r.id)) continue;
+            seen.add(r.id);
+            const t = NODE_TYPES[r.type];
+            const n = makeNode(r.type, Math.round(clampNum(r.x, 0, 1e6, 0)), Math.round(clampNum(r.y, 0, 1e6, 0)), r.id);
+            n.w = Math.round(clampNum(r.w, 1, 1000, 4));
+            if (typeof r.name === 'string') n.name = r.name.slice(0, 40);
+            const rp = r.params && typeof r.params === 'object' ? r.params : {};
+            for (const p of t.params) n.params[p.key] = clampNum(rp[p.key], p.min, p.max, p.def);
+            if (r.type === 'mic') n.params.enabled = 0;
+            n._pick = r.pick;
+            nodes.push(n);
+        }
+        if (!nodes.length) return demoPatch();
+        for (const n of nodes) {
+            const rp = n._pick && typeof n._pick === 'object' ? n._pick : {};
+            delete n._pick;
+            for (const k of Object.keys(rp)) {
+                if (seen.has(Number(k)) && Number.isInteger(rp[k]) && rp[k] >= 0 && rp[k] < 64) n.pick[k] = rp[k];
+            }
+        }
+        return nodes;
+    }
+
+    // ---------------------------------------------------------------- tests
+    const SynthTests = (() => {
+        const T = {};
+        const eq = (a, b, msg) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${msg || 'eq'}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`); };
+        const ok = (c, msg) => { if (!c) throw new Error(msg || 'assertion failed'); };
+        const nd = (type, x, y, w, id) => { const n = makeNode(type, x, y, id); n.w = w; return n; };
+
+        T.resolve_overlap_and_order = () => {
+            const A = nd('osc', 0, 0, 6, 1), B = nd('osc', 0, 1, 3, 2), C = nd('osc', 3, 1, 3, 3), D = nd('amp', 0, 2, 6, 4);
+            const r = resolveGraph([D, C, B, A]);
+            eq(r.links[4], [{ srcId: 2, out: 0 }, { srcId: 3, out: 0 }]);
+            eq(r.order, [1, 2, 3, 4]);
+        };
+        T.resolve_extras = () => {
+            const a = nd('osc', 0, 0, 2, 1), b = nd('osc', 2, 0, 2, 2), c = nd('osc', 4, 0, 2, 3), amp = nd('amp', 0, 1, 6, 4);
+            const r = resolveGraph([a, b, c, amp]);
+            eq(r.links[4].length, 2);
+            eq(r.extras[4], [3]);
+        };
+        T.resolve_no_overlap = () => {
+            const a = nd('osc', 0, 0, 4, 1), b = nd('amp', 4, 1, 4, 2);
+            const r = resolveGraph([a, b]);
+            eq(r.links[2], [null, null]);
+        };
+        T.resolve_pick_default_and_stored = () => {
+            const kb = nd('keyboard', 0, 0, 4, 1);
+            const run = (pick) => { const e = nd('env', 0, 1, 4, 2); if (pick !== undefined) e.pick[1] = pick; return resolveGraph([kb, e]).links[2][0].out; };
+            eq(run(1), 1); eq(run(undefined), 0); eq(run(7), 0);
+        };
+        T.resolve_fanout_and_domain = () => {
+            const a = nd('osc', 0, 0, 8, 1), p = nd('amp', 0, 1, 4, 2), q = nd('amp', 4, 1, 4, 3);
+            const r = resolveGraph([a, p, q]);
+            eq(r.links[2][0].srcId, 1); eq(r.links[3][0].srcId, 1);
+            NODE_TYPES.__img = { code: 99, label: 'Img', category: 'source', slots: [], outputs: [{ name: 'Image', kind: 'image', domain: 'image' }], params: [] };
+            try {
+                const i = nd('__img', 0, 0, 4, 10), amp = nd('amp', 0, 1, 4, 11);
+                const r2 = resolveGraph([i, amp]);
+                eq(r2.links[11][0], null);
+                eq(r2.extras[11], [10]);
+            } finally { delete NODE_TYPES.__img; }
+        };
+        T.resolve_live = () => {
+            const o = nd('osc', 0, 0, 4, 1), a = nd('amp', 0, 1, 4, 2), out = nd('output', 0, 2, 4, 3);
+            const o2 = nd('osc', 10, 0, 4, 4), f = nd('filter', 10, 1, 4, 5);
+            const nodes = [o, a, out, o2, f];
+            const r = resolveGraph(nodes);
+            ok(r.live.has(1) && r.live.has(2) && r.live.has(3));
+            ok(!r.live.has(4) && !r.live.has(5));
+            const ids = (buf) => { const s = []; let p = 2; for (let i = 0; i < buf[1]; i++) { s.push(buf[p]); const pc = buf[p + 2]; const sc = buf[p + 3 + pc]; p += 4 + pc + 2 * sc; } return s; };
+            eq(ids(encodeGraph(nodes, r, null)), [1, 2, 3]);
+            eq(ids(encodeGraph(nodes, r, 5)), [1, 4, 2, 5, 3].sort((x, y) => r.order.indexOf(x) - r.order.indexOf(y)));
+        };
+        T.encode_layout = () => {
+            const nodes = demoPatch();
+            const r = resolveGraph(nodes);
+            const b = encodeGraph(nodes, r, null);
+            ok(b instanceof Float32Array);
+            eq(b[0], 1);
+            eq(b[1], r.live.size);
+            eq(b[3], 0); // first node: id at [2], typeCode at [3]
+            const pc = b[4]; // keyboard has no slots
+            eq(b[5 + pc], 0);
+            // an empty slot encodes -1, 0
+            const lone = [nd('amp', 0, 0, 4, 1), nd('output', 0, 1, 4, 2)];
+            const lb = encodeGraph(lone, resolveGraph(lone), null);
+            // amp: id,type,pc,1 param,slotCount,(-1,0),(-1,0)
+            eq(Array.from(lb.slice(2, 11)), [1, 4, 1, 1, 2, -1, 0, -1, 0]);
+        };
+        T.monokeys_last_note = () => {
+            const k = new MonoKeys();
+            eq(k.press(60), { type: 'on', note: 60, retrigger: true });
+            eq(k.press(64), { type: 'on', note: 64, retrigger: true });
+            eq(k.release(64), { type: 'on', note: 60, retrigger: false });
+            eq(k.release(60), { type: 'off' });
+            k.press(60);
+            eq(k.press(60), null);
+        };
+        T.monokeys_release_all = () => {
+            const k = new MonoKeys();
+            k.press(60); k.press(62);
+            eq(k.releaseAll(), { type: 'off' });
+            eq(k.release(62), null);
+        };
+        T.duplicate_remaps_picks = () => {
+            const kb = nd('keyboard', 0, 0, 4, 1), e = nd('env', 0, 1, 4, 2); e.pick[1] = 1;
+            const ck = nd('keyboard', 0, 5, 4, 11), ce = nd('env', 0, 6, 4, 12); ce.pick = { 1: 1 };
+            remapPicksForDuplicate([ck, ce], { 1: 11, 2: 12 });
+            eq(ce.pick, { 11: 1 });
+        };
+        T.load_patch_sanitises = () => {
+            const isDemo = (ns) => ns.length === demoPatch().length && ns[0].type === 'keyboard';
+            ok(isDemo(loadPatch('{bad')), 'bad json');
+            ok(isDemo(loadPatch(null)), 'null');
+            const base = (o) => Object.assign({ id: 1, type: 'osc', x: 0, y: 0, w: 4, params: {} }, o);
+            const ns = loadPatch(JSON.stringify({ version: 1, nodes: [base({ params: { level: 9 } }), base({ id: 2, type: 'bogus' }), base({ id: 3, type: 'mic', params: { enabled: 1 } })] }));
+            eq(ns.length, 2);
+            eq(ns[0].params.level, 1); // clamped
+            eq(ns[0].params.wave, 1); // default
+            eq(ns[1].params.enabled, 0);
+            eq(loadPatch(JSON.stringify([base({})])).length, 1);
+            ok(isDemo(loadPatch(JSON.stringify({ version: 1, nodes: [base({ type: 'bogus' }), 5, null] }))), 'all invalid');
+        };
+
+        const run = () => {
+            let pass = 0, fail = 0;
+            for (const [name, fn] of Object.entries(T)) {
+                try { fn(); pass++; console.log('PASS ' + name); }
+                catch (e) { fail++; console.log('FAIL ' + name + ' - ' + e.message); }
+            }
+            console.log(`${pass} passed, ${fail} failed`);
+            return fail === 0;
+        };
+        return { run, tests: T };
+    })();
+    globalThis.SynthCore = { NODE_TYPES, makeNode, resolveGraph, encodeGraph, KEYMAP, MonoKeys, remapPicksForDuplicate, loadPatch, demoPatch, SynthTests };
+})();
+</script>
+
 <script>
     /**
      * CONFIGURATION & STATE
