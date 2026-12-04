@@ -60,13 +60,13 @@ The owner wants the graphics smoothed out. Today every living cell is a separate
 - The surface is rebuilt at most once per animation frame, as the cells are today.
 - Slicing works in both looks.
 
-**Defaults:** Look Cells, Colour by position, Backdrop light (the owner's choice after trying it, 2026-12-04; `?look=fluid` opens the Fluid look). Tuned by eye at 32³ on the default A15 lattice: Blob size 1.0, Smoothness 1.0, Detail 2, Roughness 0.12; Cells look Gap 16%, Roundness 0.
+**Defaults:** Look Cells, Colour by position, Backdrop slate (the owner's choice after trying it, 2026-12-04; `?look=fluid` opens the Fluid look). Tuned by eye at 32³ on the default A15 lattice: Blob size 1.0, Smoothness 1.0, Detail 2, Roughness 0.12; Cells look Gap 16%, Roundness 0.
 
 ## As built (builder's calls)
 
 - **Extraction:** marching tetrahedra (six Kuhn tetrahedra per cube, shared-vertex cache, gradient normals) instead of the `MarchingCubes` addon, so the mesh is closed and indexed and the build is tested in Node.
 - **Fluid shows alive cells plus a 3-generation fading trail**, not every dying state: in 16-state rules the dying cells outnumbered the living about 4 to 1 and turned the box into one black block.
-- **Backdrop** (light, slate, dark), default light like the magnetism/ dish: on the old near-black background the black fluid had no silhouette.
+- **Backdrop** (light, slate, dark), first default light like the magnetism/ dish (the owner then picked slate): on the old near-black background the black fluid had no silhouette.
 - **Detail 1 is visibly lumpy**, so the default stays 2. The field is capped at 125 samples per axis, so Detail adapts by itself at 64³.
 - **Measured** (Chromium, this Mac): a fluid rebuild takes about 15–40 ms at 32³ and about 67 ms at 64³ (316k triangles), against 2 ms per simulation step.
 
