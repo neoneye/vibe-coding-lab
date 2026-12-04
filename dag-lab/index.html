@@ -782,6 +782,198 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgA39/fQBgCX9/f39/
         return nodes;
     }
 
+    // ---------------------------------------------------------------- loops
+    // The Keyboard node's preset loops (its `loop` parameter k plays LOOPS[k - 1]). Beats are quarter notes;
+    // a note is [startBeat, lengthBeats, midiNote, velocity], sorted by start. Every loop is whole bars long,
+    // every note ends inside it, and a pitch never overlaps itself. Classical loops are the opening bars of
+    // public-domain scores, arranged for one keyboard (ornaments left out); synth and unusual loops are original.
+    const LOOPS = (() => {
+        const SEMI = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+        const midi = (s) => { const r = /^([A-G])(#|b?)(\d)$/.exec(s); return 12 * (+r[3] + 1) + SEMI[r[1]] + (r[2] === '#' ? 1 : r[2] ? -1 : 0); };
+        // A line from beat t: 'C5:2 E5:1 G5 | …' (a duration sticks until the next one; r = rest; C4+E4 = together).
+        const mel = (t, vel, spec, gate = 1) => {
+            const out = [];
+            let d = 1;
+            for (const tok of spec.split(/\s+/)) {
+                if (!tok || tok === '|') continue;
+                const [p, ds] = tok.split(':');
+                if (ds) d = +ds;
+                if (p !== 'r') for (const q of p.split('+')) out.push([t, d * gate, midi(q), vel]);
+                t += d;
+            }
+            return out;
+        };
+        const chord = (t, len, pitches, vel) => pitches.split(' ').map((p) => [t, len, midi(p), vel]);
+        const at = (t, spec) => spec.split(',').map((x) => { const [s, len, p, v] = x.trim().split(/\s+/); return [t + +s, +len, midi(p), +v]; });
+        const loop = (name, category, bpm, beats, exercises, parts) => ({
+            name, category, bpm, beats, exercises,
+            notes: [].concat(...parts).sort((a, b) => a[0] - b[0] || a[2] - b[2]),
+        });
+
+        // 1. Bars 1-4: each half bar is a held bass note, a held second note from the next 16th, then the arpeggio twice.
+        const bwv846 = ['C4 E4 G4 C5 E5', 'C4 D4 A4 D5 F5', 'B3 D4 G4 D5 F5', 'C4 E4 G4 C5 E5'].map((c, bar) => {
+            const [b, u, x, y, z] = c.split(' ').map(midi), out = [];
+            for (const t of [bar * 4, bar * 4 + 2]) {
+                out.push([t, 2, b, 0.5], [t + 0.25, 1.75, u, 0.42]);
+                [x, y, z, x, y, z].forEach((p, i) => out.push([t + 0.5 + 0.25 * i, 0.25, p, i % 3 ? 0.48 : 0.55]));
+            }
+            return out;
+        });
+        // 6. Bars 1-4: the left hand's repeated chords, eight per bar, slowly sliding down by semitones.
+        const chopinChords = [];
+        [['G3 B3 E4', 8], ['F#3 A3 E4', 4], ['F#3 A3 Eb4', 4], ['F3 A3 Eb4', 4], ['F3 A3 D4', 2], ['F3 G#3 D4', 2],
+            ['E3 G#3 D4', 4], ['E3 G3 D4', 2], ['E3 G3 C#4', 2]].forEach(([c, n]) => {
+            for (let i = 0; i < n; i++) chopinChords.push(chord(chopinChords.length * 0.5, 0.45, c, 0.38));
+        });
+        // 5. Bars 1-12: bass on 1, chord on 2 (Gmaj7 / Dmaj7); the chord drops its F#4 while the melody holds F#4.
+        const gymBars = [];
+        for (let b = 0; b < 12; b++) {
+            const t = 3 * b, g = b % 2 === 0;
+            gymBars.push(chord(t, 3, g ? 'G2' : 'D2', 0.45), chord(t + 1, 2, (g ? 'B3 D4' : 'A3 C#4') + (b < 8 ? ' F#4' : ''), 0.38));
+        }
+        // 7. The ground bass with a chord on every beat, twice; the first violin enters the second time.
+        const canonBass = 'D3 A2 B2 F#2 G2 D2 G2 A2'.split(' ');
+        const canonChords = ['F#3 A3 D4', 'E3 A3 C#4', 'F#3 B3 D4', 'F#3 A3 C#4', 'G3 B3 D4', 'F#3 A3 D4', 'G3 B3 D4', 'E3 A3 C#4'];
+        const canon = [];
+        for (let t = 0; t < 16; t++) canon.push(chord(t, 0.95, canonBass[t % 8], 0.5), chord(t, 0.95, canonChords[t % 8], 0.36));
+        // 4. Left hand: pedalled broken chords, each note held to the end of the bar.
+        const broken = (t, len, pitches, vel) => pitches.split(' ').map((p, i) => [t + 0.25 * i, len - 0.25 * i, midi(p), vel]);
+
+        // 9. 16 steps a bar: ! = accent, / = slide (held into the next step, so a mono Keyboard glides).
+        const acid = [];
+        ('A2! A2 A3/ G3 . A2 C3!/ D#3 A2 . A3! A2 E3/ G3/ A2! C3 ' +
+            'A2! A2 . G2 A2 C3/ D3 . E3! E3 . G3/ A3 A2! C3/ D#3').split(' ').forEach((tok, i) => {
+            if (tok !== '.') acid.push([i * 0.25, tok.includes('/') ? 0.3 : 0.2, midi(tok.replace(/[!/]/g, '')), tok.includes('!') ? 1 : 0.55]);
+        });
+        // 10. Up/down over five chord tones, a bar per chord, over a held root.
+        const trance = [];
+        [['A2', 'A3 C4 E4 A4 C5'], ['F2', 'F3 A3 C4 F4 A4'], ['C3', 'G3 C4 E4 G4 C5'], ['G2', 'G3 B3 D4 G4 B4']].forEach(([root, c], bar) => {
+            const ps = c.split(' ').map(midi), t0 = bar * 4;
+            trance.push([t0, 4, midi(root), 0.6]);
+            for (let i = 0; i < 16; i++) trance.push([t0 + i * 0.25, 0.2, ps[[0, 1, 2, 3, 4, 3, 2, 1][i % 8]], i % 4 ? 0.55 : 0.75]);
+        });
+        // 11. Dm7 on every offbeat, then Cm7 with a late ghost stab.
+        const dm7 = 'D4 F4 A4 C5', cm7 = 'C4 Eb4 G4 Bb4';
+        const stabs = [[0.5, dm7, 0.8], [1.5, dm7, 0.7], [2.5, dm7, 0.8], [3.5, dm7, 0.7], [4.5, dm7, 0.8], [5.5, dm7, 0.7],
+            [6.5, cm7, 0.8], [7.5, cm7, 0.7], [7.75, cm7, 0.45]].map(([t, c, v]) => chord(t, 0.15, c, v));
+        // 12. Low and high octave in turn on every 8th.
+        const octaves = ['D2 D3', 'Bb1 Bb2', 'F2 F3', 'C2 C3'].map((pair, bar) => {
+            const [lo, hi] = pair.split(' ').map(midi);
+            return Array.from({ length: 8 }, (_, i) => [bar * 4 + i * 0.5, 0.4, i % 2 ? hi : lo, i % 2 ? 0.6 : 0.8]);
+        });
+        // 14. A 7-step figure on a 16th grid (so it drifts against the bar), moved through E minor two bars at a time.
+        const SC = [0, 2, 3, 5, 7, 8, 10], deg = (d) => 40 + 12 * Math.floor(d / 7) + SC[((d % 7) + 7) % 7];
+        const figure = [0, 7, 4, 9, 7, 2, 4], shifts = [0, 0, -2, -2, 3, 3, 4, 4];
+        const berlin = Array.from({ length: 128 }, (_, i) => [i * 0.25, 0.2, deg(figure[i % 7] + shifts[i >> 4]), i % 7 ? (i % 4 ? 0.5 : 0.6) : 0.85]);
+        // 16. A four-note arpeggio on every 32nd, a bar per chord, over a root/fifth bass.
+        const chip = [];
+        [['C5 E5 G5 C6', 'C3 G3'], ['A4 C5 E5 A5', 'A2 E3'], ['F4 A4 C5 F5', 'F2 C3'], ['G4 B4 D5 G5', 'G2 D3']].forEach(([c, b], bar) => {
+            const ps = c.split(' ').map(midi), bs = b.split(' ').map(midi), t0 = bar * 4;
+            for (let i = 0; i < 32; i++) chip.push([t0 + i * 0.125, 0.1, ps[i % 4], i % 4 ? 0.5 : 0.65]);
+            for (let q = 0; q < 4; q++) chip.push([t0 + q, 0.9, bs[q % 2], 0.7]);
+        });
+        // 17. 1, 2, 4, 8, 16 hits in a beat and back down; each hit sounds for half its slot.
+        const ratchet = [];
+        [1, 2, 4, 8, 16, 8, 4, 2].forEach((n, beat) => { for (let i = 0; i < n; i++) ratchet.push([beat + i / n, 0.5 / n, 48, i ? 0.7 : 1]); });
+        // 20. A rolled whole-tone cluster: each note enters a 64th after the one below and all end together.
+        const roll = 'D5 E5 F#5 G#5 A#5 C6 D6 E6 F#6 G#6'.split(' ').map((p, i) => [4 + i * 0.0625, 2 - i * 0.0625, midi(p), 0.5]);
+
+        return [
+            loop('Bach — Prelude in C major, BWV 846', 'classical', 66, 16,
+                'Dense 16th arpeggios over held notes: many voices, envelope retrigger', bwv846),
+            loop('Bach — Invention No. 1 in C, BWV 772', 'classical', 72, 8,
+                'Two independent lines in counterpoint: two voices at once', [
+                    mel(0, 0.55, 'r:.25 C4 D4 E4 F4 D4 E4 C4 G4:.5 C5 B4 C5 | D5:.25 G4 A4 B4 C5 A4 B4 G4 D5:.5 G5 F5 G5', 0.95),
+                    mel(0, 0.48, 'r:2.25 C3:.25 D3 E3 F3 D3 E3 C3 | G3:.5 G2 r:1.25 G3:.25 A3 B3 C4 A3 B3 G3', 0.95),
+                ]),
+            loop('Mozart — Sonata in C, K. 545', 'classical', 120, 16,
+                'A tune over an Alberti bass: steady 8ths, melody louder (velocity)', [
+                    mel(0, 0.6, 'C5:2 E5:1 G5 | B4:1.5 C5:.25 D5 C5:1 r | A5:2 G5:1 C6 | G5:1 F5:.5 E5:.25 F5 E5:1 r', 0.95),
+                    mel(0, 0.42, 'C4:.5 G4 E4 G4 C4 G4 E4 G4 | D4 G4 F4 G4 C4 G4 E4 G4 | C4 A4 F4 A4 C4 G4 E4 G4 | B3 G4 D4 G4 C4 G4 E4 G4', 0.9),
+                ]),
+            loop('Beethoven — Für Elise', 'classical', 80, 12,
+                'Melody and broken-chord bass with gaps: release and reverb tails', [
+                    mel(0, 0.52, 'E5:.25 D#5 | E5 D#5 E5 B4 D5 C5 | A4:.5 r:.25 C4 E4 A4 | B4:.5 r:.25 E4 G#4 B4 | C5:.5 r:.25 E4 E5 D#5 | ' +
+                        'E5 D#5 E5 B4 D5 C5 | A4:.5 r:.25 C4 E4 A4 | B4:.5 r:.25 E4 C5 B4 | A4:1', 0.95),
+                    broken(2, 1.5, 'A2 E3 A3', 0.4), broken(3.5, 1.5, 'E2 E3 G#3', 0.4), broken(5, 1.5, 'A2 E3 A3', 0.4),
+                    broken(8, 1.5, 'A2 E3 A3', 0.4), broken(9.5, 1.5, 'E2 E3 G#3', 0.4), broken(11, 1, 'A2 E3 A3', 0.4),
+                ]),
+            loop('Satie — Gymnopédie No. 1', 'classical', 66, 36,
+                'Slow bass and chords, a sparse melody: long sustain and release', [
+                    ...gymBars,
+                    mel(12, 0.5, 'r:1 F#5 A5 | G5 F#5 C#5 | B4 C#5 D5 | A4:3 | F#4:12'),
+                ]),
+            loop('Chopin — Prelude in E minor, Op. 28 No. 4', 'classical', 52, 16,
+                'Soft repeated chords under a held melody: retrigger at low velocity', [
+                    ...chopinChords,
+                    mel(0, 0.5, 'B4:3 C5:1 | B4:3 C5:1 | B4:3 C5:1 | B4:3 Bb4:1'),
+                ]),
+            loop('Pachelbel — Canon in D', 'classical', 60, 16,
+                'A sustained progression of bass and chords, then a melody on top', [
+                    ...canon,
+                    mel(8, 0.5, 'F#5:1 E5 D5 C#5 | B4 A4 B4 C#5'),
+                ]),
+            loop('Debussy — Clair de lune', 'classical', 66, 18,
+                'Soft thirds over long held notes: slow attack, long release', [
+                    chord(0.5, 4, 'F4 Ab4', 0.38), chord(1, 2, 'F5 Ab5', 0.45), chord(3, 2, 'Db5 F5', 0.45),
+                    chord(4.5, 4.5, 'Gb4 A4', 0.38), chord(5, 0.5, 'C5 Eb5', 0.45), chord(5.5, 0.5, 'Db5 F5', 0.45), chord(6, 3.5, 'C5 Eb5', 0.45),
+                    chord(9, 4.5, 'F4 Ab4', 0.38), chord(9.5, 0.5, 'Bb4 Db5', 0.45), chord(10, 0.5, 'C5 Eb5', 0.45),
+                    at(10.5, '0 3.5 Bb4 .45, 0 .75 Db5 .45, .75 1.5 F5 .48, 2.25 1.25 Db5 .45'),
+                    chord(13.5, 4.5, 'Eb4 Gb4', 0.38), chord(14, 0.5, 'Ab4 C5', 0.45), chord(14.5, 0.5, 'Bb4 Db5', 0.45), chord(15, 3, 'Ab4 C5', 0.42),
+                ]),
+
+            loop('Acid bassline', 'synth', 126, 8,
+                'Glide via overlapping notes, velocity accents into Amp, filter mod', [acid]),
+            loop('Trance arpeggio', 'synth', 138, 16,
+                'Fast up/down arpeggios over a held root: retrigger, filter tracking', [trance]),
+            loop('Offbeat techno stabs', 'synth', 128, 8,
+                'Short minor chords on the offbeat: attack, decay, reverb between', stabs),
+            loop('Synthwave octave bass', 'synth', 100, 16,
+                '8ths jumping an octave: pitch range for oscillator and filter', octaves),
+            loop('Slow pad progression', 'synth', 70, 16,
+                'Four-note chords held a bar each: sustain, release and reverb', [
+                    chord(0, 3.75, 'F3 A3 C4 E4', 0.55), chord(4, 3.75, 'G3 B3 D4 F4', 0.55),
+                    chord(8, 3.75, 'E3 G3 B3 D4', 0.55), chord(12, 3.75, 'A3 C4 E4 B4', 0.55),
+                ]),
+            loop('Berlin-school sequence', 'synth', 124, 32,
+                'A long 16th sequence that drifts and shifts: sweep the filter by hand', [berlin]),
+            loop('Funk bass', 'synth', 100, 8,
+                'Syncopated bass with quiet ghost notes: velocity dynamics into Amp', [
+                    at(0, '0 .4 E2 .95, .75 .1 E2 .3, 1 .2 E3 .8, 1.5 .2 D3 .7, 1.75 .1 E2 .3, 2.25 .2 G2 .8, 2.5 .4 A2 .9, 3 .1 A2 .3, 3.25 .2 B2 .75, 3.5 .2 D3 .8, 3.75 .1 E2 .3'),
+                    at(4, '0 .4 E2 .95, .5 .1 E2 .3, .75 .2 E3 .85, 1.25 .2 D3 .7, 1.5 .1 D3 .3, 2 .4 G2 .9, 2.5 .2 A2 .8, 2.75 .1 A2 .3, 3 .2 B2 .8, 3.25 .2 C#3 .75, 3.5 .4 D3 .85'),
+                ]),
+            loop('Chiptune arpeggios', 'synth', 140, 16,
+                '32nd-note chord arpeggios: very fast retrigger, short envelopes', [chip]),
+
+            loop('Ratchet', 'unusual', 90, 8,
+                'One note 1, 2, 4, 8, 16 times a beat and back: retrigger limits', [ratchet]),
+            loop('Leaps', 'unusual', 90, 8,
+                'C1 to C7 jumps with overlaps: glide extremes, filter modulation range', [
+                    at(0, '0 1.5 C1 .9, 1 1.5 C7 .6, 2.5 1 C1 .9, 3 1 C7 .6, 4 .5 C1 1, 4.5 .5 C7 .7, 5 .5 C1 1, 5.5 .5 C7 .7, 6 1.25 C7 .5, 7 1 C1 1'),
+                ]),
+            loop('Drone and pings', 'unusual', 60, 16,
+                'A long low drone, rare high pings, long silences: release and tails', [
+                    at(0, '0 8 A1 .7, 3 .125 E6 .5, 5.5 .125 B6 .35, 12 .125 A6 .45'),
+                ]),
+            loop('Voice stealer', 'unusual', 80, 8,
+                'A 10-note cluster over a held chord: more notes than 8 voices', [
+                    chord(0, 7.5, 'C3 G3 E4 B4', 0.6),
+                    chord(2, 1, 'C5 C#5 D5 D#5 E5 F5 F#5 G5 G#5 A5', 0.5),
+                    roll,
+                ]),
+        ];
+    })();
+
+    // The loops buffer for the engine: [1, count, then per loop: beats, noteCount, ...(start, length, note, velocity)].
+    function encodeLoops(loops) {
+        const out = [1, loops.length];
+        for (const l of loops) {
+            out.push(l.beats, l.notes.length);
+            for (const n of l.notes) out.push(n[0], n[1], n[2], n[3]);
+        }
+        return new Float32Array(out);
+    }
+
     // ---------------------------------------------------------------- labels
     const SHORT = { keyboard: 'Keyboard', osc: 'Osc', mic: 'Mic', env: 'Env', amp: 'Amp', mix: 'Mix', filter: 'Filter', comp: 'Comp', reverb: 'Reverb', output: 'Output' };
     const fmtHz = (f) => (f >= 1000 ? String(f >= 10000 ? Math.round(f / 1000) : parseFloat((f / 1000).toFixed(1))) + ' kHz'
@@ -1168,6 +1360,66 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgA39/fQBgCX9/f39/
             eq(g2, ['off', 'param'], 'an off with no on before it drains at once');
         };
 
+        // ---- preset loops (the table the Keyboard node's sequencer plays)
+        T.loops_count_and_categories = () => {
+            eq(LOOPS.length, 20);
+            eq(LOOPS.map((l) => l.category).join(','), [...Array(8).fill('classical'), ...Array(8).fill('synth'), ...Array(4).fill('unusual')].join(','));
+        };
+        T.loops_names_unique = () => {
+            eq(new Set(LOOPS.map((l) => l.name)).size, 20);
+            ok(LOOPS.every((l) => typeof l.name === 'string' && l.name.length > 0));
+        };
+        T.loops_notes_valid = () => {
+            for (const l of LOOPS) {
+                const tag = l.name;
+                ok(l.bpm >= 40 && l.bpm <= 240, tag + ' bpm');
+                ok(l.beats > 0 && Number.isInteger(l.beats * 4), tag + ' beats');
+                ok(typeof l.exercises === 'string' && l.exercises.length > 0, tag + ' exercises');
+                ok(Array.isArray(l.notes) && l.notes.length > 0, tag + ' notes');
+                for (const nt of l.notes) {
+                    const [s, len, note, vel] = nt;
+                    ok(nt.length === 4 && s >= 0 && s < l.beats, `${tag} start ${JSON.stringify(nt)}`);
+                    ok(len > 0 && s + len <= l.beats + 1e-9, `${tag} length ${JSON.stringify(nt)}`); // ends inside the loop
+                    ok(Number.isInteger(note) && note >= 21 && note <= 108, `${tag} note ${JSON.stringify(nt)}`);
+                    ok(vel > 0 && vel <= 1, `${tag} velocity ${JSON.stringify(nt)}`);
+                }
+                // The same pitch never sounds twice at once (a note-off would be ambiguous); touching is fine.
+                const byNote = new Map();
+                for (const nt of l.notes) (byNote.get(nt[2]) || byNote.set(nt[2], []).get(nt[2])).push(nt);
+                for (const [note, list] of byNote) {
+                    list.sort((a, b) => a[0] - b[0]);
+                    for (let i = 1; i < list.length; i++) ok(list[i - 1][0] + list[i - 1][1] <= list[i][0] + 1e-9, `${tag} pitch ${note} overlaps itself at ${list[i][0]}`);
+                }
+            }
+        };
+        T.loops_have_character = () => {
+            const L = (k) => LOOPS[k - 1];
+            const maxAtOnce = (l) => Math.max(...l.notes.map(([s]) => l.notes.filter(([s2, len2]) => s2 <= s && s < s2 + len2).length));
+            ok(/BWV 846/.test(L(1).name) && L(1).notes.length >= 64, 'Bach prelude is busy');
+            ok(maxAtOnce(L(20)) >= 10, 'voice stealer: 10+ notes at once, got ' + maxAtOnce(L(20)));
+            const n9 = L(9).notes;
+            ok(n9.some((a) => n9.some((b) => b !== a && b[2] !== a[2] && a[0] < b[0] && b[0] < a[0] + a[1])), 'acid: an overlapping pair (slide)');
+            ok(L(17).notes.some(([, len]) => len <= 1 / 16), 'ratchet: notes of 1/16 beat or less');
+            const p18 = L(18).notes.map((nt) => nt[2]);
+            ok(Math.max(...p18) - Math.min(...p18) >= 72, 'leaps span 72 semitones');
+            const l19 = L(19), iv = l19.notes.map(([s, len]) => [s, s + len]).sort((a, b) => a[0] - b[0]);
+            let gap = l19.beats - Math.max(...iv.map((v) => v[1])) + iv[0][0], end = iv[0][1]; // the wrap-around gap first
+            for (const [s, e] of iv) { gap = Math.max(gap, s - end); end = Math.max(end, e); }
+            ok(gap >= 2, 'drone: a silence of 2+ beats, got ' + gap);
+        };
+        T.encode_loops_layout = () => {
+            const buf = encodeLoops(LOOPS);
+            ok(buf instanceof Float32Array);
+            eq([buf[0], buf[1]], [1, 20]);
+            eq([buf[2], buf[3]], [LOOPS[0].beats, LOOPS[0].notes.length]);
+            eq(buf.length, 2 + LOOPS.reduce((a, l) => a + 2 + 4 * l.notes.length, 0));
+            const p2 = 2 + 2 + 4 * LOOPS[0].notes.length; // second loop's header
+            eq([buf[p2], buf[p2 + 1]], [LOOPS[1].beats, LOOPS[1].notes.length]);
+            const k = 3, nt = LOOPS[1].notes[k], at = p2 + 2 + 4 * k;
+            eq(Array.from(buf.slice(at, at + 4)), Array.from(new Float32Array(nt)));
+            eq(Array.from(encodeLoops([{ beats: 2, notes: [[0.5, 0.25, 60, 0.75]] }])), [1, 1, 2, 1, 0.5, 0.25, 60, 0.75]);
+        };
+
         const run = () => {
             let pass = 0, fail = 0;
             for (const [name, fn] of Object.entries(T)) {
@@ -1358,7 +1610,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgA39/fQBgCX9/f39/
             return r;
         }
     }
-    globalThis.SynthCore = { NODE_TYPES, GRID, MAX_NODES, makeNode, nodeLabel, resolveGraph, encodeGraph, KEYMAP, BASE_NOTE, noteForCode, stepOctave, pianoCLabel, MonoKeys, HeldKeys, remapPicksForDuplicate, loadPatch, demoPatch, SynthTests, EngineDriver };
+    globalThis.SynthCore = { NODE_TYPES, GRID, MAX_NODES, makeNode, nodeLabel, LOOPS, encodeLoops, resolveGraph, encodeGraph, KEYMAP, BASE_NOTE, noteForCode, stepOctave, pianoCLabel, MonoKeys, HeldKeys, remapPicksForDuplicate, loadPatch, demoPatch, SynthTests, EngineDriver };
 })();
 </script>
 
