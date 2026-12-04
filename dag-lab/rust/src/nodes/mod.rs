@@ -1,0 +1,27 @@
+pub mod amp;
+pub mod mix;
+pub mod output;
+#[cfg(test)]
+pub mod test_node;
+
+use crate::node::Dsp;
+
+pub const TYPE_AMP: u32 = 4;
+pub const TYPE_MIX: u32 = 5;
+pub const TYPE_OUTPUT: u32 = 9;
+#[cfg(test)]
+pub const TYPE_TEST: u32 = 99;
+
+/// Returns (node, output count, slot count); `None` for codes not implemented (the
+/// engine then treats the node as absent: its outputs read as zeros).
+pub fn make_node(type_code: u32, sr: f32) -> Option<(Box<dyn Dsp>, usize, usize)> {
+    match type_code {
+        TYPE_AMP => Some((Box::new(amp::Amp::new(sr)), 1, 2)),
+        TYPE_MIX => Some((Box::new(mix::Mix::new(sr)), 1, 4)),
+        // Output keeps one internal (volume-scaled) output that the engine sums.
+        TYPE_OUTPUT => Some((Box::new(output::Output::new(sr)), 1, 1)),
+        #[cfg(test)]
+        TYPE_TEST => Some((Box::new(test_node::TestNode::new(sr)), 1, 0)),
+        _ => None,
+    }
+}
