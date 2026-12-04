@@ -82,10 +82,11 @@ def find_projects():
 
 
 def load_tags():
-    """Read gallery-tags.yaml: the pinned folders, the tags in button order (id -> label) and each folder's tag ids."""
-    pinned, labels, tags = [], {}, {}
+    """Read gallery-tags.yaml: the pinned folders, the tags in button order (id -> label), each folder's tag ids
+    and the teasers shown on pinned cards."""
+    pinned, labels, tags, teasers = [], {}, {}, {}
     if not os.path.exists(TAGS_PATH):
-        return pinned, labels, tags
+        return pinned, labels, tags, teasers
     with open(TAGS_PATH, encoding="utf-8") as f:
         for number, line in enumerate(f, 1):
             line = line.strip()
@@ -97,9 +98,11 @@ def load_tags():
                 pinned = items
             elif key.startswith("tag "):
                 labels[key[4:].strip()] = value
+            elif key.startswith("teaser "):
+                teasers[key[7:].strip()] = value
             else:
                 tags[key] = items
-    return pinned, labels, tags
+    return pinned, labels, tags, teasers
 
 
 def check_tags(projects, pinned, labels, tags):
@@ -126,7 +129,7 @@ def read_description(dirname):
     return html.unescape(match.group(1)) if match else ""
 
 
-def card_html(project, title, ids, labels, pinned=False):
+def card_html(project, title, ids, labels, pinned=False, teaser=None):
     dirname, screenshot = project["dir"], project["screenshot"]
     esc = html.escape(title, quote=True)
     src = f"{dirname}/{screenshot}" if screenshot else ""
@@ -137,7 +140,7 @@ def card_html(project, title, ids, labels, pinned=False):
         f'    <div class="label">{esc}</div>',
     ]
     if pinned:
-        description = read_description(dirname)
+        description = teaser or read_description(dirname)
         if description:
             lines.append(f'    <p class="about">{html.escape(description)}</p>')
     if tag_text:
@@ -146,13 +149,13 @@ def card_html(project, title, ids, labels, pinned=False):
     return "\n".join(lines)
 
 
-def build_grid_html(projects, overrides, pinned=(), labels=None, tags=None):
+def build_grid_html(projects, overrides, pinned=(), labels=None, tags=None, teasers=None):
     """Build the HTML for the gallery: the pinned projects, a row of tag filters and the grid of every project.
     The filters work by the data-tags on each card (script in index.html); without script every card shows."""
-    labels, tags = labels or {}, tags or {}
+    labels, tags, teasers = labels or {}, tags or {}, teasers or {}
     by_dir = {p["dir"]: p for p in projects}
     title_of = lambda d: overrides.get(d, auto_title(d))
-    pinned_cards = [card_html(by_dir[d], title_of(d), tags.get(d, []), labels, pinned=True) for d in pinned if d in by_dir]
+    pinned_cards = [card_html(by_dir[d], title_of(d), tags.get(d, []), labels, pinned=True, teaser=teasers.get(d)) for d in pinned if d in by_dir]
     cards = [card_html(p, title_of(p["dir"]), tags.get(p["dir"], []), labels) for p in projects]
     counts = {t: sum(1 for p in projects if t in tags.get(p["dir"], [])) for t in labels}
     buttons = [f'  <button type="button" data-tag="" aria-pressed="true">All <span>{len(projects)}</span></button>']
@@ -392,9 +395,9 @@ def main():
         screenshot_status = p["screenshot"] or "NO SCREENSHOT"
         print(f"  {p['dir']:40s} -> {title}{marker}  [{screenshot_status}]")
 
-    pinned, labels, tags = load_tags()
+    pinned, labels, tags, teasers = load_tags()
     check_tags(projects, pinned, labels, tags)
-    grid_html = build_grid_html(projects, overrides, pinned, labels, tags)
+    grid_html = build_grid_html(projects, overrides, pinned, labels, tags, teasers)
     rebuild_index(grid_html)
     print(f"\nRebuilt index.html with {len(projects)} gallery entries.")
 
