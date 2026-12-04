@@ -161,9 +161,10 @@
             border: 1px solid var(--node-border);
             box-sizing: border-box;
             color: var(--node-text);
+            font-family: "Helvetica Neue", Arial, sans-serif;
             font-size: 10px;
-            line-height: var(--unit-size);
-            padding: 0 10px; /* Space for handles */
+            line-height: calc(var(--unit-size) - 2px);
+            padding: 0 2px; /* the resize handles overlay the edges */
             text-align: center;
             user-select: none;
             overflow: hidden;
@@ -173,12 +174,30 @@
             box-shadow: 1px 1px 2px rgba(0,0,0,0.5);
         }
 
+        .node .label {
+            display: block;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            letter-spacing: -0.2px; /* "Osc saw 220 Hz" fits a 4-wide node at zoom 1 */
+        }
+
+        /* Category colours: sources, control, effects, output */
+        .cat-source  { --node-bg: #2c5c57; }
+        .cat-control { --node-bg: #635329; }
+        .cat-effect  { --node-bg: #4c3d68; }
+        .cat-output  { --node-bg: #6b3333; }
+
         .node.selected {
             border-color: var(--node-selected);
-            background-color: #5a5a5a;
+            box-shadow: inset 0 0 0 1px var(--node-selected);
+            filter: brightness(1.3);
             color: #fff;
             z-index: 5;
         }
+
+        /* not reaching any Output, or a Microphone that is off */
+        .node.dim { opacity: 0.45; }
+        .node.dim.selected { opacity: 0.7; }
 
         .node.stacked {
             border-top-color: transparent;
@@ -192,10 +211,44 @@
             box-shadow: none;
         }
 
+        .node.selected.stacked-bottom {
+            box-shadow: inset 0 0 0 1px var(--node-selected);
+        }
+
         .node.dragging {
             opacity: 0.6;
             z-index: 6;
             cursor: grabbing;
+        }
+
+        /* Output tabs: drawn on a lower node's top edge over the overlap with its source */
+        #tab-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 7;
+        }
+
+        .out-tab {
+            position: absolute;
+            height: 9px;
+            min-width: 9px;
+            padding: 0 2px;
+            box-sizing: border-box;
+            border-radius: 2px;
+            background: #e6e6e6;
+            color: #111;
+            font: bold 8px/9px "Helvetica Neue", Arial, sans-serif;
+            text-align: center;
+            box-shadow: 0 0 0 1px rgba(0,0,0,0.6);
+        }
+
+        .out-tab.extra {
+            background: #e0362f;
+            color: #fff;
         }
 
         /* Resize Handles */
@@ -294,6 +347,50 @@
             color: #777;
         }
 
+        .context-menu-item.has-sub {
+            position: relative;
+            cursor: default;
+            padding-right: 24px;
+        }
+
+        .context-menu-item.has-sub::after {
+            content: '\25B8';
+            position: absolute;
+            right: 10px;
+            color: #999;
+        }
+
+        .context-menu-item.has-sub:hover,
+        .context-menu-item.has-sub.open {
+            background: #333;
+        }
+
+        .context-menu-item.has-sub > .context-menu {
+            position: absolute;
+            top: -5px;
+            left: 100%;
+        }
+
+        .context-menu-item.has-sub.flip > .context-menu {
+            left: auto;
+            right: 100%;
+        }
+
+        .context-menu-item.has-sub:hover > .context-menu,
+        .context-menu-item.has-sub.open > .context-menu {
+            display: block;
+        }
+
+        .swatch {
+            display: inline-block;
+            width: 9px;
+            height: 9px;
+            margin-right: 8px;
+            vertical-align: -1px;
+            border: 1px solid rgba(0,0,0,0.6);
+            background: var(--node-bg);
+        }
+
     </style>
 </head>
 <body>
@@ -301,8 +398,7 @@
     <!-- Top Toolbar -->
     <div id="toolbar">
         <strong>DAG LAB</strong>
-        <button id="add-node-btn">Add Node (Generator)</button>
-        <button id="add-filter-btn">Add Node (Filter)</button>
+        <button id="add-node-btn" aria-haspopup="menu">Add &#9662;</button>
         <div style="flex:1"></div>
         <span id="audio-status" style="font-size: 11px; color: #f87; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto;" role="status"></span>
         <span style="font-size: 10px; color: #888;">Shift+Click to multi-select | Drag empty space to Box Select</span>
@@ -318,6 +414,8 @@
                     <!-- Selection Box -->
                     <div id="selection-box"></div>
                     <!-- Nodes will be injected here via JS -->
+                    <!-- Output tabs (letters / red "no free input") above the nodes -->
+                    <div id="tab-layer"></div>
                 </div>
             </div>
         </div>
@@ -361,7 +459,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
     const A_OUT = (name) => ({ name, kind: 'audio', domain: 'audio' });
     const P = (key, label, min, max, def, unit, scale, extra) => Object.assign({ key, label, min, max, def, unit: unit || '', scale: scale || 'lin' }, extra || {});
     const NODE_TYPES = {
-        keyboard: { code: 0, label: 'Keyboard', category: 'control', slots: [],
+        keyboard: { code: 0, label: 'Keyboard', category: 'source', slots: [],
             outputs: [{ name: 'Pitch', kind: 'pitch', domain: 'audio' }, { name: 'Gate', kind: 'gate', domain: 'audio' }, { name: 'Velocity', kind: 'level', domain: 'audio' }],
             params: [P('octave', 'Octave', -3, 3, 0, '', 'lin', { step: 1 }), P('glide', 'Glide', 0, 1000, 0, 'ms'), P('velocity', 'Velocity', 0, 1, 0.8)] },
         osc: { code: 1, label: 'Oscillator', category: 'source', slots: ['Pitch', 'Pitch mod'], outputs: [A_OUT('Audio')],
@@ -374,8 +472,8 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
         env: { code: 3, label: 'Envelope', category: 'control', slots: ['Gate'], outputs: [{ name: 'Level', kind: 'level', domain: 'audio' }],
             params: [P('attack', 'Attack', 0.001, 5, 0.01, 's', 'log'), P('decay', 'Decay', 0.001, 5, 0.2, 's', 'log'), P('sustain', 'Sustain', 0, 1, 0.6),
                 P('release', 'Release', 0.001, 10, 0.4, 's', 'log'), P('amount', 'Amount', 0, 1, 1)] },
-        amp: { code: 4, label: 'Amp', category: 'effect', slots: ['Audio', 'Level'], outputs: [A_OUT('Audio')], params: [P('gain', 'Gain', 0, 2, 1)] },
-        mix: { code: 5, label: 'Mixer', category: 'effect', slots: ['Audio 1', 'Audio 2', 'Audio 3', 'Audio 4'], outputs: [A_OUT('Audio')],
+        amp: { code: 4, label: 'Amp', category: 'control', slots: ['Audio', 'Level'], outputs: [A_OUT('Audio')], params: [P('gain', 'Gain', 0, 2, 1)] },
+        mix: { code: 5, label: 'Mixer', category: 'control', slots: ['Audio 1', 'Audio 2', 'Audio 3', 'Audio 4'], outputs: [A_OUT('Audio')],
             params: [1, 2, 3, 4].map((i) => P('level' + i, 'Level ' + i, 0, 2, 1)) },
         filter: { code: 6, label: 'Filter', category: 'effect', slots: ['Audio', 'Cutoff mod'],
             outputs: [A_OUT('Low-pass'), A_OUT('High-pass'), A_OUT('Band-pass'), A_OUT('Notch')],
@@ -489,7 +587,8 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
 
     // ---------------------------------------------------------------- patches
     function demoPatch() {
-        const mk = (type, x, y, w, id) => { const n = makeNode(type, x, y, id); n.w = w; return n; };
+        // Two cells in from the grid's corner so the patch has a margin when zoomed to fit.
+        const mk = (type, x, y, w, id) => { const n = makeNode(type, x + 2, y + 2, id); n.w = w; return n; };
         const kb = mk('keyboard', 0, 0, 8, 1);
         const osc = mk('osc', 0, 1, 4, 2);
         const env = mk('env', 4, 1, 4, 3);
@@ -507,35 +606,79 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
     }
 
     const clampNum = (v, lo, hi, def) => (typeof v === 'number' && isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def);
+    const GRID = { w: 50, h: 50, minW: 3, maxW: 40 }; // the editor's grid: 50x50 cells, node widths 3..40
+    const MAX_NODES = 500;
 
+    // A saved patch is untrusted: every node is sanitised on its own, and nothing usable means the demo.
     function loadPatch(json) {
         let data;
         try { data = JSON.parse(json); } catch (e) { return demoPatch(); }
         const raw = Array.isArray(data) ? data : data && Array.isArray(data.nodes) ? data.nodes : [];
-        const nodes = [], seen = new Set();
+        const nodes = [], seen = new Set(), taken = new Set();
         for (const r of raw) {
+            if (nodes.length >= MAX_NODES) break;
             if (!r || typeof r !== 'object' || !Object.prototype.hasOwnProperty.call(NODE_TYPES, r.type)) continue;
             if (!Number.isInteger(r.id) || r.id < 0 || r.id >= 1 << 24 || seen.has(r.id)) continue;
-            seen.add(r.id);
             const t = NODE_TYPES[r.type];
-            const n = makeNode(r.type, Math.round(clampNum(r.x, 0, 1e6, 0)), Math.round(clampNum(r.y, 0, 1e6, 0)), r.id);
-            n.w = Math.round(clampNum(r.w, 1, 1000, 4));
+            const w = Math.round(clampNum(r.w, GRID.minW, GRID.maxW, 4));
+            const x = Math.round(clampNum(r.x, 0, GRID.w - w, 0));
+            const y = Math.round(clampNum(r.y, 0, GRID.h - 1, 0));
+            const cells = [];
+            for (let c = x; c < x + w; c++) cells.push(y * GRID.w + c);
+            if (cells.some((c) => taken.has(c))) continue; // overlaps an accepted node
+            for (const c of cells) taken.add(c);
+            seen.add(r.id);
+            const n = makeNode(r.type, x, y, r.id);
+            n.w = w;
             if (typeof r.name === 'string') n.name = r.name.slice(0, 40);
             const rp = r.params && typeof r.params === 'object' ? r.params : {};
-            for (const p of t.params) n.params[p.key] = clampNum(rp[p.key], p.min, p.max, p.def);
+            for (const p of t.params) {
+                const v = clampNum(rp[p.key], p.min, p.max, p.def);
+                n.params[p.key] = p.step === 1 || p.options ? Math.round(v) : v;
+            }
             if (r.type === 'mic') n.params.enabled = 0;
             n._pick = r.pick;
             nodes.push(n);
         }
         if (!nodes.length) return demoPatch();
+        const byId = new Map(nodes.map((n) => [n.id, n]));
         for (const n of nodes) {
             const rp = n._pick && typeof n._pick === 'object' ? n._pick : {};
             delete n._pick;
             for (const k of Object.keys(rp)) {
-                if (seen.has(Number(k)) && Number.isInteger(rp[k]) && rp[k] >= 0 && rp[k] < 64) n.pick[k] = rp[k];
+                const src = /^\d+$/.test(k) ? byId.get(Number(k)) : null;
+                const v = rp[k];
+                if (src && Number.isInteger(v) && v >= 0 && v < NODE_TYPES[src.type].outputs.length) n.pick[k] = v;
             }
         }
         return nodes;
+    }
+
+    // ---------------------------------------------------------------- labels
+    const SHORT = { keyboard: 'Keyboard', osc: 'Osc', mic: 'Mic', env: 'Env', amp: 'Amp', mix: 'Mix', filter: 'Filter', comp: 'Comp', reverb: 'Reverb', output: 'Output' };
+    const fmtHz = (f) => (f >= 1000 ? String(f >= 10000 ? Math.round(f / 1000) : parseFloat((f / 1000).toFixed(1))) + ' kHz'
+        : String(f >= 10 ? Math.round(f) : parseFloat(f.toPrecision(2))) + ' Hz');
+    const pct = (v) => Math.round(v * 100) + '%';
+    const WAVE_SHORT = ['sine', 'saw', 'sqr', 'noise'];
+
+    // Node label on the grid: the type (or the user's own name) plus its key setting, e.g. "Osc saw 220 Hz".
+    function nodeLabel(n) {
+        const t = NODE_TYPES[n.type], p = n.params;
+        let setting = '';
+        switch (n.type) {
+            case 'keyboard': setting = p.octave ? (p.octave > 0 ? '+' : '') + p.octave : ''; break;
+            case 'osc': {
+                setting = (WAVE_SHORT[p.wave] || '') + (p.wave === 3 ? '' : ' ' + fmtHz(p.freq));
+                break;
+            }
+            case 'mic': setting = p.enabled ? 'on' : 'off'; break;
+            case 'filter': setting = fmtHz(p.cutoff); break;
+            case 'comp': setting = parseFloat(p.ratio.toFixed(1)) + ':1'; break;
+            case 'reverb': setting = pct(p.mix); break;
+            case 'output': setting = pct(p.volume); break;
+        }
+        const base = typeof n.name === 'string' && n.name && n.name !== t.label ? n.name : SHORT[n.type] || t.label;
+        return setting ? base + ' ' + setting : base;
     }
 
     // ---------------------------------------------------------------- tests
@@ -632,13 +775,78 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
             ok(isDemo(loadPatch('{bad')), 'bad json');
             ok(isDemo(loadPatch(null)), 'null');
             const base = (o) => Object.assign({ id: 1, type: 'osc', x: 0, y: 0, w: 4, params: {} }, o);
-            const ns = loadPatch(JSON.stringify({ version: 1, nodes: [base({ params: { level: 9 } }), base({ id: 2, type: 'bogus' }), base({ id: 3, type: 'mic', params: { enabled: 1 } })] }));
+            const ns = loadPatch(JSON.stringify({ version: 1, nodes: [base({ params: { level: 9 } }), base({ id: 2, type: 'bogus' }), base({ id: 3, type: 'mic', y: 1, params: { enabled: 1 } })] }));
             eq(ns.length, 2);
             eq(ns[0].params.level, 1); // clamped
             eq(ns[0].params.wave, 1); // default
             eq(ns[1].params.enabled, 0);
             eq(loadPatch(JSON.stringify([base({})])).length, 1);
             ok(isDemo(loadPatch(JSON.stringify({ version: 1, nodes: [base({ type: 'bogus' }), 5, null] }))), 'all invalid');
+        };
+        const loadNodes = (list) => loadPatch(JSON.stringify({ version: 1, nodes: list }));
+        const raw = (o) => Object.assign({ id: 1, type: 'amp', x: 0, y: 0, w: 4, params: {} }, o);
+        T.load_patch_clamps_geometry = () => {
+            const ns = loadNodes([raw({ id: 1, x: -5, y: 100, w: 100 }), raw({ id: 2, x: 48, y: 3, w: 4 }), raw({ id: 3, x: 10.4, y: 5.6, w: 1 }), raw({ id: 4, x: 'a', y: null, w: NaN })]);
+            const g = (n) => [n.x, n.y, n.w];
+            eq(g(ns[0]), [0, GRID.h - 1, GRID.maxW]);
+            eq(g(ns[1]), [GRID.w - 4, 3, 4]);
+            eq(g(ns[2]), [10, 6, GRID.minW]);
+            eq(g(ns[3]), [0, 0, 4]);
+            for (const n of ns) ok(n.x >= 0 && n.x + n.w <= GRID.w && n.y >= 0 && n.y < GRID.h, 'inside grid');
+        };
+        T.load_patch_drops_overlaps = () => {
+            const ns = loadNodes([raw({ id: 1, x: 0, y: 0, w: 4 }), raw({ id: 2, x: 3, y: 0, w: 4 }), raw({ id: 3, x: 4, y: 0, w: 4 }), raw({ id: 4, x: 0, y: 1, w: 8 }),
+                raw({ id: 5, x: 60, y: 1, w: 4 }) /* clamped to x 46, free */, raw({ id: 6, x: 90, y: 1, w: 4 }) /* clamped onto id 5 */]);
+            eq(ns.map((n) => n.id), [1, 3, 4, 5]);
+        };
+        T.load_patch_rounds_integer_params = () => {
+            const ns = loadNodes([raw({ id: 1, type: 'osc', params: { wave: 1.6, octave: 2.4, semitone: -3.7, freq: 220.5, fine: 3.3 } }),
+                raw({ id: 2, type: 'keyboard', y: 1, params: { octave: -1.5 } }), raw({ id: 3, type: 'mic', y: 2, params: { enabled: 0.7, gain: 1.25 } })]);
+            eq([ns[0].params.wave, ns[0].params.octave, ns[0].params.semitone, ns[0].params.freq, ns[0].params.fine], [2, 2, -4, 220.5, 3.3]);
+            ok(Number.isInteger(ns[1].params.octave), 'keyboard octave integer');
+            eq([ns[2].params.enabled, ns[2].params.gain], [0, 1.25]);
+        };
+        T.load_patch_caps_node_count = () => {
+            const list = [];
+            for (let i = 0; i < 600; i++) list.push(raw({ id: i + 1, x: (i % 12) * 4, y: Math.floor(i / 12), w: 4 }));
+            eq(loadNodes(list).length, MAX_NODES);
+            eq(MAX_NODES, 500);
+        };
+        T.load_patch_sanitises_picks = () => {
+            const ns = loadNodes([raw({ id: 1, type: 'keyboard', w: 8 }), raw({ id: 2, type: 'filter', x: 20, w: 4 }), raw({ id: 3, type: 'osc', x: 21, w: 4 }) /* overlaps 2: dropped */,
+                raw({ id: 9, type: 'env', y: 1, pick: { 1: 2, 2: 3, 3: 1, 77: 1, abc: 1 } }),
+                raw({ id: 10, type: 'env', x: 4, y: 1, pick: { 1: 3, 2: 1.5 } }),
+                raw({ id: 11, type: 'env', x: 8, y: 1, pick: { 1: -1, 2: '1' } }),
+                raw({ id: 12, type: 'env', x: 12, y: 1, pick: 'nonsense' })]);
+            const pick = (id) => ns.find((n) => n.id === id).pick;
+            eq(pick(9), { 1: 2, 2: 3 }); // 3 was dropped, 77 never existed, 'abc' is no id
+            eq(pick(10), {}); // keyboard has outputs 0..2; fractional pick
+            eq(pick(11), {}); // negative; string value
+            eq(pick(12), {});
+        };
+        T.categories_match_spec = () => {
+            const cat = {};
+            for (const [k, t] of Object.entries(NODE_TYPES)) (cat[t.category] = cat[t.category] || []).push(k);
+            eq(cat, { source: ['keyboard', 'osc', 'mic'], control: ['env', 'amp', 'mix'], effect: ['filter', 'comp', 'reverb'], output: ['output'] });
+        };
+        T.node_label = () => {
+            const n = (type, params) => Object.assign(makeNode(type, 0, 0, 1), { params: Object.assign(makeNode(type, 0, 0, 1).params, params || {}) });
+            eq(nodeLabel(n('osc')), 'Osc saw 220 Hz');
+            eq(nodeLabel(n('osc', { wave: 0, freq: 0.5 })), 'Osc sine 0.5 Hz');
+            eq(nodeLabel(n('osc', { wave: 3 })), 'Osc noise');
+            eq(nodeLabel(n('osc', { wave: 2, freq: 1234 })), 'Osc sqr 1.2 kHz');
+            eq(nodeLabel(n('filter')), 'Filter 1.2 kHz');
+            eq(nodeLabel(n('filter', { cutoff: 20000 })), 'Filter 20 kHz');
+            eq(nodeLabel(n('filter', { cutoff: 800 })), 'Filter 800 Hz');
+            eq(nodeLabel(n('mic')), 'Mic off');
+            eq(nodeLabel(n('mic', { enabled: 1 })), 'Mic on');
+            eq(nodeLabel(n('env')), 'Env');
+            eq(nodeLabel(n('keyboard')), 'Keyboard');
+            eq(nodeLabel(n('keyboard', { octave: 1 })), 'Keyboard +1');
+            eq(nodeLabel(n('comp')), 'Comp 4:1');
+            eq(nodeLabel(n('output')), 'Output 70%');
+            const named = n('amp'); named.name = 'Lead VCA';
+            eq(nodeLabel(named), 'Lead VCA');
         };
 
         const run = () => {
@@ -700,7 +908,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
             return r;
         }
     }
-    globalThis.SynthCore = { NODE_TYPES, makeNode, resolveGraph, encodeGraph, KEYMAP, MonoKeys, remapPicksForDuplicate, loadPatch, demoPatch, SynthTests, EngineDriver };
+    globalThis.SynthCore = { NODE_TYPES, GRID, MAX_NODES, makeNode, nodeLabel, resolveGraph, encodeGraph, KEYMAP, MonoKeys, remapPicksForDuplicate, loadPatch, demoPatch, SynthTests, EngineDriver };
 })();
 </script>
 
@@ -708,22 +916,22 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
     /**
      * CONFIGURATION & STATE
      */
+    const { NODE_TYPES, GRID, MAX_NODES } = SynthCore;
     const UNIT = 20; // Pixels per grid unit
-    const GRID_W = 50;
-    const GRID_H = 50;
-    
-    // Limits
-    const MIN_WIDTH = 3;
-    const MAX_WIDTH = 40;
+    const GRID_W = GRID.w;
+    const GRID_H = GRID.h;
 
-    // Data State
-    let nodes = [
-        { id: 1, type: 'tex_gen', name: 'Texture', x: 22, y: 22, w: 6 },
-        { id: 2, type: 'filter_blur', name: 'Blur', x: 22, y: 23, w: 6 },
-        { id: 3, type: 'filter_color', name: 'ColorCorrect', x: 23, y: 24, w: 4 },
-        { id: 4, type: 'output', name: 'Screen', x: 22, y: 26, w: 6 }
-    ];
-    let nextId = 5;
+    // Limits
+    const MIN_WIDTH = GRID.minW;
+    const MAX_WIDTH = GRID.maxW;
+    const NEW_NODE_W = 4;
+
+    // Data State: SynthCore nodes {id, type, x, y, w, name, params, pick}, restored from localStorage
+    const STORAGE_KEY = 'dag-lab-synth-patch';
+    let nodes = loadSavedPatch();
+    let nextId = nodes.reduce((m, n) => Math.max(m, n.id), 0) + 1;
+    let resolved = SynthCore.resolveGraph(nodes); // {order, links, extras, live} as of the last rewire
+    let tapId = null; // node whose output the scope shows (the inspector sets it)
 
     // UI State
     let selectedNodeIds = new Set(); // Stores IDs of selected nodes
@@ -769,12 +977,47 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
      * CORE FUNCTIONS
      */
 
-    function init() {
+    /* PATCH: load, rewire, autosave */
+    function loadSavedPatch() {
+        let json = null;
+        try { json = localStorage.getItem(STORAGE_KEY); } catch (e) { /* no storage (file:// in some browsers) */ }
+        return SynthCore.loadPatch(json);
+    }
+
+    let saveTimer = null;
+    function saveNow() {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, nodes })); } catch (e) { /* storage full or unavailable */ }
+    }
+    function saveSoon() {
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(saveNow, 300);
+    }
+
+    // The graph changed (drop, resize step, add, delete, pick, mic): resolve, send it to the engine, redraw.
+    // Positions must be whole cells here, so never call it while a drag is in flight.
+    // `save` is false only at start-up: the stored patch is left alone until the user edits.
+    function rewire(save = true) {
+        resolved = SynthCore.resolveGraph(nodes);
+        window.synthHost.send({ t: 'graph', buf: SynthCore.encodeGraph(nodes, resolved, tapId) });
+        if (save) saveSoon();
         renderGraph();
-        
+    }
+
+    function init() {
+        rewire(false);
+        window.addEventListener('pagehide', () => { if (saveTimer) saveNow(); });
+
         // Toolbar Events
-        document.getElementById('add-node-btn').addEventListener('click', () => addNode('Generator'));
-        document.getElementById('add-filter-btn').addEventListener('click', () => addNode('Filter'));
+        const addBtn = document.getElementById('add-node-btn');
+        addBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (contextMenu.style.display === 'block' && contextMenu.dataset.owner === 'add') { hideContextMenu(); return; }
+            const r = addBtn.getBoundingClientRect();
+            showContextMenu(r.left, r.bottom + 2, addMenuItems(null));
+            contextMenu.dataset.owner = 'add';
+        });
         
         // Zoom Events
         document.getElementById('btn-zoom-in').addEventListener('click', () => applyZoom(currentZoom + 0.1));
@@ -863,31 +1106,59 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
         });
     }
 
-    function addNode(typePrefix) {
-        const wrapperRect = canvasWrapper.getBoundingClientRect();
-        const centerLogicalX = (canvasWrapper.scrollLeft + wrapperRect.width/2) / currentZoom / UNIT;
-        const centerLogicalY = (canvasWrapper.scrollTop + wrapperRect.height/2) / currentZoom / UNIT;
+    // Cells x..x+w-1 of row y are inside the grid and not covered by any node (except `ignore` ids).
+    function isAreaFree(x, y, w, ignore) {
+        if (x < 0 || y < 0 || x + w > GRID_W || y + 1 > GRID_H) return false;
+        return !nodes.some(o => !(ignore && ignore.has(o.id)) && o.y === y && x < o.x + o.w && o.x < x + w);
+    }
 
-        const newNode = {
-            id: nextId++,
-            type: 'generic',
-            name: `${typePrefix} ${nextId}`,
-            x: Math.floor(centerLogicalX),
-            y: Math.floor(centerLogicalY),
-            w: 4
-        };
-        
-        if(newNode.x < 0) newNode.x = 0;
-        if(newNode.y < 0) newNode.y = 0;
-        
-        nodes.push(newNode);
-        
+    // The free spot for a w-wide node nearest to logical cell (cx, cy), or null when the grid is full.
+    function findFreeSpot(cx, cy, w) {
+        let best = null, bestD = Infinity;
+        for (let y = 0; y < GRID_H; y++) {
+            for (let x = 0; x + w <= GRID_W; x++) {
+                const d = Math.abs(x + w / 2 - cx) + 2 * Math.abs(y + 0.5 - cy);
+                if (d < bestD && isAreaFree(x, y, w)) { best = { x, y }; bestD = d; }
+            }
+        }
+        return best;
+    }
+
+    // Add a node of a NODE_TYPES key. `at` = the clicked cell (rejected when occupied, like a drop);
+    // without it the node goes to the free spot nearest the middle of the view.
+    function addNode(type, at) {
+        if (!NODE_TYPES[type] || nodes.length >= MAX_NODES) return false;
+        let pos;
+        if (at) {
+            pos = { x: Math.min(at.x, GRID_W - NEW_NODE_W), y: at.y };
+            if (!isAreaFree(pos.x, pos.y, NEW_NODE_W)) return false;
+        } else {
+            const cx = (canvasWrapper.scrollLeft + canvasWrapper.clientWidth / 2) / currentZoom / UNIT;
+            const cy = (canvasWrapper.scrollTop + canvasWrapper.clientHeight / 2) / currentZoom / UNIT;
+            pos = findFreeSpot(cx, cy, NEW_NODE_W);
+            if (!pos) return false;
+        }
+        const node = SynthCore.makeNode(type, pos.x, pos.y, nextId++);
+        node.w = NEW_NODE_W;
+        nodes.push(node);
+
         // Select only the new node
         selectedNodeIds.clear();
-        selectedNodeIds.add(newNode.id);
-        
+        selectedNodeIds.add(node.id);
+        rewire();
         updateInspector();
-        renderGraph();
+        return true;
+    }
+
+    // Menu entries for every node type; `at` as for addNode. Types that don't fit there are disabled.
+    function addMenuItems(at) {
+        const room = !at || isAreaFree(Math.min(at.x, GRID_W - NEW_NODE_W), at.y, NEW_NODE_W);
+        const full = nodes.length >= MAX_NODES;
+        return Object.keys(NODE_TYPES).map(type => ({
+            label: NODE_TYPES[type].label,
+            category: NODE_TYPES[type].category,
+            action: room && !full ? () => addNode(type, at) : null,
+        }));
     }
 
     function toggleNodeSelection(id, multiSelect) {
@@ -919,8 +1190,10 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
 
         nodes.forEach(node => {
             const el = document.createElement('div');
-            const classes = ['node'];
+            const t = NODE_TYPES[node.type];
+            const classes = ['node', 'cat-' + t.category];
             if (selectedNodeIds.has(node.id)) classes.push('selected');
+            if (!resolved.live.has(node.id) || (node.type === 'mic' && !node.params.enabled)) classes.push('dim');
             const nodeRow = useRoundedRows ? Math.round(node.y) : node.y;
             const hasTopNeighbor = nodes.some(other => {
                 if (other.id === node.id) return false;
@@ -943,16 +1216,52 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
             el.style.top = `${node.y * UNIT}px`;
             el.style.width = `${node.w * UNIT}px`;
             el.dataset.id = node.id;
-            
+
             const leftActive = isResizing && resizeTargetId === node.id && resizeDir === 'left';
             const rightActive = isResizing && resizeTargetId === node.id && resizeDir === 'right';
-            el.innerHTML = `
-                <div class="resize-handle left${leftActive ? ' active' : ''}"></div>
-                ${node.name}
-                <div class="resize-handle right${rightActive ? ' active' : ''}"></div>
-            `;
+            const label = SynthCore.nodeLabel(node);
+            el.title = label === t.label ? label : `${t.label}: ${label}`;
+            const left = document.createElement('div');
+            left.className = `resize-handle left${leftActive ? ' active' : ''}`;
+            const text = document.createElement('span');
+            text.className = 'label';
+            text.textContent = label;
+            const right = document.createElement('div');
+            right.className = `resize-handle right${rightActive ? ' active' : ''}`;
+            el.append(left, text, right);
             contentLayer.appendChild(el);
         });
+        renderTabs();
+    }
+
+    // A letter tab ("B") where a link uses an output other than A, and a red tab for each source above
+    // that found no free input. Drawn at the left of the horizontal overlap, on the lower node's top edge; only for
+    // pairs that sit on whole cells one row apart (so nothing is drawn for nodes in mid-drag).
+    function renderTabs() {
+        const layer = document.getElementById('tab-layer');
+        layer.textContent = '';
+        const byId = new Map(nodes.map(n => [n.id, n]));
+        const settled = n => Number.isInteger(n.x) && Number.isInteger(n.y);
+        const tab = (lower, src, text, extra) => {
+            if (!lower || !src || !settled(lower) || !settled(src) || src.y !== lower.y - 1) return;
+            const x0 = Math.max(lower.x, src.x), x1 = Math.min(lower.x + lower.w, src.x + src.w);
+            if (x1 <= x0) return;
+            const el = document.createElement('div');
+            el.className = extra ? 'out-tab extra' : 'out-tab';
+            el.textContent = text;
+            el.dataset.lower = lower.id;
+            el.dataset.src = src.id;
+            // left end of the overlap, clear of the centred labels; straddling the edge line
+            el.style.left = `${x0 * UNIT + 4}px`;
+            el.style.top = `${lower.y * UNIT - 4}px`;
+            layer.appendChild(el);
+        };
+        for (const n of nodes) {
+            for (const l of resolved.links[n.id] || []) {
+                if (l && l.out !== 0) tab(n, byId.get(l.srcId), String.fromCharCode(65 + l.out), false);
+            }
+            for (const srcId of resolved.extras[n.id] || []) tab(n, byId.get(srcId), '\u00d7', true);
+        }
     }
 
     function updateInspector() {
@@ -973,12 +1282,22 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
         const id = selectedNodeIds.values().next().value;
         const node = nodes.find(n => n.id === id);
         if(node) {
-            inspectorContent.innerHTML = `
-                <div class="inspector-row"><strong>ID:</strong> ${node.id}</div>
-                <div class="inspector-row"><strong>Name:</strong> ${node.name}</div>
-                <div class="inspector-row"><strong>Pos:</strong> (${node.x}, ${node.y})</div>
-                <div class="inspector-row"><strong>Width:</strong> ${node.w}</div>
-            `;
+            const rows = [
+                ['Type', NODE_TYPES[node.type].label],
+                ['Name', node.name],
+                ['ID', node.id],
+                ['Pos', `(${Math.round(node.x)}, ${Math.round(node.y)})`],
+                ['Width', node.w],
+            ];
+            inspectorContent.textContent = '';
+            for (const [k, v] of rows) {
+                const row = document.createElement('div');
+                row.className = 'inspector-row';
+                const b = document.createElement('strong');
+                b.textContent = k + ': ';
+                row.append(b, String(v));
+                inspectorContent.appendChild(row);
+            }
         }
     }
 
@@ -1010,7 +1329,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
         if (selectedNodeIds.size === 0) return;
         nodes = nodes.filter(n => !selectedNodeIds.has(n.id));
         selectedNodeIds.clear();
-        renderGraph();
+        rewire();
         updateInspector();
     }
 
@@ -1042,22 +1361,60 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
     function hideContextMenu() {
         contextMenu.style.display = 'none';
         contextMenu.innerHTML = '';
+        delete contextMenu.dataset.owner;
+    }
+
+    // items: {label, action|null, category?, children?}; `children` opens a submenu ("Add ▸").
+    function buildMenuItems(container, items) {
+        items.forEach(item => {
+            const el = document.createElement('div');
+            if (item.children) {
+                el.className = 'context-menu-item has-sub';
+                el.textContent = item.label;
+                const sub = document.createElement('div');
+                sub.className = 'context-menu';
+                sub.setAttribute('role', 'menu');
+                buildMenuItems(sub, item.children);
+                el.appendChild(sub);
+                const place = () => {
+                    el.classList.remove('flip');
+                    sub.style.top = '';
+                    const r = el.getBoundingClientRect();
+                    if (r.right + sub.offsetWidth > window.innerWidth) el.classList.add('flip');
+                    const over = r.top - 5 + sub.offsetHeight + 6 - window.innerHeight;
+                    if (over > 0) sub.style.top = `${-5 - Math.min(over, r.top - 1)}px`;
+                };
+                el.addEventListener('mouseenter', () => { sub.style.visibility = 'hidden'; sub.style.display = 'block'; place(); sub.style.display = ''; sub.style.visibility = ''; });
+                el.addEventListener('click', (e) => {
+                    if (e.target !== el) return;
+                    el.classList.toggle('open');
+                    if (el.classList.contains('open')) place();
+                });
+            } else {
+                el.className = `context-menu-item ${item.action ? 'action' : 'disabled'}`;
+                if (item.category) {
+                    const sw = document.createElement('span');
+                    sw.className = 'swatch cat-' + item.category;
+                    el.appendChild(sw);
+                }
+                el.appendChild(document.createTextNode(item.label));
+                if (item.action) {
+                    el.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        item.action();
+                        hideContextMenu();
+                    });
+                }
+            }
+            el.setAttribute('role', 'menuitem');
+            container.appendChild(el);
+        });
     }
 
     function showContextMenu(x, y, items) {
         contextMenu.innerHTML = '';
-        items.forEach(item => {
-            const el = document.createElement('div');
-            el.className = `context-menu-item ${item.action ? 'action' : 'disabled'}`;
-            el.textContent = item.label;
-            if (item.action) {
-                el.addEventListener('click', () => {
-                    item.action();
-                    hideContextMenu();
-                });
-            }
-            contextMenu.appendChild(el);
-        });
+        delete contextMenu.dataset.owner;
+        buildMenuItems(contextMenu, items);
 
         contextMenu.style.display = 'block';
         contextMenu.style.left = '0px';
@@ -1117,15 +1474,22 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
                 { label, action: deleteSelectedNodes }
             ]);
         } else {
-            showContextMenu(e.clientX, e.clientY, [
-                { label: 'Empty area', action: null }
-            ]);
+            const c = getCanvasCoordinates(e);
+            const cell = { x: Math.floor(c.x / UNIT), y: Math.floor(c.y / UNIT) };
+            const items = addMenuItems(cell);
+            if (items.every(i => !i.action)) {
+                showContextMenu(e.clientX, e.clientY, [
+                    { label: nodes.length >= MAX_NODES ? `Node limit (${MAX_NODES}) reached` : 'No room for a node here', action: null }
+                ]);
+            } else {
+                showContextMenu(e.clientX, e.clientY, [{ label: 'Add', children: items }]);
+            }
         }
     }
 
     function handleGlobalMouseDown(e) {
         if (contextMenu.style.display === 'none') return;
-        if (!contextMenu.contains(e.target)) {
+        if (!contextMenu.contains(e.target) && !e.target.closest('#add-node-btn')) {
             hideContextMenu();
         }
     }
@@ -1136,17 +1500,21 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
         const newSelection = new Set();
         const newStartPositions = {};
         const newNodes = [];
+        const idMap = {};
 
         dragOriginalSelection.forEach(id => {
             const node = nodes.find(n => n.id === id);
             if (!node) return;
-            const clone = { ...node, id: nextId++ };
+            const clone = { ...node, id: nextId++, params: { ...node.params }, pick: { ...node.pick } };
+            idMap[id] = clone.id;
             newNodes.push(clone);
             newSelection.add(clone.id);
             newStartPositions[clone.id] = { x: clone.x, y: clone.y };
             dragDuplicateIds.push(clone.id);
         });
 
+        // A copied pick that points into the copied group points at the copy (a duplicated Envelope keeps reading Gate).
+        SynthCore.remapPicksForDuplicate(newNodes, idMap);
         nodes.push(...newNodes);
         selectedNodeIds = newSelection;
         dragStartNodePositions = newStartPositions;
@@ -1320,7 +1688,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
 
             // Prepare Drag
             isDragging = true;
-            dragDuplicate = e.altKey;
+            dragDuplicate = e.altKey && nodes.length + selectedNodeIds.size <= MAX_NODES;
             duplicateCreated = false;
             dragOriginalSelection = new Set(selectedNodeIds);
             dragDuplicateIds = [];
@@ -1406,42 +1774,36 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
             // Logical Units delta
             const dxUnits = Math.round((dxPixelsVisual / currentZoom) / UNIT);
 
+            // Never grow into a neighbour on the same row (a saved patch with overlaps loses nodes).
+            const startRight = resizeStartNodeState.x + resizeStartNodeState.w;
+            let leftLimit = 0, rightLimit = GRID_W;
+            nodes.forEach(o => {
+                if (o.id === node.id || o.y !== node.y) return;
+                if (o.x + o.w <= resizeStartNodeState.x) leftLimit = Math.max(leftLimit, o.x + o.w);
+                else if (o.x >= startRight) rightLimit = Math.min(rightLimit, o.x);
+            });
+
             if (resizeDir === 'right') {
                 let newWidth = resizeStartNodeState.w + dxUnits;
-
-                if (newWidth < MIN_WIDTH) newWidth = MIN_WIDTH;
-                if (newWidth > MAX_WIDTH) newWidth = MAX_WIDTH;
-                if (node.x + newWidth > GRID_W) newWidth = GRID_W - node.x;
+                newWidth = Math.min(newWidth, MAX_WIDTH, rightLimit - node.x);
+                newWidth = Math.max(newWidth, MIN_WIDTH);
 
                 if (node.w !== newWidth) {
                     node.w = newWidth;
-                    renderGraph();
+                    rewire();
                     updateInspector();
                 }
-            } 
+            }
             else if (resizeDir === 'left') {
                 let newX = resizeStartNodeState.x + dxUnits;
-                let newW = resizeStartNodeState.w - dxUnits;
-
-                // Min/Max Width constraints
-                if (newW < MIN_WIDTH) {
-                    newW = MIN_WIDTH;
-                    newX = resizeStartNodeState.x + (resizeStartNodeState.w - MIN_WIDTH);
-                } else if (newW > MAX_WIDTH) {
-                    newW = MAX_WIDTH;
-                    newX = resizeStartNodeState.x + (resizeStartNodeState.w - MAX_WIDTH);
-                }
-
-                // Grid Boundary 0
-                if (newX < 0) {
-                    newX = 0;
-                    newW = resizeStartNodeState.x + resizeStartNodeState.w; 
-                }
+                newX = Math.max(newX, startRight - MAX_WIDTH, leftLimit);
+                newX = Math.min(newX, startRight - MIN_WIDTH);
+                const newW = startRight - newX;
 
                 if (node.x !== newX || node.w !== newW) {
                     node.x = newX;
                     node.w = newW;
-                    renderGraph();
+                    rewire();
                     updateInspector();
                 }
             }
@@ -1554,7 +1916,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAAB0gEeYAN/f38BfmABfwBgAX8Bf2AJf39/f39/
                         node.y = startPos.y + deltaGridY;
                     }
                 });
-                renderGraph();
+                rewire();
                 updateInspector();
             } else {
                 if (duplicateCreated) {
