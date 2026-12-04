@@ -48,6 +48,25 @@ if (!w || !w[1]) {
     const s = d.stats();
     checks.push(["stats shape", typeof s.peak === "number" && Array.isArray(s.bad) && s.tap instanceof Float32Array]);
     checks.push(["no bad ids", s.bad.length === 0]);
+    // Scope tap: a rolling 2048-sample window across blocks, cleared when the tap changes.
+    d.handle({ t: "tap", id: 2, out: 0 }); // demo Osc (saw)
+    d.handle({ t: "on", note: 48, velocity: 1, retrigger: 1 });
+    for (let i = 0; i < 20; i++) d.render(128, null);
+    const blk = new Float32Array(instance.exports.memory.buffer, instance.exports.engine_tap_ptr(), 128).slice();
+    const t1 = d.stats().tap;
+    const last = t1.subarray(2048 - 128);
+    checks.push([`tap ring is 2048 long (${t1.length})`, t1.length === 2048]);
+    checks.push(["tap ring ends with the last block", last.every((v, i) => v === blk[i])]);
+    checks.push(["tap ring spans blocks", t1.subarray(0, 1920).some((v) => v !== 0)]);
+    d.handle({ t: "tap", id: -1, out: 0 });
+    d.render(128, null);
+    const t2 = d.stats().tap;
+    checks.push(["tap reset to an absent id gives zeros", t2.every((v) => v === 0)]);
+    d.handle({ t: "tap", id: 2, out: 0 });
+    d.render(128, null);
+    const t3 = d.stats().tap;
+    checks.push(["tap change clears older samples", t3.subarray(0, 1920).every((v) => v === 0) && t3.subarray(1920).some((v) => v !== 0)]);
+    d.handle({ t: "off" });
     // Mic input must not leak into a later render that supplies none (Task 7 ruling).
     const { makeNode } = core;
     const mic = makeNode("mic", 0, 0, 1);
