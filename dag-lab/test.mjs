@@ -631,6 +631,34 @@ if (!w || !w[1]) {
         const back2 = go(300); const e4 = exp();                // 74496 -> 12
         checks.push([`drum_readout_stats: no tap ${none}; drum ${onDrum}/${e1}, ${onDrum2}/${e2}; Output ${onOut} = -1; drum again ${back}/${e3}, ${back2}/${e4}`, none === -1 && onDrum === e1 && onDrum2 === e2 && onOut === -1 && back === e3 && back2 === e4]);
       }
+
+      // drum_audio_on_restart: audio off then on again. SynthHost.start() on the existing engine sends a fresh loop
+      // table ({t:'loops'}); every Keyboard restarts its loop at beat 0 and the Drum Machine must restart at step 0 on
+      // the same block, so equal tempos stay locked. The same deterministic run twice (one engine at a time): tapping
+      // the drum (step readout), then the Keyboard's Pitch (loop 1 starts on C4 at beat 0, E4 at beat 0.25 = 6000
+      // samples at 120 BPM = drum step 1).
+      {
+        const { encodeLoops, LOOPS } = core;
+        const run = (tapId, read) => {
+          const dr = makeNode("drums", 0, 0, 1), kb = makeNode("keyboard", 4, 0, 3), o = makeNode("output", 0, 1, 2), ko = makeNode("output", 4, 1, 4);
+          for (const s of [0, 4, 8, 12]) setDrumStep(dr, 0, s, 1);
+          Object.assign(kb.params, { loop: 1, tempo: 120, voices: 1 });
+          ko.params.volume = 0; // the Keyboard's own Output (its Pitch is in Hz), muted
+          const ns = [dr, kb, o, ko], d = new EngineDriver(instance, 48000);
+          d.handle({ t: "loops", buf: encodeLoops(LOOPS) });
+          d.handle({ t: "graph", buf: graphOf(ns) });
+          d.handle({ t: "tap", id: tapId, out: 0 });
+          for (let i = 0; i < 333; i++) d.render(128, null);
+          const before = read(d), seq = [];
+          d.handle({ t: "loops", buf: encodeLoops(LOOPS) }); // SynthHost.start(), audio on
+          for (let i = 0; i < 60; i++) { d.render(128, null); seq.push(read(d)); }
+          return { before, seq };
+        };
+        const A = run(1, (d) => d.stats().step), B = run(3, (d) => d.stats().tap[2047]);
+        const firstDrum1 = A.seq.indexOf(1), firstE4 = B.seq.findIndex((v) => Math.abs(v - 329.63) < 0.5);
+        checks.push([`drum_audio_on_restart: step ${A.before} before the audio-on loop table, ${A.seq[0]} on the next block (Keyboard pitch ${B.before.toFixed(2)} -> ${B.seq[0].toFixed(2)} Hz = C4); drum step 1 at block ${firstDrum1}, Keyboard E4 at block ${firstE4} (both 46: sample 6000)`,
+          A.before === 7 && A.seq[0] === 0 && Math.abs(B.seq[0] - 261.63) < 0.5 && firstDrum1 === 46 && firstE4 === 46]);
+      }
     }
     for (const [n, p] of checks) { console.log((p ? "PASS wasm " : "FAIL wasm ") + n); if (!p) ok = false; }
   } catch (e) {

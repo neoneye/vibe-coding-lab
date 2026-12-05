@@ -20,7 +20,8 @@
 //! on, a restart or a length change has none, nor has a flam under half a sample.
 //!
 //! Restart (`Dsp::restart`, the page's preset pick): step 0 on the next block, like Run
-//! 0 → 1; with Run off it only rewinds.
+//! 0 → 1; with Run off it only rewinds. A new loop table (`ctx.loops_gen`, sent when audio
+//! goes on again) rewinds the same way, on the block every Keyboard restarts its loop.
 pub mod voices;
 
 use crate::node::{Ctx, Dsp};
@@ -92,6 +93,9 @@ pub struct DrumMachine {
     cursor: usize,
     /// The last step reached, −1 before the first.
     cur_step: i32,
+    /// `ctx.loops_gen` of the loop table the position belongs to: a new table (audio on
+    /// again) restarts at step 0, on the block every Keyboard restarts its loop.
+    gen: u32,
     #[cfg(test)]
     pub clock: u64,
     #[cfg(test)]
@@ -119,6 +123,7 @@ impl DrumMachine {
             inc: tempo / 60.0 / sr as f64,
             cursor: 0,
             cur_step: -1,
+            gen: 0,
             #[cfg(test)]
             clock: 0,
             #[cfg(test)]
@@ -347,12 +352,18 @@ impl Dsp for DrumMachine {
 
     fn process(
         &mut self,
-        _ctx: &Ctx,
+        ctx: &Ctx,
         _inputs: &[&[f32]],
         _connected: &[bool],
         outputs: &mut [Vec<f32>],
         frames: usize,
     ) {
+        if ctx.loops_gen != self.gen {
+            // a new node meets a table that came before it here: rewinding is a no-op then
+            // (nothing has played), so step 0 still plays once, on its first sample
+            self.gen = ctx.loops_gen;
+            self.rewind();
+        }
         for k in 0..VOICES {
             if self.dirty[k] {
                 self.dirty[k] = false;

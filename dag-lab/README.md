@@ -114,8 +114,9 @@ its own Reverb through the usual output picker.
   square waves for the metal voices, burst-and-tail clap). The closed hat chokes the open hat with a short fade.
 - **Model** 808 or 909 changes every voice's recipe (808 boomy and round, 909 punchier and noisier). A switch
   takes effect from each voice's next hit; a hit that is ringing finishes on its old model.
-- **Run / Stop:** Stop lets the sounding hits ring out; Run starts again at step 1. A new Drum Machine has an
-  empty pattern, so it is silent until you pick a preset or set steps.
+- **Run / Stop:** Stop lets the sounding hits ring out; Run starts again at step 1. Switching audio on starts
+  every Drum Machine at step 1 too, on the same sample as the Keyboard loops restart, so equal tempos stay in
+  step. A new Drum Machine has an empty pattern, so it is silent until you pick a preset or set steps.
 - **Tempo, Shuffle** (delays every second 16th, up to a 16th triplet), **Flam** (a quiet grace hit this many ms
   before each accented step), **Accent** (how much louder, and on kick and snare brighter, an accent is),
   **Length** (1-32 steps), **Volume**.

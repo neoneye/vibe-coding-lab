@@ -3,7 +3,7 @@ use super::voices::{Voice, VoiceKind};
 use super::{DrumMachine, PARAMS, WORD_BASE};
 use crate::engine::Engine;
 use crate::node::{Ctx, Dsp};
-use crate::nodes::{TYPE_DRUMS, TYPE_OUTPUT};
+use crate::nodes::{TYPE_DRUMS, TYPE_KEYBOARD, TYPE_OUTPUT};
 
 const KICK: usize = 0;
 const SNARE: usize = 1;
@@ -744,5 +744,75 @@ fn rewire_keeps_the_beat() {
         b.process(128);
         assert_eq!(a.tap(), b.tap(), "block {blk}: drum Mix unchanged");
         assert_eq!(a.stats()[10], b.stats()[10], "block {blk}: step unchanged");
+    }
+}
+
+/// One 4-beat loop: note 60 at beat 0 for half a beat (the loops buffer format).
+const LOOP_TABLE: [f32; 8] = [1.0, 1.0, 4.0, 1.0, 0.0, 0.5, 60.0, 0.8];
+
+/// `drums_graph` plus Keyboard 3 (1 voice, Loop 1, 120 BPM, no links).
+fn drums_and_loop_graph(words: &[(usize, f32)]) -> Vec<f32> {
+    let mut g = drums_graph(words, &[]);
+    g[1] = 3.0;
+    g.extend_from_slice(&[3.0, TYPE_KEYBOARD as f32, 1.0, 6.0, 0.0, 0.0, 0.8, 1.0, 1.0, 120.0, 0.0]);
+    g
+}
+
+#[test]
+fn audio_on_loops_restart_drums() {
+    // audio on again sends a fresh loop table: every Keyboard restarts its loop at beat 0,
+    // and the Drum Machine restarts at step 0 on the same block (equal tempos stay locked)
+    let mut e = Engine::new(48000.0);
+    let words: Vec<(usize, f32)> = (0..2).map(|h| (WORD_BASE + h, 0x5555 as f32)).collect();
+    assert_eq!(e.set_loops(&LOOP_TABLE), 1);
+    assert_eq!(e.set_graph(&drums_and_loop_graph(&words)), 3);
+    e.set_tap(1, 0);
+    for _ in 0..333 {
+        e.process(128);
+    }
+    assert_eq!(e.stats()[10], 7.0, "mid-pass");
+    assert!(e.node_out(3, 1, 0).iter().all(|&g| g == 0.0), "the loop note (beat 0..0.5) is over");
+    assert_eq!(e.set_loops(&LOOP_TABLE), 1);
+    e.process(128);
+    assert_eq!(e.stats()[10], 0.0, "drums at step 0 on the next block");
+    assert!(e.node_out(3, 1, 0).iter().all(|&g| g == 1.0), "the Keyboard loop restarts on the same block");
+    // both on the same grid afterwards: step 4 and beat 1 start at sample 24000 after the restart
+    for _ in 0..186 {
+        e.process(128);
+    }
+    assert_eq!(e.stats()[10], 3.0, "last sample 23935");
+    e.process(128);
+    assert_eq!(e.stats()[10], 4.0, "last sample 24063");
+    // a fresh table on a later block restarts again (no double restart in between)
+    e.process(128);
+    assert_eq!(e.stats()[10], 4.0);
+}
+
+#[test]
+fn new_drums_after_loops_start_at_step0() {
+    // a Drum Machine created after a loop table arrived starts like any new one: step 0 on
+    // its first sample, played once (no skipped or repeated step 0)
+    let words: Vec<(usize, f32)> = (0..2).map(|h| (WORD_BASE + h, 0x5555 as f32)).collect();
+    let mut a = Engine::new(48000.0);
+    a.set_graph(&drums_graph(&words, &[]));
+    let mut b = Engine::new(48000.0);
+    b.set_loops(&LOOP_TABLE);
+    b.set_loops(&LOOP_TABLE);
+    let kb_only = vec![2.0, 1.0, 3.0, TYPE_KEYBOARD as f32, 1.0, 6.0, 0.0, 0.0, 0.8, 1.0, 1.0, 120.0, 0.0];
+    b.set_graph(&kb_only);
+    for _ in 0..50 {
+        b.process(128);
+    }
+    let g = drums_and_loop_graph(&words);
+    // drums and Output first, the Keyboard last (it keeps its state by id)
+    assert_eq!(b.set_graph(&g), 3);
+    for e in [&mut a, &mut b] {
+        e.set_tap(1, 0);
+    }
+    for blk in 0..800 {
+        a.process(128);
+        b.process(128);
+        assert_eq!(a.tap(), b.tap(), "block {blk}: drum Mix");
+        assert_eq!(a.stats()[10], b.stats()[10], "block {blk}: step");
     }
 }
