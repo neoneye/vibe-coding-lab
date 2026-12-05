@@ -315,6 +315,74 @@ if (!w || !w[1]) {
       const off = d.stats().step;
       checks.push([`drums_seam: kick tap peak ${r.tap.toFixed(4)} > 0.1, finite, step ${step} = 2, Run off step ${off} = -1`, r.finite && r.tap > 0.1 && step === 2 && off === -1]);
     }
+    {
+      // Preset pick mid-play through the message queue (enqueue + drain, as the worklet and the fallback do):
+      // the preset's params (Run 1 among them), then a restart; also with a graph message in the same batch.
+      // The next block plays step 0 from its first sample: step 2 (unshuffled) lands at round(2 x 16th).
+      const { drumPresetParams, DRUM_PRESETS, NODE_TYPES, setDrumStep } = core;
+      const keys = NODE_TYPES.drums.params.map((p) => p.key);
+      const trial = (graphAt) => {
+        const dr = makeNode("drums", 0, 0, 1), o = makeNode("output", 0, 1, 2);
+        for (let s = 0; s < 16; s++) setDrumStep(dr, 7, s, 1);
+        const ns = [dr, o];
+        const d = new EngineDriver(instance, 48000), q = [];
+        const send = (m) => EngineDriver.enqueue(q, m);
+        send({ t: "graph", buf: graphOf(ns) });
+        send({ t: "tap", id: 1, out: 0 });
+        const block = () => { EngineDriver.drain(q, (m) => d.handle(m)); d.render(128, null); return d.stats().step; };
+        for (let i = 0; i < 333; i++) block(); // mid-pass
+        const before = d.stats().step;
+        const idx = 1, preset = DRUM_PRESETS[idx], pp = drumPresetParams(preset, idx);
+        Object.assign(dr.params, pp);
+        const batch = [];
+        for (const [k, v] of Object.entries(pp)) batch.push({ t: "param", id: 1, index: keys.indexOf(k), value: v });
+        batch.unshift({ t: "param", id: 1, index: 0, value: 0 }); // a Run 0 before the preset's Run 1: merged away
+        if (graphAt === "before") batch.push({ t: "graph", buf: graphOf(ns) });
+        batch.push({ t: "restart", id: 1 });
+        if (graphAt === "after") batch.push({ t: "graph", buf: graphOf(ns) });
+        for (const m of batch) send(m);
+        const first = block();
+        const at2 = Math.round(2 * 15 * 48000 / preset.bpm);
+        let j = 0, st = first;
+        while (st < 2 && j < 1000) { st = block(); j++; }
+        const lo = 128 * j, hi = lo + 127;
+        return { before, first, ok: before > 0 && first === 0 && lo <= at2 && at2 <= hi, txt: `${graphAt}: step ${before} -> ${first}, step 2 in [${lo}, ${hi}] vs ${at2}` };
+      };
+      const r = ["none", "before", "after"].map(trial);
+      checks.push([`drum_restart_queue: preset pick restarts at step 0 on the next block (${r.map((x) => x.txt).join("; ")})`, r.every((x) => x.ok)]);
+    }
+    {
+      // Rewires mid-pass through the driver (intermediate graph for 30 ms, then the final one): a new Output on
+      // a drum output, then the Output re-picked. Drum Mix and step stay identical to an untouched machine.
+      const { setDrumStep } = core;
+      const mk = () => {
+        const dr = makeNode("drums", 0, 0, 1), o = makeNode("output", 0, 1, 2);
+        for (const s of [0, 4, 8, 12]) setDrumStep(dr, 0, s, 1);
+        for (const s of [2, 6, 10, 14]) setDrumStep(dr, 8, s, 2);
+        return [dr, o];
+      };
+      // one engine per wasm instance: the untouched reference runs on a second instance
+      const { instance: i2 } = await WebAssembly.instantiate(Buffer.from(w[1], "base64"), {});
+      const a = new EngineDriver(instance, 48000), b2 = new EngineDriver(i2, 48000);
+      const na = mk();
+      a.handle({ t: "graph", buf: graphOf(na) }); a.handle({ t: "tap", id: 1, out: 0 });
+      b2.handle({ t: "graph", buf: graphOf(mk()) }); b2.handle({ t: "tap", id: 1, out: 0 });
+      const o3 = makeNode("output", 2, 1, 3);
+      o3.pick[1] = 2; // the new Output reads the Snare output
+      let same = true, why = "";
+      for (let blk = 0; blk < 1200 && same; blk++) {
+        if (blk === 300) a.handle({ t: "graph", buf: graphOf([...na, o3]) });
+        if (blk === 600) { na[1].pick[1] = 1; a.handle({ t: "graph", buf: graphOf(na) }); }
+        if (blk === 900) a.handle({ t: "graph", buf: graphOf(na) });
+        a.render(128, null);
+        const ta = new Float32Array(instance.exports.memory.buffer, instance.exports.engine_tap_ptr(), 128).slice();
+        b2.render(128, null);
+        const tb = new Float32Array(i2.exports.memory.buffer, i2.exports.engine_tap_ptr(), 128);
+        const sa = a.stats().step, sb = b2.stats().step;
+        if (sa !== sb || ta.some((v, i) => v !== tb[i])) { same = false; why = ` (block ${blk}: step ${sa} vs ${sb})`; }
+      }
+      checks.push([`drum_rewire_keeps_beat: new Output, re-picked Output and the same graph mid-pass leave the drum Mix and step unchanged${why}`, same]);
+    }
     for (const [n, p] of checks) { console.log((p ? "PASS wasm " : "FAIL wasm ") + n); if (!p) ok = false; }
   } catch (e) {
     console.log("FAIL wasm smoke - " + e.message);

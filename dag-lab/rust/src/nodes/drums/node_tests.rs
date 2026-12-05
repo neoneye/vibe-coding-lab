@@ -247,8 +247,8 @@ fn flam_echo() {
 
 #[test]
 fn flam_step0_wraps() {
-    // an accented step 0: on the very first pass the grace has no room and fires at the step;
-    // on later passes it lands at the end of the previous pass
+    // an accented step 0: its grace lands at the end of the previous pass; on the very first
+    // pass there is no room before the step, so no grace (never one on the main hit's sample)
     let mut r = Rig::new(48000.0, 120.0);
     r.set(4, 20.0);
     r.step(KICK, 0, 2);
@@ -257,7 +257,6 @@ fn flam_step0_wraps() {
     assert_eq!(
         h,
         vec![
-            (0, 0, 0.5, true),
             (0, 0, 1.0, false),
             (96000 - 960, 0, 0.5, true),
             (96000, 0, 1.0, false),
@@ -265,6 +264,70 @@ fn flam_step0_wraps() {
             (192000, 0, 1.0, false),
         ]
     );
+    // the same after a restart and after a length change
+    r.d.restart();
+    let t0 = r.d.clock;
+    r.skip(128);
+    r.set(6, 8.0);
+    r.skip(48000 + 10);
+    let h: Vec<_> = r.hits(KICK)[5..].iter().map(|h| (h.0 - t0, h.1, h.3)).collect();
+    // length 8 at position 128 samples: the next pass starts 2 beats (48000 samples) after t0
+    assert_eq!(h, vec![(0, 0, false), (48000 - 960, 0, true), (48000, 0, false)]);
+}
+
+#[test]
+fn flam_grace_same_sample_skipped() {
+    // a flam shorter than half a sample would put the grace on its main hit's sample: no grace
+    for &flam in &[0.001f32, 0.01] {
+        let mut r = Rig::new(48000.0, 120.0);
+        r.set(4, flam);
+        r.step(SNARE, 4, 2);
+        r.step(SNARE, 0, 2);
+        r.skip(2 * 96000);
+        let h: Vec<_> = r.hits(SNARE).iter().map(|h| (h.0, h.3)).collect();
+        assert_eq!(
+            h,
+            vec![(0, false), (24000, false), (96000, false), (120000, false)],
+            "flam {flam} ms"
+        );
+    }
+    // one sample of flam (1/48 ms) is room enough
+    let mut r = Rig::new(48000.0, 120.0);
+    r.set(4, 1000.0 / 48000.0);
+    r.step(SNARE, 4, 2);
+    r.skip(30000);
+    let h: Vec<_> = r.hits(SNARE).iter().map(|h| (h.0, h.3)).collect();
+    assert_eq!(h, vec![(23999, true), (24000, false)]);
+}
+
+#[test]
+fn restart_rewinds() {
+    // Dsp::restart: step 0 on the first sample of the next block, like Run 0 -> 1
+    let mut r = Rig::new(48000.0, 120.0);
+    for s in 0..16 {
+        r.step(KICK, s, 1);
+    }
+    r.skip(30000 + 77);
+    assert_eq!(r.d.readout(), 5.0);
+    r.d.restart();
+    assert_eq!(r.d.readout(), -1.0, "nothing fired since the restart");
+    let t0 = r.d.clock;
+    r.skip(6000 * 2 + 1);
+    let h: Vec<(u64, usize)> = r.hits(KICK)[6..].iter().map(|h| (h.0 - t0, h.1)).collect();
+    assert_eq!(h, vec![(0, 0), (6000, 1), (12000, 2)]);
+    // with Run off it only rewinds: nothing fires, and Run on starts at step 0
+    r.set(0, 0.0);
+    r.skip(1000);
+    r.d.restart();
+    let n = r.d.hits.len();
+    r.skip(20000);
+    assert_eq!(r.d.hits.len(), n);
+    assert_eq!(r.d.readout(), -1.0);
+    r.set(0, 1.0);
+    let t1 = r.d.clock;
+    r.skip(128);
+    assert_eq!(r.d.hits[n].at, t1);
+    assert_eq!(r.d.hits[n].step, 0);
 }
 
 #[test]
@@ -603,4 +666,83 @@ fn engine_drums_sound() {
     assert!(peak_m > 0.1, "{peak_m}");
     assert_eq!(e.stats()[1], 0.0);
     assert_eq!(e.node_out(1, 11, 0).len(), 128, "12 outputs");
+}
+
+/// The drums (id 1) -> Output (id 2) graph, plus `extra` nodes.
+fn drums_graph(words: &[(usize, f32)], extra: &[[f32; 8]]) -> Vec<f32> {
+    let mut p = defaults();
+    for &(i, v) in words {
+        p[i] = v;
+    }
+    let mut g = vec![2.0, 2.0 + extra.len() as f32];
+    g.extend_from_slice(&[1.0, TYPE_DRUMS as f32, 1.0, PARAMS as f32]);
+    g.extend_from_slice(&p);
+    g.push(0.0);
+    g.extend_from_slice(&[2.0, TYPE_OUTPUT as f32, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0]);
+    for x in extra {
+        g.extend_from_slice(x);
+    }
+    g
+}
+
+#[test]
+fn engine_restart() {
+    let mut e = Engine::new(48000.0);
+    // kick on every step
+    let words: Vec<(usize, f32)> = (0..2).map(|h| (WORD_BASE + h, 0x5555 as f32)).collect();
+    e.set_graph(&drums_graph(&words, &[]));
+    e.set_tap(1, 1);
+    for _ in 0..300 {
+        e.process(128);
+    }
+    assert_eq!(e.stats()[10], 6.0);
+    e.restart(77); // absent id: nothing
+    e.restart(2); // an Output: no-op
+    e.process(128);
+    assert_eq!(e.stats()[10], 6.0);
+    e.restart(1);
+    e.process(128);
+    assert_eq!(e.stats()[10], 0.0, "step 0 on the next block");
+    // the kick restarts on the block's first sample: the 4 ms cross-fade starts there
+    let mut f = Engine::new(48000.0);
+    f.set_graph(&drums_graph(&words, &[]));
+    f.set_tap(1, 1);
+    f.process(128);
+    let a = e.tap().to_vec();
+    let b = f.tap().to_vec();
+    assert!(
+        a.iter().zip(&b).skip(192).all(|(x, y)| x == y),
+        "after the cross-fade the new hit alone sounds"
+    );
+}
+
+#[test]
+fn rewire_keeps_the_beat() {
+    // mid-pass: the same graph again, a new node linked to a drum output, and the Output
+    // re-picked: the Drum Machine keeps its position, pattern and ringing hits
+    let words: Vec<(usize, f32)> = vec![(WORD_BASE, 0x1111 as f32), (WORD_BASE + 4, 0x0404 as f32)];
+    let base = drums_graph(&words, &[]);
+    let added = drums_graph(&words, &[[3.0, TYPE_OUTPUT as f32, 1.0, 1.0, 0.5, 1.0, 1.0, 2.0]]);
+    let mut repick = drums_graph(&words, &[]);
+    let n = repick.len();
+    repick[n - 1] = 1.0; // Output reads the kick output instead of Mix
+    let mut a = Engine::new(48000.0);
+    let mut b = Engine::new(48000.0);
+    for e in [&mut a, &mut b] {
+        e.set_graph(&base);
+        e.set_tap(1, 0);
+    }
+    for blk in 0..1500 {
+        match blk {
+            200 => assert_eq!(a.set_graph(&base), 2),
+            450 => assert_eq!(a.set_graph(&added), 3),
+            700 => assert_eq!(a.set_graph(&repick), 2),
+            950 => assert_eq!(a.set_graph(&base), 2),
+            _ => {}
+        }
+        a.process(128);
+        b.process(128);
+        assert_eq!(a.tap(), b.tap(), "block {blk}: drum Mix unchanged");
+        assert_eq!(a.stats()[10], b.stats()[10], "block {blk}: step unchanged");
+    }
 }

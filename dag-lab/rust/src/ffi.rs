@@ -129,13 +129,24 @@ pub extern "C" fn engine_set_tap(id: u32, out: u32) {
     })
 }
 
+/// Restarts node `id`'s sequence on the next block (Drum Machine: step 0).
+#[no_mangle]
+pub extern "C" fn engine_restart(id: u32) {
+    with(|s| {
+        if let Some(e) = s.engine.as_mut() {
+            e.restart(id);
+        }
+    })
+}
+
 /// Tap buffer from the last `engine_process` (same length as that call's frames).
 #[no_mangle]
 pub extern "C" fn engine_tap_ptr() -> *const f32 {
     with(|s| s.engine.as_ref().map_or(ptr::null(), |e| e.tap().as_ptr()))
 }
 
-/// Stats: [0] output peak, [1] flagged-node count, [2..10] flagged node ids.
+/// Stats (11 floats): [0] output peak, [1] flagged-node count, [2..10] flagged node ids,
+/// [10] the tapped node's readout (Drum Machine: current step; −1 when none).
 #[no_mangle]
 pub extern "C" fn engine_stats_ptr() -> *const f32 {
     with(|s| s.engine.as_ref().map_or(ptr::null(), |e| e.stats().as_ptr()))
@@ -200,5 +211,30 @@ mod tests {
         assert_eq!(engine_set_loops(1000), 0, "len past the buffer is clamped, then malformed");
         engine_process(128);
         assert!(tap_all(1.0), "the old table is kept");
+    }
+
+    #[test]
+    fn ffi_restart() {
+        engine_restart(1); // no engine yet: nothing
+        engine_new(48000.0);
+        // drums (id 1, 97 params at defaults, kick on step 0) -> output (id 2)
+        let mut g = vec![2.0, 2.0, 1.0, 10.0, 1.0, 97.0, 1.0, 0.0, 120.0, 0.0, 0.0, 0.5, 16.0, 0.8, 0.0];
+        for _ in 0..11 {
+            g.extend_from_slice(&[0.0, 0.5, 0.5, 0.8]);
+        }
+        g.push(1.0);
+        g.extend(std::iter::repeat(0.0).take(43));
+        g.extend_from_slice(&[0.0, 2.0, 9.0, 1.0, 1.0, 0.7, 1.0, 1.0, 0.0]);
+        load(buf_alloc(g.len() as u32), &g);
+        assert_eq!(engine_set_graph(g.len() as u32), 2);
+        engine_set_tap(1, 0);
+        let step = || unsafe { std::slice::from_raw_parts(engine_stats_ptr(), 11)[10] };
+        for _ in 0..100 {
+            engine_process(128);
+        }
+        assert_eq!(step(), 2.0);
+        engine_restart(1);
+        engine_process(128);
+        assert_eq!(step(), 0.0);
     }
 }

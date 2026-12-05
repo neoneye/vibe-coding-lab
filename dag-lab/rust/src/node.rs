@@ -63,6 +63,8 @@ pub trait Dsp {
     }
     /// Voice count of a shared-voices node (called at creation and on every change).
     fn set_voices(&mut self, _n: usize) {}
+    /// Back to the start of a sequence on the next block (Drum Machine: step 0); others ignore it.
+    fn restart(&mut self) {}
     /// A value the page shows for the tapped node (Drum Machine: the current step); −1 = none.
     fn readout(&self) -> f32 {
         -1.0

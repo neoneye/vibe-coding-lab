@@ -423,6 +423,15 @@ impl Engine {
         &mut self.ctx.mic[..]
     }
 
+    /// Restarts node `id`'s sequence (see `Dsp::restart`); an absent id does nothing.
+    pub fn restart(&mut self, id: u32) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.id == id) {
+            for d in e.dsps.iter_mut() {
+                d.restart();
+            }
+        }
+    }
+
     pub fn set_tap(&mut self, id: u32, out: usize) {
         self.tap_sel = Some((id, out));
     }

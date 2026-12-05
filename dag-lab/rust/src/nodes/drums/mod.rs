@@ -15,8 +15,12 @@
 //! position is nearest (round(b / inc)), with no drift over any number of passes.
 //!
 //! Flam: an accented hit also fires a grace hit (velocity `GRACE_VEL`) `flam` ms earlier.
-//! The grace of step 0 lands at the end of the previous pass; on the first pass after Run
-//! (or when it was not fired there) it fires at the step itself.
+//! The grace of step 0 lands at the end of the previous pass. A grace that would land on
+//! its main hit's sample has no room and is skipped: so step 0 of the first pass after Run
+//! on, a restart or a length change has none, nor has a flam under half a sample.
+//!
+//! Restart (`Dsp::restart`, the page's preset pick): step 0 on the next block, like Run
+//! 0 → 1; with Run off it only rewinds.
 pub mod voices;
 
 use crate::node::{Ctx, Dsp};
@@ -86,8 +90,6 @@ pub struct DrumMachine {
     inc: f64,
     /// The next event of the pass (see `event_time`).
     cursor: usize,
-    /// Voices whose step-0 grace already fired at the end of the previous pass.
-    grace0: u16,
     /// The last step reached, −1 before the first.
     cur_step: i32,
     #[cfg(test)]
@@ -116,7 +118,6 @@ impl DrumMachine {
             k: 0,
             inc: tempo / 60.0 / sr as f64,
             cursor: 0,
-            grace0: 0,
             cur_step: -1,
             #[cfg(test)]
             clock: 0,
@@ -149,7 +150,7 @@ impl DrumMachine {
     }
 
     /// Beat of event `e` in the current pass, in firing order: `2s` is the grace of step s
-    /// (step 0's sits at the step: it normally fired at the end of the previous pass), `2s+1`
+    /// (step 0's sits at the step, so it never fires: it belongs to the previous pass), `2s+1`
     /// the step itself, `2·length` the grace of the next pass's step 0, `2·length+1` the wrap.
     /// Non-decreasing in `e` for every param in range (gaps ≥ 1/6 beat > flam ≤ 0.15 beat).
     fn event_time(&self, e: usize) -> f64 {
@@ -195,34 +196,30 @@ impl DrumMachine {
         }
     }
 
-    /// Grace hits of step `s` for its accented voices outside `skip`; returns the voices fired.
-    fn grace(&mut self, s: usize, skip: u16) -> u16 {
-        if self.flam_ms <= 0.0 {
-            return 0;
-        }
+    /// Grace hits of step `s` for its accented voices.
+    fn grace(&mut self, s: usize) {
         let mut mask = 0u16;
         for k in 0..VOICES {
-            if self.state(k, s) >= 2 && skip & (1 << k) == 0 {
+            if self.state(k, s) >= 2 {
                 mask |= 1 << k;
             }
         }
         self.trigger(mask, &[GRACE_VEL; VOICES], s, true);
-        mask
     }
 
-    fn fire(&mut self, e: usize) {
+    /// Fires event `e` on the sample whose window ends at beat `q`.
+    fn fire(&mut self, e: usize, q: f64) {
         let n = self.length;
-        if e == 2 * n {
-            // the next pass's step 0, flam ms before the wrap
-            let fired = self.grace(0, self.grace0);
-            self.grace0 |= fired;
-        } else if e & 1 == 0 {
-            let s = e / 2;
-            if s == 0 {
-                self.grace(0, self.grace0);
-                self.grace0 = 0;
+        if e & 1 == 0 {
+            // a grace (e == 2n: the next pass's step 0, flam before the wrap); none when its
+            // main hit falls on this same sample (no room)
+            let main = if e == 2 * n {
+                self.pass_beats()
             } else {
-                self.grace(s, 0);
+                self.event_time(e + 1)
+            };
+            if main >= q {
+                self.grace(if e == 2 * n { 0 } else { e / 2 });
             }
         } else {
             let s = e / 2;
@@ -257,17 +254,16 @@ impl DrumMachine {
             } else {
                 let e = self.cursor;
                 self.cursor += 1;
-                self.fire(e);
+                self.fire(e, q);
             }
         }
     }
 
     /// Back to step 0: the next sample plays it.
-    fn restart(&mut self) {
+    fn rewind(&mut self) {
         self.base = 0.0;
         self.k = 0;
         self.cursor = 0;
-        self.grace0 = 0;
         self.cur_step = -1;
     }
 
@@ -290,7 +286,6 @@ impl DrumMachine {
         self.cursor = (0..=2 * n + 1)
             .find(|&e| self.event_time(e) >= passed)
             .unwrap_or(2 * n + 1);
-        self.grace0 = 0;
     }
 }
 
@@ -306,7 +301,7 @@ impl Dsp for DrumMachine {
                     // off: no new hits (ringing ones finish); on: from step 0
                     self.run = run;
                     if run {
-                        self.restart();
+                        self.rewind();
                     }
                 }
             }
@@ -384,6 +379,10 @@ impl Dsp for DrumMachine {
                 self.clock += 1;
             }
         }
+    }
+
+    fn restart(&mut self) {
+        self.rewind();
     }
 
     fn readout(&self) -> f32 {
