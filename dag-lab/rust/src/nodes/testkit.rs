@@ -66,3 +66,52 @@ pub fn mag(x: &[f32], sr: f32, f: f32) -> f32 {
     }
     (2.0 * (re * re + im * im).sqrt() / wsum) as f32
 }
+
+/// Hann-windowed magnitude spectrum of the first 2^k samples of `x` (k the largest that fits),
+/// scaled so a sine of amplitude a reads ≈ a at its bin. Returns (bin width in Hz, magnitudes).
+pub fn spectrum(x: &[f32], sr: f32) -> (f32, Vec<f32>) {
+    let mut n = 1usize;
+    while n * 2 <= x.len() {
+        n *= 2;
+    }
+    let mut re: Vec<f64> = Vec::with_capacity(n);
+    let mut wsum = 0.0;
+    for (i, v) in x.iter().take(n).enumerate() {
+        let w = 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / n as f64).cos();
+        wsum += w;
+        re.push(*v as f64 * w);
+    }
+    let mut im = vec![0.0f64; n];
+    // iterative radix-2 FFT
+    let mut j = 0;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j |= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+    let mut len = 2;
+    while len <= n {
+        let ang = -2.0 * std::f64::consts::PI / len as f64;
+        for start in (0..n).step_by(len) {
+            for k in 0..len / 2 {
+                let (wr, wi) = ((ang * k as f64).cos(), (ang * k as f64).sin());
+                let (a, b) = (start + k, start + k + len / 2);
+                let (xr, xi) = (re[b] * wr - im[b] * wi, re[b] * wi + im[b] * wr);
+                re[b] = re[a] - xr;
+                im[b] = im[a] - xi;
+                re[a] += xr;
+                im[a] += xi;
+            }
+        }
+        len <<= 1;
+    }
+    let mags = (0..n / 2).map(|k| (2.0 * (re[k] * re[k] + im[k] * im[k]).sqrt() / wsum) as f32).collect();
+    (sr / n as f32, mags)
+}

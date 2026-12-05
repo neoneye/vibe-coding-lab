@@ -38,6 +38,7 @@ moved apart and back.
 | Filter | Audio, Cutoff mod | A Low-pass, B High-pass, C Band-pass, D Notch | cutoff, resonance, mod depth |
 | Compressor | Audio, Sidechain | A Audio, B Gain reduction | threshold, ratio, knee, attack, release, makeup; detects on Sidechain when connected |
 | Reverb | Audio | A Mix, B Wet | size, damping, pre-delay, mix |
+| Distortion | Audio | A Audio | mode (Soft, Hard, Fold, Tube), drive (0-48 dB, level-matched), tone (low-pass, 20000 Hz = open), bits (16 = off), downsample (1 = off), mix, level; see [Distortion](#distortion) |
 | Output | Audio | - | volume; several Outputs are summed |
 
 Every connection carries one stream of samples; any output may feed any input. The kinds shown in the
@@ -182,6 +183,20 @@ Pentatonic minor, Blues or Whole tone, on any root.
 - A note holds until the input passes the midpoint to the next scale note by 0.15 semitone, so a wobbling input
   does not chatter between two notes. The output jumps from note to note (put a Slew after it for glide); changing
   a menu or Transpose while it plays glides to the new note over 10 ms. A pitch at or below 0 Hz gives 0.
+
+## Distortion
+
+A waveshaper for acid lines, grit and fuzz. **Soft** rounds the peaks (tanh), **Hard** clips them, **Fold** folds
+the wave back on itself (a wavefolder: Drive counts half for Fold, so full drive folds a sine about five times),
+**Tube** clips the negative half earlier than the positive half, which adds even harmonics.
+
+- **Drive** is level-matched: turning it up changes the colour more than the loudness (matched on a sine).
+- The shaper runs 4× oversampled with antiderivative anti-aliasing, so hard clipping a high note stays clean (a
+  5.1 kHz sine clipped at 24 dB: strongest alias −66 dB, against −14 dB unoversampled). That costs about 2-4 % of
+  one CPU core per voice, and the oversampling filters delay the sound by 32 samples (0.7 ms at 48 kHz); the dry
+  signal for Mix is delayed to match.
+- **Bits** and **Downsample** crush after the shaper, on purpose without anti-aliasing (16 bits and 1 = off).
+- For drive that follows an envelope, put a Math (Multiply) before it.
 
 ## Slew
 

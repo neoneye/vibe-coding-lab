@@ -806,6 +806,15 @@ if (!w || !w[1]) {
           }
           checks.push([`quant_random_melody: ${notes.size} different notes in 2 s, ${off} samples off the C pentatonic minor scale, ${silent} silent (want >= 5, 0, 0)`, notes.size >= 5 && off === 0 && silent === 0]);
         }
+        // dist_harmonics: a 200 Hz sine through Hard 24 dB is rich in odd harmonics and has almost no 2nd; Tube adds a 2nd.
+        {
+          const mag = (x, f) => { let re = 0, im = 0; for (let i = 0; i < x.length; i++) { const ph = 2 * Math.PI * f * i / 48000; re += x[i] * Math.cos(ph); im -= x[i] * Math.sin(ph); } return 2 * Math.hypot(re, im) / x.length; };
+          const run = (mode) => { const d = driver([OSC(1, 0, 0, 4, { freq: 200, level: 0.5 }), NODE("dist", 2, 0, 1, 4, { mode, drive: 24, tone: 20000 }), NODE("output", 3, 0, 2, 4)], 2); tapRun(d, 40); return tapRun(d, 375); };
+          const hard = run(1), tube = run(3);
+          const [h1, h2, h3] = [200, 400, 600].map((f) => mag(hard, f)), [t1, t2] = [200, 400].map((f) => mag(tube, f));
+          checks.push([`dist_harmonics: Hard 3rd/1st ${(h3 / h1).toFixed(3)} (>= 0.1), 2nd/1st ${(h2 / h1).toExponential(1)} (< 0.01); Tube 2nd/1st ${(t2 / t1).toFixed(3)} (>= 0.02)`,
+            h1 > 0.05 && h3 >= 0.1 * h1 && h2 < 0.01 * h1 && t2 >= 0.02 * t1]);
+        }
         // (six-nodes checks end)
       }
     }
