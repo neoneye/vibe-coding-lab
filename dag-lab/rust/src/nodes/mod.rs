@@ -10,6 +10,7 @@ pub mod mix;
 pub mod oscillator;
 pub mod output;
 pub mod reverb;
+pub mod sh;
 pub mod slew;
 #[cfg(test)]
 pub mod testkit;
@@ -30,15 +31,15 @@ pub const TYPE_REVERB: u32 = 8;
 pub const TYPE_OUTPUT: u32 = 9;
 pub const TYPE_DRUMS: u32 = 10;
 pub const TYPE_MATH: u32 = 11;
+pub const TYPE_SH: u32 = 14;
 pub const TYPE_SLEW: u32 = 17;
 #[cfg(test)]
 pub const TYPE_TEST: u32 = 99;
 
 /// Returns (node, output count, slot count); `None` for codes not implemented (the
 /// engine then treats the node as absent: its outputs read as zeros). `voice` is the voice
-/// index the instance runs (only the test node uses it).
+/// index the instance runs (Sample & Hold seeds its random values from it; the test node reports it).
 pub fn make_node(type_code: u32, sr: f32, voice: usize) -> Option<(Box<dyn Dsp>, usize, usize)> {
-    let _ = voice;
     match type_code {
         TYPE_KEYBOARD => Some((Box::new(keyboard::Keyboard::new(sr)), 3, 0)),
         TYPE_OSC => Some((Box::new(oscillator::Oscillator::new(sr)), 1, 2)),
@@ -53,6 +54,7 @@ pub fn make_node(type_code: u32, sr: f32, voice: usize) -> Option<(Box<dyn Dsp>,
         TYPE_OUTPUT => Some((Box::new(output::Output::new(sr)), 1, 1)),
         TYPE_DRUMS => Some((Box::new(drums::DrumMachine::new(sr)), drums::OUTPUTS, 0)),
         TYPE_MATH => Some((Box::new(math::Math::new(sr)), 1, 2)),
+        TYPE_SH => Some((Box::new(sh::SampleHold::new(sr, voice)), 1, 2)),
         TYPE_SLEW => Some((Box::new(slew::Slew::new(sr)), 1, 1)),
         #[cfg(test)]
         TYPE_TEST => Some((Box::new(test_node::TestNode::new(sr, voice)), 1, 0)),

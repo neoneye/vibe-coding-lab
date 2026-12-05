@@ -32,6 +32,7 @@ moved apart and back.
 | Amp | Audio, Level | A Audio | gain; with Level connected: audio x level x gain |
 | Mixer | Audio 1-4 | A Audio | level 1-4 |
 | Math | A, B | A Out | operation (13, see [Math](#math)), B value (used when B is empty) |
+| Sample & Hold | Input, Trigger | A Held | rate (0.1-50 Hz, used when Trigger is empty); takes Input's value on each rising edge of Trigger through 0.5 and holds it; with Input empty it takes a random value in -1..1 (each voice its own) |
 | Slew | Input | A Out | rise, fall (0-5000 ms each; 0 passes the input through); see [Slew](#slew) |
 | Filter | Audio, Cutoff mod | A Low-pass, B High-pass, C Band-pass, D Notch | cutoff, resonance, mod depth |
 | Compressor | Audio, Sidechain | A Audio, B Gain reduction | threshold, ratio, knee, attack, release, makeup; detects on Sidechain when connected |

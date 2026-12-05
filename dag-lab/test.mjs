@@ -784,6 +784,14 @@ if (!w || !w[1]) {
           checks.push([`slew_rounds_steps: square steps ${maxStep(raw).toFixed(3)} raw (band-limited edge), ${maxStep(slewed).toExponential(2)} through Slew 100/100 ms (< 0.002), peak ${pk.toFixed(3)}`,
             maxStep(raw) > 0.5 && maxStep(slewed) < 0.002 && pk > 0.45]);
         }
+        // sh_steps: a 1 Hz saw sampled at 8 Hz holds at most 9 distinct values in 1 s, all inside the saw's range.
+        {
+          const ns = [OSC(1, 0, 0, 4, { wave: 1, freq: 1, level: 0.5 }), NODE("sh", 2, 0, 1, 4, { rate: 8 }), NODE("output", 3, 0, 2, 4)];
+          const d = driver(ns, 2); tapRun(d, 4);
+          const x = tapRun(d, 375), vals = new Set(x);
+          const inRange = [...vals].every((v) => Math.abs(v) <= 0.5001);
+          checks.push([`sh_steps: ${vals.size} distinct held values in 1 s at 8 Hz (<= 9, >= 7), all within the saw's ±0.5: ${inRange}`, vals.size <= 9 && vals.size >= 7 && inRange]);
+        }
         // (six-nodes checks end)
       }
     }
