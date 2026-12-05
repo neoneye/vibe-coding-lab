@@ -13,6 +13,7 @@ pub mod oscillator;
 pub mod output;
 pub mod quant;
 pub mod reverb;
+pub mod seq;
 pub mod sh;
 pub mod slew;
 #[cfg(test)]
@@ -36,6 +37,7 @@ pub const TYPE_DRUMS: u32 = 10;
 pub const TYPE_MATH: u32 = 11;
 pub const TYPE_SH: u32 = 14;
 pub const TYPE_DELAY: u32 = 12;
+pub const TYPE_SEQ: u32 = 13;
 pub const TYPE_QUANT: u32 = 15;
 pub const TYPE_DIST: u32 = 16;
 pub const TYPE_SLEW: u32 = 17;
@@ -64,6 +66,7 @@ pub fn make_node(type_code: u32, sr: f32, voice: usize) -> Option<(Box<dyn Dsp>,
         TYPE_QUANT => Some((Box::new(quant::Quantizer::new(sr)), 1, 1)),
         TYPE_DIST => Some((Box::new(dist::Distortion::new(sr)), 1, 1)),
         TYPE_DELAY => Some((Box::new(delay::Delay::new(sr)), 2, 2)),
+        TYPE_SEQ => Some((Box::new(seq::StepSeq::new(sr)), 3, 1)),
         TYPE_SLEW => Some((Box::new(slew::Slew::new(sr)), 1, 1)),
         #[cfg(test)]
         TYPE_TEST => Some((Box::new(test_node::TestNode::new(sr, voice)), 1, 0)),

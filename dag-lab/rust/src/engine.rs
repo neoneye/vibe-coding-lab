@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::limiter::Limiter;
 use crate::node::{flush, Ctx, Dsp, KeyEvent, LoopData};
-use crate::nodes::{make_node, TYPE_DRUMS, TYPE_OUTPUT};
+use crate::nodes::{make_node, TYPE_DRUMS, TYPE_OUTPUT, TYPE_SEQ};
 
 pub const MAX_FRAMES: usize = 4096;
 pub const MAX_VOICES: usize = 8;
@@ -66,7 +66,7 @@ struct Entry {
     /// Voice-major: `outs[v * nout + o]`.
     outs: Vec<Vec<f32>>,
     /// A 1-voice node whose outputs reach every voice of a polyphonic consumer (the mono
-    /// broadcast rule). False for the Drum Machine: a poly node reads it on voice 0 only, so
+    /// broadcast rule). False for the Drum Machine and the Step Sequencer: a poly node reads it on voice 0 only, so
     /// a merge downstream sums it once, at any voice count.
     broadcast: bool,
     slots: Vec<Slot>,
@@ -383,7 +383,7 @@ impl Engine {
             shared: dsps.first().map_or(false, |d| d.shared_voices()),
             dsps,
             outs: (0..nout).map(|_| vec![0.0; MAX_FRAMES]).collect(),
-            broadcast: code != TYPE_DRUMS,
+            broadcast: code != TYPE_DRUMS && code != TYPE_SEQ,
             // a freshly created slot starts settled (fade = 1): no fade-in on creation
             slots: (0..nslots)
                 .map(|k| Slot {

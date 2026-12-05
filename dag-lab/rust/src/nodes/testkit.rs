@@ -4,7 +4,13 @@ use crate::node::{Ctx, Dsp};
 pub const BLOCK: usize = 128;
 
 pub fn ctx(sr: f32) -> Ctx {
-    Ctx { sr, events: Vec::new(), loops: Vec::new(), loops_gen: 0, mic: Vec::new() }
+    Ctx {
+        sr,
+        events: Vec::new(),
+        loops: Vec::new(),
+        loops_gen: 0,
+        mic: Vec::new(),
+    }
 }
 
 /// Runs `d` over `inputs` (one Vec per slot, all the same length; `None` = empty slot) in
@@ -26,7 +32,10 @@ pub fn run_with(
     while at < frames {
         let n = BLOCK.min(frames - at);
         each(b, d);
-        let ins: Vec<&[f32]> = inputs.iter().map(|i| i.map_or(&zero[..n], |x| &x[at..at + n])).collect();
+        let ins: Vec<&[f32]> = inputs
+            .iter()
+            .map(|i| i.map_or(&zero[..n], |x| &x[at..at + n]))
+            .collect();
         d.process(ctx, &ins, &connected, &mut outs, n);
         for (g, o) in got.iter_mut().zip(&outs) {
             g.extend_from_slice(&o[..n]);
@@ -42,7 +51,9 @@ pub fn run(d: &mut dyn Dsp, sr: f32, inputs: &[Option<&[f32]>], frames: usize, n
 }
 
 pub fn sine(sr: f32, f: f32, amp: f32, n: usize) -> Vec<f32> {
-    (0..n).map(|i| amp * (2.0 * std::f64::consts::PI * f as f64 * i as f64 / sr as f64).sin() as f32).collect()
+    (0..n)
+        .map(|i| amp * (2.0 * std::f64::consts::PI * f as f64 * i as f64 / sr as f64).sin() as f32)
+        .collect()
 }
 
 pub fn max_step(x: &[f32]) -> f32 {
@@ -112,6 +123,8 @@ pub fn spectrum(x: &[f32], sr: f32) -> (f32, Vec<f32>) {
         }
         len <<= 1;
     }
-    let mags = (0..n / 2).map(|k| (2.0 * (re[k] * re[k] + im[k] * im[k]).sqrt() / wsum) as f32).collect();
+    let mags = (0..n / 2)
+        .map(|k| (2.0 * (re[k] * re[k] + im[k] * im[k]).sqrt() / wsum) as f32)
+        .collect();
     (sr / n as f32, mags)
 }

@@ -42,8 +42,14 @@ pub fn quantize(midi: f32, root: u32, scale: u32) -> f32 {
 
 /// The scale notes just below and above note `k` (itself a scale note).
 fn neighbours(k: i32, root: u32, scale: u32) -> (i32, i32) {
-    let lo = (1..=12).map(|d| k - d).find(|&j| in_scale(j, root, scale)).unwrap_or(k - 12);
-    let hi = (1..=12).map(|d| k + d).find(|&j| in_scale(j, root, scale)).unwrap_or(k + 12);
+    let lo = (1..=12)
+        .map(|d| k - d)
+        .find(|&j| in_scale(j, root, scale))
+        .unwrap_or(k - 12);
+    let hi = (1..=12)
+        .map(|d| k + d)
+        .find(|&j| in_scale(j, root, scale))
+        .unwrap_or(k + 12);
     (lo, hi)
 }
 
@@ -256,7 +262,10 @@ mod tests {
                     for k in 30..=90 {
                         let c = k as f32;
                         if in_scale(c, root, scale) {
-                            assert!((c - m).abs() >= (r - m).abs() - 1e-4, "scale {scale} root {root} in {m}: {r} but {c} closer");
+                            assert!(
+                                (c - m).abs() >= (r - m).abs() - 1e-4,
+                                "scale {scale} root {root} in {m}: {r} but {c} closer"
+                            );
                         }
                     }
                     m += 0.25;
@@ -285,14 +294,26 @@ mod tests {
         let cases = [(-1.0f32, 48.0f32), (0.0, 60.0), (1.0, 72.0)];
         for (x, m) in cases {
             let xs = vec![x; 480];
-            let y = &run(&mut q(&[(0, 1.0), (2, 2.0), (4, 4.0), (5, 2.0)]), SR, &[Some(&xs)], 480, 1)[0];
+            let y = &run(
+                &mut q(&[(0, 1.0), (2, 2.0), (4, 4.0), (5, 2.0)]),
+                SR,
+                &[Some(&xs)],
+                480,
+                1,
+            )[0];
             assert!((y[479] - hz(m)).abs() < 0.01, "x {x}: {} vs {}", y[479], hz(m));
         }
         // in between: always a scale note
         for k in 0..41 {
             let x = -1.0 + k as f32 * 0.05;
             let xs = vec![x; 480];
-            let y = &run(&mut q(&[(0, 1.0), (2, 2.0), (4, 4.0), (5, 2.0)]), SR, &[Some(&xs)], 480, 1)[0];
+            let y = &run(
+                &mut q(&[(0, 1.0), (2, 2.0), (4, 4.0), (5, 2.0)]),
+                SR,
+                &[Some(&xs)],
+                480,
+                1,
+            )[0];
             let m = 69.0 + 12.0 * (y[479] / 440.0).log2();
             assert!(in_scale(m, 0, 2), "x {x} -> midi {m}");
         }
@@ -313,8 +334,9 @@ mod tests {
     #[test]
     fn quant_hysteresis() {
         // C major: E (64) and F (65) meet at 64.5; wobble ±0.05 semitone around it at 7 Hz for 1 s
-        let x: Vec<f32> =
-            (0..48000).map(|i| hz(64.5 + 0.05 * (2.0 * std::f32::consts::PI * 7.0 * i as f32 / SR).sin())).collect();
+        let x: Vec<f32> = (0..48000)
+            .map(|i| hz(64.5 + 0.05 * (2.0 * std::f32::consts::PI * 7.0 * i as f32 / SR).sin()))
+            .collect();
         let y = &run(&mut q(&[(2, 1.0)]), SR, &[Some(&x)], 48000, 1)[0];
         let changes = (1..y.len()).filter(|&i| (y[i] - y[i - 1]).abs() > 0.5).count();
         assert!(changes <= 1, "{changes} note changes");
@@ -332,9 +354,16 @@ mod tests {
         })[0];
         let at = 20 * 128;
         assert!((y[at - 1] - hz(61.0)).abs() < 0.01);
-        assert!((y[at + 480] - hz(62.0)).abs() < 0.01, "not there after 10 ms: {}", y[at + 480]);
+        assert!(
+            (y[at + 480] - hz(62.0)).abs() < 0.01,
+            "not there after 10 ms: {}",
+            y[at + 480]
+        );
         for i in at..at + 600 {
-            assert!(y[i] >= y[i - 1] - 1e-4 && y[i] <= hz(62.0) + 1e-3, "not a monotone glide at {i}");
+            assert!(
+                y[i] >= y[i - 1] - 1e-4 && y[i] <= hz(62.0) + 1e-3,
+                "not a monotone glide at {i}"
+            );
         }
         assert!(max_step(&y[at..at + 600]) < 0.2, "steps {}", max_step(&y[at..at + 600]));
     }

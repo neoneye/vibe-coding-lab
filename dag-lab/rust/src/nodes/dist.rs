@@ -138,7 +138,11 @@ fn fir() -> [f32; TAPS] {
     let mut h = [0.0f64; TAPS];
     for (i, v) in h.iter_mut().enumerate() {
         let t = i as f64 - mid;
-        let sinc = if t == 0.0 { 2.0 * fc } else { (2.0 * std::f64::consts::PI * fc * t).sin() / (std::f64::consts::PI * t) };
+        let sinc = if t == 0.0 {
+            2.0 * fc
+        } else {
+            (2.0 * std::f64::consts::PI * fc * t).sin() / (std::f64::consts::PI * t)
+        };
         let r = t / mid;
         *v = sinc * i0(beta * (1.0 - r * r).max(0.0).sqrt()) / i0(beta);
     }
@@ -323,7 +327,12 @@ impl Dsp for Distortion {
             // decimate: the filter output at the first of this sample's four oversampled points
             // (the newest is this sample's last oversampled point; the first is OS − 1 older)
             let base = self.dn_at + OS - 1;
-            let wet: f32 = self.h.iter().zip(&self.dn_hist[base..base + TAPS]).map(|(a, b)| a * b).sum();
+            let wet: f32 = self
+                .h
+                .iter()
+                .zip(&self.dn_hist[base..base + TAPS])
+                .map(|(a, b)| a * b)
+                .sum();
             // DC blocker
             let dc = wet - self.dc_x + self.dc_r * self.dc_y;
             self.dc_x = wet;
@@ -423,8 +432,15 @@ mod tests {
         let x = sine(SR, 220.0, 0.5, 48000);
         let steady = max_step(&run(&mut dist(0.0, 48.0), SR, &[Some(&x)], x.len(), 1)[0][4800..]);
         let mut d = dist(0.0, 0.0);
-        let y = &run_with(&mut d, &ctx(SR), &[Some(&x)], x.len(), 1, |b, d| d.set_param(1, (48.0 * b as f32 / 375.0).min(48.0)))[0];
-        assert!(max_step(&y[100..]) <= 1.2 * steady, "sweep step {} vs steady {}", max_step(&y[100..]), steady);
+        let y = &run_with(&mut d, &ctx(SR), &[Some(&x)], x.len(), 1, |b, d| {
+            d.set_param(1, (48.0 * b as f32 / 375.0).min(48.0))
+        })[0];
+        assert!(
+            max_step(&y[100..]) <= 1.2 * steady,
+            "sweep step {} vs steady {}",
+            max_step(&y[100..]),
+            steady
+        );
     }
 
     #[test]
@@ -452,7 +468,10 @@ mod tests {
         let y = &run(&mut dist(1.0, 24.0), SR, &[Some(&x)], x.len(), 1)[0];
         let (db, f) = alias(&y[4800..]);
         println!("alias: oversampled {db:.1} dB at {f:.0} Hz, naive {nd:.1} dB at {nf:.0} Hz");
-        assert!(db <= -45.0 && db <= nd - 15.0, "strongest alias {db:.1} dB at {f:.0} Hz (naive {nd:.1} dB)");
+        assert!(
+            db <= -45.0 && db <= nd - 15.0,
+            "strongest alias {db:.1} dB at {f:.0} Hz (naive {nd:.1} dB)"
+        );
     }
 
     #[test]
@@ -490,7 +509,12 @@ mod tests {
         let y = &run(&mut dist(3.0, 24.0), SR, &[Some(&x)], x.len(), 1)[0];
         let (bw, m) = spectrum(&y[4800..], SR);
         let at = |f: f32| m[(f / bw).round() as usize];
-        assert!(at(400.0) >= 0.02 * at(200.0), "2nd {} vs fundamental {}", at(400.0), at(200.0));
+        assert!(
+            at(400.0) >= 0.02 * at(200.0),
+            "2nd {} vs fundamental {}",
+            at(400.0),
+            at(200.0)
+        );
     }
 
     #[test]
@@ -504,7 +528,12 @@ mod tests {
                 d.set_param(0, 2.0);
             }
         })[0];
-        assert!(max_step(&y[4800..]) <= 1.2 * nat0.max(nat2), "switch step {} vs {}", max_step(&y[4800..]), nat0.max(nat2));
+        assert!(
+            max_step(&y[4800..]) <= 1.2 * nat0.max(nat2),
+            "switch step {} vs {}",
+            max_step(&y[4800..]),
+            nat0.max(nat2)
+        );
     }
 
     #[test]
@@ -518,6 +547,11 @@ mod tests {
         let mut d = dist(1.0, 0.0); // Hard at 0 dB on a 0.5 sine: no clipping, wet ≈ dry
         d.set_param(5, 0.5);
         let half = &run(&mut d, SR, &[Some(&x)], x.len(), 1)[0];
-        assert!(rms(&half[4800..]) > 0.95 * rms(&x[4800..]), "comb filtering: {} vs {}", rms(&half[4800..]), rms(&x[4800..]));
+        assert!(
+            rms(&half[4800..]) > 0.95 * rms(&x[4800..]),
+            "comb filtering: {} vs {}",
+            rms(&half[4800..]),
+            rms(&x[4800..])
+        );
     }
 }

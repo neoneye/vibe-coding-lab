@@ -259,7 +259,15 @@ mod tests {
     fn delay_time_glide_no_click() {
         let x = sine(SR, 440.0, 0.5, 96000);
         let wet = |o: &Vec<Vec<f32>>| o[1].clone();
-        let steady = max_step(&wet(&run(&mut delay(100.0, 0.0, 20000.0, 1.0), SR, &[Some(&x), None], x.len(), 2))[9600..]);
+        let steady = max_step(
+            &wet(&run(
+                &mut delay(100.0, 0.0, 20000.0, 1.0),
+                SR,
+                &[Some(&x), None],
+                x.len(),
+                2,
+            ))[9600..],
+        );
         let mut d = delay(100.0, 0.0, 20000.0, 1.0);
         let o = run_with(&mut d, &ctx(SR), &[Some(&x), None], x.len(), 2, |b, d| {
             if b == 100 {
@@ -270,7 +278,12 @@ mod tests {
             }
         });
         let w = wet(&o);
-        assert!(max_step(&w[9600..]) <= 1.3 * steady, "glide step {} vs steady {}", max_step(&w[9600..]), steady);
+        assert!(
+            max_step(&w[9600..]) <= 1.3 * steady,
+            "glide step {} vs steady {}",
+            max_step(&w[9600..]),
+            steady
+        );
     }
 
     #[test]
@@ -293,6 +306,9 @@ mod tests {
             lo = lo.min(ms);
             hi = hi.max(ms);
         }
-        assert!(lo >= 44.8 && lo <= 45.2 && hi >= 54.8 && hi <= 55.2, "echo times {lo:.2}..{hi:.2} ms");
+        assert!(
+            lo >= 44.8 && lo <= 45.2 && hi >= 54.8 && hi <= 55.2,
+            "echo times {lo:.2}..{hi:.2} ms"
+        );
     }
 }

@@ -44,7 +44,8 @@ impl SampleHold {
 impl Dsp for SampleHold {
     fn set_param(&mut self, index: usize, value: f32) {
         if index == 0 {
-            self.rate.set_target(if value.is_finite() { value.clamp(0.1, 50.0) } else { 4.0 });
+            self.rate
+                .set_target(if value.is_finite() { value.clamp(0.1, 50.0) } else { 4.0 });
         }
     }
 
@@ -121,7 +122,11 @@ mod tests {
         let c = changes(y);
         assert!((3..=5).contains(&c.len()), "{} changes in 1 s", c.len());
         for w in c.windows(2) {
-            assert!((w[1] - w[0]) as i64 - 12000 <= 1 && 12000 - ((w[1] - w[0]) as i64) <= 1, "gap {}", w[1] - w[0]);
+            assert!(
+                (w[1] - w[0]) as i64 - 12000 <= 1 && 12000 - ((w[1] - w[0]) as i64) <= 1,
+                "gap {}",
+                w[1] - w[0]
+            );
         }
     }
 
@@ -162,7 +167,10 @@ mod tests {
         })[0];
         let c = changes(y);
         let next = *c.iter().find(|&&i| i > 6016).unwrap();
-        assert!(next - 6016 <= 6000, "next change {next}, more than 1/8 s after the switch");
+        assert!(
+            next - 6016 <= 6000,
+            "next change {next}, more than 1/8 s after the switch"
+        );
         assert!(next > 6016 + 1000, "triggered at once on the rate change ({next})");
     }
 

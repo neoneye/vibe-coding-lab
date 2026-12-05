@@ -41,7 +41,11 @@ impl Slew {
 
 impl Dsp for Slew {
     fn set_param(&mut self, index: usize, value: f32) {
-        let v = if value.is_finite() { value.clamp(0.0, 5000.0) } else { 0.0 };
+        let v = if value.is_finite() {
+            value.clamp(0.0, 5000.0)
+        } else {
+            0.0
+        };
         match index {
             0 => self.rise.set_target(v),
             1 => self.fall.set_target(v),
@@ -84,7 +88,7 @@ impl Dsp for Slew {
 mod tests {
     use super::Slew;
     use crate::node::Dsp;
-    use crate::nodes::testkit::{max_step, run, run_with, ctx, sine};
+    use crate::nodes::testkit::{ctx, max_step, run, run_with, sine};
 
     const SR: f32 = 48000.0;
 
@@ -97,7 +101,9 @@ mod tests {
 
     /// First sample index where `x` crosses `level` (rising when `up`).
     fn first_cross(x: &[f32], level: f32, up: bool) -> usize {
-        x.iter().position(|&v| if up { v >= level } else { v <= level }).unwrap()
+        x.iter()
+            .position(|&v| if up { v >= level } else { v <= level })
+            .unwrap()
     }
 
     fn step_input(from: f32, to: f32, at: usize, n: usize) -> Vec<f32> {
@@ -110,7 +116,10 @@ mod tests {
         let x = step_input(0.0, 1.0, at, 24000);
         let y = &run(&mut slew(100.0, 100.0), SR, &[Some(&x)], x.len(), 1)[0];
         let c = first_cross(y, 0.95, true) - at;
-        assert!((c as f32 - 4800.0).abs() <= 96.0, "95 % after {c} samples, want 4800 ± 2 %");
+        assert!(
+            (c as f32 - 4800.0).abs() <= 96.0,
+            "95 % after {c} samples, want 4800 ± 2 %"
+        );
         assert!(y[at + 4320] < 0.95);
         assert!(y.iter().all(|v| *v <= 1.0), "overshoot");
     }
@@ -121,7 +130,10 @@ mod tests {
         let x = step_input(1.0, 0.0, at, 24000);
         let y = &run(&mut slew(100.0, 200.0), SR, &[Some(&x)], x.len(), 1)[0];
         let c = first_cross(y, 0.05, false) - at;
-        assert!((c as f32 - 9600.0).abs() <= 192.0, "95 % after {c} samples, want 9600 ± 2 %");
+        assert!(
+            (c as f32 - 9600.0).abs() <= 192.0,
+            "95 % after {c} samples, want 9600 ± 2 %"
+        );
         assert!(y[at + 8640] > 0.05);
         assert!(y.iter().all(|v| *v >= 0.0), "undershoot");
     }
@@ -166,7 +178,12 @@ mod tests {
                 d.set_param(0, 100.0);
             }
         })[0];
-        assert!(max_step(y) <= 1.2 * fast.max(steady), "step {} vs ramp {}", max_step(y), fast);
+        assert!(
+            max_step(y) <= 1.2 * fast.max(steady),
+            "step {} vs ramp {}",
+            max_step(y),
+            fast
+        );
     }
 
     #[test]
