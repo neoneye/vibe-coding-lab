@@ -5130,7 +5130,7 @@ const FP = (() => {
       case "toilet": toilet3D(out, -hd); break;
       case "stall": for (const sx of [-1, 1]) { box(sx * hw, 0, 0.03, d, 0.15, 1.8, C3.blue); cyl(sx * hw, hd - 0.04, 0.02, 0, 0.15, C3.metal); }
         toilet3D(out, -hd + 0.05); out.push({ shape: "cylx", dx: hw - 0.08, dy: -hd + 0.55, w: 0.1, d: 0.11, h0: 0.63, h: 0.11, color: C3.white }); box(hw - 0.025, -hd + 0.55, 0.02, 0.05, 0.69, 0.05, C3.metal);
-        box(-hw + 0.28, hd - 0.15, 0.55, 0.03, 0.15, 1.8, C3.blue, { rot: 60 }); break;
+        break;   // the door is a moving part: FP3D hangs it on the hinge and swings it
       case "sink": box(0, 0, 0.55, 0.45, 0.8, 0.12, C3.white); box(0, -0.03, 0.16, 0.16, 0, 0.8, C3.white); cyl(0, 0.03, 0.17, 0.92, 0.004, "#dfe7ea");
         cyl(0, -hd + 0.07, 0.02, 0.92, 0.16, C3.metal); box(0, -hd + 0.13, 0.03, 0.13, 1.04, 0.03, C3.metal); cyl(0.09, -hd + 0.07, 0.022, 0.92, 0.05, C3.metal); break;
       case "shower": box(0, 0, w, d, 0, 0.08, C3.metal); box(0, -hd, w, 0.04, 0, 2.2, C3.glass, { opacity: 0.35 }); break;
@@ -5676,7 +5676,7 @@ const FPNPC = (() => {
   const G = 0.2;          // grid cell (m)
   const R = 0.24;         // a person's clearance radius (m)
   // seats: local seat point (lx, ly), seat height, and the local direction the sitter faces
-  const SEATS = { chair: [0, 0, 0.46, 0, -1], desk: [0, 0.85, 0.48, 0, -1], schoolDesk: [0, 0.53, 0.44, 0, -1], throne: [0, 0.05, 0.6, 0, 1], toilet: [0, 0.1, 0.42, 0, 1], stool: [0, 0, 0.75, 0, 1] };
+  const SEATS = { chair: [0, 0, 0.46, 0, -1], desk: [0, 0.85, 0.48, 0, -1], schoolDesk: [0, 0.53, 0.44, 0, -1], throne: [0, 0.05, 0.6, 0, 1], toilet: [0, 0.1, 0.42, 0, 1], stall: [0, -0.36, 0.42, 0, 1], stool: [0, 0, 0.75, 0, 1] };
   // things to stand at and use: [animation, bubble]
   const USE = {
     desk: ["type", "💻"], deskPair: ["type", "💻"], cubicle: ["type", "💻"], console: ["type", "🖥️"], screen: ["type", "🖥️"], crtStack: ["type", "📺"], mixingDesk: ["type", "🎚️"],
@@ -5807,10 +5807,11 @@ const FPNPC = (() => {
     const nearSurface = (x, y) => d.items.some(it => WORK_SURFACES.has(it.kind) && Math.hypot(it.x - x, it.y - y) < 1.3);
     for (const it of d.items) {
       const S = SEATS[it.kind];
-      if (S) { const [lx, ly, h, fx, fy] = S; const [sx, sy] = toWorld(it, lx, ly), [ax, ay] = toWorld(it, lx + fx, ly + fy); const stand = nearest(nav, sx, sy, 1.1);
+      if (S) { const [lx, ly, h, fx, fy] = S; const [sx, sy] = toWorld(it, lx, ly), [ax, ay] = toWorld(it, lx + fx, ly + fy); const [ox, oy] = it.kind === "stall" ? toWorld(it, 0, 1.15) : [sx, sy];   // a cubicle is entered through its door
+          const stand = nearest(nav, ox, oy, it.kind === "stall" ? 0.6 : 1.1);
         if (stand) { const face = yawTo(sx, sy, ax, ay); const work = it.kind === "desk" || it.kind === "schoolDesk" || (it.kind === "chair" && nearSurface(sx + Math.sin(face) * 0.6, sy + Math.cos(face) * 0.6));
           seats.push({ x: sx, y: sy, h, face, stand, comp: compAt(nav, stand[0], stand[1]), taken: -1, anim: it.kind === "toilet" ? "read" : work ? "sitType" : "sit", bubble: it.kind === "toilet" ? "📰" : work ? "💻" : it.kind === "throne" ? "👑" : "",
-            queue: it.queue, queueDesk: it.queueDesk, item: it }); } }
+            queue: it.queue, queueDesk: it.queueDesk, item: it, loo: it.kind === "toilet" || it.kind === "stall" }); } }
       const U = USE[it.kind];
       if (U && U[0] === "dance") {   // a dance floor takes a crowd: spots spread over it, facing the middle
         const ext = Math.max(1, ...it.prims.map(q => Math.max(q.w, q.d) / 2)) * 0.8;
@@ -5848,7 +5849,7 @@ const FPNPC = (() => {
       queues.push(q);
     }
     const crowd = { d, nav, rng, seats, uses, views, spots, npcs, queues, time: 0 };
-    for (const n of npcs) startAct(n, { anim: "look", dur: 0.5 + rng.next() * 3 });   // a staggered start
+    for (const n of npcs) { startAct(n, { anim: "look", dur: 0.5 + rng.next() * 3 }); n.looAt = 15 + rng.next() * 240; }   // a staggered start
     return crowd;
   }
 
@@ -5866,6 +5867,20 @@ const FPNPC = (() => {
   const freeIn = (list, n, maxD) => list.filter(o => o.taken < 0 && o.comp === n.comp && o.comp >= 0 && (!maxD || Math.hypot(o.stand[0] - n.x, o.stand[1] - n.y) < maxD));
   function pickNear(c, list, n) { const cand = []; for (let k = 0; k < 6 && list.length; k++) cand.push(list[Math.floor(c.rng.next() * list.length)]); cand.sort((a, b) => Math.hypot(a.stand[0] - n.x, a.stand[1] - n.y) - Math.hypot(b.stand[0] - n.x, b.stand[1] - n.y)); return cand[0]; }
 
+  // nature calls now and then: a free toilet or cubicle (a closed cubicle door counts as taken), sometimes a urinal, then wash
+  // hands. Most visits are quick; about one in three takes a newspaper and a while.
+  function looVisit(c, n) {
+    const rng = c.rng; n.looAt = c.time + 120 + rng.next() * 300;
+    const loos = freeIn(c.seats, n, 40).filter(s => s.loo && !s.locked), urinals = freeIn(c.uses, n, 40).filter(u => u.anim === "stand");
+    if (!loos.length && !urinals.length) { n.looAt = c.time + 30 + rng.next() * 30; return false; }
+    const plan = [], long = rng.chance(0.32);
+    if (urinals.length && (!loos.length || rng.chance(0.35))) { const u = pickNear(c, urinals, n); u.taken = n.id; n.hold = u; plan.push({ go: u.stand }, { anim: "stand", dur: 6 + rng.next() * 10, face: u.face, bubble: "", loo: "urinal" }); }
+    else { const s = pickNear(c, loos, n); s.taken = n.id; n.hold = s;
+      plan.push({ go: s.stand }, { glide: [s.x, s.y] }, { anim: long ? "read" : "sit", dur: long ? 70 + rng.next() * 170 : 6 + rng.next() * 20, seat: s, face: s.face, bubble: long ? rng.pick(["📰", "📱", "📖"]) : "🧻", loo: long ? "long" : "short" }, { glide: s.stand }); }
+    const sinks = c.uses.filter(u => u.anim === "wash" && u.comp === n.comp && Math.hypot(u.stand[0] - plan[0].go[0], u.stand[1] - plan[0].go[1]) < 8);
+    if (sinks.length) { const w = sinks.reduce((a, b) => Math.hypot(b.stand[0] - plan[0].go[0], b.stand[1] - plan[0].go[1]) < Math.hypot(a.stand[0] - plan[0].go[0], a.stand[1] - plan[0].go[1]) ? b : a); plan.push({ go: w.stand }, { anim: "wash", dur: 3 + rng.next() * 3, face: w.face, bubble: "🧼" }); }
+    n.looVisits = (n.looVisits || 0) + 1; n.plan = plan; advance(c, n); return true;
+  }
   // choose what to do next: a short plan of walk / glide / act steps
   function choose(c, n) {
     const rng = c.rng; release(c, n);
@@ -5873,7 +5888,8 @@ const FPNPC = (() => {
     if (n.comp < 0) { startAct(n, { anim: "look", dur: 3 + rng.next() * 4 }); return; }
     const home = (x, y) => !n.home || n.home.some(f => x >= f.x - 1 && x <= f.x + f.w + 1 && y >= f.y - 1 && y <= f.y + f.d + 1);
     const atHome = (o) => home(o.stand[0], o.stand[1]);
-    const seats = freeIn(c.seats, n, 45).filter(o => atHome(o) && o.queue === undefined && o.queueDesk === undefined), uses = freeIn(c.uses, n, 45).filter(atHome), views = freeIn(c.views, n, 45).filter(atHome);
+    if (!n.home && !n.role && c.time >= n.looAt && looVisit(c, n)) return;
+    const seats = freeIn(c.seats, n, 45).filter(o => atHome(o) && !o.loo && o.queue === undefined && o.queueDesk === undefined), uses = freeIn(c.uses, n, 45).filter(atHome), views = freeIn(c.views, n, 45).filter(atHome);
     const idleOthers = n.home || n.role ? [] : c.npcs.filter(o => o !== n && o.comp === n.comp && !o.partner && !o.role && !o.q && o.act && !o.act.seat && ["look", "idle", "window", "stretch", "phone"].includes(o.act.anim) && Math.hypot(o.x - n.x, o.y - n.y) < 30);
     const options = [
       ["wander", 2], ["sit", seats.length ? 2.5 : 0], ["use", uses.length ? 3 : 0], ["party", uses.some(u => u.dance) ? 2.5 : 0], ["phone", 0.9], ["chat", idleOthers.length ? 1.8 : 0],
@@ -6011,6 +6027,7 @@ const FPNPC = (() => {
     stepCore(c, dt, player); stepQueues(c, dt);
     for (const s of c.seats) if (s.taken >= 0) { const n = c.npcs[s.taken]; if (!n || n.hold !== s) s.taken = -1; }
     for (const list of [c.uses, c.views]) for (const u of list) if (u.taken >= 0) { const n = c.npcs[u.taken]; if (!n || n.hold !== u) u.taken = -1; }
+    for (const n of c.npcs) if (n.flash) { n.flash.t -= dt; if (n.flash.t <= 0) n.flash = null; else n.bubble = n.flash.icon; }   // a brief reaction over whatever they do
   }
   return { G, R, buildNav, findPath, lineClear, sightClear, nearest, closestInComp, walkable, compAt, createCrowd, step: stepAll, SEATS, USE };
 })();
@@ -7048,7 +7065,6 @@ const FPMISSION = (() => {
   function update(run, dt, P) {
     const c = run.crowd, m = run.mission, player = { x: P.x, y: P.y, fx: P.fx, fy: P.fy };
     FPNPC.step(c, dt, player);
-    for (const n of c.npcs) if (n.flash) { n.flash.t -= dt; if (n.flash.t <= 0) n.flash = null; else n.bubble = n.flash.icon; }
     if (run.toast) { run.toast.t -= dt; if (run.toast.t <= 0) run.toast = null; }
     if (run.state !== "running") return;
     run.t += dt;
@@ -7531,6 +7547,23 @@ const FloorPlanTests = {
         assert(kinds.size >= 6, building + " too few activities: " + [...kinds].join(","));
       }
     });
+    test("little people: everyone visits the toilet now and then, some briefly, some for ages, never a closed cubicle", () => {
+      for (const building of ["office", "school"]) {
+        const p = P({ seed: 5, building, people3d: 20 }); const d = FP.build3D(FP.generate(p), p); const c = FPNPC.createCrowd(d, p.seed);
+        const cubicles = c.seats.filter(s => s.item.kind === "stall"); assert(cubicles.length >= 2, building + " has cubicle seats");
+        for (const s of cubicles) assert(FPNPC.walkable(c.nav, s.stand[0], s.stand[1]) && Math.hypot(s.stand[0] - s.x, s.stand[1] - s.y) < 1.7, building + " cubicle entered from its door");
+        const shut = cubicles[0]; shut.locked = true;   // as if the walker had closed its door
+        const kinds = new Set(); let inCubicle = 0;
+        for (let t = 0; t < 9000; t++) {
+          FPNPC.step(c, 1 / 10, null); assert(shut.taken < 0, building + " someone took a cubicle with its door shut");
+          for (const n of c.npcs) if (n.act && n.act.loo) { kinds.add(n.act.loo); if (n.act.seat && n.act.seat.item.kind === "stall") inCubicle++; }
+        }
+        const visitors = c.npcs.filter(n => n.looVisits > 0).length;
+        assert(visitors >= c.npcs.length * 0.5, building + " too few toilet visits: " + visitors);
+        assert(kinds.has("short") && kinds.has("long"), building + " visits are short and long: " + [...kinds].join(","));
+        assert(inCubicle > 0, building + " nobody used a cubicle");
+      }
+    });
     test("missions: two per building, valid data, and every one can be played through for several seeds", () => {
       const looks = new Set(Object.keys(FPMISSION.LOOKS));
       for (const id of FP.BUILDING_IDS) {
@@ -8001,6 +8034,7 @@ const FP3D = (() => {
     }
     for (const w of wires) group.add(w);
     for (const m of decorMeshes) group.add(m);
+    buildStallDoors(d);
     // labels as sprites
     for (const l of d.labels) { if (l.roomW < 2.2) continue; const sp = makeLabel(l.text, l.sub, l.hidden, l.roomW); sp.position.set(l.x, mode === "walk" ? Math.min(l.z, H - 0.4) : l.z, l.y); sp.material.depthTest = mode === "walk"; labelGroup.add(sp); }
     labelGroup.visible = !!p.labels3d;
@@ -8353,8 +8387,52 @@ const FP3D = (() => {
       size = Math.max(0.42, 26 * perPx); }
     f.bubble.scale.set(size * 0.914, size, 1); f.bubble.position.set(n.x, top + size * 0.55 + 0.08, n.y);
   }
+  // ---- toilet cubicle doors: they swing in, close while someone sits inside, and E opens or closes the one you face
+  let stallDoors = [];
+  const STALL_HW = 0.45, STALL_HD = 0.75, DOOR_LEN = 0.86, DOOR_OPEN = 1.45, VACANT = "#3fae4a", ENGAGED = "#d8342c";
+  function buildStallDoors(d) {
+    stallDoors = [];
+    for (const it of d.items) if (it.kind === "stall") {
+      const a0 = it.rot * Math.PI / 180, c = Math.cos(a0), sn = Math.sin(a0), hx = -STALL_HW + 0.03, hy = STALL_HD - 0.03;
+      const pivot = new THREE.Group(); pivot.position.set(it.x + hx * c - hy * sn, 0, it.y + hx * sn + hy * c);
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(DOOR_LEN, 1.65, 0.03), mat("#6f8aa3")); leaf.position.set(DOOR_LEN / 2, 0.15 + 0.825, 0); leaf.castShadow = true; leaf.receiveShadow = true; pivot.add(leaf);
+      const knob = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.03, 0.08), mat("#8b9098")); knob.position.set(DOOR_LEN - 0.08, 1.0, 0); pivot.add(knob);
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.035, 0.05), mat(VACANT, { emissive: true })); sign.position.set(DOOR_LEN - 0.08, 1.1, 0); pivot.add(sign);   // the lock's vacant/engaged window
+      const door = { it, pivot, sign, angle: DOOR_OPEN, manual: "open", peek: 0, seat: null, crowdRef: null }; setDoorAngle(door, DOOR_OPEN); group.add(pivot); stallDoors.push(door);
+    }
+  }
+  function setDoorAngle(door, a) { door.angle = a; door.pivot.rotation.y = a - door.it.rot * Math.PI / 180; }
+  // the door in plan coordinates: hinge and the unit vector to its free edge
+  function doorLine(door) { const a0 = door.it.rot * Math.PI / 180, c = Math.cos(a0), sn = Math.sin(a0), lx = Math.cos(door.angle), ly = -Math.sin(door.angle);
+    return { hx: door.pivot.position.x, hy: door.pivot.position.z, ux: lx * c - ly * sn, uy: lx * sn + ly * c }; }
+  const insideStall = (it, x, y) => { const a0 = it.rot * Math.PI / 180, dx = x - it.x, dy = y - it.y, lx = dx * Math.cos(a0) + dy * Math.sin(a0), ly = -dx * Math.sin(a0) + dy * Math.cos(a0); return Math.abs(lx) < STALL_HW && Math.abs(ly) < STALL_HD; };
+  function stallDoorInView() {   // the cubicle door the walker faces, within arm's reach
+    if (mode !== "walk") return null; const px = walk.pos.x, py = walk.pos.z, fx = -Math.sin(walk.yaw), fy = -Math.cos(walk.yaw); let best = null, bd = 1e9;
+    for (const door of stallDoors) { const L = doorLine(door), mx = L.hx + L.ux * DOOR_LEN / 2, my = L.hy + L.uy * DOOR_LEN / 2, dx = mx - px, dy = my - py, dist = Math.hypot(dx, dy);
+      if (dist > 1.6) continue; if (!insideStall(door.it, px, py) && (dx * fx + dy * fy) / Math.max(dist, 1e-6) < 0.6) continue; if (dist < bd) { bd = dist; best = door; } }
+    return best;
+  }
+  function stepDoors(dt) {
+    const press = ePress && mode === "walk"; const target = press ? stallDoorInView() : null;
+    for (const door of stallDoors) {
+      if (crowd && door.crowdRef !== crowd) { door.crowdRef = crowd; door.seat = crowd.seats.find(s => s.item === door.it) || null; }
+      const s = crowd ? door.seat : null, n = s && s.taken >= 0 ? crowd.npcs[s.taken] : null, seated = !!(n && n.act && n.act.seat === s && n.sit > 0.5);
+      if (door === target) {
+        if (seated && door.angle < 0.3) { door.peek = 1.6; n.flash = { icon: "😳", t: 2.2 }; }   // someone's in there
+        else if (!seated) door.manual = door.angle > DOOR_OPEN / 2 ? "closed" : "open";
+      }
+      door.peek = Math.max(0, door.peek - dt);
+      const want = seated ? (door.peek > 0 ? DOOR_OPEN : 0) : n ? DOOR_OPEN : door.manual === "closed" ? 0 : DOOR_OPEN;   // whoever goes in or out opens it
+      if (n && !seated) door.manual = "open";
+      if (Math.abs(want - door.angle) > 1e-3) setDoorAngle(door, door.angle + Math.sign(want - door.angle) * Math.min(Math.abs(want - door.angle), dt * 4));
+      // a closed door, or you in there, makes the cubicle look taken to everyone else
+      if (s) s.locked = !n && (door.manual === "closed" || (mode === "walk" && insideStall(door.it, walk.pos.x, walk.pos.z)));
+      const engaged = (seated && door.peek <= 0) || (door.manual === "closed" && insideStall(door.it, walk.pos.x, walk.pos.z)); door.sign.material = mat(engaged ? ENGAGED : VACANT, { emissive: true });
+    }
+  }
   function stepPeople(dt) {
-    if (!crowd) return;
+    stepDoors(dt);
+    if (!crowd) { ePress = false; return; }
     const player = mode === "walk" ? { x: walk.pos.x, y: walk.pos.z, fx: -Math.sin(walk.yaw), fy: -Math.cos(walk.yaw) } : null;
     if (run && run.state === "running") {   // a mission runs only in the walk; the overhead view is a paused map
       if (mode === "walk") { FPMISSION.update(run, dt, Object.assign(player, { e: eHeld, ePress })); ePress = false; missionEvents(); }
@@ -8363,7 +8441,7 @@ const FP3D = (() => {
       else FPNPC.step(crowd, dt, player);
     } else for (const n of crowd.npcs) { n.animT += dt; if (!n.sit) n.anim = "idle"; n.bubble = ""; }
     for (let k = 0; k < figures.length; k++) { const n = crowd.npcs[k]; poseFigure(figures[k], n, dt); figures[k].root.visible = !n.hidden; if (n.hidden) figures[k].bubble.visible = false; }
-    updateMission();
+    updateMission(); ePress = false;
   }
   function rebuildFigures() {
     if (npcGroup) { scene.remove(npcGroup); npcGroup.traverse(o => { if (o.isSprite) o.material.dispose(); }); }
@@ -8395,7 +8473,7 @@ const FP3D = (() => {
     youRing.rotation.x = -Math.PI / 2; youRing.position.y = 0.06; youRing.renderOrder = 21; youMarker.add(youRing);
     youMarker.visible = false; scene.add(youMarker);
     document.addEventListener("keydown", (e) => {
-      if (e.code !== "KeyE" || mode !== "walk" || !run || (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName))) return;
+      if (e.code !== "KeyE" || mode !== "walk" || (!run && !stallDoors.length) || (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName))) return;
       if (!e.repeat) ePress = true; eHeld = true; e.preventDefault();
     });
     document.addEventListener("keyup", (e) => { if (e.code === "KeyE") eHeld = false; });
@@ -8508,7 +8586,8 @@ const FP3D = (() => {
   function updateHud() {
     if (!hud) return;
     if (mode === "walk" && coarse) { hud.className = ""; hud.innerHTML = "<b>Walking.</b> Drag on the left half to move (push further to run), drag on the right half to look around." + (run && run.state === "running" ? "" : walk.picked ? " You start where you double-tapped." : " You start at the entry; double-tap the floor in the overhead view to start anywhere."); }
-    else if (mode === "walk") { hud.className = ""; const fs = document.fullscreenElement ? "<kbd>F</kbd> leaves fullscreen." : "<kbd>F</kbd> fullscreen."; hud.innerHTML = walk.locked ? "<b>Walking.</b> WASD or arrows move, Shift runs, mouse looks, <kbd>Esc</kbd> releases the mouse. " + fs : "<b>Click the view to walk.</b> WASD or arrows move, Shift runs, mouse looks, <kbd>Esc</kbd> releases the mouse, " + fs + (run && run.state === "running" ? "" : walk.picked ? " You start where you double-clicked." : " You start at the entry; double-click in the overhead view to start anywhere."); }
+    else if (mode === "walk") { hud.className = ""; const fs = document.fullscreenElement ? "<kbd>F</kbd> leaves fullscreen." : "<kbd>F</kbd> fullscreen."; const doors = stallDoors.length ? " <kbd>E</kbd> opens and closes toilet cubicle doors." : "";
+      hud.innerHTML = walk.locked ? "<b>Walking.</b> WASD or arrows move, Shift runs, mouse looks, <kbd>Esc</kbd> releases the mouse. " + fs + doors : "<b>Click the view to walk.</b> WASD or arrows move, Shift runs, mouse looks, <kbd>Esc</kbd> releases the mouse, " + fs + (run && run.state === "running" ? "" : walk.picked ? " You start where you double-clicked." : " You start at the entry; double-click in the overhead view to start anywhere.") + doors; }
     else if (coarse) { hud.className = ""; hud.innerHTML = "<b>Overhead.</b> Drag to orbit, pinch to zoom, two fingers to pan. <b>Double-tap</b> the floor to walk from there."; }
     else { hud.className = ""; hud.innerHTML = "<b>Overhead.</b> Drag to orbit, right-drag to pan, wheel to zoom. <b>Double-click</b> the floor to walk from there. Roof removed for your viewing pleasure."; }
   }
@@ -8517,6 +8596,13 @@ const FP3D = (() => {
     const r = walk.radius;
     for (const w of data.walls) { if (w.z0 > 1.5 || w.z1 < 0.35) continue; if (x + r > w.x && x - r < w.x + w.w && z + r > w.y && z - r < w.y + w.d) return true; }
     if (crowd && mode === "walk") for (const n of crowd.npcs) if (!n.hidden && (x - n.x) ** 2 + (z - n.y) ** 2 < (r + 0.2) ** 2) return true;   // people are solid while you walk
+    const segHit = (ax, ay, bx, by, rr) => { const vx = bx - ax, vy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - ay) * vy) / (vx * vx + vy * vy))); return (x - ax - vx * t) ** 2 + (z - ay - vy * t) ** 2 < rr * rr; };
+    for (const door of stallDoors) {   // cubicle walls, and the door unless it stands open
+      const it = door.it, a0 = it.rot * Math.PI / 180, c = Math.cos(a0), sn = Math.sin(a0), W = (lx, ly) => [it.x + lx * c - ly * sn, it.y + lx * sn + ly * c];
+      if (Math.abs(x - it.x) > 2 || Math.abs(z - it.y) > 2) continue;
+      for (const sx of [-1, 1]) { const [ax, ay] = W(sx * STALL_HW, -STALL_HD), [bx, by] = W(sx * STALL_HW, STALL_HD); if (segHit(ax, ay, bx, by, r * 0.6)) return true; }
+      if (door.angle < 1.2) { const L = doorLine(door); if (segHit(L.hx, L.hy, L.hx + L.ux * DOOR_LEN, L.hy + L.uy * DOOR_LEN, r * 0.6)) return true; }
+    }
     return false;
   }
   function stepWalk(dt) {
@@ -8552,9 +8638,9 @@ const FP3D = (() => {
   // read-only snapshot for debugging and browser checks
   function debugState() { return { mode, running, ring: hoverRing ? { visible: hoverRing.visible, x: hoverRing.position.x, y: hoverRing.position.y, z: hoverRing.position.z } : null, walk: { x: walk.pos.x, z: walk.pos.z, yaw: walk.yaw, locked: walk.locked } }; }
   // advance the people synchronously and draw once (screenshots in a hidden pane, where rAF is paused)
-  function pumpPeople(seconds, stepDt) { const h = stepDt || 1 / 30; for (let s = 0; s < seconds; s += h) stepPeople(h); if (mode === "walk") stepWalk(0); else orbit.update(); renderer.render(scene, mode === "walk" ? walkCam : orbit.object); }
+  function pumpPeople(seconds, stepDt) { const h = stepDt || 1 / 30; for (let s = 0; s < seconds; s += h) { stepPeople(h); if (mode === "walk") stepWalk(h); } if (mode === "walk") stepWalk(0); else orbit.update(); renderer.render(scene, mode === "walk" ? walkCam : orbit.object); }
   function peopleState() { return crowd ? crowd.npcs.map(n => ({ id: n.id, x: +n.x.toFixed(2), y: +n.y.toFixed(2), anim: n.anim, bubble: n.bubble, sit: +n.sit.toFixed(2) })) : []; }
-  return { init, build, setMode, show, resetView, resetWalk, debugState, pumpPeople, peopleState, get walk() { return walk; }, get crowd() { return crowd; }, get figures() { return figures; }, get run() { return run; }, get data() { return data; }, selectMission, startMission };
+  return { init, build, setMode, show, resetView, resetWalk, debugState, pumpPeople, peopleState, get walk() { return walk; }, get crowd() { return crowd; }, get stallDoors() { return stallDoors; }, get figures() { return figures; }, get run() { return run; }, get data() { return data; }, selectMission, startMission };
 })();
 window.FP3D = FP3D;
 document.dispatchEvent(new Event("fp3d-ready"));
