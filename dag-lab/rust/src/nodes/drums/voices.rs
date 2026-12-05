@@ -172,7 +172,7 @@ struct Coefs {
     dk: [f32; 4],
     /// Component gains.
     g: [f32; 4],
-    sv: [SvfC; 3],
+    sv: [SvfC; 4],
     /// One-pole coefficient (a low-pass, or the low-pass inside a high-pass).
     op: f32,
     /// tanh drive (0 = clean).
@@ -198,7 +198,11 @@ fn coefs(kind: VoiceKind, model: u8, tune: f32, decay: f32, tone: f32, sr: f32) 
     let m909 = model == 1;
     let mut c = Coefs {
         ns: (sr / 48000.0).sqrt(),
-        nlp: if sr > 50000.0 { Some(svfc(20000.0, std::f32::consts::FRAC_1_SQRT_2, sr)) } else { None },
+        nlp: if sr > 50000.0 {
+            Some(svfc(20000.0, std::f32::consts::FRAC_1_SQRT_2, sr))
+        } else {
+            None
+        },
         mlp: op_coef(16000.0, sr),
         ..Coefs::default()
     };
@@ -306,6 +310,8 @@ fn coefs(kind: VoiceKind, model: u8, tune: f32, decay: f32, tone: f32, sr: f32) 
             } else {
                 c.sv[0] = svfc(1250.0 * f, 1.3, sr);
                 c.sv[1] = svfc(3000.0 * f, 0.7, sr);
+                // the sheen stops at ~11 kHz (no white noise up to Nyquist; the same at every rate)
+                c.sv[2] = svfc(11000.0, std::f32::consts::FRAC_1_SQRT_2, sr);
                 c.spacing = (0.008 * sr) as u32;
                 c.dk = [kd(0.002, sr), kd(0.095 * d, sr), 0.0, 0.0];
                 c.g = [1.5, 0.85, 0.27, 0.0];
@@ -348,12 +354,14 @@ fn coefs(kind: VoiceKind, model: u8, tune: f32, decay: f32, tone: f32, sr: f32) 
                     let d = dm(decay, 2.6);
                     if !m909 {
                         c.sv[0] = svfc(3440.0, 1.5, sr);
+                        c.sv[3] = svfc(1800.0, std::f32::consts::FRAC_1_SQRT_2, sr);
                         c.sv[1] = svfc(7100.0, 1.4, sr);
                         c.sv[2] = svfc(5500.0 * f, 0.7, sr);
                         c.dk = [kd(0.09 * d, sr), kd(0.42 * d, sr), 0.0, 0.0];
                         c.g = [1.6 * (1.2 - 0.8 * tone), 2.6 * (0.5 + tone), 0.0, 0.0];
                     } else {
                         c.sv[0] = svfc(6500.0, 1.2, sr);
+                        c.sv[3] = svfc(2500.0, std::f32::consts::FRAC_1_SQRT_2, sr);
                         c.sv[1] = svfc(10000.0, 0.9, sr);
                         c.sv[2] = svfc(7000.0 * f, 0.7, sr);
                         c.dk = [kd(0.04 * d, sr), kd(0.55 * d, sr), 0.0, 0.0];
@@ -397,7 +405,7 @@ struct Core {
     env: [f32; 4],
     penv: [f32; 2],
     rng: u32,
-    sv: [Svf; 3],
+    sv: [Svf; 4],
     op: f32,
     nz: Svf,
     mz: [f32; 2],
@@ -419,7 +427,7 @@ impl Core {
             env: [0.0; 4],
             penv: [0.0; 2],
             rng,
-            sv: [Svf::default(); 3],
+            sv: [Svf::default(); 4],
             op: 0.0,
             nz: Svf::default(),
             mz: [0.0; 2],
@@ -560,7 +568,8 @@ impl Core {
                 let mut y = bp * amp;
                 if m909 {
                     let (_, _, hp) = self.sv[1].tick(&c.sv[1], n);
-                    y += c.g[2] * hp * amp;
+                    let (sheen, _, _) = self.sv[2].tick(&c.sv[2], hp);
+                    y += c.g[2] * sheen * amp;
                 }
                 y
             }
@@ -571,12 +580,18 @@ impl Core {
                     self.ph[i] = wrap(self.ph[i] + c.inc[i]);
                 }
                 m *= 1.0 / 6.0;
-                let src = if c.noise > 0.0 { c.noise * self.wnoise(c) + (1.0 - c.noise) * m } else { m };
+                let src = if c.noise > 0.0 {
+                    c.noise * self.wnoise(c) + (1.0 - c.noise) * m
+                } else {
+                    m
+                };
                 self.mz[0] = flush(self.mz[0] + c.mlp * (src - self.mz[0]));
                 self.mz[1] = flush(self.mz[1] + c.mlp * (self.mz[0] - self.mz[1]));
                 let src = self.mz[1];
                 if kind == Cymbal {
+                    // the low band is high-passed too: a cymbal has no body below ~2 kHz
                     let (_, lo, _) = self.sv[0].tick(&c.sv[0], src);
+                    let (_, _, lo) = self.sv[3].tick(&c.sv[3], lo);
                     let (_, hi, _) = self.sv[1].tick(&c.sv[1], src);
                     let (_, _, hh) = self.sv[2].tick(&c.sv[2], hi);
                     c.g[0] * lo * e[0] + c.g[1] * hh * e[1]
@@ -691,6 +706,9 @@ impl Voice {
         }
         let vel = velocity.min(1.0);
         self.refresh();
+        // a free core if there is one; if all three are busy (three hits within 4 ms, which the
+        // sequencer never produces) the most-faded one (lowest `fade`) is restarted, a hard cut of
+        // whatever it still sounds
         let mut pick = 0;
         let mut best = f32::INFINITY;
         for (i, c) in self.cores.iter_mut().enumerate() {

@@ -118,9 +118,15 @@ fn voice_renders() {
                 let p = peak(&x);
                 assert!(p > 0.05 && p <= 1.5, "{kind:?} m{model} {sr}: peak {p}");
                 let loud = x.iter().rposition(|s| s.abs() >= 1e-4).unwrap_or(0);
-                assert!(loud < x.len() - secs(sr, 0.1), "{kind:?} m{model} {sr}: still sounding at 6 s");
+                assert!(
+                    loud < x.len() - secs(sr, 0.1),
+                    "{kind:?} m{model} {sr}: still sounding at 6 s"
+                );
                 assert!(v.is_silent(), "{kind:?} m{model} {sr}: not silent after 6 s");
-                assert!(x[x.len() - 100..].iter().all(|&s| s == 0.0), "{kind:?} m{model} {sr}: tail not flushed to 0");
+                assert!(
+                    x[x.len() - 100..].iter().all(|&s| s == 0.0),
+                    "{kind:?} m{model} {sr}: tail not flushed to 0"
+                );
                 assert_eq!(v.next(), 0.0);
             }
         }
@@ -140,7 +146,13 @@ fn silent_until_triggered() {
 fn decay_param() {
     let sr = 48000.0;
     for &model in &MODELS {
-        for &kind in &[VoiceKind::Kick, VoiceKind::Snare, VoiceKind::Clap, VoiceKind::OpenHat, VoiceKind::Cymbal] {
+        for &kind in &[
+            VoiceKind::Kick,
+            VoiceKind::Snare,
+            VoiceKind::Clap,
+            VoiceKind::OpenHat,
+            VoiceKind::Cymbal,
+        ] {
             let t = |decay: f32| {
                 let mut v = Voice::new(kind, sr);
                 v.set_model(model);
@@ -149,7 +161,10 @@ fn decay_param() {
                 t40(&render(&mut v, secs(sr, 8.0)), sr)
             };
             let (short, long) = (t(0.1), t(0.9));
-            assert!(long >= 1.5 * short, "{kind:?} m{model}: decay 0.1 → {short} s, 0.9 → {long} s");
+            assert!(
+                long >= 1.5 * short,
+                "{kind:?} m{model}: decay 0.1 → {short} s, 0.9 → {long} s"
+            );
         }
     }
 }
@@ -175,7 +190,10 @@ fn tune_param() {
             };
             let (f0, f12) = (f(0.0), f(12.0));
             let ratio = f12 / f0;
-            assert!((ratio - 2.0).abs() <= 0.1, "{kind:?} m{model}: {f0} Hz → {f12} Hz (×{ratio})");
+            assert!(
+                (ratio - 2.0).abs() <= 0.1,
+                "{kind:?} m{model}: {f0} Hz → {f12} Hz (×{ratio})"
+            );
         }
     }
 }
@@ -234,13 +252,60 @@ fn retrigger_no_step() {
                 v.trigger(1.0);
                 x.extend(render(&mut v, secs(sr, 0.5)));
                 let step = max_step(&x);
-                assert!(step <= 1.5 * steady, "{kind:?} m{model} {sr}: step {step} vs steady {steady}");
+                assert!(
+                    step <= 1.5 * steady,
+                    "{kind:?} m{model} {sr}: step {step} vs steady {steady}"
+                );
                 // level: the new hit sounds at full level (no gap, no doubling); RMS over 20 ms, as
                 // a noise burst's peak varies from hit to hit
                 let w = secs(sr, 0.02);
                 let after = rms(&x[at..at + w]);
                 let r = rms(&reference[..w]);
-                assert!(after >= 0.8 * r && after <= 1.25 * r + 0.3 * before, "{kind:?} m{model} {sr}: retrigger RMS {after} vs {r}");
+                assert!(
+                    after >= 0.8 * r && after <= 1.15 * r + 0.1 * before,
+                    "{kind:?} m{model} {sr}: retrigger RMS {after} vs {r} (old tail peak {before})"
+                );
+                // the old tail's fade, measured exactly: retrigger at a negligible velocity, so the
+                // output is the old hit × its fade gain; the gain is output / the free single hit
+                let mut v = voice(kind, model, sr);
+                v.trigger(1.0);
+                let mut y = render(&mut v, at);
+                v.trigger(1e-9);
+                y.extend(render(&mut v, secs(sr, 0.006)));
+                let thr = 1e-3 * peak(&reference[at - secs(sr, 0.002)..at + secs(sr, 0.006)]);
+                let max_dg = 2.0 / (0.004 * sr);
+                let (mut g_prev, mut i_prev) = (1.0f32, at - 1);
+                let mut g2 = None;
+                for i in at..at + secs(sr, 0.005) {
+                    if reference[i].abs() <= thr {
+                        continue;
+                    }
+                    let g = y[i] / reference[i];
+                    assert!(
+                        (-1e-4..=1.0 + 1e-4).contains(&g),
+                        "{kind:?} m{model} {sr}: retrigger gain {g}"
+                    );
+                    assert!(
+                        g <= g_prev + 1e-4,
+                        "{kind:?} m{model} {sr}: retrigger gain rises {g_prev} → {g}"
+                    );
+                    let dg = (g_prev - g) / (i - i_prev) as f32;
+                    assert!(
+                        dg <= max_dg,
+                        "{kind:?} m{model} {sr}: retrigger gain falls {dg}/sample (> {max_dg})"
+                    );
+                    if g2.is_none() && i >= at + secs(sr, 0.002) {
+                        g2 = Some(g);
+                    }
+                    (g_prev, i_prev) = (g, i);
+                }
+                let g2 = g2.unwrap_or(0.0);
+                assert!(
+                    g2 > 0.3,
+                    "{kind:?} m{model} {sr}: old tail at {g2} after 2 ms (fade too short)"
+                );
+                let rest = peak(&y[at + secs(sr, 0.005)..]);
+                assert!(rest < 1e-6, "{kind:?} m{model} {sr}: old tail still {rest} after 5 ms");
             }
         }
     }
@@ -262,24 +327,76 @@ fn choke_fades() {
             assert_eq!(&x[..at], &free[..at]);
             // silent within 10 ms
             let quiet = at + secs(sr, 0.010);
-            assert!(peak(&x[quiet..]) < 1e-3, "m{model} {sr}: {} after 10 ms", peak(&x[quiet..]));
+            assert!(
+                peak(&x[quiet..]) < 1e-3,
+                "m{model} {sr}: {} after 10 ms",
+                peak(&x[quiet..])
+            );
             // the choke is a fade, not a cut: choked / free is a gain curve that never steps by > 0.05
             let mut g_prev = 1.0f32;
             let mut max_dg = 0.0f32;
+            let mut g2 = None;
             for i in at..quiet {
                 if free[i].abs() > 1e-4 {
                     let g = x[i] / free[i];
                     assert!((-1e-4..=1.0 + 1e-4).contains(&g), "m{model} {sr}: gain {g}");
                     max_dg = max_dg.max((g - g_prev).abs());
                     g_prev = g;
+                    if g2.is_none() && i >= at + secs(sr, 0.002) {
+                        g2 = Some(g);
+                    }
                 }
             }
             assert!(max_dg <= 0.05, "m{model} {sr}: choke gain step {max_dg}");
+            let g2 = g2.unwrap_or(0.0);
+            assert!(g2 > 0.3, "m{model} {sr}: choke gain {g2} after 2 ms (fade too short)");
             // and adds no transient: no step after the choke beyond the ringing just before it
             let ringing = max_step(&free[at - 1..quiet]);
             let after = max_step(&x[at - 1..]);
-            assert!(after <= ringing * 1.02, "m{model} {sr}: step {after} after choke vs {ringing} unchoked");
+            assert!(
+                after <= ringing * 1.02,
+                "m{model} {sr}: step {after} after choke vs {ringing} unchoked"
+            );
             assert!(v.is_silent() || peak(&render(&mut v, secs(sr, 0.01))) == 0.0);
+        }
+    }
+}
+
+/// Share of the energy below `fc` Hz: Hann-windowed DFT bins against the Parseval total.
+fn energy_below(x: &[f32], sr: f32, fc: f32) -> f64 {
+    let n = x.len();
+    let y: Vec<f64> = (0..n)
+        .map(|i| x[i] as f64 * (0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / n as f64).cos()))
+        .collect();
+    let total = n as f64 * y.iter().map(|v| v * v).sum::<f64>();
+    let kmax = (fc as f64 * n as f64 / sr as f64) as usize;
+    let mut low = 0.0;
+    for k in 0..=kmax {
+        let w = std::f64::consts::TAU * k as f64 / n as f64;
+        let (s, c) = w.sin_cos();
+        let (mut re, mut im, mut cr, mut ci) = (0.0, 0.0, 1.0f64, 0.0f64);
+        for &v in &y {
+            re += v * cr;
+            im -= v * ci;
+            let nr = cr * c - ci * s;
+            ci = cr * s + ci * c;
+            cr = nr;
+        }
+        let m2 = re * re + im * im;
+        low += if k == 0 { m2 } else { 2.0 * m2 };
+    }
+    low / total
+}
+
+#[test]
+fn cymbal_high_passed() {
+    // a cymbal has no body: below 1 kHz at least 20 dB under the total over the first 200 ms
+    for &sr in &RATES {
+        for &model in &MODELS {
+            let x = hit(VoiceKind::Cymbal, model, sr, 0.2);
+            let share = energy_below(&x, sr, 1000.0);
+            let db = 10.0 * share.log10();
+            assert!(db <= -20.0, "m{model} {sr}: energy below 1 kHz at {db:.1} dB");
         }
     }
 }
@@ -309,11 +426,20 @@ fn model_switch_no_step() {
                 let mut x = render(&mut v, secs(sr, 0.03));
                 v.set_model(to);
                 x.extend(render(&mut v, secs(sr, 0.05)));
-                // the ringing hit continues unchanged; the next hit uses the new model
+                // the ringing hit continues bit-identical to the free hit; the next hit uses the new model
+                let free = hit(kind, from, sr, x.len() as f32 / sr);
+                assert_eq!(x.len(), free.len());
+                assert!(
+                    x == free,
+                    "{kind:?} {from}→{to} {sr}: the ringing hit changed with the model switch"
+                );
                 v.trigger(1.0);
                 x.extend(render(&mut v, secs(sr, 0.3)));
                 let step = max_step(&x);
-                assert!(step <= 1.5 * steady, "{kind:?} {from}→{to} {sr}: step {step} vs steady {steady}");
+                assert!(
+                    step <= 1.5 * steady,
+                    "{kind:?} {from}→{to} {sr}: step {step} vs steady {steady}"
+                );
             }
         }
     }
@@ -326,7 +452,8 @@ fn knob_moves_no_step() {
         for &kind in &VoiceKind::ALL {
             for &(tune, decay, tone, level) in &[(12.0, 1.0, 1.0, 1.0), (-12.0, 0.0, 0.0, 0.2), (0.0, 0.5, 0.0, 0.0)] {
                 // a brighter or higher target legitimately has larger steps of its own
-                let steady = steady_step(kind, model, sr).max(steady_step_at(kind, model, sr, (tune, decay, tone, 1.0)));
+                let steady =
+                    steady_step(kind, model, sr).max(steady_step_at(kind, model, sr, (tune, decay, tone, 1.0)));
                 let mut v = voice(kind, model, sr);
                 v.trigger(1.0);
                 let mut x = render(&mut v, secs(sr, 0.01));
@@ -336,7 +463,10 @@ fn knob_moves_no_step() {
                     x.extend(render(&mut v, 128));
                 }
                 let step = max_step(&x);
-                assert!(step <= 1.5 * steady, "{kind:?} m{model} {tune} {decay} {tone} {level}: step {step} vs {steady}");
+                assert!(
+                    step <= 1.5 * steady,
+                    "{kind:?} m{model} {tune} {decay} {tone} {level}: step {step} vs {steady}"
+                );
             }
         }
     }
@@ -403,24 +533,24 @@ fn drum_voice_table() {
     }
     println!("cost: 2 × 10 s of 11 busy voices in {:?} (sink {sink})", t0.elapsed());
     for &sr in &RATES {
-    println!("--- {sr} Hz");
-    for &kind in &VoiceKind::ALL {
-        for &model in &MODELS {
-            let x = hit(kind, model, sr, 6.0);
-            let f = dominant(&x[secs(sr, 0.02)..secs(sr, 0.25)], sr, 25.0, 12000.0);
-            println!(
-                "{:?} {}: peak {:.3}  rms50ms {:.3}  t40 {:.3} s  dominant {:.1} Hz  max step {:.3}  hf5ms {:.4}",
-                kind,
-                if model == 0 { 808 } else { 909 },
-                peak(&x),
-                rms(&x[..secs(sr, 0.05)]),
-                t40(&x, sr),
-                f,
-                max_step(&x),
-                hf_energy_5ms(&x, sr)
-            );
+        println!("--- {sr} Hz");
+        for &kind in &VoiceKind::ALL {
+            for &model in &MODELS {
+                let x = hit(kind, model, sr, 6.0);
+                let f = dominant(&x[secs(sr, 0.02)..secs(sr, 0.25)], sr, 25.0, 12000.0);
+                println!(
+                    "{:?} {}: peak {:.3}  rms50ms {:.3}  t40 {:.3} s  dominant {:.1} Hz  max step {:.3}  hf5ms {:.4}",
+                    kind,
+                    if model == 0 { 808 } else { 909 },
+                    peak(&x),
+                    rms(&x[..secs(sr, 0.05)]),
+                    t40(&x, sr),
+                    f,
+                    max_step(&x),
+                    hf_energy_5ms(&x, sr)
+                );
+            }
         }
-    }
     }
 }
 
@@ -440,8 +570,14 @@ fn knob_extremes_bounded() {
                         let x = render(&mut v, secs(sr, 15.0));
                         let p = peak(&x);
                         assert!(x.iter().all(|s| s.is_finite()));
-                        assert!(p > 0.02 && p <= 1.5, "{kind:?} m{model} {tune} {decay} {tone}: peak {p}");
-                        assert!(v.is_silent(), "{kind:?} m{model} {tune} {decay} {tone}: rings past 15 s");
+                        assert!(
+                            p > 0.02 && p <= 1.5,
+                            "{kind:?} m{model} {tune} {decay} {tone}: peak {p}"
+                        );
+                        assert!(
+                            v.is_silent(),
+                            "{kind:?} m{model} {tune} {decay} {tone}: rings past 15 s"
+                        );
                     }
                 }
             }
