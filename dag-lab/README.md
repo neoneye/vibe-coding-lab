@@ -31,6 +31,7 @@ moved apart and back.
 | Envelope | Gate | A Level | attack, decay, sustain, release, amount; triggers on a rising edge through 0.5 |
 | Amp | Audio, Level | A Audio | gain; with Level connected: audio x level x gain |
 | Mixer | Audio 1-4 | A Audio | level 1-4 |
+| Math | A, B | A Out | operation (13, see [Math](#math)), B value (used when B is empty) |
 | Filter | Audio, Cutoff mod | A Low-pass, B High-pass, C Band-pass, D Notch | cutoff, resonance, mod depth |
 | Compressor | Audio, Sidechain | A Audio, B Gain reduction | threshold, ratio, knee, attack, release, makeup; detects on Sidechain when connected |
 | Reverb | Audio | A Mix, B Wet | size, damping, pre-delay, mix |
@@ -139,6 +140,31 @@ column), its outputs go to voice 0 only, so the drums play once whatever the Key
   - Tests: Sound check (each voice in turn), Accent ladder, Hat choke, Shuffle test.
 
 The pattern is saved with the patch (2 bits a step, packed into 44 hidden integer parameters).
+
+## Math
+
+One node, two inputs, one result per sample, for sound and for control signals alike: multiply two
+oscillators for ring modulation, double a Keyboard's Pitch for an octave up, add an offset in Hz, turn an
+envelope into a gate with Greater. It runs per voice like Amp and Filter.
+
+| Operation | Result |
+|---|---|
+| Add, Subtract, Multiply | A + B, A − B, A × B |
+| Divide | A ÷ B; 0 when B is 0 |
+| Min, Max, Average | min(A, B), max(A, B), (A + B) / 2 |
+| Length | √(A² + B²) |
+| Difference | \|A − B\| |
+| Modulo | A mod B, wrapped into [0, B) like a floor; 0 when B is 0 |
+| Greater, Less | 1 when A > B (A < B), else 0 |
+| Power | sign(A) · \|A\|^B (a waveshaper on audio); 0 when A is 0 |
+
+- **B value**: when nothing feeds B, the knob stands in (−1000 to 1000; type fine values such as 0.5 into the
+  number box). The grid label then shows it, e.g. `Math · A × 0.5`; with B connected it reads `Math · A × B`.
+  An empty A reads 0.
+- A new Math node is Multiply with B value 1, so dropping it under a signal passes the signal through.
+- Switching the operation while audio plays crossfades over 10 ms; plugging or unplugging B glides from the
+  last B value over 10 ms; the knob is smoothed. A result that is not a number (NaN, ∞) gives 0. Values are not
+  clamped (control signals may be large); the limiter on the master protects the speakers.
 
 ## Playing
 

@@ -599,6 +599,16 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABhAIlYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
         DRUM_VOICES.forEach((v, k) => { for (let h = 0; h < 4; h++) ps.push(P('pw' + k + '_' + h, v.label + ' pattern ' + h, 0, 65535, 0, '', 'lin', { step: 1, hidden: true })); });
         return ps;
     };
+    // Math node operations, in the engine's index order (nodes/math.rs): name and formula text.
+    const MATH_OPS = [
+        { name: 'Add', sym: (a, b) => `${a} + ${b}` }, { name: 'Subtract', sym: (a, b) => `${a} − ${b}` },
+        { name: 'Multiply', sym: (a, b) => `${a} × ${b}` }, { name: 'Divide', sym: (a, b) => `${a} ÷ ${b}` },
+        { name: 'Min', sym: (a, b) => `min(${a}, ${b})` }, { name: 'Max', sym: (a, b) => `max(${a}, ${b})` },
+        { name: 'Average', sym: (a, b) => `avg(${a}, ${b})` }, { name: 'Length', sym: (a, b) => `√(${a}² + ${b}²)` },
+        { name: 'Difference', sym: (a, b) => `|${a} − ${b}|` }, { name: 'Modulo', sym: (a, b) => `${a} mod ${b}` },
+        { name: 'Greater', sym: (a, b) => `${a} > ${b}` }, { name: 'Less', sym: (a, b) => `${a} < ${b}` },
+        { name: 'Power', sym: (a, b) => `${a} ^ ${b}` },
+    ];
     const NODE_TYPES = {
         keyboard: { code: 0, label: 'Keyboard', category: 'source', slots: [],
             outputs: [{ name: 'Pitch', kind: 'pitch', domain: 'audio' }, { name: 'Gate', kind: 'gate', domain: 'audio' }, { name: 'Velocity', kind: 'level', domain: 'audio' }],
@@ -627,6 +637,8 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABhAIlYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
                 P('attack', 'Attack', 0.1, 200, 5, 'ms', 'log'), P('release', 'Release', 10, 2000, 150, 'ms', 'log'), P('makeup', 'Makeup', 0, 24, 6, 'dB')] },
         reverb: { code: 8, label: 'Reverb', category: 'effect', slots: ['Audio'], outputs: [A_OUT('Mix'), A_OUT('Wet')],
             params: [P('size', 'Size', 0, 1, 0.6), P('damping', 'Damping', 0, 1, 0.4), P('predelay', 'Pre-delay', 0, 200, 20, 'ms'), P('mix', 'Mix', 0, 1, 0.3)] },
+        math: { code: 11, label: 'Math', category: 'control', slots: ['A', 'B'], outputs: [A_OUT('Out')],
+            params: [P('op', 'Operation', 0, 12, 2, '', 'lin', { step: 1, options: MATH_OPS.map((o) => o.name) }), P('b', 'B value', -1000, 1000, 1)] },
         output: { code: 9, label: 'Output', category: 'output', slots: ['Audio'], outputs: [], params: [P('volume', 'Volume', 0, 1, 0.7)] },
     };
 
@@ -1127,14 +1139,15 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABhAIlYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
     }
 
     // ---------------------------------------------------------------- labels
-    const SHORT = { keyboard: 'Keyboard', drums: 'Drum Machine', osc: 'Osc', mic: 'Mic', env: 'Env', amp: 'Amp', mix: 'Mix', filter: 'Filter', comp: 'Comp', reverb: 'Reverb', output: 'Output' };
+    const SHORT = { keyboard: 'Keyboard', drums: 'Drum Machine', osc: 'Osc', mic: 'Mic', env: 'Env', amp: 'Amp', mix: 'Mix', filter: 'Filter', comp: 'Comp', reverb: 'Reverb', math: 'Math', output: 'Output' };
     const fmtHz = (f) => (f >= 1000 ? String(f >= 10000 ? Math.round(f / 1000) : parseFloat((f / 1000).toFixed(1))) + ' kHz'
         : String(f >= 10 ? Math.round(f) : parseFloat(f.toPrecision(2))) + ' Hz');
     const pct = (v) => Math.round(v * 100) + '%';
     const WAVE_SHORT = ['sine', 'saw', 'sqr', 'noise'];
 
     // Node label on the grid: the type (or the user's own name) plus its key setting, e.g. "Osc saw 220 Hz".
-    function nodeLabel(n) {
+    // `ctx.bConnected` (Math): whether slot B has an input; when not, the label shows the B-value knob.
+    function nodeLabel(n, ctx) {
         const t = NODE_TYPES[n.type], p = n.params;
         let setting = '';
         switch (n.type) {
@@ -1159,6 +1172,12 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABhAIlYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
             }
             case 'osc': {
                 setting = (WAVE_SHORT[p.wave] || '') + (p.wave === 3 ? '' : ' ' + fmtHz(p.freq));
+                break;
+            }
+            case 'math': {
+                const op = MATH_OPS[p.op] || MATH_OPS[2];
+                const b = ctx && ctx.bConnected === false ? String(parseFloat(Number(p.b).toPrecision(3))) : 'B';
+                setting = '· ' + op.sym('A', b);
                 break;
             }
             case 'mic': setting = p.enabled ? 'on' : 'off'; break;
@@ -1586,6 +1605,29 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABhAIlYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
             eq(drumPresetMenu(n), { value: '1', edited: '' }, 're-picking House reverts the edits');
             n.params.preset = 17; eq(drumPresetMenu(n), { value: '0', edited: '' }, 'past the table');
         };
+        T.math_type = () => {
+            const t = NODE_TYPES.math;
+            eq([t.code, t.label, t.category, t.slots], [11, 'Math', 'control', ['A', 'B']]);
+            eq(t.outputs.map((o) => [o.name, o.kind, o.domain]), [['Out', 'audio', 'audio']]);
+            eq(t.params.map((p) => [p.key, p.min, p.max, p.def]), [['op', 0, 12, 2], ['b', -1000, 1000, 1]]);
+            eq(t.params[0].options, ['Add', 'Subtract', 'Multiply', 'Divide', 'Min', 'Max', 'Average', 'Length', 'Difference', 'Modulo', 'Greater', 'Less', 'Power']);
+            eq(MATH_OPS.map((o) => o.sym('A', 'B')), ['A + B', 'A − B', 'A × B', 'A ÷ B', 'min(A, B)', 'max(A, B)', 'avg(A, B)', '√(A² + B²)', '|A − B|', 'A mod B', 'A > B', 'A < B', 'A ^ B']);
+        };
+        T.math_label = () => {
+            const n = nd('math', 0, 0, 4, 1);
+            eq(nodeLabel(n), 'Math · A × B');
+            n.params.b = 0.5; eq(nodeLabel(n, { bConnected: false }), 'Math · A × 0.5');
+            n.params.op = 7; eq(nodeLabel(n), 'Math · √(A² + B²)');
+            n.params.op = 0; n.params.b = 100; eq(nodeLabel(n, { bConnected: false }), 'Math · A + 100');
+            n.params.b = 1 / 3; eq(nodeLabel(n, { bConnected: false }), 'Math · A + 0.333');
+            n.params.b = -2; n.params.op = 1; eq(nodeLabel(n, { bConnected: false }), 'Math · A − -2');
+        };
+        T.math_defaults = () => {
+            const ns = loadNodes([raw({ id: 1, type: 'math', params: {} })]);
+            eq([ns[0].params.op, ns[0].params.b], [2, 1]);
+            const old = loadNodes([raw({ id: 1, type: 'amp', params: { gain: 0.5 } })]);
+            eq([old.length, old[0].type, old[0].params.gain], [1, 'amp', 0.5]);
+        };
         T.load_patch_partial_drums = () => {
             const ns = loadNodes([raw({ id: 1, type: 'drums', params: { run: 0, tempo: 90, pw2_1: 5 } })]);
             const p = ns[0].params;
@@ -1596,7 +1638,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABhAIlYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
         T.categories_match_spec = () => {
             const cat = {};
             for (const [k, t] of Object.entries(NODE_TYPES)) (cat[t.category] = cat[t.category] || []).push(k);
-            eq(cat, { source: ['keyboard', 'osc', 'mic', 'drums'], control: ['env', 'amp', 'mix'], effect: ['filter', 'comp', 'reverb'], output: ['output'] });
+            eq(cat, { source: ['keyboard', 'osc', 'mic', 'drums'], control: ['env', 'amp', 'mix', 'math'], effect: ['filter', 'comp', 'reverb'], output: ['output'] });
         };
         T.node_label = () => {
             const n = (type, params) => Object.assign(makeNode(type, 0, 0, 1), { params: Object.assign(makeNode(type, 0, 0, 1).params, params || {}) });
@@ -2143,7 +2185,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABhAIlYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
             return r;
         }
     }
-    globalThis.SynthCore = { NODE_TYPES, GRID, MAX_NODES, makeNode, nodeLabel, LOOPS, encodeLoops, DRUM_VOICES, DRUM_PRESETS, drumStep, setDrumStep, drumPresetParams, drumPresetPick, drumPresetGroups, drumPresetEdited, drumPresetName, drumPresetMenu, drumCellNext, drumGridColumn, drumGridBands, resolveGraph, encodeGraph, KEYMAP, BASE_NOTE, noteForCode, stepOctave, pianoCLabel, HeldKeys, keysVelocity, loopPickParams, loopGroups, remapPicksForDuplicate, loadPatch, demoPatch, SynthTests, EngineDriver };
+    globalThis.SynthCore = { NODE_TYPES, MATH_OPS, GRID, MAX_NODES, makeNode, nodeLabel, LOOPS, encodeLoops, DRUM_VOICES, DRUM_PRESETS, drumStep, setDrumStep, drumPresetParams, drumPresetPick, drumPresetGroups, drumPresetEdited, drumPresetName, drumPresetMenu, drumCellNext, drumGridColumn, drumGridBands, resolveGraph, encodeGraph, KEYMAP, BASE_NOTE, noteForCode, stepOctave, pianoCLabel, HeldKeys, keysVelocity, loopPickParams, loopGroups, remapPicksForDuplicate, loadPatch, demoPatch, SynthTests, EngineDriver };
 })();
 </script>
 
@@ -2166,6 +2208,8 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABhAIlYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
     let nodes = loadSavedPatch();
     let nextId = nodes.reduce((m, n) => Math.max(m, n.id), 0) + 1;
     let resolved = SynthCore.resolveGraph(nodes); // {order, links, extras, live} as of the last rewire
+    // A node's label as the grid and inspector show it (a Math node shows the B knob when B is empty).
+    const labelOf = (n) => SynthCore.nodeLabel(n, n.type === 'math' ? { bConnected: !!(resolved.links[n.id] || [])[1] } : undefined);
     let tapId = null; // node whose output the scope shows (the inspector sets it)
 
     // UI State
@@ -2478,7 +2522,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABhAIlYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
 
             const leftActive = isResizing && resizeTargetId === node.id && resizeDir === 'left';
             const rightActive = isResizing && resizeTargetId === node.id && resizeDir === 'right';
-            const label = SynthCore.nodeLabel(node);
+            const label = labelOf(node);
             el.title = nodeTitle(node, label);
             const left = document.createElement('div');
             left.className = `resize-handle left${leftActive ? ' active' : ''}`;
@@ -2578,7 +2622,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABhAIlYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
     function updateNodeLabel(node) {
         const nodeEl = contentLayer.querySelector(`.node[data-id="${node.id}"]`);
         if (!nodeEl) return;
-        const label = SynthCore.nodeLabel(node);
+        const label = labelOf(node);
         nodeEl.querySelector('.label').textContent = label;
         nodeEl.title = nodeTitle(node, label);
     }
@@ -2622,7 +2666,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABhAIlYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
         const node = byIdOf(id);
         if (!node) return 'gone';
         const srcs = [...(resolved.links[id] || []).map(l => l && l.srcId), ...(resolved.extras[id] || [])]
-            .map(s => { const n = s == null ? null : byIdOf(s); return n ? SynthCore.nodeLabel(n) : '-'; });
+            .map(s => { const n = s == null ? null : byIdOf(s); return n ? labelOf(n) : '-'; });
         return JSON.stringify([id, node.type, resolved.links[id], resolved.extras[id], srcs]);
     }
 
@@ -3074,10 +3118,10 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABhAIlYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
             if (!src) {
                 row.append(el('span', 'src none', '—'), el('span'));
             } else {
-                const name = el('span', 'src', SynthCore.nodeLabel(src));
+                const name = el('span', 'src', labelOf(src));
                 name.title = name.textContent;
                 const sel = document.createElement('select');
-                sel.setAttribute('aria-label', `Output of ${SynthCore.nodeLabel(src)} feeding ${slot}`);
+                sel.setAttribute('aria-label', `Output of ${labelOf(src)} feeding ${slot}`);
                 NODE_TYPES[src.type].outputs.forEach((o, j) => sel.appendChild(new Option(`${letter(j)} ${o.name}`, String(j))));
                 sel.value = String(l.out);
                 sel.addEventListener('change', () => {
@@ -3094,7 +3138,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABhAIlYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
             const src = byIdOf(sid);
             if (!src) continue;
             const row = el('div', 'irow extra');
-            const name = el('span', null, '× ' + SynthCore.nodeLabel(src));
+            const name = el('span', null, '× ' + labelOf(src));
             name.title = name.textContent;
             row.append(name, el('span', null, NODE_TYPES[src.type].outputs.length ? 'no free input' : 'has no output'));
             root.appendChild(row);
@@ -3389,7 +3433,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABhAIlYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
         const now = performance.now();
         if (s.bad && s.bad.length) {
             badUntil = now + 2000;
-            const names = s.bad.map(id => { const n = byIdOf(id); return n ? SynthCore.nodeLabel(n) : '#' + id; });
+            const names = s.bad.map(id => { const n = byIdOf(id); return n ? labelOf(n) : '#' + id; });
             badge.textContent = 'NaN/Inf: ' + names.join(', ');
             badge.title = 'These nodes produced non-finite samples; their output is zeroed.\n' + names.join('\n');
         }

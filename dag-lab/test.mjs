@@ -697,6 +697,77 @@ if (!w || !w[1]) {
         checks.push([`drum_audio_on_restart: step ${A.before} before the audio-on loop table, ${A.seq[0]} on the next block (Keyboard pitch ${B.before.toFixed(2)} -> ${B.seq[0].toFixed(2)} Hz = C4); drum step 1 at block ${firstDrum1}, Keyboard E4 at block ${firstE4} (both 46: sample 6000)`,
           A.before === 7 && A.seq[0] === 0 && Math.abs(B.seq[0] - 261.63) < 0.5 && firstDrum1 === 46 && firstE4 === 46]);
       }
+      // Math node (two inputs, one operation; B falls back to the B-value knob when its slot is empty).
+      {
+        const OSC = (id, x, y, w, freq, level) => { const n = makeNode("osc", x, y, id); n.w = w; Object.assign(n.params, { wave: 0, freq, level }); return n; };
+        const tapRun = (d, blocks) => { const x = new Float32Array(blocks * 128); for (let i = 0; i < blocks; i++) { d.render(128, null); x.set(bank(), i * 128); } return x; };
+        const mag = (x, f, sr = 48000) => { let re = 0, im = 0; for (let i = 0; i < x.length; i++) { const ph = 2 * Math.PI * f * i / sr; re += x[i] * Math.cos(ph); im -= x[i] * Math.sin(ph); } return 2 * Math.hypot(re, im) / x.length; };
+        // math_ring_mod: sines 300 Hz x 200 Hz (level 0.5 each) -> sum and difference tones at 500 and 100 Hz (0.125 each).
+        {
+          const a = OSC(1, 0, 0, 4, 300, 0.5), b = OSC(2, 4, 0, 4, 200, 0.5), m = makeNode("math", 0, 1, 3), o = makeNode("output", 0, 2, 4);
+          m.w = 8; o.w = 8;
+          const ns = [a, b, m, o], d = new EngineDriver(instance, 48000);
+          d.handle({ t: "graph", buf: graphOf(ns) }); d.handle({ t: "tap", id: 3, out: 0 });
+          tapRun(d, 40);
+          const x = tapRun(d, 375); // 1 s
+          const [m100, m500, m200, m300] = [100, 500, 200, 300].map((f) => mag(x, f));
+          checks.push([`math_ring_mod: 100 Hz ${m100.toFixed(4)}, 500 Hz ${m500.toFixed(4)} (~0.125); 200 Hz ${m200.toExponential(1)}, 300 Hz ${m300.toExponential(1)} (< 1e-3)`,
+            Math.abs(m100 - 0.125) < 0.005 && Math.abs(m500 - 0.125) < 0.005 && m200 < 1e-3 && m300 < 1e-3]);
+        }
+        // math_pitch_double: Keyboard Pitch -> Math (Multiply, B empty, knob 2) -> Oscillator Pitch slot: the oscillator
+        // plays an octave above the same chain with knob 1.
+        {
+          const freqOf = (bKnob) => {
+            const kb = makeNode("keyboard", 0, 0, 1), m = makeNode("math", 0, 1, 2), os = makeNode("osc", 0, 2, 3), o = makeNode("output", 0, 3, 4);
+            kb.params.voices = 1; m.params.b = bKnob; Object.assign(os.params, { wave: 0, level: 0.5 });
+            const ns = [kb, m, os, o], d = new EngineDriver(instance, 48000);
+            d.handle({ t: "graph", buf: graphOf(ns) }); d.handle({ t: "tap", id: 3, out: 0 });
+            d.handle({ t: "on", note: 57, velocity: 1 });
+            tapRun(d, 40);
+            const x = tapRun(d, 375);
+            let up = 0; for (let i = 1; i < x.length; i++) if (x[i - 1] < 0 && x[i] >= 0) up++;
+            return up; // crossings in 1 s ~ Hz
+          };
+          const f1 = freqOf(1), f2 = freqOf(2);
+          checks.push([`math_pitch_double: knob 1 -> ${f1} Hz, knob 2 -> ${f2} Hz (A3 220 -> 440)`, Math.abs(f1 - 220) <= 1 && Math.abs(f2 - 440) <= 1]);
+        }
+        // math_op_switch_seam: Multiply -> Max -> Subtract on two sines through the driver queue while playing:
+        // the Math tap never steps more than 0.05 (the 10 ms crossfade).
+        {
+          const a = OSC(1, 0, 0, 4, 220, 0.45), b = OSC(2, 4, 0, 4, 330, 0.4), m = makeNode("math", 0, 1, 3), o = makeNode("output", 0, 2, 4);
+          m.w = 8; o.w = 8;
+          const ns = [a, b, m, o], d = new EngineDriver(instance, 48000), q = [];
+          d.handle({ t: "graph", buf: graphOf(ns) }); d.handle({ t: "tap", id: 3, out: 0 });
+          let prev = 0, step = 0, peak = 0;
+          for (let i = 0; i < 300; i++) {
+            if (i === 100) EngineDriver.enqueue(q, { t: "param", id: 3, index: 0, value: 5 });
+            if (i === 200) EngineDriver.enqueue(q, { t: "param", id: 3, index: 0, value: 1 });
+            EngineDriver.drain(q, (msg) => d.handle(msg));
+            d.render(128, null);
+            for (const v of bank()) { if (i > 0) step = Math.max(step, Math.abs(v - prev)); prev = v; peak = Math.max(peak, Math.abs(v)); }
+          }
+          checks.push([`math_op_switch_seam: max step ${step.toFixed(4)} < 0.05 across two switches (peak ${peak.toFixed(3)})`, step < 0.05 && peak > 0.3]);
+        }
+        // math_poly: Keyboard (Voices 1 / 4) -> [Osc on Pitch | Math "Gate x 1" on Gate] -> Math "Osc x Gate" -> Output, one
+        // held note: both Math nodes run per voice (x4) and the master is the same as with one voice.
+        {
+          const master = (voices) => {
+            const kb = makeNode("keyboard", 0, 0, 1), os = makeNode("osc", 0, 1, 2), g = makeNode("math", 4, 1, 5), m = makeNode("math", 0, 2, 3), o = makeNode("output", 0, 3, 4);
+            kb.w = 8; m.w = 8; o.w = 8; kb.params.voices = voices; g.pick[1] = 1; Object.assign(os.params, { wave: 0, level: 0.5 });
+            const ns = [kb, os, g, m, o], d = new EngineDriver(instance, 48000);
+            d.handle({ t: "graph", buf: graphOf(ns) });
+            d.handle({ t: "on", note: 57, velocity: 1 });
+            const x = new Float32Array(200 * 128);
+            for (let i = 0; i < 200; i++) x.set(d.render(128, null), i * 128);
+            const r = resolveGraph(ns);
+            return { x, mv: r.voices[3], gv: r.voices[5], gateIn: r.links[3][1] && r.links[3][1].srcId === 5 };
+          };
+          const one = master(1), four = master(4);
+          let diff = 0; for (let i = 0; i < one.x.length; i++) diff = Math.max(diff, Math.abs(one.x[i] - four.x[i]));
+          checks.push([`math_poly: both Math nodes run x${four.mv}/x${four.gv} under Voices 4; master differs from Voices 1 by ${diff.toExponential(2)} (< 1e-5), peak ${peakOf(one.x).toFixed(3)}`,
+            four.mv === 4 && four.gv === 4 && one.gateIn && diff < 1e-5 && peakOf(one.x) > 0.05]);
+        }
+      }
     }
     for (const [n, p] of checks) { console.log((p ? "PASS wasm " : "FAIL wasm ") + n); if (!p) ok = false; }
   } catch (e) {
