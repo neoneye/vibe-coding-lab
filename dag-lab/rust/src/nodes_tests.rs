@@ -1288,3 +1288,18 @@ fn loop_no_drift() {
     let want: Vec<usize> = (0..40).map(|p| ((p as f64 * 4.0 + beat as f64) * spb).round() as usize).collect();
     assert_eq!(ons, want);
 }
+
+#[test]
+fn math_in_engine() {
+    use crate::nodes::TYPE_MATH;
+    for &sr in &RATES {
+        let mut e = Engine::new(sr);
+        e.set_graph(&graph(&[konst(1.0, 6.0), konst(2.0, 3.0), (3.0, TYPE_MATH, vec![3.0, 4.0], vec![(1.0, 0.0), (2.0, 0.0)])]));
+        e.set_tap(3, 0);
+        let y = render(&mut e, secs(sr, 0.1));
+        assert!((y[y.len() - 1] - 2.0).abs() < 1e-6, "{sr}: 6 ÷ 3, got {}", y[y.len() - 1]);
+        e.set_graph(&graph(&[konst(1.0, 6.0), konst(2.0, 3.0), (3.0, TYPE_MATH, vec![3.0, 4.0], vec![(1.0, 0.0), NONE])]));
+        let y = render(&mut e, secs(sr, 0.2));
+        assert!((y[y.len() - 1] - 1.5).abs() < 1e-4, "{sr}: 6 ÷ knob 4, got {}", y[y.len() - 1]);
+    }
+}
