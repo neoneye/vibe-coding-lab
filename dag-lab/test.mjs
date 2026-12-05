@@ -405,6 +405,8 @@ if (!w || !w[1]) {
       const maxStep = (x, from = 0, to = x.length, prev = 0) => { let m = 0; for (let i = from; i < to; i++) { m = Math.max(m, Math.abs(x[i] - (i ? x[i - 1] : prev))); } return m; };
       const peakOf = (x, from = 0, to = x.length) => { let m = 0; for (let i = from; i < to; i++) m = Math.max(m, Math.abs(x[i])); return m; };
 
+      const rms = (x, from, n = 48) => { let a = 0; const e = Math.min(x.length, from + n); for (let i = from; i < e; i++) a += x[i] * x[i]; return Math.sqrt(a / Math.max(1, e - from)); };
+
       // drum_presets_render: every preset, Output tap (id 2), 4 s.
       {
         const rows = [], bad = [];
@@ -447,39 +449,58 @@ if (!w || !w[1]) {
         checks.push([`drum_onsets_on_grid: House (shuffle ${full.ns[0].params.shuffle}) at 120 BPM, kick onsets ${ons.join(",")} within +-1 of 24000 n`, isHouse && ons.every((o, n) => Math.abs(o - 24000 * n) <= 1)]);
       }
 
-      // drum_edit_mid_play: at step >= 9 of a House pass, pattern words are sent through the driver. The edits touch
-      // steps that already played this pass (and clear steps still ahead of a ringing hat), so no new attack
-      // falls inside the measured window. Pass A taps the Output (samples), pass B taps the drum (step readout);
-      // both are the same deterministic run.
+      // drum_edit_mid_play: at step 9 of a House pass (124 BPM, 16 steps), pattern words go through the driver queue:
+      // kick word 0 with step 0 demoted from accent to hit (audible at the next bar's step 0), open-hat word 1 cleared
+      // (steps 10 and 14 vanish) and closed-hat word 1 cleared (step 15 vanishes). Pass A taps the Output (samples),
+      // pass B taps the drum (step readout); base passes are the same run without the edits. Everything is
+      // deterministic, so: the edited audio is bit-identical to base until the first changed hit (no click from the
+      // edit itself), then differs (the edit is audible), and the step readout never deviates from the base run.
       {
+        const idxs = ["pw0_0", "pw8_1", "pw7_1"].map(pi);
         const edits = [
-          { t: "param", id: 1, index: pi("pw0_0"), value: 0xAAAA },  // kick steps 0..7 -> accents (already played)
-          { t: "param", id: 1, index: pi("pw1_0"), value: 0xAAAA },  // snare steps 0..7
-          { t: "param", id: 1, index: pi("pw8_1"), value: 0 },       // open hat steps 8..15 cleared (ahead)
-          { t: "param", id: 1, index: pi("pw7_1"), value: 0 },       // closed hat steps 8..15 cleared (ahead)
+          { t: "param", id: 1, index: pi("pw0_0"), value: 0x101 },   // kick: step 0 hit (was accent), step 4 hit
+          { t: "param", id: 1, index: pi("pw8_1"), value: 0 },       // open hat steps 8..15 cleared (10, 14 ahead)
+          { t: "param", id: 1, index: pi("pw7_1"), value: 0 },       // closed hat steps 8..15 cleared (15 ahead)
         ];
+        const N = 800;
         const pass = (tapId, editBlock) => {
-          const ns = drumRig(0), d = new EngineDriver(instance, 48000);
-          d.handle({ t: "graph", buf: graphOf(ns) });
-          d.handle({ t: "tap", id: tapId, out: 0 });
-          const x = new Float32Array(520 * 128), steps = [];
-          for (let i = 0; i < 520; i++) {
-            if (i === editBlock) for (const m of edits) d.handle(m);
+          const ns = drumRig(0), d = new EngineDriver(instance, 48000), q = [];
+          const send = (m) => EngineDriver.enqueue(q, m);
+          send({ t: "graph", buf: graphOf(ns) }); send({ t: "tap", id: tapId, out: 0 });
+          const x = new Float32Array(N * 128), steps = [];
+          for (let i = 0; i < N; i++) {
+            if (i === editBlock) for (const m of edits) send(m);
+            EngineDriver.drain(q, (m) => d.handle(m));
             d.render(128, null); x.set(bank(), i * 128); steps.push(d.stats().step);
           }
           return { x, steps };
         };
         const probe = pass(1, -1);
-        const eb = probe.steps.findIndex((v) => v >= 9); // 124 BPM: 6048 samples per step, so about block 430
-        const A = pass(2, eb), B = pass(1, eb);
-        const lo = eb * 128 - 600, hi = Math.min(A.x.length, eb * 128 + 3000);
-        const around = maxStep(A.x, lo, hi);
-        const base = pass(2, -1);
-        const sameAudio = A.x.slice(0, eb * 128).every((v, i) => v === base.x[i]);
-        let jumpBack = false;
-        for (let i = 1; i < B.steps.length; i++) if (B.steps[i - 1] > B.steps[i] && !(B.steps[i - 1] === 15 && B.steps[i] === 0)) jumpBack = true;
-        const same = B.steps.every((v, i) => v === probe.steps[i]); // the edit does not move the step either
-        checks.push([`drum_edit_mid_play: edit at block ${eb} (step ${probe.steps[eb]}), step readout identical to the unedited run (${same}), no jump back (${!jumpBack}), Output-tap max step ${around.toFixed(4)} < 0.05`, eb > 0 && !jumpBack && same && sameAudio && around < 0.05 && A.x.length > hi - 1]);
+        const eb = probe.steps.findIndex((v) => v >= 9);
+        const A = pass(2, eb), B = pass(1, eb), base = pass(2, -1);
+        const diff = (i) => Math.abs(A.x[i] - base.x[i]);
+        const firstDiff = (from) => { let i = from; while (i < A.x.length && diff(i) <= 1e-9) i++; return i; };
+        // blocks where the step readout first shows 10 and then 0 (next bar) after the edit
+        const b10 = probe.steps.findIndex((v, i) => i >= eb && v === 10), b0 = probe.steps.findIndex((v, i) => i > eb && v === 0);
+        const d1 = firstDiff(eb * 128);                 // first changed sample: the missing open hat at step 10
+        const hatGone = d1 >= (b10 - 1) * 128 && d1 <= b10 * 128 + 128 && peakOf(Float32Array.from(A.x.map((v, i) => v - base.x[i])), d1, d1 + 3000) > 0.005;
+        const kickDiffPeak = (() => { let m = 0; for (let i = (b0 - 1) * 128; i < Math.min(A.x.length, b0 * 128 + 4000); i++) m = Math.max(m, diff(i)); return m; })();
+        // step bound: edited audio between the edit and the next bar's kick attack (the one deliberate new attack)
+        // (the House pattern has its own attacks at step 12, so the bound is on what the edit changes: edited - base)
+        const dsig = Float32Array.from(A.x.map((v, i) => v - base.x[i]));
+        // (a) the edit itself: the difference to base is exactly zero from just before the edit to the first removed
+        // hit, so the edit cannot click. (b) after that the House pattern has its own noisy hat/clap attacks (steps
+        // above 0.05 are natural there), so the bound is relative: the edited signal never steps harder than base
+        // does over the same samples (up to the next-bar kick, the one new attack).
+        let around = 0;
+        for (let i = Math.max(1, eb * 128 - 600); i < d1; i++) around = Math.max(around, Math.abs(dsig[i] - dsig[i - 1]));
+        const hi = (b0 - 1) * 128;
+        const editedStep = maxStep(A.x, d1, hi), baseStep = maxStep(base.x, d1, hi);
+        let jump = false;
+        for (let i = 1; i < B.steps.length; i++) { const dd = (B.steps[i] - B.steps[i - 1] + 16) % 16; if (dd > 1 || B.steps[i] < 0) jump = true; }
+        const same = B.steps.every((v, i) => v === probe.steps[i]);
+        checks.push([`drum_edit_mid_play: indices ${idxs.join(",")} valid, edit at block ${eb} (step ${probe.steps[eb]}); audio bit-identical to base until sample ${d1} (hat at step 10 ~ block ${b10}), hat gone ${hatGone}, next-bar kick differs by ${kickDiffPeak.toFixed(3)}; step readout = base (${same}), never skips/rewinds (${!jump}); edit-to-first-change difference step ${around.toFixed(4)} < 0.05, edited max step ${editedStep.toFixed(4)} <= base ${baseStep.toFixed(4)} afterwards`,
+          idxs.every((v) => v >= 0) && eb > 0 && b10 > eb && b0 > b10 && hatGone && kickDiffPeak > 0.01 && same && !jump && around < 0.05 && editedStep <= baseStep + 1e-9]);
       }
 
       // drum_preset_restart: a Low Tom rings from the old pattern (a smooth tail, unlike a cymbal whose own
@@ -509,9 +530,38 @@ if (!w || !w[1]) {
         checks.push([`drum_preset_restart: ${DRUM_PRESETS[idx].name} (no Low Tom): step ${st} -> ${r1.st} = 0, Low Tom tail ${ringBefore.toFixed(3)} -> ${ringAfter.toFixed(3)} not cut, max step ${stepAround.toFixed(4)} <= 0.05 (steady ${steadyStep.toFixed(4)})`, idx >= 0 && st > 0 && r1.st === 0 && ringBefore > 0.02 && ringAfter > 0.5 * ringBefore && stepAround <= 0.05]);
       }
 
+      // drum_preset_restart (cymbal): the same pick with a ringing Cymbal tapped. The new preset (picked so it has no
+      // cymbal hit at all) does not retrigger it, so its tail must run through the restart: RMS in 1 ms windows
+      // around the restart stays on the decay curve (no window < 40 % of the one before it, and the 20 ms after is
+      // within 50-110 % of the 20 ms before).
+      {
+        const idx = DRUM_PRESETS.findIndex((pr) => !/[xX]/.test(pr.rows.cym || ""));
+        const pp = drumPresetParams(DRUM_PRESETS[idx], idx);
+        const ns = drumRig(null, (dr) => { Object.assign(dr.params, { tempo: 60, length: 16, cymLevel: 1, cymDecay: 1 }); setDrumStep(dr, 9, 0, 2); });
+        const d = new EngineDriver(instance, 48000), q = [];
+        const send = (m) => EngineDriver.enqueue(q, m);
+        const block = () => { EngineDriver.drain(q, (m) => d.handle(m)); d.render(128, null); return { st: d.stats().step, t: Array.from(bank()) }; };
+        send({ t: "graph", buf: graphOf(ns) }); send({ t: "tap", id: 1, out: 10 });
+        const cym = [];
+        let st = -2;
+        for (let i = 0; i < 100; i++) { const r = block(); st = r.st; cym.push(...r.t); }
+        const at = cym.length;
+        for (const [k, v] of Object.entries(pp)) send({ t: "param", id: 1, index: pi(k), value: v });
+        send({ t: "restart", id: 1 });
+        const r1 = block(); cym.push(...r1.t);
+        for (let j = 0; j < 40; j++) cym.push(...block().t);
+        const x = Float32Array.from(cym);
+        let worst = 1;
+        for (let k = at - 480; k < at + 40 * 128 - 96; k += 48) worst = Math.min(worst, rms(x, k + 48) / Math.max(1e-9, rms(x, k)));
+        const ratio = rms(x, at, 960) / rms(x, at - 960, 960);
+        checks.push([`drum_preset_restart_cymbal: ${DRUM_PRESETS[idx].name} (no cymbal): step ${st} -> ${r1.st}; Cymbal RMS worst 1 ms window ratio ${worst.toFixed(2)} >= 0.4, 20 ms after / 20 ms before ${ratio.toFixed(2)} in [0.5, 1.1]`, idx >= 0 && r1.st === 0 && worst >= 0.4 && ratio >= 0.5 && ratio <= 1.1]);
+      }
+
       // drum_delete_fades: delete the machine under a ringing voice; master (render output) max step, silent in 100 ms.
       // A Low Tom (smooth tail) is held to the brief's absolute < 0.05. A cymbal's own sample-to-sample step at
-      // full level is far above 0.05 (broadband noise), so the cymbal is held to its own steady-state step.
+      // full level is far above 0.05 (broadband noise), so the cymbal is held to its own steady-state step AND to a
+      // level envelope: RMS in 1 ms windows right after the delete stays up (a hard cut would drop to 0 in one window)
+      // and then falls over the ~20 ms fade to silence.
       {
         const trial = (setup, ring) => {
           const dr = makeNode("drums", 0, 0, 1), o = makeNode("output", 0, 1, 2);
@@ -520,18 +570,25 @@ if (!w || !w[1]) {
           const ns = [dr, o], d = new EngineDriver(instance, 48000);
           d.handle({ t: "graph", buf: graphOf(ns) });
           let prev = 0;
-          const rend = (blocks) => { let step = 0, peak = 0; for (let i = 0; i < blocks; i++) for (const v of d.render(128, null)) { step = Math.max(step, Math.abs(v - prev)); peak = Math.max(peak, Math.abs(v)); prev = v; } return { step, peak }; };
+          const all = [];
+          const rend = (blocks) => { let step = 0, peak = 0; for (let i = 0; i < blocks; i++) for (const v of d.render(128, null)) { all.push(v); step = Math.max(step, Math.abs(v - prev)); peak = Math.max(peak, Math.abs(v)); prev = v; } return { step, peak }; };
           rend(40);
           const pre = rend(20);
+          const at = all.length;
           d.handle({ t: "graph", buf: graphOf(ns.filter((n) => n.id !== 1)) });
           const fade = rend(38), tail = rend(19);
-          return { pre, fade, tail };
+          const x = Float32Array.from(all);
+          const env = []; for (let k = 0; k < 12; k++) env.push(rms(x, at + 48 * k, 48)); // 12 x 1 ms
+          return { pre, fade, tail, env, preRms: rms(x, at - 2400, 2400) };
         };
         const tom = trial({ ltomLevel: 1, ltomDecay: 1 }, 2), cy = trial({ cymLevel: 1, cymDecay: 1 }, 9);
         const f = (r) => `ringing ${r.pre.peak.toFixed(3)}, steady step ${r.pre.step.toFixed(4)}, fade step ${r.fade.step.toFixed(4)}, 100 ms later ${r.tail.peak.toExponential(2)}`;
-        checks.push([`drum_delete_fades: Low Tom (${f(tom)}) max step < 0.05; Cymbal (${f(cy)}) fade step <= steady step`,
+        const e = cy.env, e0 = cy.preRms;
+        // still sounding for the first 2 ms (>= 30 % of the steady RMS), and clearly falling by 10-12 ms
+        const up = e.slice(0, 2).every((v) => v >= 0.3 * e0), falling = (e[10] + e[11]) / 2 < 0.6 * (e[0] + e[1]) / 2;
+        checks.push([`drum_delete_fades: Low Tom (${f(tom)}) max step < 0.05; Cymbal (${f(cy)}) fade step <= steady; cymbal 1 ms RMS after delete [${e.slice(0, 12).map((v) => (v / e0).toFixed(2)).join(" ")}] x steady: up 2 ms ${up}, falling ${falling}`,
           tom.pre.peak > 0.05 && tom.fade.step < 0.05 && tom.tail.step < 0.05 && tom.tail.peak < 1e-3
-          && cy.pre.peak > 0.05 && cy.fade.step <= cy.pre.step && cy.tail.peak < 1e-3]);
+          && cy.pre.peak > 0.05 && cy.fade.step <= cy.pre.step && cy.tail.peak < 1e-3 && up && falling]);
       }
 
       // two_drum_machines: different tempos through a Mixer into one Output; the readouts advance independently.
@@ -556,24 +613,23 @@ if (!w || !w[1]) {
         checks.push([`two_drum_machines: after 1.87 s step a ${la} (60 BPM, expect ~7), b ${lb} (240 BPM, expect ~${Math.floor(128 * 700 / 3000) % 16}) follow their own tempos`, near(1, 12000, 16) && near(2, 3000, 16) && la !== lb]);
       }
 
-      // drum_readout_stats: stats().step follows the tapped node; -1 for a non-drum tap and for no tap.
+      // drum_readout_stats: stats().step follows the tapped node; -1 for a non-drum tap (the Output). Expected step
+      // is the step of the last rendered sample: floor((samples - 1) / 6000) at 120 BPM, unshuffled, length 16.
       {
         const a = makeNode("drums", 0, 0, 1), o = makeNode("output", 0, 1, 2);
-        const kb = makeNode("keyboard", 0, 3, 3);
         for (const s of [0, 4, 8, 12]) setDrumStep(a, 0, s, 1);
-        const ns = [a, o, kb];
         const d = new EngineDriver(instance, 48000);
-        d.handle(LOOPS_MSG);
-        d.handle({ t: "graph", buf: graphOf(ns) });
-        for (let i = 0; i < 100; i++) d.render(128, null);
-        const none = d.stats().step;
-        d.handle({ t: "tap", id: 1, out: 0 }); d.render(128, null);
-        const onDrum = d.stats().step;
-        d.handle({ t: "tap", id: 2, out: 0 }); d.render(128, null);
-        const onOut = d.stats().step;
-        d.handle({ t: "tap", id: 1, out: 0 }); d.render(128, null);
-        const back = d.stats().step;
-        checks.push([`drum_readout_stats: no tap ${none}, drum ${onDrum}, Output ${onOut}, drum again ${back}`, none === -1 && onDrum >= 0 && onOut === -1 && back >= 0]);
+        d.handle({ t: "graph", buf: graphOf([a, o]) });
+        let n = 0;
+        const go = (blocks) => { for (let i = 0; i < blocks; i++) { d.render(128, null); n += 128; } return d.stats().step; };
+        const exp = () => Math.floor((n - 1) / 6000) % 16;
+        const none = go(150);                                   // 19200 samples, no tap
+        d.handle({ t: "tap", id: 1, out: 0 }); const onDrum = go(1); const e1 = exp();
+        const onDrum2 = go(100); const e2 = exp();              // 32128 -> 5
+        d.handle({ t: "tap", id: 2, out: 0 }); const onOut = go(30);
+        d.handle({ t: "tap", id: 1, out: 0 }); const back = go(1); const e3 = exp(); // 36096 -> 6
+        const back2 = go(300); const e4 = exp();                // 74496 -> 12
+        checks.push([`drum_readout_stats: no tap ${none}; drum ${onDrum}/${e1}, ${onDrum2}/${e2}; Output ${onOut} = -1; drum again ${back}/${e3}, ${back2}/${e4}`, none === -1 && onDrum === e1 && onDrum2 === e2 && onOut === -1 && back === e3 && back2 === e4]);
       }
     }
     for (const [n, p] of checks) { console.log((p ? "PASS wasm " : "FAIL wasm ") + n); if (!p) ok = false; }
