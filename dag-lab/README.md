@@ -32,6 +32,7 @@ moved apart and back.
 | Amp | Audio, Level | A Audio | gain; with Level connected: audio x level x gain |
 | Mixer | Audio 1-4 | A Audio | level 1-4 |
 | Math | A, B | A Out | operation (13, see [Math](#math)), B value (used when B is empty) |
+| Slew | Input | A Out | rise, fall (0-5000 ms each; 0 passes the input through); see [Slew](#slew) |
 | Filter | Audio, Cutoff mod | A Low-pass, B High-pass, C Band-pass, D Notch | cutoff, resonance, mod depth |
 | Compressor | Audio, Sidechain | A Audio, B Gain reduction | threshold, ratio, knee, attack, release, makeup; detects on Sidechain when connected |
 | Reverb | Audio | A Mix, B Wet | size, damping, pre-delay, mix |
@@ -166,6 +167,17 @@ envelope into a gate with Greater. It runs per voice like Amp and Filter.
 - Switching the operation while audio plays crossfades over 10 ms; plugging or unplugging B glides from the
   last B value over 10 ms; the knob is smoothed. A result that is not a number (NaN, ∞) gives 0. Values are not
   clamped (control signals may be large); the limiter on the master protects the speakers.
+
+## Slew
+
+Smooths a signal: the output glides toward the input, with its own time for rising and for falling. A time is
+how long a jump takes to cover 95 % of the way (exponential, so a pitch jump from 100 to 200 Hz and a control
+jump from 0.1 to 0.2 take equally long); 0 passes the input straight through. A new Slew starts at its input
+instead of gliding up from 0.
+
+- Portamento: Keyboard Pitch → Slew → Oscillator Pitch.
+- Rounded random steps: Sample & Hold → Slew.
+- Envelope follower: audio → Math (Difference, B value 0, i.e. |A|) → Slew with a short rise and a long fall.
 
 ## Playing
 

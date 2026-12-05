@@ -10,6 +10,9 @@ pub mod mix;
 pub mod oscillator;
 pub mod output;
 pub mod reverb;
+pub mod slew;
+#[cfg(test)]
+pub mod testkit;
 #[cfg(test)]
 pub mod test_node;
 
@@ -27,6 +30,7 @@ pub const TYPE_REVERB: u32 = 8;
 pub const TYPE_OUTPUT: u32 = 9;
 pub const TYPE_DRUMS: u32 = 10;
 pub const TYPE_MATH: u32 = 11;
+pub const TYPE_SLEW: u32 = 17;
 #[cfg(test)]
 pub const TYPE_TEST: u32 = 99;
 
@@ -49,6 +53,7 @@ pub fn make_node(type_code: u32, sr: f32, voice: usize) -> Option<(Box<dyn Dsp>,
         TYPE_OUTPUT => Some((Box::new(output::Output::new(sr)), 1, 1)),
         TYPE_DRUMS => Some((Box::new(drums::DrumMachine::new(sr)), drums::OUTPUTS, 0)),
         TYPE_MATH => Some((Box::new(math::Math::new(sr)), 1, 2)),
+        TYPE_SLEW => Some((Box::new(slew::Slew::new(sr)), 1, 1)),
         #[cfg(test)]
         TYPE_TEST => Some((Box::new(test_node::TestNode::new(sr, voice)), 1, 0)),
         _ => None,

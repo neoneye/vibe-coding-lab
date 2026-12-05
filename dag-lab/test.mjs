@@ -768,6 +768,24 @@ if (!w || !w[1]) {
             four.mv === 4 && four.gv === 4 && one.gateIn && diff < 1e-5 && peakOf(one.x) > 0.05]);
         }
       }
+      // Delay, Step Sequencer, Sample & Hold, Quantizer, Distortion, Slew.
+      {
+        const NODE = (type, id, x, y, w, params) => { const n = makeNode(type, x, y, id); n.w = w; Object.assign(n.params, params || {}); return n; };
+        const OSC = (id, x, y, w, params) => NODE("osc", id, x, y, w, Object.assign({ wave: 0, freq: 220, level: 0.5 }, params));
+        const tapRun = (d, blocks) => { const x = new Float32Array(blocks * 128); for (let i = 0; i < blocks; i++) { d.render(128, null); x.set(bank(), i * 128); } return x; };
+        const maxStep = (x, from = 1) => { let m = 0; for (let i = Math.max(1, from); i < x.length; i++) m = Math.max(m, Math.abs(x[i] - x[i - 1])); return m; };
+        const driver = (ns, tapId, out = 0) => { const d = new EngineDriver(instance, 48000); d.handle({ t: "graph", buf: graphOf(ns) }); d.handle({ t: "tap", id: tapId, out }); return d; };
+        // slew_rounds_steps: a 2 Hz square (0.5) steps by 1.0; through Slew 100/100 ms it never moves more than 0.002 a sample.
+        {
+          const sq = () => OSC(1, 0, 0, 4, { wave: 2, freq: 2, level: 0.5 });
+          const raw = tapRun(driver([sq(), NODE("output", 3, 0, 1, 4)], 1), 375);
+          const slewed = tapRun(driver([sq(), NODE("slew", 2, 0, 1, 4, { rise: 100, fall: 100 }), NODE("output", 3, 0, 2, 4)], 2), 375);
+          const pk = slewed.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+          checks.push([`slew_rounds_steps: square steps ${maxStep(raw).toFixed(3)} raw (band-limited edge), ${maxStep(slewed).toExponential(2)} through Slew 100/100 ms (< 0.002), peak ${pk.toFixed(3)}`,
+            maxStep(raw) > 0.5 && maxStep(slewed) < 0.002 && pk > 0.45]);
+        }
+        // (six-nodes checks end)
+      }
     }
     for (const [n, p] of checks) { console.log((p ? "PASS wasm " : "FAIL wasm ") + n); if (!p) ok = false; }
   } catch (e) {
