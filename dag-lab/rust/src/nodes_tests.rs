@@ -1303,3 +1303,30 @@ fn math_in_engine() {
         assert!((y[y.len() - 1] - 1.5).abs() < 1e-4, "{sr}: 6 ÷ knob 4, got {}", y[y.len() - 1]);
     }
 }
+
+/// Plugging B mid-play: the Math node's own glide from the knob is the only fade (the engine must not
+/// also fade the new input in from 0, which dipped Multiply by −6 dB and bumped Divide to ×2).
+#[test]
+fn math_plug_b_in_engine() {
+    use crate::nodes::TYPE_MATH;
+    for &sr in &RATES {
+        // (op, knob, source) and the check on the output while B is plugged in
+        for &(op, knob, src) in &[(2.0f32, 1.0f32, 1.0f32), (3.0, 1.0, 1.0), (0.0, 2.0, 5.0)] {
+            let mut e = Engine::new(sr);
+            let empty = graph(&[konst(1.0, 1.0), konst(2.0, src), (3.0, TYPE_MATH, vec![op, knob], vec![(1.0, 0.0), NONE])]);
+            let plugged = graph(&[konst(1.0, 1.0), konst(2.0, src), (3.0, TYPE_MATH, vec![op, knob], vec![(1.0, 0.0), (2.0, 0.0)])]);
+            e.set_graph(&empty);
+            e.set_tap(3, 0);
+            let before = render(&mut e, secs(sr, 0.05));
+            let start = before[before.len() - 1];
+            e.set_graph(&plugged);
+            let y = render(&mut e, secs(sr, 0.06));
+            let end = y[y.len() - 1];
+            let lo = start.min(end) - 0.01 * start.abs().max(end.abs());
+            let hi = start.max(end) + 0.01 * start.abs().max(end.abs());
+            let worst = y.iter().fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+            assert!(worst.0 >= lo && worst.1 <= hi, "{sr} op {op}: {start} -> {end} went through {worst:?}");
+            assert!(y.windows(2).all(|w| (w[1] - w[0]) * (end - start) >= -1e-6), "{sr} op {op}: not monotone");
+        }
+    }
+}

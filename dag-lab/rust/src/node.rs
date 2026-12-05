@@ -63,6 +63,12 @@ pub trait Dsp {
     }
     /// Voice count of a shared-voices node (called at creation and on every change).
     fn set_voices(&mut self, _n: usize) {}
+    /// True for a slot whose emptiness the node handles itself and that it glides from its
+    /// fallback when a source is plugged in (Math's B): the engine takes the source in at full
+    /// weight instead of fading it in from 0 on top.
+    fn glides_on_plug(&self, _slot: usize) -> bool {
+        false
+    }
     /// Back to the start of a sequence on the next block (Drum Machine: step 0); others ignore it.
     fn restart(&mut self) {}
     /// A value the page shows for the tapped node (Drum Machine: the current step); −1 = none.

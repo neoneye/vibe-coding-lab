@@ -125,6 +125,9 @@ impl Dsp for Math {
             _ => {}
         }
     }
+    fn glides_on_plug(&self, slot: usize) -> bool {
+        slot == 1
+    }
     fn process(&mut self, _ctx: &Ctx, inputs: &[&[f32]], connected: &[bool], outputs: &mut [Vec<f32>], frames: usize) {
         let b_in = connected[1];
         if self.b_was.is_some_and(|w| w != b_in) {

@@ -42,6 +42,9 @@ struct Slot {
     /// capped at the voices the node ran then, so a voice the node just gained gets
     /// nothing from them). Rewiring mid-fade keeps the blend.
     olds: Vec<(Link, Resolved, f32, usize, usize)>,
+    /// The node glides this slot itself when a source is plugged into it while empty
+    /// (`Dsp::glides_on_plug`): the engine then takes the source in at full weight.
+    own_plug: bool,
     /// 0..1; 1 = crossfade finished.
     fade: f32,
 }
@@ -329,7 +332,12 @@ impl Engine {
                     // more readers mid-fade fade the current source in for them like a rewire
                     // (a draining voice grown back got only the old sources so far); in a
                     // settled slot a voice outside the readers has finished draining (gain 0)
-                    if rewire || (want_n != slot.cur_n && slot.fade < 1.0) {
+                    if rewire && slot.own_plug && slot.cur.is_none() && slot.olds.is_empty() && want.is_some() {
+                        // plugged into a settled empty slot the node glides itself: no engine fade
+                        // on top (the two fades multiplied: a dip or a bump)
+                        slot.cur = want;
+                        slot.fade = 1.0;
+                    } else if rewire || (want_n != slot.cur_n && slot.fade < 1.0) {
                         // weights now: old ones scale by (1 - fade), the current one is `fade`
                         let keep = 1.0 - slot.fade;
                         let mut olds: Vec<(Link, Resolved, f32, usize, usize)> = slot
@@ -365,6 +373,7 @@ impl Engine {
             None => (Vec::new(), 0, link_count),
         };
         let nslots = nslots.min(MAX_SLOTS);
+        let own_plug: Vec<bool> = (0..nslots).map(|k| dsps.first().map_or(false, |d| d.glides_on_plug(k))).collect();
         let mut e = Entry {
             id,
             code,
@@ -377,7 +386,15 @@ impl Engine {
             broadcast: code != TYPE_DRUMS,
             // a freshly created slot starts settled (fade = 1): no fade-in on creation
             slots: (0..nslots)
-                .map(|_| Slot { cur: None, cur_r: None, cur_sv: 1, cur_n: MAX_VOICES, olds: Vec::new(), fade: 1.0 })
+                .map(|k| Slot {
+                    cur: None,
+                    cur_r: None,
+                    cur_sv: 1,
+                    cur_n: MAX_VOICES,
+                    olds: Vec::new(),
+                    fade: 1.0,
+                    own_plug: own_plug[k],
+                })
                 .collect(),
             inbufs: (0..nslots).map(|_| vec![0.0; MAX_FRAMES]).collect(),
             vfade: [1.0; MAX_VOICES],

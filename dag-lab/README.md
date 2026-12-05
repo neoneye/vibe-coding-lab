@@ -158,8 +158,9 @@ envelope into a gate with Greater. It runs per voice like Amp and Filter.
 | Greater, Less | 1 when A > B (A < B), else 0 |
 | Power | sign(A) · \|A\|^B (a waveshaper on audio); 0 when A is 0 |
 
-- **B value**: when nothing feeds B, the knob stands in (−1000 to 1000; type fine values such as 0.5 into the
-  number box). The grid label then shows it, e.g. `Math · A × 0.5`; with B connected it reads `Math · A × B`.
+- **B value**: when nothing feeds B, the knob stands in (−1000 to 1000). Its slider is logarithmic on each side
+  of its centre 0 (0.001 to 1000), so a gain of 0.5 is as easy to set as an offset of 100; the number box takes
+  any value. The grid label then shows it, e.g. `Math · A × 0.5`; with B connected it reads `Math · A × B`.
   An empty A reads 0.
 - A new Math node is Multiply with B value 1, so dropping it under a signal passes the signal through.
 - Switching the operation while audio plays crossfades over 10 ms; plugging or unplugging B glides from the
