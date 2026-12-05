@@ -792,6 +792,20 @@ if (!w || !w[1]) {
           const inRange = [...vals].every((v) => Math.abs(v) <= 0.5001);
           checks.push([`sh_steps: ${vals.size} distinct held values in 1 s at 8 Hz (<= 9, >= 7), all within the saw's ±0.5: ${inRange}`, vals.size <= 9 && vals.size >= 7 && inRange]);
         }
+        // quant_random_melody: noise -> S&H (8 Hz) -> Quantizer (Control, C pentatonic minor) -> every held pitch is a scale note.
+        {
+          const ns = [OSC(1, 0, 0, 4, { wave: 3, level: 1 }), NODE("sh", 2, 0, 1, 4, { rate: 8 }), NODE("quant", 3, 0, 2, 4, { input: 1, scale: 6 }), NODE("output", 4, 0, 3, 4)];
+          const d = driver(ns, 3); tapRun(d, 4);
+          const x = tapRun(d, 750), notes = new Set();
+          let off = 0, silent = 0;
+          for (const v of x) {
+            if (!(v > 0)) { silent++; continue; }
+            const m = 69 + 12 * Math.log2(v / 440), r = Math.round(m);
+            if (Math.abs(m - r) > 0.01 || ![0, 3, 5, 7, 10].includes(((r % 12) + 12) % 12)) off++;
+            notes.add(r);
+          }
+          checks.push([`quant_random_melody: ${notes.size} different notes in 2 s, ${off} samples off the C pentatonic minor scale, ${silent} silent (want >= 5, 0, 0)`, notes.size >= 5 && off === 0 && silent === 0]);
+        }
         // (six-nodes checks end)
       }
     }

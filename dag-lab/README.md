@@ -33,6 +33,7 @@ moved apart and back.
 | Mixer | Audio 1-4 | A Audio | level 1-4 |
 | Math | A, B | A Out | operation (13, see [Math](#math)), B value (used when B is empty) |
 | Sample & Hold | Input, Trigger | A Held | rate (0.1-50 Hz, used when Trigger is empty); takes Input's value on each rising edge of Trigger through 0.5 and holds it; with Input empty it takes a random value in -1..1 (each voice its own) |
+| Quantizer | Pitch | A Pitch (Hz) | input (Pitch in Hz, or Control -1..1), root, scale (9), transpose (semitones), octave and range (Control only); see [Quantizer](#quantizer) |
 | Slew | Input | A Out | rise, fall (0-5000 ms each; 0 passes the input through); see [Slew](#slew) |
 | Filter | Audio, Cutoff mod | A Low-pass, B High-pass, C Band-pass, D Notch | cutoff, resonance, mod depth |
 | Compressor | Audio, Sidechain | A Audio, B Gain reduction | threshold, ratio, knee, attack, release, makeup; detects on Sidechain when connected |
@@ -168,6 +169,19 @@ envelope into a gate with Greater. It runs per voice like Amp and Filter.
 - Switching the operation while audio plays crossfades over 10 ms; plugging or unplugging B glides from the
   last B value over 10 ms; the knob is smoothed. A result that is not a number (NaN, ∞) gives 0. Values are not
   clamped (control signals may be large); the limiter on the master protects the speakers.
+
+## Quantizer
+
+Snaps a pitch to the nearest note of a scale: Chromatic, Major, Minor, Dorian, Harmonic minor, Pentatonic major,
+Pentatonic minor, Blues or Whole tone, on any root.
+
+- **Input**: *Pitch (Hz)* takes a pitch such as the Keyboard's; *Control (−1..1)* takes a control signal and spreads
+  −1..1 over **Range** octaves centred on the root in **Octave** (0 is C4 with root C and octave 4). So the classic
+  random melody needs no Math: Oscillator (noise) → Sample & Hold → Quantizer (Control) → Oscillator Pitch.
+- **Transpose** shifts the input before it snaps, so the result stays in the scale.
+- A note holds until the input passes the midpoint to the next scale note by 0.15 semitone, so a wobbling input
+  does not chatter between two notes. The output jumps from note to note (put a Slew after it for glide); changing
+  a menu or Transpose while it plays glides to the new note over 10 ms. A pitch at or below 0 Hz gives 0.
 
 ## Slew
 
