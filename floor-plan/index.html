@@ -1166,7 +1166,7 @@ const FP = (() => {
     lectureTheatre:{ label: "LECTURE THEATRE", size: "large", windows: false, furnish: "cinema" },
     osteology:   { label: "OSTEOLOGY", size: "small", windows: false, furnish: "osteology" },
     scrubRoom:   { label: "SCRUB ROOM", size: "small", windows: false, furnish: "scrub" },
-    donationOffice:{ label: "BODY DONATION OFFICE", size: "small", windows: true, furnish: "office" },
+    donationOffice:{ label: "BODY DONATION OFFICE", size: "small", windows: true, furnish: "donation" },
     histology:   { label: "HISTOLOGY", size: "small", windows: true, furnish: "ivfLab" },
     simSuite:    { label: "SIMULATION SUITE", size: "medium", windows: false, furnish: "icu" },
     studentLounge:{ label: "STUDENT LOUNGE", size: "medium", windows: true, furnish: "lounge" },
@@ -2624,6 +2624,13 @@ const FP = (() => {
     },
     garage(p, rng, model, room, items) { gridFill(model, room, 2.0, 4.6, 0.8, 1.0, 0.8, items, "car", 8, 0); },
     hatch(p, rng, model, room, items) { centreItem(room, model.cell, "hatch", 2.4, 2.4, items); },
+    // a service desk and a row of waiting chairs (backs to the wall) for a take-a-number queue
+    donation(p, rng, model, room, items) {
+      const sides = sidesWithoutDoorsFirst(model, room), inset = p.intWall / 2 + 0.05;
+      // the desk: the middle of the first wall it fits on, else any spot along a wall clear of the doors
+      let di = -1; for (const count of [1, 5]) { di = sides.findIndex(side => { const tmp = []; alongWall(model, room, side, count, 1.2, 0.7, 1.5, inset, tmp, "desk", { chair: true, queueDesk: room.id }); if (tmp.length) items.push(tmp[Math.floor((tmp.length - 1) / 2)]); return tmp.length > 0; }); if (di >= 0) break; }
+      for (const side of sides.filter((_, i) => i !== di).slice(0, 2)) { const k = items.length; alongWall(model, room, side, 5, 0.5, 0.5, 0.62, inset, items, "chair", { queue: room.id, back: "front" }); for (const it of items.slice(k)) it.rot = ((it.rot || 0) + 180) % 360; }
+    },
     office(p, rng, model, room, items) {
       const sides = sidesWithoutDoorsFirst(model, room);
       alongWall(model, room, sides[0], 3, 1.4, 0.7, 1.9, p.intWall / 2 + 0.05, items, "desk", { chair: true });
@@ -5373,6 +5380,11 @@ const FP = (() => {
     ["⚠", "CAUTION", "WET FLOOR (EVENTUALLY)"], ["⚠", "WARNING", "DO NOT LICK THE WALLS"], ["⚠", "NOTICE", "THIS MEETING COULD BE AN EMAIL"], ["⚠", "CAUTION", "LOW EXPECTATIONS AHEAD"],
     ["⚠", "WARNING", "SUDDEN ACCOUNTANTS"], ["⚠", "CAUTION", "OPINIONS ON THE OTHER SIDE"]];
   const DECOR_ART = ["mondrian", "blobs", "stripes", "rothko", "circles", "waves"];
+  // the body donation office's recruitment posters: [icon, headline, small print]
+  const DONOR_LINES = [["💀", "DONATE YOUR BODY TO SCIENCE", "IT'S THE LAST THING YOU'LL DO"], ["🫀", "LEAVE A LASTING IMPRESSION", "ON 40 FIRST-YEAR STUDENTS"],
+    ["🦴", "NO EXPERIENCE NECESSARY", "JUST BE YOURSELF. LATER."], ["🎓", "BECOME A TEACHER", "NO LESSON PLANS. NO BACKCHAT."], ["✍️", "SIGN UP TODAY", "START WHENEVER YOU LIKE. NO RUSH."],
+    ["🧠", "WE ACCEPT ALL BODIES", "EVEN THE ONES THAT SKIPPED LEG DAY"], ["📦", "THINK OUTSIDE THE BOX", "COFFINS ARE SO LAST CENTURY"], ["🔬", "SEE THE WORLD", "ONE SLIDE AT A TIME"],
+    ["🏖️", "PLANNING YOUR RETIREMENT?", "CONSIDER THE FINAL INTERNSHIP"], ["⭐", "SOMEONE HAS TO BE TABLE 4", "WHY NOT YOU?"], ["🫁", "TAKE A DEEP BREATH", "WHILE YOU STILL CAN. THEN SIGN."]];
   const isWCRoom = (r) => !!r && (r.kind === "restroom" || r.kind === "pissoirHall" || r.kind === "royalWC" || r.kind === "latrine" || r.kind === "outhouse" || (KINDS[r.kind] && KINDS[r.kind].furnish === "restroom"));
   const decorWords = (r) => (r.kind.replace(/([A-Z0-9]+)/g, " $1") + " " + (KINDS[r.kind] ? KINDS[r.kind].label : "") + " " + (r.label || "")).toLowerCase();
   function decorHazard(r) { const words = decorWords(r); if (/\bchill-out\b|\bgift\b|\bshop\b/.test(words)) return null; const h = DECOR_HAZARDS.find(([re]) => re.test(words)); return h ? { icon: h[1], text: h[2], sub: h[3] } : null; }
@@ -5478,6 +5490,12 @@ const FP = (() => {
       }
       if (!room) continue;
       if (isWCRoom(room)) { placeOn(1, 0.34, 0.46, 1.5, () => ({ kind: "handwash" })); continue; }
+      if (room.kind === "donationOffice") {   // dark humour, sold with a smile
+        placeOn(1, 0.56, 0.3, 2.05, () => ({ kind: "takeNumber" }));
+        const lines = rng.shuffle(DONOR_LINES.map((_, i) => i)); let k = 0;
+        for (let j = 0; j < 4; j++) placeOn(1, 0.5, 0.7, 1.5, () => { const i = lines[k++ % lines.length], [icon, text, sub] = DONOR_LINES[i]; return { kind: "donor", line: i, icon, text, sub }; });
+        continue;
+      }
       const area = room.free.w * room.free.h * cell * cell, hz = decorHazard(room), words = decorWords(room);
       const industrial = !!hz || (/\b(storage|store|dock|workshop|garage|bay|plant|warehouse|loading|line|yard|shed|lab|floor|pool)\b/.test(words) && !/\b(grand|reception|banquet|gallery|ball|dance|sales)\b/.test(words));
       if (area > 12 && rng.chance(area > 40 ? 0.5 : 0.25)) placeOn(1, 0.6, 0.44, 1.5, () => ({ kind: "evac" }));
@@ -5553,7 +5571,7 @@ const FP = (() => {
       for (let k = 0; k < 2; k++) { const off = across * (0.3 + 0.4 * k); const r = k ? 0.05 : 0.08; pipes.push(horizontal ? { x: x + 0.05, y: y + off, len: w - 0.1, dir: "h", r, z: H - 0.4 - k * 0.25 } : { x: x + off, y: y + 0.05, len: d - 0.1, dir: "v", r, z: H - 0.4 - k * 0.25 }); }
     }
     // furniture -> items
-    const items = model.furniture.map(it => ({ kind: it.kind, x: it.cx, y: it.cy, rot: it.rot || 0, prims: prims3D(it, H) }));
+    const items = model.furniture.map(it => Object.assign({ kind: it.kind, x: it.cx, y: it.cy, rot: it.rot || 0, prims: prims3D(it, H) }, it.queue !== undefined ? { queue: it.queue } : {}, it.queueDesk !== undefined ? { queueDesk: it.queueDesk } : {}));
     // labels
     for (const r of model.rooms) if (r.label) { const R = roomRectM(r, cell); labels.push({ x: R.x + R.w / 2, y: R.y + R.h / 2, text: r.redacted ? "[REDACTED]" : r.label, sub: r.tag ? r.tag : `${f2(r.w * cell)} × ${f2(r.h * cell)}`, z: H + 0.5, hidden: !!r.hidden, roomW: Math.min(R.w, R.h) }); }
     // little people: deterministic positions in corridors and rooms
@@ -5720,7 +5738,8 @@ const FPNPC = (() => {
       const S = SEATS[it.kind];
       if (S) { const [lx, ly, h, fx, fy] = S; const [sx, sy] = toWorld(it, lx, ly), [ax, ay] = toWorld(it, lx + fx, ly + fy); const stand = nearest(nav, sx, sy, 1.1);
         if (stand) { const face = yawTo(sx, sy, ax, ay); const work = it.kind === "desk" || it.kind === "schoolDesk" || (it.kind === "chair" && nearSurface(sx + Math.sin(face) * 0.6, sy + Math.cos(face) * 0.6));
-          seats.push({ x: sx, y: sy, h, face, stand, comp: compAt(nav, stand[0], stand[1]), taken: -1, anim: it.kind === "toilet" ? "read" : work ? "sitType" : "sit", bubble: it.kind === "toilet" ? "📰" : work ? "💻" : it.kind === "throne" ? "👑" : "" }); } }
+          seats.push({ x: sx, y: sy, h, face, stand, comp: compAt(nav, stand[0], stand[1]), taken: -1, anim: it.kind === "toilet" ? "read" : work ? "sitType" : "sit", bubble: it.kind === "toilet" ? "📰" : work ? "💻" : it.kind === "throne" ? "👑" : "",
+            queue: it.queue, queueDesk: it.queueDesk, item: it }); } }
       const U = USE[it.kind];
       if (U && U[0] === "dance") {   // a dance floor takes a crowd: spots spread over it, facing the middle
         const ext = Math.max(1, ...it.prims.map(q => Math.max(q.w, q.d) / 2)) * 0.8;
@@ -5735,15 +5754,28 @@ const FPNPC = (() => {
     }
     for (const f of d.floors) if (f.kind !== "void" && f.w * f.d >= 3) spots.push(f);
     const npcs = [];
-    d.people.forEach((ps, id) => {
+    const person = (x, y, angle, color) => { const n = { id: npcs.length, x, y, yaw: (angle || 0) * Math.PI / 180, comp: compAt(nav, x, y), speed: 1.0 + rng.next() * 0.4,
+        shirt: color, skin: rng.pick(SKIN), hair: rng.pick(HAIR), pants: rng.pick(PANTS), hairStyle: rng.int(0, 2), height: 0.94 + rng.next() * 0.12,
+        plan: [], act: null, path: null, pi: 0, step: null, anim: "idle", animT: rng.next() * 10, walkPhase: 0, moving: 0, sit: 0, seatH: 0,
+        bubble: "", wave: 0, waveCool: 5 + rng.next() * 20, wait: 0, hold: null, history: new Set() }; npcs.push(n); return n; };
+    d.people.forEach((ps) => {
       // start in a region big enough to go places (not shut in a toilet cubicle), else wherever there is floor
       const p = nearest(nav, ps.x, ps.y, 6, undefined, Math.min(600, Math.max(...nav.compSize, 1) * 0.5)) || nearest(nav, ps.x, ps.y, 4) || [ps.x, ps.y];
-      npcs.push({ id, x: p[0], y: p[1], yaw: (ps.angle || 0) * Math.PI / 180, comp: compAt(nav, p[0], p[1]), speed: 1.0 + rng.next() * 0.4,
-        shirt: ps.color, skin: rng.pick(SKIN), hair: rng.pick(HAIR), pants: rng.pick(PANTS), hairStyle: rng.int(0, 2), height: 0.94 + rng.next() * 0.12,
-        plan: [], act: null, path: null, pi: 0, step: null, anim: "idle", animT: rng.next() * 10, walkPhase: 0, moving: 0, sit: 0, seatH: 0,
-        bubble: "", wave: 0, waveCool: 5 + rng.next() * 20, wait: 0, hold: null, history: new Set() });
+      person(p[0], p[1], ps.angle, ps.color);
     });
-    const crowd = { d, nav, rng, seats, uses, views, spots, npcs, time: 0 };
+    // take-a-number queues (the body donation office): a clerk at the desk and people waiting on the chairs for their number
+    const queues = [];
+    for (const desk of seats.filter(st => st.queueDesk !== undefined)) {
+      const chairs = seats.filter(st => st.queue === desk.queueDesk && st.comp === desk.comp && st.comp >= 0); if (!chairs.length) continue;
+      let serve = null; for (const side of [1, -1]) { const [px, py] = toWorld(desk.item, side * 1.15, 0.55); const q = nearest(nav, px, py, 0.9, desk.comp); if (q) { serve = { stand: q, face: yawTo(q[0], q[1], desk.x, desk.y) }; break; } }
+      if (!serve) continue;
+      const door = d.entryDoor; const exit = door ? (nearest(nav, door.x + door.nx * 1.0, door.y + door.ny * 1.0, 2.5, desk.comp) || closestInComp(nav, door.x, door.y, desk.comp)) : null;
+      const q = { chairs, desk, serve, exit, ticket: 30 + rng.int(0, 60), serving: 0, busy: null, timer: 4, gap: 5 + rng.next() * 6, members: [] };
+      const clerk = person(desk.stand[0], desk.stand[1], 0, "#f4f4f1"); Object.assign(clerk, { q, qClerk: true }); q.clerk = clerk;
+      for (const ch of chairs.slice(0, Math.max(1, Math.min(6, chairs.length - 1)))) { const n = person(ch.stand[0], ch.stand[1], 0, rng.pick(["#3d6fb6", "#b23a2f", "#2f7d4f", "#d9a43a", "#6a4c93", "#5b6b7a", "#8a5a3c"])); Object.assign(n, { q, qState: "new", ticket: q.ticket++ }); q.members.push(n); }
+      queues.push(q);
+    }
+    const crowd = { d, nav, rng, seats, uses, views, spots, npcs, queues, time: 0 };
     for (const n of npcs) startAct(n, { anim: "look", dur: 0.5 + rng.next() * 3 });   // a staggered start
     return crowd;
   }
@@ -5765,11 +5797,12 @@ const FPNPC = (() => {
   // choose what to do next: a short plan of walk / glide / act steps
   function choose(c, n) {
     const rng = c.rng; release(c, n);
+    if (n.q) { queueChoose(c, n); return; }
     if (n.comp < 0) { startAct(n, { anim: "look", dur: 3 + rng.next() * 4 }); return; }
     const home = (x, y) => !n.home || n.home.some(f => x >= f.x - 1 && x <= f.x + f.w + 1 && y >= f.y - 1 && y <= f.y + f.d + 1);
     const atHome = (o) => home(o.stand[0], o.stand[1]);
-    const seats = freeIn(c.seats, n, 45).filter(atHome), uses = freeIn(c.uses, n, 45).filter(atHome), views = freeIn(c.views, n, 45).filter(atHome);
-    const idleOthers = n.home || n.role ? [] : c.npcs.filter(o => o !== n && o.comp === n.comp && !o.partner && !o.role && o.act && !o.act.seat && ["look", "idle", "window", "stretch", "phone"].includes(o.act.anim) && Math.hypot(o.x - n.x, o.y - n.y) < 30);
+    const seats = freeIn(c.seats, n, 45).filter(o => atHome(o) && o.queue === undefined && o.queueDesk === undefined), uses = freeIn(c.uses, n, 45).filter(atHome), views = freeIn(c.views, n, 45).filter(atHome);
+    const idleOthers = n.home || n.role ? [] : c.npcs.filter(o => o !== n && o.comp === n.comp && !o.partner && !o.role && !o.q && o.act && !o.act.seat && ["look", "idle", "window", "stretch", "phone"].includes(o.act.anim) && Math.hypot(o.x - n.x, o.y - n.y) < 30);
     const options = [
       ["wander", 2], ["sit", seats.length ? 2.5 : 0], ["use", uses.length ? 3 : 0], ["party", uses.some(u => u.dance) ? 2.5 : 0], ["phone", 0.9], ["chat", idleOthers.length ? 1.8 : 0],
       ["window", views.some(v => !v.mirror) ? 0.8 : 0], ["mirror", views.some(v => v.mirror) ? 0.5 : 0], ["stretch", 0.5], ["dance", 0.3], ["look", 0.8],
@@ -5799,6 +5832,38 @@ const FPNPC = (() => {
     if (!plan.length) plan.push({ anim: "look", dur: 1.5 + rng.next() * 3, bubble: "" });
     n.plan = plan; advance(c, n);
   }
+  // a queue member's day: take a number and a free chair, wait to be called, sign at the desk, walk out, come back in a while
+  function queueChoose(c, n) {
+    const q = n.q, rng = c.rng;
+    if (n.qClerk) { const s = q.desk; s.taken = n.id; n.hold = s; n.plan = [{ go: s.stand }, { glide: [s.x, s.y] }, { anim: "sitType", dur: 1e6, seat: s, face: s.face, bubble: "📋" }, { glide: s.stand }]; advance(c, n); return; }
+    if (n.qState === "seated") {   // called: to the desk
+      n.qState = "serving"; n.plan = [{ go: q.serve.stand }, { anim: "work", dur: 6 + rng.next() * 5, face: q.serve.face, bubble: "✍️" }];
+    } else if (n.qState === "serving") {   // signed: off to the way out
+      n.qState = "leaving"; q.busy = null; q.timer = 0;
+      n.plan = q.exit ? [{ go: q.exit }, { anim: "look", dur: 0.2, bubble: "" }] : [{ anim: "look", dur: 1, bubble: "" }];
+    } else if (n.qState === "leaving") {   // out of the building for a while, then a new visitor
+      n.qState = "away"; if (q.exit) n.hidden = true; n.plan = [{ anim: "away", dur: 10 + rng.next() * 25, bubble: "" }];
+    } else {
+      if (n.qState === "away") { n.hidden = false; n.ticket = q.ticket++; n.qState = "new"; }
+      const free = q.chairs.filter(s => s.taken < 0);
+      if (!free.length) n.plan = [{ anim: "look", dur: 3 + rng.next() * 3, bubble: "⏳" }];
+      else { const s = pickNear(c, free, n); s.taken = n.id; n.hold = s; n.qState = "seated";
+        n.plan = [{ go: s.stand }, { glide: [s.x, s.y] }, { anim: "sit", dur: 1e6, seat: s, face: s.face, bubble: "🎫", queueSeat: true }, { glide: s.stand }]; }
+    }
+    advance(c, n);
+  }
+  // now serving: the lowest number sitting down is called to the desk
+  function stepQueues(c, dt) {
+    for (const q of c.queues) {
+      q.timer += dt; if (q.busy || q.timer < q.gap) continue;
+      // strictly in order: the lowest number waiting, once they sit (or stand about with no chair free)
+      const next = q.members.filter(n => n.qState === "new" || n.qState === "seated").sort((a, b) => a.ticket - b.ticket)[0];
+      if (!next || next.attend || !next.act || next.path) continue;
+      if (next.qState === "seated" ? !(next.act.queueSeat && next.act.t > 1.5) : next.act.anim !== "look") continue;
+      const n = next; q.busy = n; q.serving = n.ticket; q.timer = 0; q.gap = 4 + c.rng.next() * 8;
+      if (n.qState === "new") { n.qState = "seated"; n.plan = []; n.act.left = 0; } else { n.act.left = 1.2; n.act.bubble = "🔔"; }
+    }
+  }
   function advance(c, n) {
     for (;;) {
       const s = n.plan.shift(); if (!s) { choose(c, n); return; }
@@ -5817,7 +5882,7 @@ const FPNPC = (() => {
     for (const n of c.npcs) {
       n.animT += dt; n.waveCool -= dt; n.bubble = "";
       // wave at the walker when they look your way
-      if (player && n.wave <= 0 && n.waveCool <= 0 && n.sit < 0.01 && !n.partner && !n.role) {
+      if (player && n.wave <= 0 && n.waveCool <= 0 && n.sit < 0.01 && !n.partner && !n.role && !n.hidden) {
         const dx = n.x - player.x, dy = n.y - player.y, L = Math.hypot(dx, dy);
         if (L > 1.2 && L < 5 && (dx * player.fx + dy * player.fy) / L > 0.85 && sightClear(nav, n.x, n.y, player.x, player.y)) { n.wave = 2.4; n.waveCool = 40 + c.rng.next() * 40; }
       }
@@ -5840,7 +5905,7 @@ const FPNPC = (() => {
         if (!glide) {
           const fx = dx / dist, fy = dy / dist;
           if (player) { const px = player.x - n.x, py = player.y - n.y, pd = Math.hypot(px, py); if (pd < 0.85 && (px * fx + py * fy) / Math.max(pd, 1e-6) > 0.3) blockedBy = "player"; }
-          if (!blockedBy && !fleeing) for (const o of c.npcs) { if (o === n || o.id > n.id) continue; const ox = o.x - n.x, oy = o.y - n.y, od = Math.hypot(ox, oy); if (od < 0.55 && (ox * fx + oy * fy) / Math.max(od, 1e-6) > 0.75) { blockedBy = o; break; } }
+          if (!blockedBy && !fleeing) for (const o of c.npcs) { if (o === n || o.id > n.id || o.hidden) continue; const ox = o.x - n.x, oy = o.y - n.y, od = Math.hypot(ox, oy); if (od < 0.55 && (ox * fx + oy * fy) / Math.max(od, 1e-6) > 0.75) { blockedBy = o; break; } }
         }
         if (blockedBy) {
           n.wait += dt; n.moving = 0; n.anim = "idle";
@@ -5869,7 +5934,7 @@ const FPNPC = (() => {
   function turn(yaw, want, maxStep) { const d = wrap(want - yaw); return Math.abs(d) <= maxStep ? want : wrap(yaw + Math.sign(d) * maxStep); }
   // seats are released once the person has stood up and walked back to the floor
   function stepAll(c, dt, player) {
-    stepCore(c, dt, player);
+    stepCore(c, dt, player); stepQueues(c, dt);
     for (const s of c.seats) if (s.taken >= 0) { const n = c.npcs[s.taken]; if (!n || n.hold !== s) s.taken = -1; }
     for (const list of [c.uses, c.views]) for (const u of list) if (u.taken >= 0) { const n = c.npcs[u.taken]; if (!n || n.hold !== u) u.taken = -1; }
   }
@@ -6858,7 +6923,7 @@ const FPMISSION = (() => {
     const crowd = FPNPC.createCrowd(Object.assign({}, d, { people }), seed);
     const roles = {};
     for (const [name, r] of Object.entries(roleIdx)) { const n = crowd.npcs[r.i]; const L = LOOKS[r.look] || LOOKS.suit; Object.assign(n, { role: name, shirt: L[0], pants: L[1], home: r.home }); roles[name] = n; }
-    const ordinary = crowd.npcs.filter(n => !n.role);
+    const ordinary = crowd.npcs.filter(n => !n.role && !n.q);
     for (let g = 0; g < guards && g < ordinary.length; g++) Object.assign(ordinary[g], { role: "guard", shirt: LOOKS.uniform[0], pants: LOOKS.uniform[1], hat: "cap" });
     // where you start, and the way out (just outside the entry door)
     let px = d.start.x, py = d.start.y, yaw = -d.start.angle - Math.PI / 2;
@@ -6939,7 +7004,7 @@ const FPMISSION = (() => {
       if (near && P.ePress) { n.flee = null; n.path = null; n.plan = []; n.escaped = false; n.attend = 3; n.attendTo = [P.x, P.y]; flash(n, "😵", 3.5); complete(run, P); }
     } else if (s.talk) {
       let best = null, bd = REACH;
-      for (const n of c.npcs) { if (n.role || run.talked.has(n.id)) continue; const L = Math.hypot(P.x - n.x, P.y - n.y); if (L < bd) { bd = L; best = n; } }
+      for (const n of c.npcs) { if (n.role || n.hidden || run.talked.has(n.id)) continue; const L = Math.hypot(P.x - n.x, P.y - n.y); if (L < bd) { bd = L; best = n; } }
       if (best !== run.talkTarget) { run.talkTarget = best; run.hold = 0; }
       run.inZone = !!best;
       if (best) { best.attend = 0.3; best.attendTo = [P.x, P.y]; }
@@ -7327,8 +7392,20 @@ const FloorPlanTests = {
           if (u.nx !== v.nx || u.ny !== v.ny || Math.abs(u.nx ? u.x - v.x : u.y - v.y) > 1e-6) continue;
           const du = u.nx ? Math.abs(u.y - v.y) : Math.abs(u.x - v.x); assert(du >= (u.w + v.w) / 2 || Math.abs(u.z - v.z) >= (u.h + v.h) / 2, building + ": decor overlaps"); }
       }
-      for (const k of ["exit", "plaque", "wc", "warn", "lift", "arrow", "evac", "safety", "art", "handwash", "extinguisher"]) assert(seen.has(k), "some " + k);
+      for (const k of ["exit", "plaque", "wc", "warn", "lift", "arrow", "evac", "safety", "art", "handwash", "extinguisher", "donor", "takeNumber"]) assert(seen.has(k), "some " + k);
       const off = P({ seed: 1, decor3d: false }); assert(FP.build3D(FP.generate(off), off).decor.length === 0, "decor off");
+    });
+    test("little people: the body donation office calls numbers in order, and the served leave and come back", () => {
+      for (const seed of [1, 2, 3]) {
+        const p = P({ seed, building: "anatomy" }); const d = FP.build3D(FP.generate(p), p); const c = FPNPC.createCrowd(d, seed); const q = c.queues[0];
+        assert(q && q.members.length >= 2 && q.clerk && q.exit, seed + ": a queue with a clerk, people and a way out");
+        const called = []; let wasHidden = false;
+        for (let t = 0; t < 400; t += 0.05) { FPNPC.step(c, 0.05, null); if (q.busy && called[called.length - 1] !== q.busy.ticket) called.push(q.busy.ticket); if (q.members.some(n => n.hidden)) wasHidden = true;
+          const sat = q.chairs.filter(s => s.taken >= 0).map(s => s.taken); assert(new Set(sat).size === sat.length, "one per chair"); }
+        assert(called.length >= 6, seed + ": numbers called " + called.length);
+        assert(wasHidden && q.clerk.sit > 0.9 && q.clerk.anim === "sitType", seed + ": the served leave; the clerk stays at the desk");
+        for (let i = 1; i < called.length; i++) assert(called[i] > called[i - 1], seed + ": numbers are called in order");
+      }
     });
     test("little people: nav grid paths stay walkable, the crowd keeps busy, seats are never shared", () => {
       for (const building of ["office", "hospital", "nightclub", "prison", "museum"]) {
@@ -7910,6 +7987,18 @@ const FP3D = (() => {
         roundRect(ctx, cx - r, t, r * 2, b - t, r * 0.6); ctx.fill(); ctx.fillRect(cx - r * 0.35, t - H * 0.07, r * 0.7, H * 0.08); ctx.fillRect(cx - r * 0.9, t - H * 0.09, r * 1.8, H * 0.035);
         ctx.strokeStyle = "#fff"; ctx.lineWidth = W * 0.05; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(cx + r * 0.2, t - H * 0.07); ctx.quadraticCurveTo(cx + r * 2.6, t - H * 0.05, cx + r * 2.2, b - H * 0.05); ctx.stroke();
         centerText(ctx, "FIRE", W / 2, H * 0.78, W * 0.86, H * 0.13, "#fff", "bold"); centerText(ctx, "EXTINGUISHER", W / 2, H * 0.9, W * 0.9, H * 0.09, "#fff", "bold"); break; }
+      case "donor": {
+        const icon = it.icon, head = it.text, sub = it.sub; const bg = ["#fde2e4", "#e2ece9", "#fff1e6", "#dfe7fd", "#f0efeb", "#e8e8ff"][it.line % 6];
+        ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H); ctx.fillStyle = "#2b2d42"; ctx.fillRect(0, H * 0.88, W, H * 0.12);
+        ctx.font = `${Math.round(H * 0.3)}px ${EMOJI_FONT}`; ctx.textAlign = "center"; ctx.fillText(icon, W / 2, H * 0.27);
+        const words = head.split(" "), mid = Math.ceil(words.length / 2);
+        centerText(ctx, words.slice(0, mid).join(" "), W / 2, H * 0.53, W * 0.9, H * 0.08, "#2b2d42", "bold"); centerText(ctx, words.slice(mid).join(" "), W / 2, H * 0.62, W * 0.9, H * 0.08, "#2b2d42", "bold");
+        centerText(ctx, sub, W / 2, H * 0.76, W * 0.88, H * 0.05, "#8d2a3b", "bold");
+        centerText(ctx, "BODY DONATION PROGRAMME · ASK AT THE DESK", W / 2, H * 0.94, W * 0.9, H * 0.035, "#f4f4f4"); break; }
+      case "takeNumber": {
+        ctx.fillStyle = "#16181c"; roundRect(ctx, 0, 0, W, H, H * 0.08); ctx.fill(); ctx.fillStyle = "#2a0b0b"; ctx.fillRect(W * 0.06, H * 0.12, W * 0.88, H * 0.46);
+        ctx.shadowColor = "#ff3b30"; ctx.shadowBlur = H * 0.08; centerText(ctx, "TAKE A NUMBER", W / 2, H * 0.36, W * 0.8, H * 0.3, "#ff4d3d", "bold"); ctx.shadowBlur = 0;
+        centerText(ctx, "WE'LL WAIT. FOREVER, IF NEED BE.", W / 2, H * 0.78, W * 0.9, H * 0.15, "#e9e9e9", "bold"); break; }
       case "safety": paintSafety(ctx, it, W, H, rnd); break;
       case "evac": paintEvac(ctx, it, W, H, d); break;
       case "art": paintArt(ctx, it, W, H); break;
@@ -8162,7 +8251,7 @@ const FP3D = (() => {
       if (run) FPMISSION.update(run, dt, Object.assign(player || { x: -999, y: -999, fx: 0, fy: 1 }, { e: false }));
       else FPNPC.step(crowd, dt, player);
     } else for (const n of crowd.npcs) { n.animT += dt; if (!n.sit) n.anim = "idle"; n.bubble = ""; }
-    for (let k = 0; k < figures.length; k++) poseFigure(figures[k], crowd.npcs[k], dt);
+    for (let k = 0; k < figures.length; k++) { const n = crowd.npcs[k]; poseFigure(figures[k], n, dt); figures[k].root.visible = !n.hidden; if (n.hidden) figures[k].bubble.visible = false; }
     updateMission();
   }
   function rebuildFigures() {
@@ -8315,7 +8404,7 @@ const FP3D = (() => {
   function blocked(x, z) {
     const r = walk.radius;
     for (const w of data.walls) { if (w.z0 > 1.5 || w.z1 < 0.35) continue; if (x + r > w.x && x - r < w.x + w.w && z + r > w.y && z - r < w.y + w.d) return true; }
-    if (crowd && mode === "walk") for (const n of crowd.npcs) if ((x - n.x) ** 2 + (z - n.y) ** 2 < (r + 0.2) ** 2) return true;   // people are solid while you walk
+    if (crowd && mode === "walk") for (const n of crowd.npcs) if (!n.hidden && (x - n.x) ** 2 + (z - n.y) ** 2 < (r + 0.2) ** 2) return true;   // people are solid while you walk
     return false;
   }
   function stepWalk(dt) {
