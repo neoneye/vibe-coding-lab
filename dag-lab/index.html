@@ -783,6 +783,14 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABhAIlYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
         const k = Math.round(node.params.preset) || 0, p = k >= 1 ? DRUM_PRESETS[k - 1] : null;
         return p ? p.name + (drumPresetEdited(node) ? ' (edited)' : '') : '';
     }
+    // The Preset menu's selection: value '0' (None), 'k' (preset k as picked) or 'edited', a separate placeholder
+    // option labelled `edited` ('House (edited)'). A <select> fires no change for its current value, so with the
+    // preset's own option selected, picking it again to revert the edits would do nothing.
+    function drumPresetMenu(node) {
+        const k = Math.round(node.params.preset) || 0, p = k >= 1 ? DRUM_PRESETS[k - 1] : null;
+        if (!p) return { value: '0', edited: '' };
+        return drumPresetEdited(node) ? { value: 'edited', edited: p.name + ' (edited)' } : { value: String(k), edited: '' };
+    }
     // A grid click: off -> on -> accent -> off (a stray 3 reads as accent, so it clears).
     const drumCellNext = (st) => (st === 0 ? 1 : st === 1 ? 2 : 0);
     // Step grid layout: column 1 holds the row name; each band shows 16 steps in groups of 4, a spacer column
@@ -1565,6 +1573,19 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABhAIlYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
             n.params.preset = 0; eq(drumPresetName(n), '');
             n.params.preset = 17; eq(drumPresetName(n), '', 'past the table');
         };
+        // The menu's selected value: an edited preset selects a separate placeholder ('edited', labelled
+        // 'House (edited)'), so picking House itself is a real change that re-applies the preset.
+        T.drum_preset_menu = () => {
+            const n = nd('drums', 0, 0, 4, 1);
+            eq(drumPresetMenu(n), { value: '0', edited: '' }, 'None');
+            Object.assign(n.params, drumPresetPick(1));
+            eq(drumPresetMenu(n), { value: '1', edited: '' }, 'House as picked');
+            setDrumStep(n, 3, 2, 2);
+            eq(drumPresetMenu(n), { value: 'edited', edited: 'House (edited)' }, 'edited: the placeholder is selected');
+            Object.assign(n.params, drumPresetPick(Number('1')));
+            eq(drumPresetMenu(n), { value: '1', edited: '' }, 're-picking House reverts the edits');
+            n.params.preset = 17; eq(drumPresetMenu(n), { value: '0', edited: '' }, 'past the table');
+        };
         T.load_patch_partial_drums = () => {
             const ns = loadNodes([raw({ id: 1, type: 'drums', params: { run: 0, tempo: 90, pw2_1: 5 } })]);
             const p = ns[0].params;
@@ -2122,7 +2143,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABhAIlYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
             return r;
         }
     }
-    globalThis.SynthCore = { NODE_TYPES, GRID, MAX_NODES, makeNode, nodeLabel, LOOPS, encodeLoops, DRUM_VOICES, DRUM_PRESETS, drumStep, setDrumStep, drumPresetParams, drumPresetPick, drumPresetGroups, drumPresetEdited, drumPresetName, drumCellNext, drumGridColumn, drumGridBands, resolveGraph, encodeGraph, KEYMAP, BASE_NOTE, noteForCode, stepOctave, pianoCLabel, HeldKeys, keysVelocity, loopPickParams, loopGroups, remapPicksForDuplicate, loadPatch, demoPatch, SynthTests, EngineDriver };
+    globalThis.SynthCore = { NODE_TYPES, GRID, MAX_NODES, makeNode, nodeLabel, LOOPS, encodeLoops, DRUM_VOICES, DRUM_PRESETS, drumStep, setDrumStep, drumPresetParams, drumPresetPick, drumPresetGroups, drumPresetEdited, drumPresetName, drumPresetMenu, drumCellNext, drumGridColumn, drumGridBands, resolveGraph, encodeGraph, KEYMAP, BASE_NOTE, noteForCode, stepOctave, pianoCLabel, HeldKeys, keysVelocity, loopPickParams, loopGroups, remapPicksForDuplicate, loadPatch, demoPatch, SynthTests, EngineDriver };
 })();
 </script>
 
@@ -2817,17 +2838,24 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABhAIlYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
         sel.setAttribute('aria-label', 'Preset');
         sel.title = 'Preset';
         sel.appendChild(new Option('None', '0'));
-        const presetOpts = [];
+        // the placeholder pattern (disabled + hidden): the closed menu shows it while the picked preset is edited,
+        // the open list never offers it
+        const editedOpt = new Option('', 'edited');
+        editedOpt.disabled = true;
+        editedOpt.hidden = true;
+        sel.appendChild(editedOpt);
         for (const g of SynthCore.drumPresetGroups()) {
             const og = document.createElement('optgroup');
             og.label = g.label;
-            for (const it of g.items) { const o = new Option(it.name, String(it.value)); presetOpts[it.value] = o; og.appendChild(o); }
+            for (const it of g.items) og.appendChild(new Option(it.name, String(it.value)));
             sel.appendChild(og);
         }
         // A pick sets the preset's params, then rewinds the sequencer so the groove starts on step 1.
-        // None only sets the menu back; the pattern keeps playing.
+        // None only sets the menu back; the pattern keeps playing. With the preset edited the menu shows the
+        // 'edited' placeholder, so picking the preset itself is a change: it re-applies the preset (reverts).
         sel.addEventListener('change', () => {
             const k = Number(sel.value);
+            if (!Number.isInteger(k)) return;
             setParams(node, SynthCore.drumPresetPick(k));
             if (k) {
                 window.synthHost.restartSequencer(node.id);
@@ -2845,9 +2873,9 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABhAIlYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
             run.title = on ? 'Running: click to stop (hits ring out)' : 'Stopped: click to run from step 1';
         };
         const syncPreset = () => {
-            const k = Math.round(node.params.preset) || 0, edited = SynthCore.drumPresetEdited(node);
-            presetOpts.forEach((o, v) => { if (o) o.textContent = SynthCore.DRUM_PRESETS[v - 1].name + (v === k && edited ? ' (edited)' : ''); });
-            sel.value = String(presetOpts[k] ? k : 0);
+            const m = SynthCore.drumPresetMenu(node);
+            editedOpt.textContent = m.edited;
+            sel.value = m.value;
         };
         inspected.sync.run();
 

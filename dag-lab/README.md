@@ -131,7 +131,8 @@ column), its outputs go to voice 0 only, so the drums play once whatever the Key
 - **Presets:** picking one sets the pattern, model, tempo, shuffle, flam and length, switches Run on and starts
   at step 1 (it starts audio if it is off). The menu then shows the preset's name, followed by "(edited)" once
   a step or one of those settings differs from the preset (Run, Accent, Volume and the voice knobs don't
-  count); undoing the change by hand clears it. Picking None only clears the menu: the pattern keeps playing.
+  count); undoing the change by hand clears it, and picking the preset again reverts to it. Picking None only
+  clears the menu: the pattern keeps playing.
   The grid label shows the preset's name.
   - Grooves (original patterns in generic styles): House, Techno, Electro, Boom-bap, Trap (one bar of 32nds),
     Breakbeat, Disco, Dembow, Drum & bass, Electro-funk, Ballad, Shuffle groove.
