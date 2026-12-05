@@ -311,6 +311,7 @@ const FP = (() => {
     { id: "people3d", group: "3D view", label: "Little people", type: "range", min: 0, max: 60, step: 1, def: 12 },
     { id: "peopleMove", group: "3D view", label: "People wander and do things", type: "check", def: true },
     { id: "peopleBubbles", group: "3D view", label: "Activity bubbles", type: "check", def: true },
+    { id: "decor3d", group: "3D view", label: "Wall signs & posters", type: "check", def: true },
 
     { id: "scale", group: "Style", label: "Scale (px per m)", type: "range", min: 8, max: 60, step: 1, def: 22 },
     { id: "lineWeight", group: "Style", label: "Line weight (px)", type: "range", min: 0.5, max: 3, step: 0.25, def: 1 },
@@ -5326,6 +5327,139 @@ const FP = (() => {
     for (const q of out) if (typeof q.color !== "string") q.color = C3.metal;
     return out;
   }
+  // ---------- Wall decorations for the 3D views: door numbers, WC and lift signs, exit signs and arrows, warning signs,
+  // evacuation plans, safety posters, hand-washing signs and abstract art. Pure data; the 3D view paints them.
+  // Each: { kind, x, y (centre on the wall face, plan m), z (centre height), w, h, nx, ny (unit normal into the room), ...kind fields }
+  const DECOR_HAZARDS = [
+    [/\b(generator|transformer|switchgear|ups|battery|charging|backup gen)\b/, "⚡", "DANGER", "HIGH VOLTAGE"],
+    [/\b(reactor|radiology|x-ray|xray|hot cell|spent fuel|cask|radiation|overpack|dosimetry|accelerator|panoramic)\b/, "☢", "CAUTION", "RADIATION AREA"],
+    [/\b(laser)\b/, "✷", "LASER", "DO NOT STARE WITH REMAINING EYE"],
+    [/\b(nmr|electron microscope)\b/, "🧲", "CAUTION", "STRONG MAGNETIC FIELD"],
+    [/\b(bsl-3|bio lab|isolation|decontamination|decon|morgue|autopsy|specimen|histology|embalming|dissection|body store|ivf|xeno|clean room)\b/, "☣", "BIOHAZARD", "AUTHORISED STAFF ONLY"],
+    [/\b(boiler|kitchen|kitchens|sauna|steam|smokehouse|welding|galvanizing|brewhouse|rendering|volcano)\b/, "♨", "WARNING", "HOT SURFACES"],
+    [/\b(cold|freezer|ice|cryo|cryogenics|cryosleep|chill room|ln2|dewar)\b/, "❄", "COLD STORE", "−25 °C · WEAR A HAT"],
+    [/\b(turbine|workshop|wire drawing|shredder|sorting line|assembly|tablet press|grist mill|bottling|mincing|breaking|cutting|machine shed|dismantling|bend test|wind tunnel|vibration)\b/, "🦻", "HEARING PROTECTION", "MUST BE WORN"],
+    [/\b(fuel|diesel|solvent|chemical|chemistry|gas cylinder|paint|nitrous|booze|drum store|tank farm|api)\b/, "🔥", "FLAMMABLE", "NO NAKED FLAMES"],
+    [/\b(shark|tiger|lion|reptile|k9|kennel|lairage|monkey|elephant|aviary|insectarium|corgi)\b/, "🐾", "DANGEROUS ANIMALS", "DO NOT FEED THE STAFF"],
+    [/\b(doomsday|trap|antigravity|memory adjustment)\b/, "☠", "DANGER", "DO NOT PRESS ANYTHING"],
+  ];
+  const DECOR_FUNNY = [["⚠", "CAUTION", "FLOOR MAY BE A FLOOR"], ["⚠", "WARNING", "DOOR OPENS BOTH WAYS, EMOTIONALLY"], ["⚠", "NOTICE", "THIS SIGN HAS BEEN INSPECTED"],
+    ["⚠", "CAUTION", "WET FLOOR (EVENTUALLY)"], ["⚠", "WARNING", "DO NOT LICK THE WALLS"], ["⚠", "NOTICE", "THIS MEETING COULD BE AN EMAIL"], ["⚠", "CAUTION", "LOW EXPECTATIONS AHEAD"],
+    ["⚠", "WARNING", "SUDDEN ACCOUNTANTS"], ["⚠", "CAUTION", "OPINIONS ON THE OTHER SIDE"]];
+  const DECOR_ART = ["mondrian", "blobs", "stripes", "rothko", "circles", "waves"];
+  const isWCRoom = (r) => !!r && (r.kind === "restroom" || r.kind === "pissoirHall" || r.kind === "royalWC" || r.kind === "latrine" || r.kind === "outhouse" || (KINDS[r.kind] && KINDS[r.kind].furnish === "restroom"));
+  const decorWords = (r) => (r.kind.replace(/([A-Z0-9]+)/g, " $1") + " " + (KINDS[r.kind] ? KINDS[r.kind].label : "") + " " + (r.label || "")).toLowerCase();
+  function decorHazard(r) { const words = decorWords(r); if (/\bchill-out\b|\bgift\b|\bshop\b/.test(words)) return null; const h = DECOR_HAZARDS.find(([re]) => re.test(words)); return h ? { icon: h[1], text: h[2], sub: h[3] } : null; }
+  function placeDecor(model, p, cell, H, te, ti, items) {
+    const rng = makeRng(((p.seed | 0) ^ 0xdec0de) >>> 0), out = [];
+    const roomOf = (node) => node && node[0] === "r" ? model.byId.get(Number(node.slice(1))) : null;
+    const used = new Map();   // face key -> [{a, b, z0, z1}]
+    // a face: one side of a wall segment, as seen from seg.node
+    const faceOf = (seg) => { const L = segLine(seg, cell); const coord = L.dir === "h" ? L.y : L.x, s0 = L.dir === "h" ? L.x : L.y;
+      return { seg, dir: L.dir, coord, inward: -L.normal, t: seg.other === "out" ? te : ti, s0, s1: s0 + L.len, key: L.dir + "|" + coord.toFixed(3) + "|" + (-L.normal) }; };
+    const openingsOn = (dir, coord) => {
+      const iv = doorIntervalsOnLine(model, dir, coord).map(([a, b]) => [a - 0.12, b + 0.12]);
+      for (const w of model.windows.concat(model.mirrors || [])) if (w.dir === dir && Math.abs((dir === "h" ? w.y : w.x) - coord) < 1e-6) { const a = dir === "h" ? w.x : w.y; iv.push([a - 0.12, a + w.len + 0.12]); }
+      return iv;
+    };
+    // furniture standing against a face, tall enough to hide a sign at eye height, blocks that stretch of it
+    const boxes = items.map(it => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, top = 0, low = Infinity; const a = it.rot * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+      for (const q of it.prims) { if (q.shape === "wire") continue; const px = it.x + q.dx * c - q.dy * s, py = it.y + q.dx * s + q.dy * c, e = Math.hypot(q.w, q.d) / 2;
+        x0 = Math.min(x0, px - e); x1 = Math.max(x1, px + e); y0 = Math.min(y0, py - e); y1 = Math.max(y1, py + e); top = Math.max(top, q.h0 + q.h); low = Math.min(low, q.h0); }
+      return { x0, y0, x1, y1, top, low }; }).filter(b => Number.isFinite(b.x0) && b.top > 0.95 && b.low < 2.4);
+    const furnitureOn = (F) => { const iv = [], face = F.coord + F.inward * F.t / 2;
+      for (const b of boxes) { const lo = F.dir === "h" ? b.y0 : b.x0, hi = F.dir === "h" ? b.y1 : b.x1; const gap = F.inward > 0 ? lo - face : face - hi;
+        if (gap > 0.5 || gap < -2) continue; iv.push(F.dir === "h" ? [b.x0 - 0.05, b.x1 + 0.05] : [b.y0 - 0.05, b.y1 + 0.05]); }
+      return iv; };
+    const blockedCache = new Map();
+    const blocked = (F) => { const k = F.key + "|" + F.s0; if (!blockedCache.has(k)) blockedCache.set(k, { open: openingsOn(F.dir, F.coord), furn: furnitureOn(F) }); return blockedCache.get(k); };
+    const hits = (iv, a, b) => iv.some(([u, v]) => a < v && b > u);
+    const fits = (F, a, b, z0, z1, aboveDoor) => {
+      if (a < F.s0 + 0.12 || b > F.s1 - 0.12 || z0 < 0.3 || z1 > H - 0.06) return false;
+      const B = blocked(F); if (!aboveDoor && hits(B.open, a, b)) return false; if (z0 < 2.3 && hits(B.furn, a, b)) return false;
+      return !(used.get(F.key) || []).some(u => a < u.b + 0.12 && b > u.a - 0.12 && z0 < u.z1 + 0.08 && z1 > u.z0 - 0.08);
+    };
+    const tryPut = (F, along, z, w, h, fields, aboveDoor) => {
+      const a = along - w / 2, b = along + w / 2; if (!fits(F, a, b, z - h / 2, z + h / 2, aboveDoor)) return false;
+      if (!used.has(F.key)) used.set(F.key, []); used.get(F.key).push({ a, b, z0: z - h / 2, z1: z + h / 2 });
+      const off = F.coord + F.inward * (F.t / 2 + 0.012);
+      out.push(Object.assign({ x: F.dir === "h" ? along : off, y: F.dir === "h" ? off : along, z, w, h, nx: F.dir === "h" ? 0 : F.inward, ny: F.dir === "h" ? F.inward : 0, node: F.seg.node }, fields));
+      return true;
+    };
+    // the segment of `node`'s wall toward `other` that holds door dd
+    const segAt = (node, other, dd) => (model.segsByNode.get(node) || []).find(sg => { if (sg.other !== other) return false; const F = faceOf(sg); const s = dd.dir === "h" ? dd.x : dd.y;
+      return F.dir === dd.dir && Math.abs(F.coord - (dd.dir === "h" ? dd.y : dd.x)) < 1e-6 && s >= F.s0 - 1e-6 && s + dd.len <= F.s1 + 1e-6; });
+    const numbered = model.rooms.filter(r => !r.hidden).slice().sort((a, b) => a.y - b.y || a.x - b.x); const numberOf = new Map(numbered.map((r, i) => [r.id, 101 + i]));
+    const exits = model.doors.filter(dd => (dd.a === "out" || dd.b === "out") && dd.kind !== "secret").map(dd => ({ x: dd.x + (dd.dir === "h" ? dd.len / 2 : 0), y: dd.y + (dd.dir === "h" ? 0 : dd.len / 2) }));
+    const funny = Math.max(0, Math.min(1, (p.humour === undefined ? 65 : p.humour) / 100));
+    const headOf = (dd) => Math.min(H - 0.15, dd.kind === "bay" ? H - 0.3 : dd.kind === "elevator" ? 2.2 : dd.kind === "hatch" ? 1.9 : dd.kind === "blast" ? 2.3 : 2.1);
+    // 1. at doors: EXIT over outside doors (inside), and on the corridor side the room number, WC, lift, staff-only and hazard signs
+    for (const dd of model.doors) {
+      if (dd.kind === "secret") continue;
+      const s = dd.dir === "h" ? dd.x : dd.y, e = s + dd.len, mid = (s + e) / 2;
+      if (dd.a === "out" || dd.b === "out") {
+        const inner = dd.a === "out" ? dd.b : dd.a; const sg = segAt(inner, "out", dd); if (!sg) continue;
+        const F = faceOf(sg), z = Math.min(H - 0.15, headOf(dd) + 0.2);
+        if (!(z - 0.08 > headOf(dd) + 0.03 && tryPut(F, mid, z, 0.44, 0.16, { kind: "exit" }, true))) tryPut(F, e + 0.4, 2.0, 0.44, 0.16, { kind: "exit" }) || tryPut(F, s - 0.4, 2.0, 0.44, 0.16, { kind: "exit" });
+        continue;
+      }
+      const nodes = [dd.a, dd.b];
+      for (let k = 0; k < 2; k++) {
+        const here = nodes[k], there = nodes[1 - k], room = roomOf(there), hereRoom = roomOf(here);
+        // read about `there` while standing in `here`: from corridors, and WC doors also from rooms
+        if (!(here[0] === "c" || (hereRoom && !hereRoom.hidden && isWCRoom(room) && !isWCRoom(hereRoom)))) continue;
+        const sg = segAt(here, there, dd); if (!sg) continue; const F = faceOf(sg);
+        // signs go on the latch side, where an open leaf does not hide them (the hinge is at the end when dd.hinge is set)
+        const latchAtStart = dd.kind === "double" || dd.kind === "sally" || dd.kind === "elevator" ? rng.chance(0.5) : !!dd.hinge;
+        const beside = (w, h, z, fields, other) => { const g = 0.16 + w / 2, first = latchAtStart !== !!other ? s - g : e + g, second = latchAtStart !== !!other ? e + g : s - g;
+          return tryPut(F, first, z, w, h, fields) || tryPut(F, second, z, w, h, fields); };
+        if (there[0] === "e") { beside(0.32, 0.24, 1.5, { kind: "lift" }) || tryPut(F, mid, Math.min(H - 0.2, headOf(dd) + 0.2), 0.32, 0.24, { kind: "lift" }, true); continue; }
+        if (there[0] === "s") { beside(0.4, 0.26, 1.5, { kind: "staff" }); continue; }
+        if (!room || room.hidden) continue;
+        if (isWCRoom(room)) { beside(0.3, 0.3, 1.55, { kind: "wc", text: room.kind === "pissoirHall" ? "PISSOIRS" : room.kind === "royalWC" ? "ROYAL WC" : room.kind === "latrine" ? "LATRINE" : "WC" }); continue; }
+        const label = room.redacted ? "[REDACTED]" : (room.label || "");
+        beside(0.34, 0.2, 1.55, { kind: "plaque", text: String(numberOf.get(room.id)), sub: label });
+        const hz = decorHazard(room) || (rng.chance(0.07 * funny) ? (([icon, text, sub]) => ({ icon, text, sub }))(rng.pick(DECOR_FUNNY)) : null);
+        if (hz) { const warn = Object.assign({ kind: "warn" }, hz); beside(0.34, 0.42, 1.5, warn, true) || beside(0.34, 0.42, 1.1, warn); }
+      }
+    }
+    // 2. along walls: exit arrows and evacuation plans in corridors; posters, hand-washing signs and art in rooms
+    for (const [node, segs] of model.segsByNode) {
+      if (node[0] !== "r" && node[0] !== "c") continue;
+      const room = roomOf(node), corr = node[0] === "c";
+      if (room && room.hidden) continue;
+      const faces = segs.map(faceOf).filter(F => F.s1 - F.s0 >= 1.3);
+      if (!faces.length) continue;
+      const len = faces.reduce((a, F) => a + F.s1 - F.s0, 0);
+      const placeOn = (count, w, h, z, mk) => { let n = 0;
+        for (const F of rng.shuffle(faces.slice())) { if (n >= count) break; const spots = []; for (let a = F.s0 + 0.25 + w / 2; a <= F.s1 - 0.25 - w / 2 + 1e-9; a += 0.25) spots.push(a);
+          for (const a of rng.shuffle(spots)) if (tryPut(F, a, z, w, h, mk())) { n++; break; } }
+        return n; };
+      if (corr) {
+        // exit arrows about every 9 m of wall, pointing (for someone facing the wall) toward the nearest outside door
+        if (exits.length) for (const F of faces) for (let a = F.s0 + 1.8; a < F.s1 - 0.8; a += 9) {
+          const px = F.dir === "h" ? a : F.coord, py = F.dir === "h" ? F.coord : a;
+          const ex = exits.reduce((b, q) => Math.hypot(q.x - px, q.y - py) < Math.hypot(b.x - px, b.y - py) ? q : b);
+          const nx = F.dir === "h" ? 0 : F.inward, ny = F.dir === "h" ? F.inward : 0; const side = (ex.x - px) * ny - (ex.y - py) * nx;   // the viewer's right is (ny, −nx)
+          if (Math.abs(side) < 1.2) continue;
+          for (const da of [0, 0.6, -0.6, 1.2, -1.2]) if (tryPut(F, a + da, 2.05, 0.5, 0.18, { kind: "arrow", arrow: side > 0 ? "right" : "left" })) break;
+        }
+        placeOn(Math.max(1, Math.floor(len / 30)), 0.6, 0.44, 1.5, () => ({ kind: "evac" }));
+        if (rng.chance(0.45)) placeOn(1, 0.48, 0.66, 1.5, () => ({ kind: "safety", variant: rng.int(0, 3) }));
+        if (rng.chance(0.4)) placeOn(1, 0.9, 0.6, 1.6, () => ({ kind: "art", style: rng.pick(DECOR_ART), seed: rng.int(1, 1e9) }));
+        continue;
+      }
+      if (!room) continue;
+      if (isWCRoom(room)) { placeOn(1, 0.34, 0.46, 1.5, () => ({ kind: "handwash" })); continue; }
+      const area = room.free.w * room.free.h * cell * cell, hz = decorHazard(room), words = decorWords(room);
+      const industrial = !!hz || (/\b(storage|store|dock|workshop|garage|bay|plant|warehouse|loading|line|yard|shed|lab|floor|pool)\b/.test(words) && !/\b(grand|reception|banquet|gallery|ball|dance|sales)\b/.test(words));
+      if (area > 12 && rng.chance(area > 40 ? 0.5 : 0.25)) placeOn(1, 0.6, 0.44, 1.5, () => ({ kind: "evac" }));
+      if (industrial ? rng.chance(0.75) : rng.chance(0.12)) placeOn(1, 0.48, 0.66, 1.5, () => ({ kind: "safety", variant: rng.int(0, 3) }));
+      const arts = industrial ? (rng.chance(0.15) ? 1 : 0) : Math.min(3, Math.round(len / 10 * rng.range(0.5, 1.2)));
+      for (let k = 0; k < arts; k++) { const w = rng.pick([0.6, 0.8, 1.0, 1.3]), h = rng.pick([0.5, 0.7, 0.9]); placeOn(1, w, h, Math.min(H - 0.25 - h / 2, 1.6), () => ({ kind: "art", style: rng.pick(DECOR_ART), seed: rng.int(1, 1e9) })); }
+    }
+    return out;
+  }
   function build3D(model, params) {
     const p = model.params || effectiveParams(params); const cell = model.cell; const H = p.wallHeight;
     const te = p.extWall, ti = p.intWall;
@@ -5411,7 +5545,8 @@ const FP = (() => {
       start = { x: cx + nrm[0] * u + tan[0] * v, y: cy + nrm[1] * u + tan[1] * v, angle: Math.atan2(nrm[1], nrm[0]) };
       entryDoor = { x: cx, y: cy, nx: nrm[0], ny: nrm[1] };   // the door's middle and the inward normal
     }
-    return { H, cell, W: model.W * cell, D: model.D * cell, walls, caps, floors, glass, leaves, items, labels, pipes, people, start, entryDoor, extWall: te, intWall: ti };
+    const decor = p.decor3d === false ? [] : placeDecor(model, p, cell, H, te, ti, items);
+    return { H, cell, W: model.W * cell, D: model.D * cell, walls, caps, floors, glass, leaves, items, labels, pipes, people, start, entryDoor, decor, extWall: te, intWall: ti };
   }
 
   return { makeRng, PARAMS, PARAM_BY_ID, BUILDING_IDS, BUILDINGS, KINDS, defaults, coerce, serialize, deserialize,
@@ -7143,6 +7278,30 @@ const FloorPlanTests = {
       const toil = FP.generate(P({ seed: 6, restroomShare: 100, minArea: 60, maxArea: 120, islandWalls: "on", islandFixtures: "toilets", perimeterFixtures: "toilets", mania: 0 }));
       assert(toil.furniture.filter(i => i.kind === "stall").length > toil.furniture.filter(i => i.kind === "urinal").length, "toilet mode favours stalls");
     });
+    test("wall decor: signs and posters sit on a wall face, in front of a floor, clear of openings and of each other", () => {
+      const seen = new Set();
+      for (const building of FP.BUILDING_IDS) for (const seed of [1, 4]) {
+        const p = P({ seed, building }); const m = FP.generate(p); const d = FP.build3D(m, p);
+        for (const it of d.decor) seen.add(it.kind);
+        assert(d.decor.some(it => it.kind === "plaque") && d.decor.some(it => it.kind === "art"), building + ": plaques and art");
+        const onFloor = (x, y) => d.floors.some(f => f.kind !== "void" && x > f.x - 1e-6 && x < f.x + f.w + 1e-6 && y > f.y - 1e-6 && y < f.y + f.d + 1e-6);
+        const ops = model => model.doors.filter(o => o.kind !== "secret").map(o => ({ dir: o.dir, c: o.dir === "h" ? o.y : o.x, a: o.dir === "h" ? o.x : o.y, b: (o.dir === "h" ? o.x : o.y) + o.len, head: 1.9 }))
+          .concat(model.windows.concat(model.mirrors || []).map(o => ({ dir: o.dir, c: o.dir === "h" ? o.y : o.x, a: o.dir === "h" ? o.x : o.y, b: (o.dir === "h" ? o.x : o.y) + o.len, head: 0 })));
+        const openings = ops(m);
+        for (const it of d.decor) {
+          assert(Math.abs(Math.hypot(it.nx, it.ny) - 1) < 1e-9 && (it.nx === 0 || it.ny === 0), building + ": axis normal");
+          assert(it.z - it.h / 2 >= 0.29 && it.z + it.h / 2 <= d.H, building + ": " + it.kind + " within the wall's height");
+          assert(onFloor(it.x + it.nx * 0.2, it.y + it.ny * 0.2), building + ": " + it.kind + " faces a floor");
+          const dir = it.nx ? "v" : "h", line = (dir === "v" ? it.x : it.y) - (it.nx || it.ny) * 0.2, a = (dir === "v" ? it.y : it.x) - it.w / 2, b = a + it.w;
+          for (const o of openings) if (o.dir === dir && Math.abs(o.c - line) < 0.25 && a < o.b && b > o.a) assert((it.kind === "exit" || it.kind === "lift") && it.z - it.h / 2 > o.head, building + ": " + it.kind + " over an opening");
+        }
+        for (let i = 0; i < d.decor.length; i++) for (let j = i + 1; j < d.decor.length; j++) { const u = d.decor[i], v = d.decor[j];
+          if (u.nx !== v.nx || u.ny !== v.ny || Math.abs(u.nx ? u.x - v.x : u.y - v.y) > 1e-6) continue;
+          const du = u.nx ? Math.abs(u.y - v.y) : Math.abs(u.x - v.x); assert(du >= (u.w + v.w) / 2 || Math.abs(u.z - v.z) >= (u.h + v.h) / 2, building + ": decor overlaps"); }
+      }
+      for (const k of ["exit", "plaque", "wc", "warn", "lift", "arrow", "evac", "safety", "art", "handwash"]) assert(seen.has(k), "some " + k);
+      const off = P({ seed: 1, decor3d: false }); assert(FP.build3D(FP.generate(off), off).decor.length === 0, "decor off");
+    });
     test("little people: nav grid paths stay walkable, the crowd keeps busy, seats are never shared", () => {
       for (const building of ["office", "hospital", "nightclub", "prison", "museum"]) {
         const p = P({ seed: 3, building, people3d: 24 }); const d = FP.build3D(FP.generate(p), p); const c = FPNPC.createCrowd(d, p.seed); const nav = c.nav;
@@ -7606,6 +7765,8 @@ const FP3D = (() => {
         add(g, q.color, { opacity: q.opacity, emissive: q.emissive });
       }
     }
+    // wall signs and posters (paintings get a frame box behind them)
+    const decorMeshes = buildDecorMeshes(d, (it) => { const vert = it.nx !== 0; boxAt(it.x + it.nx * 0.003, it.y + it.ny * 0.003, vert ? 0.03 : it.w, vert ? it.w : 0.03, it.z - it.h / 2, it.z + it.h / 2, "#1c1712"); });
     for (const { color, opts, list: rawList } of buckets.values()) {
       // ExtrudeGeometry (Oval Office ring) is non-indexed; mergeGeometries needs all-or-none indexed, so unify the bucket
       const list = rawList.some(g => !g.index) ? rawList.map(g => g.index ? g.toNonIndexed() : g) : rawList;
@@ -7614,6 +7775,7 @@ const FP3D = (() => {
       for (const g of list) g.dispose();
     }
     for (const w of wires) group.add(w);
+    for (const m of decorMeshes) group.add(m);
     // labels as sprites
     for (const l of d.labels) { if (l.roomW < 2.2) continue; const sp = makeLabel(l.text, l.sub, l.hidden, l.roomW); sp.position.set(l.x, mode === "walk" ? Math.min(l.z, H - 0.4) : l.z, l.y); sp.material.depthTest = mode === "walk"; labelGroup.add(sp); }
     labelGroup.visible = !!p.labels3d;
@@ -7631,6 +7793,205 @@ const FP3D = (() => {
     fitOrtho();
     if (!placed) { resetView(); placed = true; }
     resetWalk();
+  }
+  // ---- wall decorations: every sign and poster is painted into a shared canvas atlas, then merged into a few textured quads
+  const DECOR_FONT = "Helvetica, Arial, sans-serif", EMOJI_FONT = '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+  const decorHash = (it) => { let h = Math.round(it.x * 997 + it.y * 7919 + it.z * 131) | 0; h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); h ^= h >>> 12; return (h >>> 0) / 4294967296; };
+  function fitText(ctx, text, maxW, size, weight) { let s = size; do { ctx.font = `${weight || ""} ${s}px ${DECOR_FONT}`; s -= 1; } while (s > 6 && ctx.measureText(text).width > maxW); return s + 1; }
+  function centerText(ctx, text, x, y, maxW, size, color, weight) { const s = fitText(ctx, text, maxW, size, weight); ctx.fillStyle = color; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(text, x, y); return s; }
+  function pictoPerson(ctx, x, y, s, color, dress) {   // a toilet-door person, feet at y, s = height
+    ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x, y - s * 0.88, s * 0.1, 0, Math.PI * 2); ctx.fill();
+    if (dress) { ctx.beginPath(); ctx.moveTo(x - s * 0.1, y - s * 0.74); ctx.lineTo(x + s * 0.1, y - s * 0.74); ctx.lineTo(x + s * 0.2, y - s * 0.3); ctx.lineTo(x - s * 0.2, y - s * 0.3); ctx.closePath(); ctx.fill(); ctx.fillRect(x - s * 0.09, y - s * 0.32, s * 0.06, s * 0.32); ctx.fillRect(x + s * 0.03, y - s * 0.32, s * 0.06, s * 0.32); }
+    else { ctx.fillRect(x - s * 0.13, y - s * 0.74, s * 0.26, s * 0.4); ctx.fillRect(x - s * 0.13, y - s * 0.36, s * 0.11, s * 0.36); ctx.fillRect(x + s * 0.02, y - s * 0.36, s * 0.11, s * 0.36); }
+    ctx.fillRect(x - s * 0.22, y - s * 0.72, s * 0.07, s * 0.32); ctx.fillRect(x + s * 0.15, y - s * 0.72, s * 0.07, s * 0.32);
+  }
+  function pictoRunner(ctx, x, y, s, color, flip) {   // the running man of exit signs, feet at y
+    ctx.save(); ctx.translate(x, y); if (flip) ctx.scale(-1, 1); ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.lineWidth = s * 0.11;
+    ctx.beginPath(); ctx.arc(s * 0.12, -s * 0.86, s * 0.1, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(s * 0.06, -s * 0.68); ctx.lineTo(-s * 0.06, -s * 0.36); ctx.stroke();   // body
+    ctx.beginPath(); ctx.moveTo(-s * 0.06, -s * 0.36); ctx.lineTo(s * 0.16, -s * 0.2); ctx.lineTo(s * 0.12, 0); ctx.stroke();   // front leg
+    ctx.beginPath(); ctx.moveTo(-s * 0.06, -s * 0.36); ctx.lineTo(-s * 0.2, -s * 0.16); ctx.lineTo(-s * 0.36, -s * 0.18); ctx.stroke();   // back leg
+    ctx.beginPath(); ctx.moveTo(-s * 0.24, -s * 0.5); ctx.lineTo(-s * 0.04, -s * 0.62); ctx.lineTo(s * 0.18, -s * 0.5); ctx.lineTo(s * 0.32, -s * 0.6); ctx.stroke();   // arms
+    ctx.restore();
+  }
+  function pictoArrow(ctx, x, y, s, color, left) { ctx.save(); ctx.translate(x, y); if (left) ctx.scale(-1, 1); ctx.fillStyle = color; ctx.beginPath();
+    ctx.moveTo(-s * 0.5, -s * 0.14); ctx.lineTo(s * 0.08, -s * 0.14); ctx.lineTo(s * 0.08, -s * 0.34); ctx.lineTo(s * 0.5, 0); ctx.lineTo(s * 0.08, s * 0.34); ctx.lineTo(s * 0.08, s * 0.14); ctx.lineTo(-s * 0.5, s * 0.14); ctx.closePath(); ctx.fill(); ctx.restore(); }
+  function textLines(ctx, x, y, w, rows, lh, rnd, color) { ctx.fillStyle = color; for (let i = 0; i < rows; i++) { const lw = w * (i % 5 === 4 ? 0.45 + rnd() * 0.3 : 0.82 + rnd() * 0.18); ctx.fillRect(x, y + i * lh, lw, Math.max(1, lh * 0.42)); } }
+  function paintDecor(ctx, it, W, H, d) {
+    const u = Math.min(W, H), r0 = decorHash(it); let seed = Math.floor(r0 * 1e9) || 1; const rnd = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed / 4294967296; };
+    ctx.save(); ctx.textBaseline = "middle";
+    switch (it.kind) {
+      case "plaque": {
+        const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, "#c9ccd1"); g.addColorStop(1, "#8f949b"); ctx.fillStyle = g; roundRect(ctx, 0, 0, W, H, u * 0.08); ctx.fill();
+        ctx.fillStyle = "#1f2b3a"; roundRect(ctx, W * 0.04, H * 0.06, W * 0.92, H * 0.88, u * 0.06); ctx.fill();
+        centerText(ctx, it.text, W / 2, H * 0.4, W * 0.8, H * 0.5, "#ffffff", "bold");
+        centerText(ctx, it.sub, W / 2, H * 0.78, W * 0.86, H * 0.2, "#c9d4e2"); break; }
+      case "wc": {
+        ctx.fillStyle = "#1d4f8f"; roundRect(ctx, 0, 0, W, H, u * 0.08); ctx.fill();
+        const one = it.text === "PISSOIRS"; const feet = H * 0.74, s = H * 0.56;
+        if (one) pictoPerson(ctx, W / 2, feet, s, "#fff", false); else { pictoPerson(ctx, W * 0.3, feet, s, "#fff", false); pictoPerson(ctx, W * 0.7, feet, s, "#fff", true); ctx.fillStyle = "#fff"; ctx.fillRect(W / 2 - 1.5, H * 0.14, 3, s); }
+        centerText(ctx, it.text, W / 2, H * 0.87, W * 0.86, H * 0.17, "#fff", "bold"); break; }
+      case "lift": {
+        ctx.fillStyle = "#2f3237"; roundRect(ctx, 0, 0, W, H, u * 0.08); ctx.fill(); ctx.fillStyle = "#f2f2f2";
+        const cx = W * 0.3; ctx.beginPath(); ctx.moveTo(cx, H * 0.16); ctx.lineTo(cx + H * 0.16, H * 0.4); ctx.lineTo(cx - H * 0.16, H * 0.4); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(cx, H * 0.84); ctx.lineTo(cx + H * 0.16, H * 0.6); ctx.lineTo(cx - H * 0.16, H * 0.6); ctx.closePath(); ctx.fill();
+        centerText(ctx, "LIFT", W * 0.68, H * 0.5, W * 0.5, H * 0.34, "#f2f2f2", "bold"); break; }
+      case "staff": {
+        ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, W, H); ctx.fillStyle = "#c62828"; ctx.fillRect(0, 0, W, H * 0.45);
+        centerText(ctx, "STAFF ONLY", W / 2, H * 0.24, W * 0.9, H * 0.3, "#fff", "bold");
+        centerText(ctx, "AUTHORISED PERSONNEL", W / 2, H * 0.62, W * 0.9, H * 0.16, "#222", "bold");
+        centerText(ctx, rnd() < 0.5 ? "BEYOND THIS POINT" : "AND THE CURIOUS", W / 2, H * 0.82, W * 0.9, H * 0.14, "#444"); ctx.strokeStyle = "#c62828"; ctx.lineWidth = u * 0.04; ctx.strokeRect(0, 0, W, H); break; }
+      case "exit": {
+        ctx.fillStyle = "#0b8a3e"; ctx.fillRect(0, 0, W, H); ctx.strokeStyle = "#e8fff0"; ctx.lineWidth = H * 0.06; ctx.strokeRect(H * 0.06, H * 0.06, W - H * 0.12, H - H * 0.12);
+        pictoRunner(ctx, W * 0.17, H * 0.86, H * 0.72, "#ffffff"); centerText(ctx, "EXIT", W * 0.6, H * 0.53, W * 0.6, H * 0.66, "#ffffff", "bold"); break; }
+      case "arrow": {
+        const left = it.arrow === "left"; ctx.fillStyle = "#0b8a3e"; ctx.fillRect(0, 0, W, H);
+        pictoRunner(ctx, left ? W * 0.8 : W * 0.2, H * 0.86, H * 0.72, "#fff", left);
+        pictoArrow(ctx, left ? W * 0.22 : W * 0.78, H * 0.5, H * 0.7, "#fff", left);
+        centerText(ctx, "EXIT", W / 2, H * 0.54, W * 0.34, H * 0.5, "#fff", "bold"); break; }
+      case "warn": {
+        ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, W, H); ctx.fillStyle = "#f6c90e"; ctx.fillRect(0, 0, W, H * 0.6);
+        const cx = W / 2, top = H * 0.06, bot = H * 0.54, half = (bot - top) * 0.62;
+        ctx.fillStyle = "#111"; ctx.beginPath(); ctx.moveTo(cx, top); ctx.lineTo(cx + half, bot); ctx.lineTo(cx - half, bot); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = "#f6c90e"; const ins = (bot - top) * 0.12; ctx.beginPath(); ctx.moveTo(cx, top + ins * 1.9); ctx.lineTo(cx + half - ins * 1.7, bot - ins); ctx.lineTo(cx - half + ins * 1.7, bot - ins); ctx.closePath(); ctx.fill();
+        ctx.font = `${Math.round((bot - top) * 0.36)}px ${EMOJI_FONT}`; ctx.textAlign = "center"; ctx.fillStyle = "#111"; ctx.fillText(it.icon, cx, top + (bot - top) * 0.66);
+        centerText(ctx, it.text, cx, H * 0.7, W * 0.9, H * 0.11, "#111", "bold");
+        centerText(ctx, it.sub, cx, H * 0.86, W * 0.9, H * 0.08, "#222");
+        ctx.strokeStyle = "#111"; ctx.lineWidth = u * 0.03; ctx.strokeRect(0, 0, W, H); break; }
+      case "handwash": {
+        ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, W, H); ctx.fillStyle = "#1565c0"; ctx.fillRect(0, 0, W, H * 0.22);
+        centerText(ctx, "NOTICE", W / 2, H * 0.11, W * 0.8, H * 0.15, "#fff", "bold");
+        ctx.font = `${Math.round(H * 0.26)}px ${EMOJI_FONT}`; ctx.textAlign = "center"; ctx.fillText(rnd() < 0.5 ? "🧼" : "🙌", W / 2, H * 0.44);
+        const lines = [["EMPLOYEES MUST", "WASH HANDS"], ["WASH YOUR HANDS", "ALSO THE ELBOWS"], ["NOW WASH YOUR HANDS", "WE WILL KNOW"], ["20 SECONDS", "HUM SOMETHING"]][Math.floor(rnd() * 4)];
+        centerText(ctx, lines[0], W / 2, H * 0.68, W * 0.9, H * 0.1, "#1565c0", "bold"); centerText(ctx, lines[1], W / 2, H * 0.82, W * 0.9, H * 0.09, "#333", "bold"); break; }
+      case "safety": paintSafety(ctx, it, W, H, rnd); break;
+      case "evac": paintEvac(ctx, it, W, H, d); break;
+      case "art": paintArt(ctx, it, W, H); break;
+    }
+    ctx.restore();
+  }
+  function paintSafety(ctx, it, W, H, rnd) {
+    ctx.fillStyle = "#fbfaf4"; ctx.fillRect(0, 0, W, H);
+    if (it.variant === 2) {   // the accident-free days counter
+      ctx.fillStyle = "#0f5132"; ctx.fillRect(0, 0, W, H * 0.24); centerText(ctx, "THIS WORKPLACE HAS GONE", W / 2, H * 0.12, W * 0.9, H * 0.08, "#fff", "bold");
+      ctx.fillStyle = "#111"; ctx.fillRect(W * 0.18, H * 0.3, W * 0.64, H * 0.3); centerText(ctx, String(Math.floor(rnd() * 3)), W / 2, H * 0.455, W * 0.5, H * 0.26, "#ff5a36", "bold");
+      centerText(ctx, "DAYS WITHOUT AN ACCIDENT", W / 2, H * 0.68, W * 0.9, H * 0.07, "#111", "bold");
+      centerText(ctx, "PREVIOUS RECORD: 3", W / 2, H * 0.78, W * 0.9, H * 0.05, "#555");
+      centerText(ctx, "LET'S BEAT IT. CAREFULLY.", W / 2, H * 0.9, W * 0.9, H * 0.05, "#0f5132", "bold"); return;
+    }
+    if (it.variant === 3) {   // lift with your legs
+      ctx.fillStyle = "#e65100"; ctx.fillRect(0, 0, W, H * 0.2); centerText(ctx, "LIFT WITH YOUR LEGS", W / 2, H * 0.1, W * 0.9, H * 0.1, "#fff", "bold");
+      const panel = (x, ok) => { ctx.strokeStyle = ok ? "#2e7d32" : "#c62828"; ctx.lineWidth = W * 0.012; ctx.strokeRect(x, H * 0.26, W * 0.4, H * 0.42);
+        ctx.strokeStyle = "#222"; ctx.lineWidth = W * 0.02; ctx.lineCap = "round"; const bx = x + W * 0.2, gy = H * 0.64; ctx.beginPath();
+        if (ok) { ctx.arc(bx, H * 0.36, W * 0.035, 0, Math.PI * 2); ctx.moveTo(bx, H * 0.4); ctx.lineTo(bx, H * 0.52); ctx.lineTo(bx - W * 0.06, H * 0.56); ctx.lineTo(bx - W * 0.03, gy); ctx.moveTo(bx, H * 0.52); ctx.lineTo(bx + W * 0.06, H * 0.56); ctx.lineTo(bx + W * 0.03, gy); }
+        else { ctx.arc(bx + W * 0.09, H * 0.44, W * 0.035, 0, Math.PI * 2); ctx.moveTo(bx + W * 0.06, H * 0.46); ctx.lineTo(bx - W * 0.06, H * 0.5); ctx.lineTo(bx - W * 0.06, gy); }
+        ctx.stroke(); ctx.fillStyle = "#8d6e63"; ctx.fillRect(bx + (ok ? -W * 0.05 : W * 0.06), H * 0.52, W * 0.1, H * 0.08);
+        centerText(ctx, ok ? "✓" : "✗", x + W * 0.33, H * 0.31, W * 0.1, H * 0.06, ok ? "#2e7d32" : "#c62828", "bold"); };
+      panel(W * 0.06, true); panel(W * 0.54, false);
+      centerText(ctx, "YOUR BACK IS NOT A FORKLIFT.", W / 2, H * 0.78, W * 0.9, H * 0.05, "#111", "bold"); textLines(ctx, W * 0.1, H * 0.85, W * 0.8, 3, H * 0.035, rnd, "#9a9a9a"); return;
+    }
+    // the OSHA-style "know your rights" poster: big header, two columns of small print, a seal
+    const title = it.variant === 1 ? ["SAFETY FIRST", "LUNCH SECOND"] : ["JOB SAFETY AND HEALTH", "IT'S THE LAW (PROBABLY)"];
+    ctx.fillStyle = "#103a6b"; ctx.fillRect(0, 0, W, H * 0.2); centerText(ctx, title[0], W / 2, H * 0.08, W * 0.9, H * 0.08, "#fff", "bold"); centerText(ctx, title[1], W / 2, H * 0.155, W * 0.9, H * 0.05, "#ffd54f", "bold");
+    const colW = W * 0.4, lh = H * 0.024;
+    const heads = it.variant === 1 ? ["HELMETS", "GOGGLES", "SANDWICHES", "COMMON SENSE"] : ["EMPLOYEES:", "EMPLOYERS:", "FREE ADVICE:", "REPORT IT:"];
+    for (let c = 0; c < 2; c++) for (let k = 0; k < 2; k++) {
+      const x = W * 0.07 + c * W * 0.46, y = H * 0.25 + k * H * 0.3;
+      ctx.fillStyle = "#103a6b"; ctx.font = `bold ${Math.round(H * 0.03)}px ${DECOR_FONT}`; ctx.textAlign = "left"; ctx.fillText(heads[c * 2 + k], x, y);
+      textLines(ctx, x, y + lh * 1.1, colW, 9, lh, rnd, "#8a8a8a");
+    }
+    ctx.strokeStyle = "#103a6b"; ctx.lineWidth = W * 0.012; ctx.beginPath(); ctx.arc(W * 0.82, H * 0.9, H * 0.06, 0, Math.PI * 2); ctx.stroke(); centerText(ctx, "★", W * 0.82, H * 0.9, H * 0.08, H * 0.06, "#103a6b", "bold");
+    centerText(ctx, "1-800-SAFE-ISH", W * 0.38, H * 0.9, W * 0.6, H * 0.04, "#103a6b", "bold");
+  }
+  function paintEvac(ctx, it, W, H, d) {
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, W, H); ctx.fillStyle = "#0b8a3e"; ctx.fillRect(0, 0, W, H * 0.14);
+    centerText(ctx, "EVACUATION PLAN", W / 2, H * 0.075, W * 0.9, H * 0.1, "#fff", "bold");
+    // the plan, turned so that what is in front of the reader is up
+    const fx = -it.nx, fy = -it.ny, rx = it.ny, ry = -it.nx; const pts = [[0, 0], [d.W, 0], [0, d.D], [d.W, d.D]].map(([x, y]) => [(x - it.x) * rx + (y - it.y) * ry, -((x - it.x) * fx + (y - it.y) * fy)]);
+    const u0 = Math.min(...pts.map(q => q[0])), u1 = Math.max(...pts.map(q => q[0])), v0 = Math.min(...pts.map(q => q[1])), v1 = Math.max(...pts.map(q => q[1]));
+    const bx = W * 0.05, by = H * 0.17, bw = W * 0.9, bh = H * 0.68; const k = Math.min(bw / (u1 - u0), bh / (v1 - v0)); const ox = bx + (bw - (u1 - u0) * k) / 2, oy = by + (bh - (v1 - v0) * k) / 2;
+    const P = (x, y) => [ox + ((x - it.x) * rx + (y - it.y) * ry - u0) * k, oy + (-((x - it.x) * fx + (y - it.y) * fy) - v0) * k];
+    const rect = (x, y, w, h) => { const a = P(x, y), b = P(x + w, y + h); ctx.fillRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])); };
+    for (const f of d.floors) { if (f.kind === "void") continue; ctx.fillStyle = f.kind === "corridor" ? "#d9f0df" : "#eeeeee"; rect(f.x, f.y, f.w, f.d); }
+    const minM = 1.6 / k;   // walls at least 1.6 px wide
+    ctx.fillStyle = "#333"; for (const w of d.walls) if (w.z0 < 1 && w.z1 > 1.5) rect(w.w < minM ? w.x + w.w / 2 - minM / 2 : w.x, w.d < minM ? w.y + w.d / 2 - minM / 2 : w.y, Math.max(w.w, minM), Math.max(w.d, minM));
+    const ex = Math.max(7, k * 1.8); for (const q of d.decor) if (q.kind === "exit") { const [px, py] = P(q.x, q.y); ctx.fillStyle = "#0b8a3e"; ctx.fillRect(px - ex / 2, py - ex / 2, ex, ex); }
+    const [hx, hy] = P(it.x, it.y); ctx.fillStyle = "#e53935"; ctx.beginPath(); ctx.arc(hx, hy, Math.max(6, k * 1.1), 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = "#e53935"; ctx.beginPath(); ctx.arc(W * 0.09, H * 0.93, H * 0.025, 0, Math.PI * 2); ctx.fill(); ctx.textAlign = "left"; ctx.font = `bold ${Math.round(H * 0.045)}px ${DECOR_FONT}`; ctx.fillStyle = "#111"; ctx.fillText("YOU ARE HERE", W * 0.13, H * 0.93);
+    ctx.fillStyle = "#0b8a3e"; ctx.fillRect(W * 0.55, H * 0.905, H * 0.05, H * 0.05); ctx.fillStyle = "#111"; ctx.fillText("EXIT", W * 0.55 + H * 0.07, H * 0.93);
+    ctx.strokeStyle = "#0b8a3e"; ctx.lineWidth = Math.max(2, W * 0.01); ctx.strokeRect(0, 0, W, H);
+  }
+  function paintArt(ctx, it, W, H) {
+    let seed = it.seed >>> 0 || 1; const rnd = () => { seed = (Math.imul(seed ^ (seed >>> 13), 0x5bd1e995) + 0x9e3779b9) >>> 0; return seed / 4294967296; };
+    const pal = [["#e63946", "#f1faee", "#a8dadc", "#457b9d", "#1d3557"], ["#264653", "#2a9d8f", "#e9c46a", "#f4a261", "#e76f51"], ["#ffbe0b", "#fb5607", "#ff006e", "#8338ec", "#3a86ff"],
+      ["#0d1b2a", "#1b263b", "#415a77", "#778da9", "#e0e1dd"], ["#606c38", "#283618", "#fefae0", "#dda15e", "#bc6c25"], ["#f72585", "#7209b7", "#3a0ca3", "#4361ee", "#4cc9f0"]][Math.floor(rnd() * 6)];
+    const pick = () => pal[Math.floor(rnd() * pal.length)];
+    // frame and mat
+    const fr = Math.min(W, H) * 0.06; ctx.fillStyle = rnd() < 0.5 ? "#2b211a" : "#c8a24a"; ctx.fillRect(0, 0, W, H); ctx.fillStyle = "#f4f1e8"; ctx.fillRect(fr, fr, W - 2 * fr, H - 2 * fr);
+    const m = fr + Math.min(W, H) * 0.05, x0 = m, y0 = m, w = W - 2 * m, h = H - 2 * m; ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, w, h); ctx.clip();
+    if (it.style === "mondrian") {
+      ctx.fillStyle = "#f5f2e8"; ctx.fillRect(x0, y0, w, h); const cols = ["#d62828", "#1d4e89", "#f7c815", "#f5f2e8", "#f5f2e8", "#f5f2e8"];
+      const split = (x, y, ww, hh, depth) => { if (depth > 3 || (ww < w * 0.2 && hh < h * 0.2) || (depth > 1 && rnd() < 0.25)) { ctx.fillStyle = cols[Math.floor(rnd() * cols.length)]; ctx.fillRect(x, y, ww, hh); ctx.strokeStyle = "#111"; ctx.lineWidth = Math.min(w, h) * 0.025; ctx.strokeRect(x, y, ww, hh); return; }
+        if (ww > hh) { const s = ww * (0.3 + rnd() * 0.4); split(x, y, s, hh, depth + 1); split(x + s, y, ww - s, hh, depth + 1); } else { const s = hh * (0.3 + rnd() * 0.4); split(x, y, ww, s, depth + 1); split(x, y + s, ww, hh - s, depth + 1); } };
+      split(x0, y0, w, h, 0);
+    } else if (it.style === "rothko") {
+      ctx.fillStyle = pick(); ctx.fillRect(x0, y0, w, h); const bands = 2 + Math.floor(rnd() * 2);
+      for (let i = 0; i < bands; i++) { ctx.fillStyle = pick(); ctx.globalAlpha = 0.85; ctx.filter = `blur(${Math.max(1, Math.round(Math.min(w, h) * 0.015))}px)`; ctx.fillRect(x0 + w * 0.08, y0 + h * (0.07 + i * 0.9 / bands), w * 0.84, h * (0.9 / bands - 0.06)); }
+      ctx.filter = "none"; ctx.globalAlpha = 1;
+    } else if (it.style === "stripes") {
+      const n = 5 + Math.floor(rnd() * 9), ang = (Math.floor(rnd() * 4) * 45) * Math.PI / 180; ctx.translate(x0 + w / 2, y0 + h / 2); ctx.rotate(ang); const L = Math.hypot(w, h);
+      for (let i = 0; i < n; i++) { ctx.fillStyle = pick(); ctx.fillRect(-L / 2 + i * L / n, -L / 2, L / n + 1, L); }
+    } else if (it.style === "circles") {
+      ctx.fillStyle = pick(); ctx.fillRect(x0, y0, w, h);
+      for (let i = 0, n = 3 + Math.floor(rnd() * 6); i < n; i++) { ctx.fillStyle = pick(); ctx.globalAlpha = 0.9; ctx.beginPath(); ctx.arc(x0 + rnd() * w, y0 + rnd() * h, Math.min(w, h) * (0.08 + rnd() * 0.35), 0, Math.PI * 2); ctx.fill(); }
+      ctx.globalAlpha = 1;
+    } else if (it.style === "waves") {
+      ctx.fillStyle = pick(); ctx.fillRect(x0, y0, w, h); const n = 4 + Math.floor(rnd() * 5);
+      for (let i = 0; i < n; i++) { ctx.fillStyle = pick(); const base = y0 + h * (i + 1) / (n + 1), amp = h * (0.03 + rnd() * 0.07), f = 1 + rnd() * 3, ph = rnd() * 6.3; ctx.beginPath(); ctx.moveTo(x0, y0 + h);
+        for (let x = 0; x <= w; x += Math.max(2, w / 60)) ctx.lineTo(x0 + x, base + Math.sin(x / w * f * Math.PI * 2 + ph) * amp); ctx.lineTo(x0 + w, y0 + h); ctx.closePath(); ctx.fill(); }
+    } else {   // blobs
+      ctx.fillStyle = pick(); ctx.fillRect(x0, y0, w, h);
+      for (let i = 0, n = 3 + Math.floor(rnd() * 4); i < n; i++) { ctx.fillStyle = pick(); const cx = x0 + rnd() * w, cy = y0 + rnd() * h, r = Math.min(w, h) * (0.12 + rnd() * 0.25); ctx.beginPath();
+        for (let a = 0; a <= 24; a++) { const t = a / 24 * Math.PI * 2, rr = r * (0.75 + 0.25 * Math.sin(t * 3 + i) + 0.1 * Math.cos(t * 5 + i * 2)); const px = cx + Math.cos(t) * rr, py = cy + Math.sin(t) * rr; a ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+        ctx.closePath(); ctx.fill(); }
+      ctx.strokeStyle = "#111"; ctx.lineWidth = Math.min(w, h) * 0.012; ctx.beginPath(); ctx.moveTo(x0 + rnd() * w, y0 + rnd() * h); for (let i = 0; i < 4; i++) ctx.quadraticCurveTo(x0 + rnd() * w, y0 + rnd() * h, x0 + rnd() * w, y0 + rnd() * h); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  // pack every decor into atlas pages and return meshes (one lit mesh per page, plus one glowing mesh per page for exit signs)
+  function buildDecorMeshes(d, addFrame) {
+    const out = []; if (!d.decor || !d.decor.length) return out;
+    const PAGE = 2048, PAD = 4, maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const pxPerM = (it) => it.kind === "art" ? 300 : it.kind === "evac" ? 900 : it.kind === "safety" ? 620 : 560;
+    const list = d.decor.map(it => ({ it, w: Math.max(8, Math.round(it.w * pxPerM(it))), h: Math.max(8, Math.round(it.h * pxPerM(it))) })).sort((a, b) => b.h - a.h);
+    const pages = []; let page = null, x = 0, y = 0, rowH = 0;
+    const newPage = () => { const c = document.createElement("canvas"); c.width = PAGE; c.height = PAGE; page = { c, ctx: c.getContext("2d"), entries: [] }; pages.push(page); x = 0; y = 0; rowH = 0; };
+    newPage();
+    for (const e of list) {
+      e.w = Math.min(e.w, PAGE - 2 * PAD); e.h = Math.min(e.h, PAGE - 2 * PAD);
+      if (x + e.w + 2 * PAD > PAGE) { x = 0; y += rowH; rowH = 0; }
+      if (y + e.h + 2 * PAD > PAGE) newPage();
+      e.px = x + PAD; e.py = y + PAD; x += e.w + 2 * PAD; rowH = Math.max(rowH, e.h + 2 * PAD); page.entries.push(e);
+    }
+    for (const pg of pages) {
+      const lit = [], glow = [];
+      for (const e of pg.entries) {
+        const { it } = e; pg.ctx.save(); pg.ctx.translate(e.px, e.py); paintDecor(pg.ctx, it, e.w, e.h, d); pg.ctx.restore();
+        // edge pixels stretched into the padding keep mipmaps from bleeding neighbours in
+        const g = new THREE.PlaneGeometry(it.w, it.h); const uv = g.attributes.uv;
+        const u0 = (e.px + 0.5) / PAGE, u1 = (e.px + e.w - 0.5) / PAGE, v0 = 1 - (e.py + e.h - 0.5) / PAGE, v1 = 1 - (e.py + 0.5) / PAGE;
+        for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) ? u1 : u0, uv.getY(i) ? v1 : v0);
+        const lift = it.kind === "art" ? 0.02 : 0;   // paintings stand proud of the wall on their frame
+        g.applyMatrix4(new THREE.Matrix4().makeRotationY(Math.atan2(it.nx, it.ny)).setPosition(it.x + it.nx * lift, it.z, it.y + it.ny * lift));
+        (it.kind === "exit" || it.kind === "arrow" ? glow : lit).push(g);
+        if (it.kind === "art") addFrame(it);
+      }
+      const tex = new THREE.CanvasTexture(pg.c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = Math.min(8, maxAniso);
+      if (lit.length) { const m = new THREE.Mesh(mergeGeometries(lit, false), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); m.receiveShadow = true; out.push(m); }
+      if (glow.length) { const m = new THREE.Mesh(mergeGeometries(glow, false), new THREE.MeshBasicMaterial({ map: tex, color: 0xffffff, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); out.push(m); }
+      for (const g of lit.concat(glow)) g.dispose();
+    }
+    return out;
   }
   function makeLabel(text, sub, hidden, roomW) {
     const c = document.createElement("canvas"); const ctx = c.getContext("2d"); const fs = 44, pad = 18;
@@ -7942,7 +8303,7 @@ const FP3D = (() => {
   // advance the people synchronously and draw once (screenshots in a hidden pane, where rAF is paused)
   function pumpPeople(seconds, stepDt) { const h = stepDt || 1 / 30; for (let s = 0; s < seconds; s += h) stepPeople(h); if (mode === "walk") stepWalk(0); else orbit.update(); renderer.render(scene, mode === "walk" ? walkCam : orbit.object); }
   function peopleState() { return crowd ? crowd.npcs.map(n => ({ id: n.id, x: +n.x.toFixed(2), y: +n.y.toFixed(2), anim: n.anim, bubble: n.bubble, sit: +n.sit.toFixed(2) })) : []; }
-  return { init, build, setMode, show, resetView, resetWalk, debugState, pumpPeople, peopleState, get walk() { return walk; }, get crowd() { return crowd; }, get figures() { return figures; }, get run() { return run; }, selectMission, startMission };
+  return { init, build, setMode, show, resetView, resetWalk, debugState, pumpPeople, peopleState, get walk() { return walk; }, get crowd() { return crowd; }, get figures() { return figures; }, get run() { return run; }, get data() { return data; }, selectMission, startMission };
 })();
 window.FP3D = FP3D;
 document.dispatchEvent(new Event("fp3d-ready"));
