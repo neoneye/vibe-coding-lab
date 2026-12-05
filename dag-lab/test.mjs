@@ -383,6 +383,199 @@ if (!w || !w[1]) {
       }
       checks.push([`drum_rewire_keeps_beat: new Output, re-picked Output and the same graph mid-pass leave the drum Mix and step unchanged${why}`, same]);
     }
+    {
+      // ---- Drum Machine wasm checks (Task 5): presets on the grid, edits and picks mid-play, delete fade, two machines.
+      const { drumPresetParams, DRUM_PRESETS, NODE_TYPES, setDrumStep } = core;
+      const dkeys = NODE_TYPES.drums.params.map((p) => p.key);
+      const pi = (k) => dkeys.indexOf(k);
+      // A Drum Machine (id 1) with a preset applied, into an Output (id 2). Returns [dr, o].
+      const drumRig = (presetIdx, tweak) => {
+        const dr = makeNode("drums", 0, 0, 1), o = makeNode("output", 0, 1, 2);
+        if (presetIdx != null) Object.assign(dr.params, drumPresetParams(DRUM_PRESETS[presetIdx], presetIdx));
+        if (tweak) tweak(dr);
+        return [dr, o];
+      };
+      const bank = () => new Float32Array(instance.exports.memory.buffer, instance.exports.engine_tap_ptr(), 128);
+      // Renders `blocks`, returning every tap sample and the per-block step readout.
+      const grab = (d, blocks) => {
+        const x = new Float32Array(blocks * 128), steps = [];
+        for (let i = 0; i < blocks; i++) { d.render(128, null); x.set(bank(), i * 128); steps.push(d.stats().step); }
+        return { x, steps };
+      };
+      const maxStep = (x, from = 0, to = x.length, prev = 0) => { let m = 0; for (let i = from; i < to; i++) { m = Math.max(m, Math.abs(x[i] - (i ? x[i - 1] : prev))); } return m; };
+      const peakOf = (x, from = 0, to = x.length) => { let m = 0; for (let i = from; i < to; i++) m = Math.max(m, Math.abs(x[i])); return m; };
+
+      // drum_presets_render: every preset, Output tap (id 2), 4 s.
+      {
+        const rows = [], bad = [];
+        for (let idx = 0; idx < DRUM_PRESETS.length; idx++) {
+          const ns = drumRig(idx), d = new EngineDriver(instance, 48000);
+          d.handle({ t: "graph", buf: graphOf(ns) });
+          d.handle({ t: "tap", id: 2, out: 0 });
+          const { x } = grab(d, 1500); // 4 s
+          const finite = x.every(Number.isFinite), peak = peakOf(x);
+          // onset: a 64-sample window whose peak is > 0.02 and > 2x the window before it, within the first 2 s
+          let onsets = 0, prevW = 0;
+          for (let i = 0; i + 64 <= 96000; i += 64) { const w = peakOf(x, i, i + 64); if (w > 0.02 && w > 2 * prevW) onsets++; prevW = w; }
+          const good = finite && peak > 0.05 && peak < 0.8913 && onsets >= 1;
+          rows.push(`${DRUM_PRESETS[idx].name} ${peak.toFixed(3)}`);
+          if (!good) bad.push(`${DRUM_PRESETS[idx].name}: peak ${peak.toFixed(4)} finite ${finite} onsets ${onsets}`);
+        }
+        if (process.env.DRUM_PEAKS) console.log("drum preset peaks: " + rows.join("; "));
+        checks.push([`drum_presets_render: all ${DRUM_PRESETS.length} presets finite, Output-tap peak in (0.05, 0.8913), an onset within 2 s${bad.length ? " BAD " + bad.join(" | ") : ""}`, DRUM_PRESETS.length === 16 && bad.length === 0]);
+      }
+
+      // drum_onsets_on_grid: House's pattern at 120 BPM (the preset itself is 124), kick onsets on the 24000 n grid.
+      // A kick tail never falls silent between beats, so onset n is where the tap first differs from a reference
+      // run whose kick pattern stops before step 4n (n = 0: the first non-zero sample).
+      {
+        const kickRun = (keep) => {
+          const ns = drumRig(0, (dr) => { dr.params.tempo = 120; for (let s = 0; s < 16; s++) if (s >= keep) setDrumStep(dr, 0, s, 0); });
+          const d = new EngineDriver(instance, 48000);
+          d.handle({ t: "graph", buf: graphOf(ns) });
+          d.handle({ t: "tap", id: 1, out: 1 }); // Kick
+          return { x: grab(d, 800).x, ns }; // 102400 samples: the first bar is 96000
+        };
+        const full = kickRun(16), isHouse = DRUM_PRESETS[0].name === "House" && full.ns[0].params.shuffle === 0 && [0, 4, 8, 12].every((s) => core.drumStep(full.ns[0], 0, s) > 0);
+        const ons = [full.x.findIndex((v) => Math.abs(v) > 1e-9)];
+        for (let n = 1; n <= 3; n++) {
+          const ref = kickRun(4 * n).x;
+          let i = 24000 * n - 200;
+          while (i < full.x.length && Math.abs(full.x[i] - ref[i]) <= 1e-9) i++;
+          ons.push(i);
+        }
+        checks.push([`drum_onsets_on_grid: House (shuffle ${full.ns[0].params.shuffle}) at 120 BPM, kick onsets ${ons.join(",")} within +-1 of 24000 n`, isHouse && ons.every((o, n) => Math.abs(o - 24000 * n) <= 1)]);
+      }
+
+      // drum_edit_mid_play: at step >= 9 of a House pass, pattern words are sent through the driver. The edits touch
+      // steps that already played this pass (and clear steps still ahead of a ringing hat), so no new attack
+      // falls inside the measured window. Pass A taps the Output (samples), pass B taps the drum (step readout);
+      // both are the same deterministic run.
+      {
+        const edits = [
+          { t: "param", id: 1, index: pi("pw0_0"), value: 0xAAAA },  // kick steps 0..7 -> accents (already played)
+          { t: "param", id: 1, index: pi("pw1_0"), value: 0xAAAA },  // snare steps 0..7
+          { t: "param", id: 1, index: pi("pw8_1"), value: 0 },       // open hat steps 8..15 cleared (ahead)
+          { t: "param", id: 1, index: pi("pw7_1"), value: 0 },       // closed hat steps 8..15 cleared (ahead)
+        ];
+        const pass = (tapId, editBlock) => {
+          const ns = drumRig(0), d = new EngineDriver(instance, 48000);
+          d.handle({ t: "graph", buf: graphOf(ns) });
+          d.handle({ t: "tap", id: tapId, out: 0 });
+          const x = new Float32Array(520 * 128), steps = [];
+          for (let i = 0; i < 520; i++) {
+            if (i === editBlock) for (const m of edits) d.handle(m);
+            d.render(128, null); x.set(bank(), i * 128); steps.push(d.stats().step);
+          }
+          return { x, steps };
+        };
+        const probe = pass(1, -1);
+        const eb = probe.steps.findIndex((v) => v >= 9); // 124 BPM: 6048 samples per step, so about block 430
+        const A = pass(2, eb), B = pass(1, eb);
+        const lo = eb * 128 - 600, hi = Math.min(A.x.length, eb * 128 + 3000);
+        const around = maxStep(A.x, lo, hi);
+        const base = pass(2, -1);
+        const sameAudio = A.x.slice(0, eb * 128).every((v, i) => v === base.x[i]);
+        let jumpBack = false;
+        for (let i = 1; i < B.steps.length; i++) if (B.steps[i - 1] > B.steps[i] && !(B.steps[i - 1] === 15 && B.steps[i] === 0)) jumpBack = true;
+        const same = B.steps.every((v, i) => v === probe.steps[i]); // the edit does not move the step either
+        checks.push([`drum_edit_mid_play: edit at block ${eb} (step ${probe.steps[eb]}), step readout identical to the unedited run (${same}), no jump back (${!jumpBack}), Output-tap max step ${around.toFixed(4)} < 0.05`, eb > 0 && !jumpBack && same && sameAudio && around < 0.05 && A.x.length > hi - 1]);
+      }
+
+      // drum_preset_restart: a Low Tom rings from the old pattern (a smooth tail, unlike a cymbal whose own
+      // sample-to-sample step is above 0.05); picking a preset with no Low Tom sends its params through the driver
+      // queue, then {t:'restart'}. Step is 0 on the next block, and the Low Tom output (whose ringing tail the new
+      // preset never retriggers) shows no step > 0.05 across the pick and is not cut.
+      {
+        const idx = DRUM_PRESETS.findIndex((pr) => !/[xX]/.test(pr.rows.ltom || ""));
+        const pp = drumPresetParams(DRUM_PRESETS[idx], idx);
+        const ns = drumRig(null, (dr) => { Object.assign(dr.params, { tempo: 60, length: 16, ltomLevel: 1, ltomDecay: 1 }); setDrumStep(dr, 2, 0, 2); });
+        const d = new EngineDriver(instance, 48000), q = [];
+        const send = (m) => EngineDriver.enqueue(q, m);
+        const block = () => { EngineDriver.drain(q, (m) => d.handle(m)); d.render(128, null); return { st: d.stats().step, t: Array.from(bank()) }; };
+        send({ t: "graph", buf: graphOf(ns) }); send({ t: "tap", id: 1, out: 3 }); // Low Tom voice output
+        const cym = [];
+        let st = -2;
+        for (let i = 0; i < 100; i++) { const r = block(); st = r.st; cym.push(...r.t); } // 0.27 s: the tom rings
+        const ringBefore = peakOf(Float32Array.from(cym), cym.length - 256);
+        for (const [k, v] of Object.entries(pp)) send({ t: "param", id: 1, index: pi(k), value: v });
+        send({ t: "restart", id: 1 });
+        const r1 = block(); cym.push(...r1.t);
+        for (let j = 0; j < 20; j++) cym.push(...block().t);
+        const x = Float32Array.from(cym);
+        const ringAfter = peakOf(x, x.length - 128);
+        const steadyStep = maxStep(x, 30 * 128, 99 * 128); // the tom's own sample-to-sample step before the pick
+        const stepAround = maxStep(x, x.length - 21 * 128 - 400, x.length);
+        checks.push([`drum_preset_restart: ${DRUM_PRESETS[idx].name} (no Low Tom): step ${st} -> ${r1.st} = 0, Low Tom tail ${ringBefore.toFixed(3)} -> ${ringAfter.toFixed(3)} not cut, max step ${stepAround.toFixed(4)} <= 0.05 (steady ${steadyStep.toFixed(4)})`, idx >= 0 && st > 0 && r1.st === 0 && ringBefore > 0.02 && ringAfter > 0.5 * ringBefore && stepAround <= 0.05]);
+      }
+
+      // drum_delete_fades: delete the machine under a ringing voice; master (render output) max step, silent in 100 ms.
+      // A Low Tom (smooth tail) is held to the brief's absolute < 0.05. A cymbal's own sample-to-sample step at
+      // full level is far above 0.05 (broadband noise), so the cymbal is held to its own steady-state step.
+      {
+        const trial = (setup, ring) => {
+          const dr = makeNode("drums", 0, 0, 1), o = makeNode("output", 0, 1, 2);
+          Object.assign(dr.params, { tempo: 60, volume: 1 }, setup);
+          setDrumStep(dr, ring, 0, 2);
+          const ns = [dr, o], d = new EngineDriver(instance, 48000);
+          d.handle({ t: "graph", buf: graphOf(ns) });
+          let prev = 0;
+          const rend = (blocks) => { let step = 0, peak = 0; for (let i = 0; i < blocks; i++) for (const v of d.render(128, null)) { step = Math.max(step, Math.abs(v - prev)); peak = Math.max(peak, Math.abs(v)); prev = v; } return { step, peak }; };
+          rend(40);
+          const pre = rend(20);
+          d.handle({ t: "graph", buf: graphOf(ns.filter((n) => n.id !== 1)) });
+          const fade = rend(38), tail = rend(19);
+          return { pre, fade, tail };
+        };
+        const tom = trial({ ltomLevel: 1, ltomDecay: 1 }, 2), cy = trial({ cymLevel: 1, cymDecay: 1 }, 9);
+        const f = (r) => `ringing ${r.pre.peak.toFixed(3)}, steady step ${r.pre.step.toFixed(4)}, fade step ${r.fade.step.toFixed(4)}, 100 ms later ${r.tail.peak.toExponential(2)}`;
+        checks.push([`drum_delete_fades: Low Tom (${f(tom)}) max step < 0.05; Cymbal (${f(cy)}) fade step <= steady step`,
+          tom.pre.peak > 0.05 && tom.fade.step < 0.05 && tom.tail.step < 0.05 && tom.tail.peak < 1e-3
+          && cy.pre.peak > 0.05 && cy.fade.step <= cy.pre.step && cy.tail.peak < 1e-3]);
+      }
+
+      // two_drum_machines: different tempos through a Mixer into one Output; the readouts advance independently.
+      {
+        const a = makeNode("drums", 0, 0, 1), b = makeNode("drums", 1, 0, 2), mx = makeNode("mix", 0, 1, 3), o = makeNode("output", 0, 2, 4);
+        mx.w = 2; o.w = 2;
+        a.params.tempo = 60; b.params.tempo = 240;
+        for (const dr of [a, b]) for (const s of [0, 4, 8, 12]) setDrumStep(dr, 0, s, 1);
+        const ns = [a, b, mx, o];
+        const d = new EngineDriver(instance, 48000);
+        d.handle({ t: "graph", buf: graphOf(ns) });
+        const ser = { 1: [], 2: [] };
+        for (let i = 0; i < 700; i++) { // alternate the tap each block; 700 blocks = 1.87 s
+          const id = 1 + (i & 1);
+          d.handle({ t: "tap", id, out: 0 });
+          d.render(128, null);
+          ser[id].push([i, d.stats().step]);
+        }
+        // a at 60 BPM: 12000 samples/step; b at 240 BPM: 3000 samples/step (length 16). End of block i = 128 (i + 1).
+        const near = (id, per, len) => ser[id].slice(2).every(([i, v]) => { const e = Math.floor(128 * (i + 1) / per) % len; return Math.abs(v - e) <= 1 || Math.abs(v - e) === len - 1; });
+        const la = ser[1][ser[1].length - 1][1], lb = ser[2][ser[2].length - 1][1];
+        checks.push([`two_drum_machines: after 1.87 s step a ${la} (60 BPM, expect ~7), b ${lb} (240 BPM, expect ~${Math.floor(128 * 700 / 3000) % 16}) follow their own tempos`, near(1, 12000, 16) && near(2, 3000, 16) && la !== lb]);
+      }
+
+      // drum_readout_stats: stats().step follows the tapped node; -1 for a non-drum tap and for no tap.
+      {
+        const a = makeNode("drums", 0, 0, 1), o = makeNode("output", 0, 1, 2);
+        const kb = makeNode("keyboard", 0, 3, 3);
+        for (const s of [0, 4, 8, 12]) setDrumStep(a, 0, s, 1);
+        const ns = [a, o, kb];
+        const d = new EngineDriver(instance, 48000);
+        d.handle(LOOPS_MSG);
+        d.handle({ t: "graph", buf: graphOf(ns) });
+        for (let i = 0; i < 100; i++) d.render(128, null);
+        const none = d.stats().step;
+        d.handle({ t: "tap", id: 1, out: 0 }); d.render(128, null);
+        const onDrum = d.stats().step;
+        d.handle({ t: "tap", id: 2, out: 0 }); d.render(128, null);
+        const onOut = d.stats().step;
+        d.handle({ t: "tap", id: 1, out: 0 }); d.render(128, null);
+        const back = d.stats().step;
+        checks.push([`drum_readout_stats: no tap ${none}, drum ${onDrum}, Output ${onOut}, drum again ${back}`, none === -1 && onDrum >= 0 && onOut === -1 && back >= 0]);
+      }
+    }
     for (const [n, p] of checks) { console.log((p ? "PASS wasm " : "FAIL wasm ") + n); if (!p) ok = false; }
   } catch (e) {
     console.log("FAIL wasm smoke - " + e.message);
