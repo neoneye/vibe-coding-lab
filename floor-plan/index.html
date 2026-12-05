@@ -273,6 +273,8 @@ const FP = (() => {
     { id: "ceiling3d", group: "3D view", label: "Ceiling in walk mode", type: "check", def: false },
     { id: "ortho3d", group: "3D view", label: "Orthographic overhead camera", type: "check", def: false },
     { id: "people3d", group: "3D view", label: "Little people", type: "range", min: 0, max: 60, step: 1, def: 12 },
+    { id: "peopleMove", group: "3D view", label: "People wander and do things", type: "check", def: true },
+    { id: "peopleBubbles", group: "3D view", label: "Activity bubbles", type: "check", def: true },
 
     { id: "scale", group: "Style", label: "Scale (px per m)", type: "range", min: 8, max: 60, step: 1, def: 22 },
     { id: "lineWeight", group: "Style", label: "Line weight (px)", type: "range", min: 0.5, max: 3, step: 0.25, def: 1 },
@@ -5379,6 +5381,276 @@ const FP = (() => {
     buildFootprint, traceLoops, layout, assignKinds, placeOpenings, doorGraphConnected, furnish, generate, render, computeSegments, build3D, drumGeom };
 })();
 
+// ---------- Little people: a navigation grid over the 3D build and a crowd that wanders between rooms doing things ----------
+// Pure logic (no Three.js) so Node can test it; the 3D view reads each person's pose and bends a little figure to match.
+const FPNPC = (() => {
+  const G = 0.2;          // grid cell (m)
+  const R = 0.24;         // a person's clearance radius (m)
+  // seats: local seat point (lx, ly), seat height, and the local direction the sitter faces
+  const SEATS = { chair: [0, 0, 0.46, 0, -1], desk: [0, 0.85, 0.48, 0, -1], schoolDesk: [0, 0.53, 0.44, 0, -1], throne: [0, 0.05, 0.6, 0, 1], toilet: [0, 0.1, 0.42, 0, 1], stool: [0, 0, 0.75, 0, 1] };
+  // things to stand at and use: [animation, bubble]
+  const USE = {
+    desk: ["type", "💻"], deskPair: ["type", "💻"], cubicle: ["type", "💻"], console: ["type", "🖥️"], screen: ["type", "🖥️"], crtStack: ["type", "📺"], mixingDesk: ["type", "🎚️"],
+    microscope: ["type", "🔬"], piano: ["type", "🎹"], slot: ["type", "🎰"], lectern: ["type", "📜"], counter: ["work", "🛎️"], machine: ["work", "⚙️"], sewing: ["work", "🧵"],
+    fumeHood: ["work", "🧪"], bandSaw: ["work", "⚙️"], conveyor: ["work", "📦"], bike: ["work", "🔧"], drumKit: ["work", "🥁"], butcherBlock: ["work", "🥩"], ironingBoard: ["work", "👔"],
+    shelf: ["reach", "📦"], rack: ["reach", "📦"], locker: ["reach", "🔑"], fridge: ["reach", "🥛"], freezer: ["reach", "🧊"], vending: ["reach", "🥤"], drawer: ["reach", "🗂️"],
+    jarShelf: ["reach", "🥫"], crate: ["reach", "📦"], keg: ["reach", "🍺"], riceCooker: ["reach", "🍚"], suitcase: ["reach", "🧳"], sink: ["wash", "🧼"], urinal: ["stand", "🚻"],
+    micStand: ["sing", "🎤"], painting: ["admire", "🖼️"], vitrine: ["admire", "🏺"], skeleton: ["admire", "💀"], dinoSkeleton: ["admire", "🦖"], animal: ["admire", "🐾"],
+    terrarium: ["admire", "🦎"], tree: ["admire", "🌳"], fountain: ["admire", "⛲"], globe: ["admire", "🌍"], board: ["admire", "📋"], pokerTable: ["admire", "🃏"], blackjack: ["admire", "🃏"],
+    roulette: ["admire", "🎲"], mannequin: ["admire", "👗"], ufo: ["admire", "👽"], sarcophagus: ["admire", "⚱️"], chocolatePyramid: ["admire", "🍫"], discoBall: ["dance", "🎵"], danceFloor: ["dance", "🎵"],
+  };
+  const WORK_SURFACES = new Set(["desk", "deskPair", "cubicle", "table", "schoolDesk", "console", "counter", "lowTable", "pokerTable", "blackjack", "judgeBench"]);
+  const SKIN = ["#f1c9a5", "#e0ac83", "#c68a62", "#9c6644", "#6f4630", "#f5d6bd"];
+  const HAIR = ["#2a1d14", "#4a3020", "#7a5230", "#c9a05a", "#1b1b1b", "#8d8d8d", "#a0452a", "#e8e2d4"];
+  const PANTS = ["#2b3a55", "#3a3a3a", "#5a4a3a", "#1f2d3d", "#6b6f78", "#4a5a3a"];
+
+  const toWorld = (it, lx, ly) => { const a = (it.rot || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); return [it.x + lx * c - ly * s, it.y + lx * s + ly * c]; };
+  const yawTo = (x0, y0, x1, y1) => Math.atan2(x1 - x0, y1 - y0);   // forward of yaw is (sin yaw, cos yaw) in plan coordinates
+  const wrap = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
+
+  // ---- navigation grid: floors (not shafts), minus walls and furniture grown by the clearance radius
+  function buildNav(d) {
+    const ox = -1, oy = -1, nx = Math.ceil((d.W + 2) / G), ny = Math.ceil((d.D + 2) / G), N = nx * ny;
+    const floor = new Uint8Array(N), block = new Uint8Array(N);
+    const cxOf = (i) => ox + (i + 0.5) * G, cyOf = (j) => oy + (j + 0.5) * G;
+    const span = (a0, a1, o, n) => [Math.max(0, Math.floor((a0 - o) / G)), Math.min(n - 1, Math.floor((a1 - o) / G))];
+    const each = (x0, y0, x1, y1, fn) => { const [i0, i1] = span(x0, x1, ox, nx), [j0, j1] = span(y0, y1, oy, ny); for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) fn(i, j, cxOf(i), cyOf(j)); };
+    const pad = Math.max(d.extWall || 0.3, d.intWall || 0.15) / 2 + 0.12;   // reaches across a wall line, so door openings join the rooms
+    for (const f of d.floors) { if (f.kind === "void") continue; each(f.x - pad, f.y - pad, f.x + f.w + pad, f.y + f.d + pad, (i, j) => { floor[j * nx + i] = 1; }); }
+    const rect = (x0, y0, x1, y1) => each(x0 - R, y0 - R, x1 + R, y1 + R, (i, j, x, y) => { const dx = Math.max(x0 - x, 0, x - x1), dy = Math.max(y0 - y, 0, y - y1); if (dx * dx + dy * dy < R * R) block[j * nx + i] = 1; });
+    const obox = (px, py, hw, hd, a) => { const c = Math.cos(a), s = Math.sin(a), e = Math.hypot(hw, hd) + R;
+      each(px - e, py - e, px + e, py + e, (i, j, x, y) => { const lx = c * (x - px) + s * (y - py), ly = -s * (x - px) + c * (y - py); const dx = Math.max(Math.abs(lx) - hw, 0), dy = Math.max(Math.abs(ly) - hd, 0); if (dx * dx + dy * dy < R * R) block[j * nx + i] = 1; }); };
+    const disc = (px, py, r) => each(px - r - R, py - r - R, px + r + R, py + r + R, (i, j, x, y) => { if (Math.hypot(x - px, y - py) < r + R) block[j * nx + i] = 1; });
+    for (const w of d.walls) if (!(w.z0 > 1.5 || w.z1 < 0.35)) rect(w.x, w.y, w.x + w.w, w.y + w.d);
+    for (const it of d.items) {
+      const a0 = (it.rot || 0) * Math.PI / 180;
+      for (const q of it.prims) {
+        if (q.shape === "wire" || q.h0 > 1.5 || q.h0 + q.h < 0.25) continue;   // ceiling things and rugs do not block
+        const [px, py] = toWorld(it, q.dx, q.dy);
+        if (q.shape === "cyl" || q.shape === "sphere") disc(px, py, q.w / 2);
+        else if (q.shape === "torus") disc(px, py, q.w / 2 + q.h / 2);
+        else if (q.shape === "ellipse") { const A = q.w / 2, B = q.d / 2, t = 0.15;   // a ring wall: block the band, not the middle
+          each(px - A - R, py - B - R, px + A + R, py + B + R, (i, j, x, y) => { const lx = x - px, ly = y - py; const outer = (lx / (A + R)) ** 2 + (ly / (B + R)) ** 2 <= 1, inner = (lx / Math.max(0.01, A - t - R)) ** 2 + (ly / Math.max(0.01, B - t - R)) ** 2 < 1; if (outer && !inner) block[j * nx + i] = 1; }); }
+        else obox(px, py, q.w / 2, q.d / 2, a0 + (q.shape === "box" && q.rot ? q.rot * Math.PI / 180 : 0));
+      }
+    }
+    const walk = new Uint8Array(N); for (let k = 0; k < N; k++) walk[k] = floor[k] && !block[k] ? 1 : 0;
+    // connected regions (8-neighbour, no corner cutting)
+    const comp = new Int32Array(N).fill(-1), compSize = []; let nComp = 0; const queue = new Int32Array(N);
+    for (let s = 0; s < N; s++) {
+      if (!walk[s] || comp[s] >= 0) continue;
+      let h = 0, t = 0; queue[t++] = s; comp[s] = nComp;
+      while (h < t) { const k = queue[h++], i = k % nx, j = (k - i) / nx;
+        for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { if (!di && !dj) continue; const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue; const n = jj * nx + ii;
+          if (!walk[n] || comp[n] >= 0) continue; if (di && dj && (!walk[j * nx + ii] || !walk[jj * nx + i])) continue; comp[n] = nComp; queue[t++] = n; } }
+      compSize.push(t); nComp++;
+    }
+    return { nx, ny, ox, oy, walk, comp, nComp, compSize, g: new Float32Array(N), f: new Float32Array(N), par: new Int32Array(N), stamp: new Uint32Array(N), closed: new Uint32Array(N), gen: 0 };
+  }
+  const cellOf = (nav, x, y) => { const i = Math.floor((x - nav.ox) / G), j = Math.floor((y - nav.oy) / G); return i < 0 || j < 0 || i >= nav.nx || j >= nav.ny ? -1 : j * nav.nx + i; };
+  const centre = (nav, k) => { const i = k % nav.nx, j = (k - i) / nav.nx; return [nav.ox + (i + 0.5) * G, nav.oy + (j + 0.5) * G]; };
+  const walkable = (nav, x, y) => { const k = cellOf(nav, x, y); return k >= 0 && nav.walk[k] === 1; };
+  const compAt = (nav, x, y) => { const k = cellOf(nav, x, y); return k >= 0 && nav.walk[k] ? nav.comp[k] : -1; };
+  // nearest walkable cell centre to (x, y) within maxR, optionally in one region
+  function nearest(nav, x, y, maxR, comp, minSize) {
+    const ok = (k) => nav.walk[k] && (comp === undefined || nav.comp[k] === comp) && (!minSize || nav.compSize[nav.comp[k]] >= minSize);
+    const k0 = cellOf(nav, x, y); if (k0 >= 0 && ok(k0)) return [x, y];
+    const r = Math.ceil(maxR / G), i0 = Math.floor((x - nav.ox) / G), j0 = Math.floor((y - nav.oy) / G); let best = null, bd = maxR * maxR;
+    for (let j = j0 - r; j <= j0 + r; j++) for (let i = i0 - r; i <= i0 + r; i++) {
+      if (i < 0 || j < 0 || i >= nav.nx || j >= nav.ny) continue; const k = j * nav.nx + i; if (!ok(k)) continue;
+      const cx = nav.ox + (i + 0.5) * G, cy = nav.oy + (j + 0.5) * G, dd = (cx - x) ** 2 + (cy - y) ** 2; if (dd < bd) { bd = dd; best = [cx, cy]; }
+    }
+    return best;
+  }
+  function lineClear(nav, x0, y0, x1, y1) {
+    const L = Math.hypot(x1 - x0, y1 - y0), n = Math.max(1, Math.ceil(L / (G * 0.4)));
+    for (let s = 0; s <= n; s++) if (!walkable(nav, x0 + (x1 - x0) * s / n, y0 + (y1 - y0) * s / n)) return false;
+    return true;
+  }
+  // A* over the grid (octile), then string-pulled to the fewest straight legs that stay on walkable cells
+  function findPath(nav, sx, sy, tx, ty) {
+    const s = cellOf(nav, sx, sy), t = cellOf(nav, tx, ty);
+    if (s < 0 || t < 0 || !nav.walk[s] || !nav.walk[t] || nav.comp[s] !== nav.comp[t]) return null;
+    if (lineClear(nav, sx, sy, tx, ty)) return [[tx, ty]];
+    const gen = ++nav.gen, nx = nav.nx, ti = t % nx, tj = (t - ti) / nx, SQ2 = Math.SQRT2;
+    const hfun = (k) => { const i = k % nx, j = (k - i) / nx, dx = Math.abs(i - ti), dy = Math.abs(j - tj); return Math.max(dx, dy) + (SQ2 - 1) * Math.min(dx, dy); };
+    const heap = [s]; nav.stamp[s] = gen; nav.g[s] = 0; nav.f[s] = hfun(s); nav.par[s] = -1;
+    const less = (a, b) => nav.f[heap[a]] < nav.f[heap[b]];
+    const push = (k) => { heap.push(k); let c = heap.length - 1; while (c > 0) { const p = (c - 1) >> 1; if (!less(c, p)) break; [heap[c], heap[p]] = [heap[p], heap[c]]; c = p; } };
+    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let c = 0; for (;;) { const l = 2 * c + 1, r = l + 1; let m = c; if (l < heap.length && less(l, m)) m = l; if (r < heap.length && less(r, m)) m = r; if (m === c) break; [heap[c], heap[m]] = [heap[m], heap[c]]; c = m; } } return top; };
+    let found = false;
+    while (heap.length) {
+      const k = pop(); if (nav.closed[k] === gen) continue; nav.closed[k] = gen; if (k === t) { found = true; break; }
+      const i = k % nx, j = (k - i) / nx;
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        if (!di && !dj) continue; const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= nx || jj >= nav.ny) continue; const n = jj * nx + ii;
+        if (!nav.walk[n] || nav.closed[n] === gen) continue; if (di && dj && (!nav.walk[j * nx + ii] || !nav.walk[jj * nx + i])) continue;
+        const g = nav.g[k] + (di && dj ? SQ2 : 1);
+        if (nav.stamp[n] !== gen || g < nav.g[n]) { nav.stamp[n] = gen; nav.g[n] = g; nav.f[n] = g + hfun(n); nav.par[n] = k; push(n); }
+      }
+    }
+    if (!found) return null;
+    const cells = []; for (let k = t; k !== -1; k = nav.par[k]) cells.push(k); cells.reverse();
+    const pts = cells.map(k => centre(nav, k)); pts[0] = [sx, sy]; pts[pts.length - 1] = [tx, ty];
+    const out = []; let a = 0;
+    while (a < pts.length - 1) { let b = pts.length - 1; while (b > a + 1 && !lineClear(nav, pts[a][0], pts[a][1], pts[b][0], pts[b][1])) b--; out.push(pts[b]); a = b; }
+    return out;
+  }
+
+  // ---- the crowd
+  function createCrowd(d, seed) {
+    const nav = buildNav(d); const rng = FP.makeRng(((seed | 0) ^ 0x6e7063) >>> 0);
+    const seats = [], uses = [], views = [], spots = [];
+    const nearSurface = (x, y) => d.items.some(it => WORK_SURFACES.has(it.kind) && Math.hypot(it.x - x, it.y - y) < 1.3);
+    for (const it of d.items) {
+      const S = SEATS[it.kind];
+      if (S) { const [lx, ly, h, fx, fy] = S; const [sx, sy] = toWorld(it, lx, ly), [ax, ay] = toWorld(it, lx + fx, ly + fy); const stand = nearest(nav, sx, sy, 1.1);
+        if (stand) { const face = yawTo(sx, sy, ax, ay); const work = it.kind === "desk" || it.kind === "schoolDesk" || (it.kind === "chair" && nearSurface(sx + Math.sin(face) * 0.6, sy + Math.cos(face) * 0.6));
+          seats.push({ x: sx, y: sy, h, face, stand, comp: compAt(nav, stand[0], stand[1]), taken: -1, anim: it.kind === "toilet" ? "read" : work ? "sitType" : "sit", bubble: it.kind === "toilet" ? "📰" : work ? "💻" : it.kind === "throne" ? "👑" : "" }); } }
+      const U = USE[it.kind];
+      if (U && U[0] === "dance") {   // a dance floor takes a crowd: spots spread over it, facing the middle
+        const ext = Math.max(1, ...it.prims.map(q => Math.max(q.w, q.d) / 2)) * 0.8;
+        for (let k = 0; k < 10; k++) { const a = rng.next() * Math.PI * 2, r = ext * Math.sqrt(rng.next()); const stand = nearest(nav, it.x + Math.cos(a) * r, it.y + Math.sin(a) * r, 0.6);
+          if (stand && !uses.some(u => Math.hypot(u.stand[0] - stand[0], u.stand[1] - stand[1]) < 0.7)) uses.push({ x: it.x, y: it.y, stand, comp: compAt(nav, stand[0], stand[1]), face: yawTo(stand[0], stand[1], it.x, it.y), anim: "dance", bubble: U[1], taken: -1, dance: true }); }
+      } else if (U) { const stand = nearest(nav, it.x, it.y, 2.0); if (stand) uses.push({ x: it.x, y: it.y, stand, comp: compAt(nav, stand[0], stand[1]), face: yawTo(stand[0], stand[1], it.x, it.y), anim: U[0], bubble: U[1], taken: -1 }); }
+    }
+    for (const gl of d.glass) {   // windows to look out of, mirrors to look into
+      const horiz = gl.w >= gl.d, mx = gl.x + gl.w / 2, my = gl.y + gl.d / 2;
+      for (const sgn of [-1, 1]) { const px = mx + (horiz ? 0 : sgn * 0.7), py = my + (horiz ? sgn * 0.7 : 0); const stand = nearest(nav, px, py, 0.4);
+        if (stand && Math.hypot(stand[0] - mx, stand[1] - my) < 1.1) views.push({ x: mx, y: my, stand, comp: compAt(nav, stand[0], stand[1]), face: horiz ? (sgn > 0 ? Math.PI : 0) : (sgn > 0 ? -Math.PI / 2 : Math.PI / 2), mirror: !!gl.mirror, taken: -1 }); }
+    }
+    for (const f of d.floors) if (f.kind !== "void" && f.w * f.d >= 3) spots.push(f);
+    const npcs = [];
+    d.people.forEach((ps, id) => {
+      // start in a region big enough to go places (not shut in a toilet cubicle), else wherever there is floor
+      const p = nearest(nav, ps.x, ps.y, 6, undefined, Math.min(600, Math.max(...nav.compSize, 1) * 0.5)) || nearest(nav, ps.x, ps.y, 4) || [ps.x, ps.y];
+      npcs.push({ id, x: p[0], y: p[1], yaw: (ps.angle || 0) * Math.PI / 180, comp: compAt(nav, p[0], p[1]), speed: 1.0 + rng.next() * 0.4,
+        shirt: ps.color, skin: rng.pick(SKIN), hair: rng.pick(HAIR), pants: rng.pick(PANTS), hairStyle: rng.int(0, 2), height: 0.94 + rng.next() * 0.12,
+        plan: [], act: null, path: null, pi: 0, step: null, anim: "idle", animT: rng.next() * 10, walkPhase: 0, moving: 0, sit: 0, seatH: 0,
+        bubble: "", wave: 0, waveCool: 5 + rng.next() * 20, wait: 0, hold: null, history: new Set() });
+    });
+    const crowd = { d, nav, rng, seats, uses, views, spots, npcs, time: 0 };
+    for (const n of npcs) startAct(n, { anim: "look", dur: 0.5 + rng.next() * 3 });   // a staggered start
+    return crowd;
+  }
+
+  function release(c, n) {
+    if (n.hold) { n.hold.taken = -1; n.hold = null; }
+    if (n.partner) { const o = n.partner; n.partner = null; if (o.partner === n) { o.partner = null; if (o.act && (o.act.anim === "chat" || o.act.anim === "listen")) o.act.left = Math.min(o.act.left, 0.6); } }
+  }
+  function startAct(n, a) { n.step = null; n.path = null; n.act = Object.assign({ left: a.dur, t: 0 }, a); n.animT = 0; n.history.add(a.anim); }
+  function goTo(c, n, x, y, glide) {
+    const path = glide ? [[x, y]] : findPath(c.nav, n.x, n.y, x, y);
+    if (!path) return false; n.act = null; n.path = path; n.pi = 0; n.step = { glide: !!glide }; n.wait = 0; return true;
+  }
+  const freeIn = (list, n, maxD) => list.filter(o => o.taken < 0 && o.comp === n.comp && o.comp >= 0 && (!maxD || Math.hypot(o.stand[0] - n.x, o.stand[1] - n.y) < maxD));
+  function pickNear(c, list, n) { const cand = []; for (let k = 0; k < 6 && list.length; k++) cand.push(list[Math.floor(c.rng.next() * list.length)]); cand.sort((a, b) => Math.hypot(a.stand[0] - n.x, a.stand[1] - n.y) - Math.hypot(b.stand[0] - n.x, b.stand[1] - n.y)); return cand[0]; }
+
+  // choose what to do next: a short plan of walk / glide / act steps
+  function choose(c, n) {
+    const rng = c.rng; release(c, n);
+    if (n.comp < 0) { startAct(n, { anim: "look", dur: 3 + rng.next() * 4 }); return; }
+    const seats = freeIn(c.seats, n, 45), uses = freeIn(c.uses, n, 45), views = freeIn(c.views, n, 45);
+    const idleOthers = c.npcs.filter(o => o !== n && o.comp === n.comp && !o.partner && o.act && !o.act.seat && ["look", "idle", "window", "stretch", "phone"].includes(o.act.anim) && Math.hypot(o.x - n.x, o.y - n.y) < 30);
+    const options = [
+      ["wander", 2], ["sit", seats.length ? 2.5 : 0], ["use", uses.length ? 3 : 0], ["party", uses.some(u => u.dance) ? 2.5 : 0], ["phone", 0.9], ["chat", idleOthers.length ? 1.8 : 0],
+      ["window", views.some(v => !v.mirror) ? 0.8 : 0], ["mirror", views.some(v => v.mirror) ? 0.5 : 0], ["stretch", 0.5], ["dance", 0.3], ["look", 0.8],
+    ];
+    let total = options.reduce((a, o) => a + o[1], 0), r = rng.next() * total, pick = "look";
+    for (const [k, w] of options) { if ((r -= w) < 0) { pick = k; break; } }
+    const plan = [];
+    if (pick === "wander") {
+      for (let tries = 0; tries < 8; tries++) { const f = rng.pick(c.spots); if (!f) break; const p = nearest(c.nav, f.x + rng.next() * f.w, f.y + rng.next() * f.d, 1.0, n.comp); if (p && Math.hypot(p[0] - n.x, p[1] - n.y) > 3) { plan.push({ go: p }, { anim: rng.chance(0.3) ? "phone" : "look", dur: 2 + rng.next() * 5, bubble: "" }); break; } }
+    } else if (pick === "sit") {
+      const s = pickNear(c, seats, n); s.taken = n.id; n.hold = s;
+      plan.push({ go: s.stand }, { glide: [s.x, s.y] }, { anim: s.anim, dur: 10 + rng.next() * 20, seat: s, face: s.face, bubble: s.bubble }, { glide: s.stand });
+    } else if (pick === "use" || pick === "party") {
+      const u = pickNear(c, pick === "party" ? uses.filter(u => u.dance) : uses, n); u.taken = n.id; n.hold = u;
+      plan.push({ go: u.stand }, { anim: u.anim, dur: 6 + rng.next() * 12, face: u.face, bubble: u.bubble });
+    } else if (pick === "window" || pick === "mirror") {
+      const list = views.filter(v => v.mirror === (pick === "mirror")); const v = pickNear(c, list, n); v.taken = n.id; n.hold = v;
+      plan.push({ go: v.stand }, { anim: pick === "mirror" ? "mirror" : "window", dur: 5 + rng.next() * 9, face: v.face, bubble: pick === "mirror" ? "✨" : rng.pick(["☀️", "🌤️", "🐦", "☁️"]) });
+    } else if (pick === "chat") {
+      const o = rng.pick(idleOthers); const dir = yawTo(o.x, o.y, n.x, n.y);
+      const spot = nearest(c.nav, o.x + Math.sin(dir) * 0.9, o.y + Math.cos(dir) * 0.9, 0.6, n.comp);
+      if (spot) { release(c, o); o.plan = []; startAct(o, { anim: "listen", dur: 25, faceNpc: n, bubble: "" }); n.partner = o; o.partner = n;
+        plan.push({ go: spot }, { anim: "chat", dur: 6 + rng.next() * 9, faceNpc: o, bubble: "💬", chat: true }); }
+    } else if (pick === "phone") plan.push({ anim: "phone", dur: 6 + rng.next() * 12, bubble: "📱" });
+    else if (pick === "stretch") plan.push({ anim: "stretch", dur: 3 + rng.next() * 3, bubble: "" });
+    else if (pick === "dance") plan.push({ anim: "dance", dur: 4 + rng.next() * 8, bubble: "🎵" });
+    if (!plan.length) plan.push({ anim: "look", dur: 1.5 + rng.next() * 3, bubble: "" });
+    n.plan = plan; advance(c, n);
+  }
+  function advance(c, n) {
+    for (;;) {
+      const s = n.plan.shift(); if (!s) { choose(c, n); return; }
+      if (s.go) { if (goTo(c, n, s.go[0], s.go[1], false)) return; release(c, n); n.plan = []; startAct(n, { anim: "look", dur: 1 + c.rng.next() * 2 }); return; }
+      if (s.glide) { goTo(c, n, s.glide[0], s.glide[1], true); return; }
+      if (s.chat) {   // the partner may have wandered off while we walked over
+        const o = s.faceNpc; if (!(n.partner === o && o.partner === n)) { n.partner = null; startAct(n, { anim: "look", dur: 1.5, bubble: "🤷" }); return; }
+        startAct(o, { anim: "chat", dur: s.dur, faceNpc: n, bubble: "💬", second: true });
+      }
+      startAct(n, s); return;
+    }
+  }
+  // one simulation step; player = { x, y, fx, fy } while someone walks the building, else null
+  function stepCore(c, dt, player) {
+    c.time += dt; const nav = c.nav;
+    for (const n of c.npcs) {
+      n.animT += dt; n.waveCool -= dt; n.bubble = "";
+      // wave at the walker when they look your way
+      if (player && n.wave <= 0 && n.waveCool <= 0 && n.sit < 0.01 && !n.partner) {
+        const dx = n.x - player.x, dy = n.y - player.y, L = Math.hypot(dx, dy);
+        if (L > 1.2 && L < 5 && (dx * player.fx + dy * player.fy) / L > 0.85 && lineClear(nav, n.x, n.y, player.x, player.y)) { n.wave = 2.4; n.waveCool = 40 + c.rng.next() * 40; }
+      }
+      if (n.wave > 0) { n.wave -= dt; n.anim = "wave"; n.bubble = "👋"; n.moving = 0; if (player) n.yaw = turn(n.yaw, yawTo(n.x, n.y, player.x, player.y), dt * 6); continue; }
+      if (n.path) {
+        const glide = n.step && n.step.glide; let target = n.path[n.pi]; let dx = target[0] - n.x, dy = target[1] - n.y, dist = Math.hypot(dx, dy);
+        while (dist < 0.06 && n.pi < n.path.length - 1) { n.pi++; target = n.path[n.pi]; dx = target[0] - n.x; dy = target[1] - n.y; dist = Math.hypot(dx, dy); }
+        if (dist < 0.06) { n.x = target[0]; n.y = target[1]; n.path = null; n.moving = 0; advance(c, n); n.anim = n.act ? n.act.anim : "walk"; continue; }
+        const want = Math.atan2(dx, dy); n.yaw = turn(n.yaw, want, dt * (glide ? 4 : 7));
+        const align = Math.max(0, Math.cos(wrap(want - n.yaw)));
+        // make way: stop for the walker, and for anyone with a lower number right in front
+        let blockedBy = null;
+        if (!glide) {
+          const fx = dx / dist, fy = dy / dist;
+          if (player) { const px = player.x - n.x, py = player.y - n.y, pd = Math.hypot(px, py); if (pd < 0.85 && (px * fx + py * fy) / Math.max(pd, 1e-6) > 0.3) blockedBy = "player"; }
+          if (!blockedBy) for (const o of c.npcs) { if (o === n || o.id > n.id) continue; const ox = o.x - n.x, oy = o.y - n.y, od = Math.hypot(ox, oy); if (od < 0.55 && (ox * fx + oy * fy) / Math.max(od, 1e-6) > 0.75) { blockedBy = o; break; } }
+        }
+        if (blockedBy) {
+          n.wait += dt; n.moving = 0; n.anim = "idle";
+          if (blockedBy === "player" && n.wait > 1.6) { n.plan = []; release(c, n); startAct(n, { anim: "look", dur: 1.4, bubble: "😅" }); }
+          else if (blockedBy !== "player" && n.wait > 0.9) n.wait = -0.6;   // squeeze past
+          continue;
+        }
+        if (n.wait > 0) n.wait = 0; else if (n.wait < 0) n.wait = Math.min(0, n.wait + dt);
+        const v = (glide ? 0.55 : n.speed) * (0.25 + 0.75 * align), mv = Math.min(dist, v * dt);
+        n.x += dx / dist * mv; n.y += dy / dist * mv; n.walkPhase += mv / 0.62 * Math.PI; n.moving = v; n.anim = "walk";
+        continue;
+      }
+      n.moving = 0;
+      const a = n.act; if (!a) { advance(c, n); continue; }
+      a.t += dt; a.left -= dt;
+      if (a.faceNpc) n.yaw = turn(n.yaw, yawTo(n.x, n.y, a.faceNpc.x, a.faceNpc.y), dt * 5);
+      else if (a.face !== undefined) n.yaw = turn(n.yaw, a.face, dt * 5);
+      if (a.seat) { n.sit = Math.max(0, Math.min(1, a.t / 0.6, a.left / 0.6)); n.seatH = a.seat.h; } else n.sit = 0;
+      n.anim = a.anim;
+      if (a.anim === "chat") n.bubble = (Math.floor(a.t / 2.2) % 2 === (a.second ? 1 : 0)) ? "💬" : "";
+      else if (a.anim === "phone") n.bubble = Math.floor(a.t / 3) % 3 === 2 ? "" : a.bubble || "";
+      else n.bubble = a.bubble || "";
+      if (a.left <= 0) { n.sit = 0; if (a.anim === "chat" || a.anim === "listen") { const o = n.partner; n.partner = null; if (o && o.partner === n) o.partner = null; } if (!a.seat && n.hold) release(c, n); n.act = null; advance(c, n); if (n.act) n.anim = n.act.anim; }
+    }
+  }
+  function turn(yaw, want, maxStep) { const d = wrap(want - yaw); return Math.abs(d) <= maxStep ? want : wrap(yaw + Math.sign(d) * maxStep); }
+  // seats are released once the person has stood up and walked back to the floor
+  function stepAll(c, dt, player) {
+    stepCore(c, dt, player);
+    for (const s of c.seats) if (s.taken >= 0) { const n = c.npcs[s.taken]; if (!n || n.hold !== s) s.taken = -1; }
+    for (const list of [c.uses, c.views]) for (const u of list) if (u.taken >= 0) { const n = c.npcs[u.taken]; if (!n || n.hold !== u) u.taken = -1; }
+  }
+  return { G, R, buildNav, findPath, lineClear, nearest, walkable, compAt, createCrowd, step: stepAll, SEATS, USE };
+})();
+
 // ---------- Tests (run in Node via test.mjs, or in the console via FloorPlanTests.run()) ----------
 const FloorPlanTests = {
   run() {
@@ -5729,6 +6001,29 @@ const FloorPlanTests = {
       const toil = FP.generate(P({ seed: 6, restroomShare: 100, minArea: 60, maxArea: 120, islandWalls: "on", islandFixtures: "toilets", perimeterFixtures: "toilets", mania: 0 }));
       assert(toil.furniture.filter(i => i.kind === "stall").length > toil.furniture.filter(i => i.kind === "urinal").length, "toilet mode favours stalls");
     });
+    test("little people: nav grid paths stay walkable, the crowd keeps busy, seats are never shared", () => {
+      for (const building of ["office", "hospital", "nightclub", "prison", "museum"]) {
+        const p = P({ seed: 3, building, people3d: 24 }); const d = FP.build3D(FP.generate(p), p); const c = FPNPC.createCrowd(d, p.seed); const nav = c.nav;
+        assert(c.npcs.length === 24, building + " npc count");
+        assert(c.npcs.filter(n => FPNPC.walkable(nav, n.x, n.y)).length >= 20, building + " people start on walkable floor");
+        assert(FPNPC.walkable(nav, d.start.x, d.start.y), building + " entry is walkable");
+        // a long path from the entry to a far walkable cell in its region keeps every leg on walkable cells
+        const sc = FPNPC.compAt(nav, d.start.x, d.start.y); let far = null, fd = 0;
+        for (let k = 0; k < nav.walk.length; k += 7) if (nav.walk[k] && nav.comp[k] === sc) { const i = k % nav.nx, j = (k - i) / nav.nx, x = nav.ox + (i + 0.5) * FPNPC.G, y = nav.oy + (j + 0.5) * FPNPC.G, dd = Math.hypot(x - d.start.x, y - d.start.y); if (dd > fd) { fd = dd; far = [x, y]; } }
+        const path = FPNPC.findPath(nav, d.start.x, d.start.y, far[0], far[1]); assert(path && path.length, building + " path found");
+        let a = [d.start.x, d.start.y]; for (const q of path) { assert(FPNPC.lineClear(nav, a[0], a[1], q[0], q[1]), building + " path leg crosses a wall"); a = q; }
+        const kinds = new Set(); let maxOff = 0;
+        for (let t = 0; t < 2400; t++) {
+          FPNPC.step(c, 1 / 20, t > 1200 ? { x: d.start.x, y: d.start.y, fx: 1, fy: 0 } : null);
+          const owners = new Map(); for (const s of c.seats) if (s.taken >= 0) { assert(!owners.has(s.taken), building + " one person, two seats"); owners.set(s.taken, s); }
+          for (const n of c.npcs) { assert(Number.isFinite(n.x) && Number.isFinite(n.y) && Number.isFinite(n.yaw), building + " finite pose"); kinds.add(n.anim);
+            if (n.comp >= 0 && !(n.act && n.act.seat) && !(n.step && n.step.glide)) { const q = FPNPC.nearest(nav, n.x, n.y, 1.5); maxOff = Math.max(maxOff, q ? Math.hypot(q[0] - n.x, q[1] - n.y) : 9); } }
+        }
+        assert(maxOff < 0.3, building + " people walk off the floor: " + maxOff.toFixed(2));
+        for (const k of ["walk", "look"]) assert(kinds.has(k), building + " never " + k);
+        assert(kinds.size >= 6, building + " too few activities: " + [...kinds].join(","));
+      }
+    });
     console.log(results.join("\n"));
     console.log(failed ? `${failed} test(s) FAILED` : `all ${results.length} tests passed`);
     return failed === 0;
@@ -5918,6 +6213,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 const FP3D = (() => {
   let renderer, scene, container, hud, persp, ortho, walkCam, orbit, group = null, labelGroup = null, ceilingMesh = null, sun;
+  let crowd = null, npcGroup = null, figures = [];   // little people: the simulation (FPNPC) and one jointed figure per person
   let mode = "iso", data = null, params = null, running = false, lastT = 0, initialised = false, placed = false;
   const walk = { yaw: 0, pitch: 0, pos: new THREE.Vector3(), keys: Object.create(null), locked: false, eye: 1.65, radius: 0.28, picked: false, stick: null };
   const colorCache = new Map();
@@ -6088,10 +6384,6 @@ const FP3D = (() => {
         add(g, q.color, { opacity: q.opacity, emissive: q.emissive });
       }
     }
-    // people: body, head, legs
-    for (const ps of d.people) { const base = new THREE.Matrix4().makeRotationY(ps.angle * Math.PI / 180); base.setPosition(ps.x, 0, ps.y);
-      const parts = [[new THREE.CylinderGeometry(0.17, 0.15, 0.62, 12), 0, 0.85, ps.color], [new THREE.SphereGeometry(0.12, 12, 10), 0, 1.3, "#d9b48f"], [new THREE.CylinderGeometry(0.07, 0.06, 0.55, 8), -0.09, 0.27, "#2b3a55"], [new THREE.CylinderGeometry(0.07, 0.06, 0.55, 8), 0.09, 0.27, "#2b3a55"]];
-      for (const [g, dx, y, color] of parts) { g.applyMatrix4(new THREE.Matrix4().setPosition(dx, y, 0).premultiply(base)); add(g, color); } }
     for (const { color, opts, list: rawList } of buckets.values()) {
       // ExtrudeGeometry (Oval Office ring) is non-indexed; mergeGeometries needs all-or-none indexed, so unify the bucket
       const list = rawList.some(g => !g.index) ? rawList.map(g => g.index ? g.toNonIndexed() : g) : rawList;
@@ -6106,6 +6398,12 @@ const FP3D = (() => {
     scene.add(group); scene.add(labelGroup);
     // ceiling (walk mode only)
     if (p.ceiling3d) { const cg = []; for (const f of d.floors) { const g = new THREE.BoxGeometry(f.w, 0.05, f.d); g.applyMatrix4(new THREE.Matrix4().setPosition(f.x + f.w / 2, H + 0.02, f.y + f.d / 2)); cg.push(g); } const merged = mergeGeometries(cg, false); ceilingMesh = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({ color: 0xf2f1ec, side: THREE.DoubleSide })); ceilingMesh.visible = mode === "walk"; scene.add(ceilingMesh); }
+    // little people
+    if (npcGroup) { scene.remove(npcGroup); npcGroup.traverse(o => { if (o.isSprite) o.material.dispose(); }); }
+    npcGroup = new THREE.Group(); figures = [];
+    crowd = d.people.length ? FPNPC.createCrowd(d, p.seed) : null;
+    if (crowd) for (const n of crowd.npcs) { const f = makeFigure(n); figures.push(f); npcGroup.add(f.root); npcGroup.add(f.bubble); poseFigure(f, n, 0); }
+    scene.add(npcGroup);
     // light & shadows
     sun.position.set(d.W / 2 - d.W * 0.6, Math.max(d.W, d.D) * 1.1, d.D / 2 + d.D * 0.9); sun.target.position.set(d.W / 2, 0, d.D / 2);
     const span = Math.max(d.W, d.D) * 0.75; Object.assign(sun.shadow.camera, { left: -span, right: span, top: span, bottom: -span, near: 1, far: Math.max(d.W, d.D) * 4 }); sun.shadow.camera.updateProjectionMatrix();
@@ -6127,6 +6425,111 @@ const FP3D = (() => {
   }
   function roundRect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
 
+  // ---- little people: a jointed figure (hips, knees, shoulders, elbows, neck) posed from the simulation each frame
+  const figGeo = {};
+  function fg(key, make) { return figGeo[key] || (figGeo[key] = make()); }
+  const limb = (r0, r1, len) => { const g = new THREE.CylinderGeometry(r0, r1, len, 10); g.translate(0, -len / 2, 0); return g; };
+  function part(parent, geo, color, x, y, z) { const m = new THREE.Mesh(geo, mat(color)); m.position.set(x || 0, y || 0, z || 0); m.castShadow = true; m.receiveShadow = true; parent.add(m); return m; }
+  function joint(parent, x, y, z) { const j = new THREE.Group(); j.position.set(x, y, z); parent.add(j); return j; }
+  function makeFigure(n) {
+    const root = new THREE.Group(); root.scale.setScalar(n.height);
+    const body = joint(root, 0, 0, 0);
+    part(body, fg("torso", () => new THREE.CylinderGeometry(0.17, 0.15, 0.62, 14)), n.shirt, 0, 1.09, 0);
+    part(body, fg("hipblock", () => new THREE.CylinderGeometry(0.15, 0.15, 0.1, 14)), n.pants, 0, 0.8, 0);
+    const neck = joint(body, 0, 1.4, 0);
+    part(neck, fg("head", () => new THREE.SphereGeometry(0.12, 16, 12)), n.skin, 0, 0.14, 0);
+    // hair: a cap tilted back so the hairline sits high on the forehead and low on the neck
+    const hair = part(neck, fg("hair" + n.hairStyle, () => { const g = new THREE.SphereGeometry(0.13, 24, 12, 0, Math.PI * 2, 0, n.hairStyle === 2 ? Math.PI * 0.66 : Math.PI * 0.52); if (n.hairStyle === 1) g.scale(1.02, 1.2, 1.08); return g; }), n.hair, 0, 0.145, -0.012);
+    hair.rotation.x = -0.45;
+    part(neck, fg("nose", () => new THREE.SphereGeometry(0.024, 8, 6)), n.skin, 0, 0.12, 0.118);
+    for (const sx of [-0.042, 0.042]) part(neck, fg("eye", () => new THREE.SphereGeometry(0.016, 8, 6)), "#1d1d1f", sx, 0.155, 0.103);
+    const leg = (side) => { const hip = joint(body, side * 0.085, 0.8, 0); part(hip, fg("thigh", () => limb(0.075, 0.065, 0.4)), n.pants); const knee = joint(hip, 0, -0.4, 0); part(knee, fg("shin", () => limb(0.062, 0.052, 0.38)), n.pants);
+      part(knee, fg("shoe", () => { const g = new THREE.BoxGeometry(0.1, 0.07, 0.22); g.translate(0, 0, 0.04); return g; }), "#2a2622", 0, -0.375, 0); return { hip, knee }; };
+    const arm = (side) => { const sh = joint(body, side * 0.215, 1.35, 0); part(sh, fg("upper", () => limb(0.055, 0.05, 0.3)), n.shirt); const el = joint(sh, 0, -0.3, 0); part(el, fg("fore", () => limb(0.047, 0.042, 0.27)), n.skin);
+      part(el, fg("hand", () => new THREE.SphereGeometry(0.048, 10, 8)), n.skin, 0, -0.28, 0); return { sh, el }; };
+    const L = leg(-1), R = leg(1), AL = arm(-1), AR = arm(1);
+    const bubble = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthTest: mode === "walk", depthWrite: false })); bubble.visible = false; bubble.renderOrder = 5;
+    return { root, body, neck, L, R, AL, AR, bubble, icon: "" };
+  }
+  const bubbleTex = new Map();
+  function bubbleTexture(icon) {
+    if (bubbleTex.has(icon)) return bubbleTex.get(icon);
+    const c = document.createElement("canvas"); c.width = 128; c.height = 140; const ctx = c.getContext("2d");
+    ctx.fillStyle = "rgba(255,255,255,0.95)"; ctx.strokeStyle = "rgba(40,40,40,0.55)"; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(64, 60, 54, 0, Math.PI * 2); ctx.moveTo(52, 110); ctx.lineTo(64, 136); ctx.lineTo(76, 110); ctx.fill(); ctx.beginPath(); ctx.arc(64, 60, 54, 0.62 * Math.PI, 0.38 * Math.PI); ctx.lineTo(64, 136); ctx.closePath(); ctx.stroke();
+    ctx.font = '64px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif'; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = "#222"; ctx.fillText(icon, 64, 64);
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; bubbleTex.set(icon, tex); return tex;
+  }
+  const S = Math.sin;
+  function setJ(j, x, y, z) { j.rotation.set(x, y || 0, z || 0); }
+  function poseFigure(f, n, dt) {
+    const t = n.animT, a = n.anim, moving = params && params.peopleMove !== false;
+    f.root.position.set(n.x, 0, n.y); f.root.rotation.y = n.yaw;
+    f.body.position.set(0, 0, 0); f.body.rotation.set(0, 0, 0); f.neck.rotation.set(0, 0, 0);
+    // legs: stand, walk, or sit
+    const sit = n.sit || 0;
+    if (a === "walk" && moving) {
+      const ph = n.walkPhase, amp = Math.min(1, n.moving / 1.1);
+      setJ(f.L.hip, S(ph) * 0.5 * amp); setJ(f.R.hip, -S(ph) * 0.5 * amp);
+      setJ(f.L.knee, Math.max(0, -S(ph + 1.2)) * 0.7 * amp); setJ(f.R.knee, Math.max(0, S(ph + 1.2)) * 0.7 * amp);
+      setJ(f.AL.sh, -S(ph) * 0.4 * amp, 0, -0.06); setJ(f.AR.sh, S(ph) * 0.4 * amp, 0, 0.06); setJ(f.AL.el, -0.25); setJ(f.AR.el, -0.25);
+      f.body.position.y = Math.abs(Math.cos(ph)) * 0.025 * amp; f.neck.rotation.x = 0.05;
+      return placeBubble(f, n);
+    }
+    setJ(f.L.hip, -Math.PI / 2 * sit); setJ(f.R.hip, -Math.PI / 2 * sit); setJ(f.L.knee, Math.PI / 2 * sit); setJ(f.R.knee, Math.PI / 2 * sit);
+    if (sit > 0) { f.body.position.y = (n.seatH + 0.06 - 0.8) * sit; f.body.position.z = -0.14 * sit; }
+    // arms by activity (rotation.x < 0 swings forward, rotation.z raises sideways: + for the right arm)
+    const breathe = S(t * 1.7) * 0.02;
+    let al = [0.02, -0.07 - breathe, -0.12], ar = [0.02, 0.07 + breathe, -0.12];   // [shoulder x, shoulder z, elbow x]
+    let elz = [0, 0];
+    switch (a) {
+      case "look": f.neck.rotation.y = S(t * 0.8) * 0.75; break;
+      case "phone": ar = [-1.9, 0, -2.5]; elz = [0, -0.3]; f.neck.rotation.z = 0.12; f.neck.rotation.y = S(t * 0.5) * 0.3; al = [-0.2, -0.1, -1.4]; break;
+      case "type": case "sitType": al = [-0.55, -0.05, -1.05 + S(t * 15) * 0.09]; ar = [-0.55, 0.05, -1.05 + S(t * 15 + 2) * 0.09]; f.neck.rotation.x = 0.22; break;
+      case "work": al = [-0.65, -0.05, -0.65 + S(t * 3) * 0.3]; ar = [-0.65, 0.05, -0.65 + S(t * 3 + Math.PI) * 0.3]; f.neck.rotation.x = 0.3; break;
+      case "reach": ar = [-1.6 + S(t * 1.4) * 0.5, 0.1, -0.2]; al = [-0.3 + S(t * 1.4 + 1) * 0.2, -0.05, -0.7]; f.neck.rotation.x = -0.15; break;
+      case "wash": al = [-0.6, -0.05, -1.1]; ar = [-0.6, 0.05, -1.1]; elz = [S(t * 7) * 0.25, -S(t * 7) * 0.25]; f.neck.rotation.x = 0.35; break;
+      case "stand": f.neck.rotation.x = -0.12; f.neck.rotation.y = S(t * 0.4) * 0.2; break;
+      case "sing": ar = [-1.2, -0.1, -2.25]; elz = [0, -0.6]; al = [-0.3, -0.5 - S(t * 2.2) * 0.35, -0.5]; f.body.rotation.z = S(t * 2.2) * 0.06; f.neck.rotation.x = -0.15; break;
+      case "admire": case "window": al = [0.35, -0.05, -0.15]; ar = [0.35, 0.05, -0.15]; elz = [1.25, -1.25]; f.neck.rotation.y = a === "admire" ? S(t * 0.6) * 0.35 : S(t * 0.25) * 0.25; f.neck.rotation.x = a === "admire" ? -0.08 : 0; break;
+      case "mirror": ar = [-2.2, -0.15, -1.95 + S(t * 4) * 0.15]; elz = [0, -0.3]; f.neck.rotation.z = S(t * 0.9) * 0.15; f.neck.rotation.y = S(t * 0.7) * 0.25; break;
+      case "chat": ar = [-0.35, 0.1, -1.15 + S(t * 5) * 0.45]; al = [-0.2, -0.1, -0.7 + S(t * 4 + 1) * 0.3]; f.neck.rotation.x = S(t * 3) * 0.08; break;
+      case "listen": f.neck.rotation.x = S(t * 1.6) * 0.12; al = [0.1, -0.12, -0.5]; ar = [0.1, 0.12, -0.5]; break;
+      case "stretch": { const e = 0.5 - 0.5 * Math.cos(Math.min(t, 40) * 1.3); al = [0, -0.1 - 2.75 * e, 0]; ar = [0, 0.1 + 2.75 * e, 0]; f.neck.rotation.x = -0.25 * e; break; }
+      case "dance": f.body.position.y = Math.abs(S(t * 6)) * 0.06; f.root.rotation.y = n.yaw + S(t * 3) * 0.5;
+        al = [-0.2, -(1.5 + S(t * 6) * 0.9), 0]; ar = [-0.2, 1.5 + S(t * 6 + Math.PI) * 0.9, 0]; elz = [-0.6, 0.6];
+        setJ(f.L.hip, S(t * 6) * 0.3 - 0.1); setJ(f.R.hip, -S(t * 6) * 0.3 - 0.1); setJ(f.L.knee, 0.3 + S(t * 6) * 0.2); setJ(f.R.knee, 0.3 - S(t * 6) * 0.2); break;
+      case "wave": ar = [-0.1, 1.25, 0]; elz = [0, 1.05 + S(t * 9) * 0.45]; f.neck.rotation.z = -0.08; break;
+      case "sit": al = [-0.4, -0.08, -0.7]; ar = [-0.4, 0.08, -0.7]; f.neck.rotation.y = S(t * 0.35) * 0.4; break;
+      case "read": al = [-0.75, -0.05, -1.45]; ar = [-0.75, 0.05, -1.45]; f.neck.rotation.x = 0.35; break;
+      default: break;
+    }
+    if (sit > 0 && (a === "walk" || a === "idle")) { al = [-0.4, -0.08, -0.7]; ar = [-0.4, 0.08, -0.7]; }
+    setJ(f.AL.sh, al[0], 0, al[1]); setJ(f.AR.sh, ar[0], 0, ar[1]); setJ(f.AL.el, al[2], 0, elz[0]); setJ(f.AR.el, ar[2], 0, elz[1]);
+    return placeBubble(f, n);
+  }
+  function placeBubble(f, n) {
+    const icon = params && params.peopleBubbles !== false ? n.bubble : "";
+    if (!icon) { f.bubble.visible = false; return; }
+    if (f.icon !== icon) { f.bubble.material.map = bubbleTexture(icon); f.bubble.material.needsUpdate = true; f.icon = icon; }
+    f.bubble.visible = true;
+    const top = (1.72 + (n.sit ? (n.seatH + 0.06 - 0.8) * n.sit : 0)) * n.height;
+    // in the overhead view a bubble keeps at least ~22 px so you can see what people are up to from afar
+    let size = 0.36;
+    if (mode !== "walk") { const cam = orbit.object, h = Math.max(1, container.clientHeight);
+      const perPx = cam.isOrthographicCamera ? (cam.top - cam.bottom) / cam.zoom / h : 2 * cam.position.distanceTo(f.root.position) * Math.tan(cam.fov * Math.PI / 360) / h;
+      size = Math.max(0.42, 26 * perPx); }
+    f.bubble.scale.set(size * 0.914, size, 1); f.bubble.position.set(n.x, top + size * 0.55 + 0.08, n.y);
+  }
+  function stepPeople(dt) {
+    if (!crowd) return;
+    if (params && params.peopleMove !== false) {
+      const player = mode === "walk" ? { x: walk.pos.x, y: walk.pos.z, fx: -Math.sin(walk.yaw), fy: -Math.cos(walk.yaw) } : null;
+      FPNPC.step(crowd, dt, player);
+    } else for (const n of crowd.npcs) { n.animT += dt; if (!n.sit) n.anim = "idle"; n.bubble = ""; }
+    for (let k = 0; k < figures.length; k++) poseFigure(figures[k], crowd.npcs[k], dt);
+  }
+
   // ---- cameras
   function resetView() {
     if (!data) return;
@@ -6145,6 +6548,7 @@ const FP3D = (() => {
     if (mode !== "walk" && walk.locked && document.exitPointerLock) document.exitPointerLock();
     if (mode !== "walk") leaveFullscreen();
     if (hoverRing && mode !== "iso") hoverRing.visible = false;
+    for (const f of figures) { f.bubble.material.depthTest = mode === "walk"; f.bubble.material.needsUpdate = true; }
     updateHud();
   }
   function updateHud() {
@@ -6158,6 +6562,7 @@ const FP3D = (() => {
   function blocked(x, z) {
     const r = walk.radius;
     for (const w of data.walls) { if (w.z0 > 1.5 || w.z1 < 0.35) continue; if (x + r > w.x && x - r < w.x + w.w && z + r > w.y && z - r < w.y + w.d) return true; }
+    if (crowd && mode === "walk") for (const n of crowd.npcs) if ((x - n.x) ** 2 + (z - n.y) ** 2 < (r + 0.2) ** 2) return true;   // people are solid while you walk
     return false;
   }
   function stepWalk(dt) {
@@ -6184,6 +6589,7 @@ const FP3D = (() => {
     if (!data) { requestAnimationFrame(frame); return; }
     let cam;
     if (mode === "walk") { stepWalk(dt); cam = walkCam; } else { orbit.update(); updateHover(); cam = orbit.object; }
+    stepPeople(dt);
     if (labelGroup) labelGroup.visible = !!(params && params.labels3d);
     renderer.render(scene, cam);
     requestAnimationFrame(frame);
@@ -6191,7 +6597,10 @@ const FP3D = (() => {
   function show(v) { if (v && !running) { running = true; lastT = performance.now(); resize(); requestAnimationFrame(frame); } else if (!v) { running = false; if (walk.locked && document.exitPointerLock) document.exitPointerLock(); leaveFullscreen(); } }
   // read-only snapshot for debugging and browser checks
   function debugState() { return { mode, running, ring: hoverRing ? { visible: hoverRing.visible, x: hoverRing.position.x, y: hoverRing.position.y, z: hoverRing.position.z } : null, walk: { x: walk.pos.x, z: walk.pos.z, yaw: walk.yaw, locked: walk.locked } }; }
-  return { init, build, setMode, show, resetView, resetWalk, debugState };
+  // advance the people synchronously and draw once (screenshots in a hidden pane, where rAF is paused)
+  function pumpPeople(seconds, stepDt) { const h = stepDt || 1 / 30; for (let s = 0; s < seconds; s += h) stepPeople(h); if (mode === "walk") stepWalk(0); else orbit.update(); renderer.render(scene, mode === "walk" ? walkCam : orbit.object); }
+  function peopleState() { return crowd ? crowd.npcs.map(n => ({ id: n.id, x: +n.x.toFixed(2), y: +n.y.toFixed(2), anim: n.anim, bubble: n.bubble, sit: +n.sit.toFixed(2) })) : []; }
+  return { init, build, setMode, show, resetView, resetWalk, debugState, pumpPeople, peopleState, get walk() { return walk; }, get crowd() { return crowd; }, get figures() { return figures; } };
 })();
 window.FP3D = FP3D;
 document.dispatchEvent(new Event("fp3d-ready"));
