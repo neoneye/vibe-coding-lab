@@ -28,6 +28,7 @@ moved apart and back.
 | Oscillator | Pitch, Pitch mod | A Audio | wave (sine, saw, square, noise), duty, frequency (used when Pitch is empty, so it doubles as an LFO), octave, semitone, fine, mod depth, level |
 | Microphone | - | A Audio | enabled (off by default), gain |
 | Drum Machine | - | A Mix, B Kick, C Snare, D Low Tom, E Mid Tom, F High Tom, G Rimshot, H Clap, I Closed Hat, J Open Hat, K Cymbal, L Cowbell | run, model (808 or 909), tempo (40-300 BPM), shuffle, flam (0-30 ms), accent, length (1-32 steps), volume, preset; per voice tune, decay, tone, level; the pattern (see [Drum Machine](#drum-machine)) |
+| Step Sequencer | Clock | A Pitch (Hz), B Gate, C Velocity | run, tempo (40-300 BPM), rate (1/4, 1/8, 1/16, 1/16 triplet), length (1-16 steps), gate (5-100 %), glide (0-1000 ms, on slides), octave, preset; the pattern (see [Step Sequencer](#step-sequencer)) |
 | Envelope | Gate | A Level | attack, decay, sustain, release, amount; triggers on a rising edge through 0.5 |
 | Amp | Audio, Level | A Audio | gain; with Level connected: audio x level x gain |
 | Mixer | Audio 1-4 | A Audio | level 1-4 |
@@ -64,7 +65,9 @@ every node fed by it runs once per voice, so one column of Oscillator, Envelope,
 - A node's voice count is the widest of its connected inputs (1 with none). Reverb, Compressor and Output
   always merge to 1 voice: they sum the voices they read, without scaling, like a real polysynth (the
   limiter still protects). A mono source feeding a polyphonic node reaches every voice (an LFO, say), except a
-  Drum Machine: it reaches voice 0 only, so drums sharing a Mixer with a Keyboard column sound once at any Voices.
+  Drum Machine or a Step Sequencer: they reach voice 0 only, so drums sharing a Mixer with a Keyboard column sound
+  once at any Voices. A Step Sequencer is always 1 voice, even when its Clock comes from a polyphonic Keyboard
+  (the voices' gates sum into it).
 - A polyphonic node shows a small "×N" badge at its right end, and its tooltip ends in "(8 voices)".
 - A new note takes a free voice, the one released longest ago; with all voices busy it steals the voice
   holding the oldest note. Glide is per voice.
@@ -145,6 +148,33 @@ column), its outputs go to voice 0 only, so the drums play once whatever the Key
   - Tests: Sound check (each voice in turn), Accent ladder, Hat choke, Shuffle test.
 
 The pattern is saved with the patch (2 bits a step, packed into 44 hidden integer parameters).
+
+## Step Sequencer
+
+A 16-step pitch sequencer in the style of the classic bass-line machines: each step has a note, and can be on or
+off, accented and slid. Its outputs work like a Keyboard's (A Pitch in Hz, B Gate, C Velocity), so it plays an
+Oscillator → Envelope → Amp column in place of the keys. It always runs as one voice.
+
+- **Tempo** and **Rate** (1/4, 1/8, 1/16, 1/16 triplet) set the step length; equal tempos keep a Sequencer in
+  step with a Drum Machine (switching audio on, or a loop restart, starts both on the same sample).
+- **Clock:** with a gate in the Clock slot (a Drum Machine voice through an Envelope, a Keyboard's Gate, another
+  Sequencer's Gate) each rising edge through 0.5 advances one step instead; Gate length is then measured
+  against the time between the last two edges.
+- **Gate** is the share of a step the gate stays high (at least 1 ms low before the next step, so an Envelope
+  retriggers on repeated notes). **Accent** steps give Velocity 1 instead of 0.7. A **Slide** step keeps the gate
+  high into the next step and glides there in **Glide** ms (the 303 slide): two slid steps on the same note tie
+  into one long note. Without a slide the pitch jumps.
+- **Octave** shifts the whole pattern; **Length** (1-16) wraps early.
+- **Run / Stop:** Stop drops the gate; Run starts again at step 1.
+- **Pattern:** the inspector's piano roll shows C5 at the top down to C3 (before Octave), a column per step in
+  groups of four. Click a cell to set that step's note and turn it on; click the lit cell to turn the step off
+  (its note stays, outlined). The Accent and Slide rows below toggle per step. Edits take effect at once without
+  moving the beat; a light column marks the playing step while the inspector is open.
+- **Presets:** as the Drum Machine's (they set the pattern, tempo, rate, length, gate, glide and octave, switch
+  Run on, start at step 1, and show "(edited)" once something differs). Patterns: Starter (the default pattern),
+  Acid line, Minor bassline, Octave pump, Arp up-down, Techno stab, Berlin school (12 steps); Tests: Slide test.
+
+The pattern is saved with the patch (32 hidden parameters: a note and a flags value a step).
 
 ## Math
 

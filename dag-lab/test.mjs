@@ -826,6 +826,64 @@ if (!w || !w[1]) {
           const wet = tapRun(d, 250), echo = wet.findIndex((v) => v > 0.5) + 128;
           checks.push([`delay_echo: note at sample ${on}, echo at ${echo}: ${((echo - on) / 48).toFixed(2)} ms (500 ± 2)`, on >= 0 && Math.abs(echo - on - 24000) <= 96]);
         }
+        // seq_plays_notes: Starter at 120 BPM, 1/16 (6000 samples a step): mid-step, the Pitch output is each preset note's
+        // frequency, in order, and the Osc it drives runs at that frequency (zero crossings, ±1 Hz).
+        {
+          const { SEQ_PRESETS } = core, notes = SEQ_PRESETS[0].notes, hz = (m) => 440 * 2 ** ((m - 69) / 12);
+          const ns = [NODE("seq", 1, 0, 0, 4), OSC(2, 0, 1, 4, { wave: 0, level: 0.5 }), NODE("output", 3, 0, 2, 4)];
+          const pitch = tapRun(driver(ns, 1, 0), 750), audio = tapRun(driver(ns, 2, 0), 750);
+          let worstPitch = 0, worstOsc = 0;
+          for (let k = 0; k < 16; k++) {
+            worstPitch = Math.max(worstPitch, Math.abs(pitch[6000 * k + 3000] - hz(notes[k])) / hz(notes[k]));
+            // rising zero crossings in the second half of the step (any glide or retrigger is long over)
+            const ups = [];
+            for (let i = 6000 * k + 2500; i < 6000 * k + 5900; i++) if (audio[i - 1] < 0 && audio[i] >= 0) ups.push(i - 1 + -audio[i - 1] / (audio[i] - audio[i - 1]));
+            const f = ups.length > 2 ? 48000 * (ups.length - 1) / (ups[ups.length - 1] - ups[0]) : 0;
+            worstOsc = Math.max(worstOsc, Math.abs(f - hz(notes[k])));
+          }
+          checks.push([`seq_plays_notes: Starter's 16 notes in order, Pitch off by ${worstPitch.toExponential(1)} (relative, < 1e-4), Osc off by ${worstOsc.toFixed(3)} Hz (<= 1)`, worstPitch < 1e-4 && worstOsc <= 1]);
+        }
+        // seq_poly: a Sequencer clocked by a Keyboard Gate inside a Voices 4 column runs once: the master output equals
+        // the Voices 1 build's (the Keyboard's 4 voice gates sum into the Sequencer's one Clock).
+        {
+          const build = (voices) => {
+            const kb = NODE("keyboard", 1, 0, 0, 4, { voices }), sq = NODE("seq", 2, 0, 1, 4), o = OSC(3, 0, 2, 4), out = NODE("output", 4, 0, 3, 4);
+            sq.pick[1] = 1;
+            const d = new EngineDriver(instance, 48000); d.handle({ t: "graph", buf: graphOf([kb, sq, o, out]) });
+            const x = new Float32Array(400 * 128);
+            for (let b = 0; b < 400; b++) {
+              const note = 60 + Math.floor(b / 40);
+              if (b % 40 === 0) d.handle({ t: "on", note, velocity: 1 });
+              if (b % 40 === 20) d.handle({ t: "off", note });
+              x.set(d.render(128, null), b * 128);
+            }
+            return { x, voices: resolveGraph([kb, sq, o, out]).voices };
+          };
+          const a = build(4), b = build(1);
+          let diff = 0, peak = 0;
+          for (let i = 0; i < a.x.length; i++) { diff = Math.max(diff, Math.abs(a.x[i] - b.x[i])); peak = Math.max(peak, Math.abs(b.x[i])); }
+          checks.push([`seq_poly: voices ${a.voices[1]}/${a.voices[2]}/${a.voices[3]} (Keyboard/Seq/Osc), master differs from the Voices 1 build by ${diff.toExponential(1)} (<= 1e-5), peak ${peak.toFixed(3)}`,
+            a.voices[1] === 4 && a.voices[2] === 1 && a.voices[3] === 1 && diff <= 1e-5 && peak > 0.05]);
+        }
+        // seq_drums_lock: a Drum Machine (rim on the quarters) and a Sequencer, both at 120 BPM from the same start: over
+        // 4 bars every rim onset falls within 1 sample of a Sequencer gate rise.
+        {
+          // the Sequencer's Gate goes into a Mixer next to the drums so it is live
+          const dr = NODE("drums", 1, 0, 0, 4, { tempo: 120 }), sq = NODE("seq", 2, 4, 0, 4), mx = NODE("mix", 3, 0, 1, 8, { level2: 0 }), o = NODE("output", 4, 0, 2, 8);
+          mx.pick[2] = 1;
+          for (const st of [0, 4, 8, 12]) core.setDrumStep(dr, 5, st, 1);
+          const ns = [dr, sq, mx, o], blocks = 3000;
+          const rim = tapRun(driver(ns, 1, 6), blocks), gate = tapRun(driver(ns, 2, 1), blocks);
+          const rises = [];
+          for (let i = 1; i < gate.length; i++) if (gate[i - 1] < 0.5 && gate[i] >= 0.5) rises.push(i);
+          if (gate[0] >= 0.5) rises.unshift(0);
+          const onsets = [];
+          let quiet = 1e9;
+          for (let i = 0; i < rim.length; i++) { if (Math.abs(rim[i]) > 1e-4) { if (quiet > 2000) onsets.push(i); quiet = 0; } else quiet++; }
+          const off = onsets.map((t) => Math.min(...rises.map((r) => Math.abs(r - t))));
+          checks.push([`seq_drums_lock: ${onsets.length} rim onsets (16), ${rises.length} gate rises (64), worst onset-to-rise ${Math.max(...off)} samples (<= 1)`,
+            onsets.length === 16 && rises.length === 64 && Math.max(...off) <= 1]);
+        }
         // (six-nodes checks end)
       }
     }
