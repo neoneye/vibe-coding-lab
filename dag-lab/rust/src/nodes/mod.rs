@@ -1,5 +1,6 @@
 pub mod amp;
 pub mod compressor;
+pub mod delay;
 pub mod dist;
 pub mod drums;
 pub mod envelope;
@@ -34,6 +35,7 @@ pub const TYPE_OUTPUT: u32 = 9;
 pub const TYPE_DRUMS: u32 = 10;
 pub const TYPE_MATH: u32 = 11;
 pub const TYPE_SH: u32 = 14;
+pub const TYPE_DELAY: u32 = 12;
 pub const TYPE_QUANT: u32 = 15;
 pub const TYPE_DIST: u32 = 16;
 pub const TYPE_SLEW: u32 = 17;
@@ -61,6 +63,7 @@ pub fn make_node(type_code: u32, sr: f32, voice: usize) -> Option<(Box<dyn Dsp>,
         TYPE_SH => Some((Box::new(sh::SampleHold::new(sr, voice)), 1, 2)),
         TYPE_QUANT => Some((Box::new(quant::Quantizer::new(sr)), 1, 1)),
         TYPE_DIST => Some((Box::new(dist::Distortion::new(sr)), 1, 1)),
+        TYPE_DELAY => Some((Box::new(delay::Delay::new(sr)), 2, 2)),
         TYPE_SLEW => Some((Box::new(slew::Slew::new(sr)), 1, 1)),
         #[cfg(test)]
         TYPE_TEST => Some((Box::new(test_node::TestNode::new(sr, voice)), 1, 0)),

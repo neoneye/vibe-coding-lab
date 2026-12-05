@@ -815,6 +815,17 @@ if (!w || !w[1]) {
           checks.push([`dist_harmonics: Hard 3rd/1st ${(h3 / h1).toFixed(3)} (>= 0.1), 2nd/1st ${(h2 / h1).toExponential(1)} (< 0.01); Tube 2nd/1st ${(t2 / t1).toFixed(3)} (>= 0.02)`,
             h1 > 0.05 && h3 >= 0.1 * h1 && h2 < 0.01 * h1 && t2 >= 0.02 * t1]);
         }
+        // delay_echo: a Keyboard Gate through Delay (Sync 1/4 at 120 BPM): the Wet output rises 0.5 s after the note.
+        {
+          const kb = NODE("keyboard", 1, 0, 0, 4, { voices: 1 }), dl = NODE("delay", 2, 0, 1, 4, { sync: 3, tempo: 120, feedback: 0, mix: 1 }), o = NODE("output", 3, 0, 2, 4);
+          dl.pick[1] = 1;
+          const d = new EngineDriver(instance, 48000); d.handle({ t: "graph", buf: graphOf([kb, dl, o]) });
+          d.handle({ t: "tap", id: 1, out: 1 }); d.handle({ t: "on", note: 60, velocity: 1 });
+          const gate = tapRun(d, 1), on = gate.findIndex((v) => v > 0.5);
+          d.handle({ t: "tap", id: 2, out: 1 });
+          const wet = tapRun(d, 250), echo = wet.findIndex((v) => v > 0.5) + 128;
+          checks.push([`delay_echo: note at sample ${on}, echo at ${echo}: ${((echo - on) / 48).toFixed(2)} ms (500 ± 2)`, on >= 0 && Math.abs(echo - on - 24000) <= 96]);
+        }
         // (six-nodes checks end)
       }
     }

@@ -38,6 +38,7 @@ moved apart and back.
 | Filter | Audio, Cutoff mod | A Low-pass, B High-pass, C Band-pass, D Notch | cutoff, resonance, mod depth |
 | Compressor | Audio, Sidechain | A Audio, B Gain reduction | threshold, ratio, knee, attack, release, makeup; detects on Sidechain when connected |
 | Reverb | Audio | A Mix, B Wet | size, damping, pre-delay, mix |
+| Delay | Audio, Time mod | A Mix, B Wet | time (1-2000 ms), sync (Off or a note length at its own tempo), tempo (40-300 BPM), feedback (0-0.95), tone, mod depth (0-50 ms), mix; see [Delay](#delay) |
 | Distortion | Audio | A Audio | mode (Soft, Hard, Fold, Tube), drive (0-48 dB, level-matched), tone (low-pass, 20000 Hz = open), bits (16 = off), downsample (1 = off), mix, level; see [Distortion](#distortion) |
 | Output | Audio | - | volume; several Outputs are summed |
 
@@ -183,6 +184,21 @@ Pentatonic minor, Blues or Whole tone, on any root.
 - A note holds until the input passes the midpoint to the next scale note by 0.15 semitone, so a wobbling input
   does not chatter between two notes. The output jumps from note to note (put a Slew after it for glide); changing
   a menu or Transpose while it plays glides to the new note over 10 ms. A pitch at or below 0 Hz gives 0.
+
+## Delay
+
+An echo with a tape-machine feel. **Sync** picks a note length (1/1, 1/2, 1/4, 1/4 dotted, 1/8, 1/8 dotted,
+1/8 triplet, 1/16) at the Delay's own **Tempo**; set the same BPM as the Drum Machine or the Keyboard loop to
+put the echoes on the beat. With Sync Off, **Time** sets the delay in ms. Synced times reach 6 s (a whole note at
+40 BPM) and are never cut short.
+
+- Changing the time while it plays glides like tape: the echoes bend in pitch (at most ±25 %) instead of clicking.
+- **Feedback** repeats the echo; **Tone** darkens each repeat (a low-pass in the feedback path, open at
+  20000 Hz). The feedback saturates gently, so even 0.95 with a loud input stays bounded.
+- **Time mod** adds the input × **Mod depth** ms to the time. Chorus: Time 20 ms, an Oscillator at 0.5 Hz (Pitch
+  empty, so it runs at its frequency knob) into Time mod, depth 3 ms, mix 0.5. Flanger: Time 3 ms, depth 2 ms,
+  feedback 0.7.
+- Each voice keeps its own 6 s buffer (about 1.2 MB a voice at 48 kHz).
 
 ## Distortion
 
