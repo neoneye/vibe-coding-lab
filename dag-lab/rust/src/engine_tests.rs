@@ -445,6 +445,26 @@ fn mono_broadcast() {
 }
 
 #[test]
+fn mono_osc_broadcast() {
+    // the broadcast rule stands for every mono source but the Drum Machine: a 1-voice
+    // Oscillator (an LFO, say) reaches every voice of a 4-voice Amp
+    let mut e = Engine::new(48000.0);
+    e.set_graph(&graph_v(&[
+        ((1.0, TYPE_OSC, vec![0.0, 0.5, 5.0, 0.0, 0.0, 0.0, 0.0, 0.5], vec![(-1.0, 0.0), (-1.0, 0.0)]), 1),
+        ((2.0, TYPE_AMP, vec![1.0], vec![(1.0, 0.0), (-1.0, 0.0)]), 4),
+    ]));
+    e.set_tap(2, 0);
+    for _ in 0..40 {
+        e.process(128);
+    }
+    let src = e.node_out(1, 0, 0);
+    assert!(src.iter().any(|x| x.abs() > 0.01), "the Osc runs");
+    for v in 0..4 {
+        assert!(voice(&e, 2, v).iter().zip(&src).all(|(a, b)| (a - b).abs() < 1e-6), "voice {v}");
+    }
+}
+
+#[test]
 fn fewer_voices_silent() {
     let mut e = Engine::new(48000.0);
     e.set_graph(&graph_v(&[(vconst(1.0), 2), (amp(2.0, 1.0, -1.0), 4)]));

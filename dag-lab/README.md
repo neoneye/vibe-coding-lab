@@ -57,7 +57,8 @@ every node fed by it runs once per voice, so one column of Oscillator, Envelope,
 
 - A node's voice count is the widest of its connected inputs (1 with none). Reverb, Compressor and Output
   always merge to 1 voice: they sum the voices they read, without scaling, like a real polysynth (the
-  limiter still protects). A mono source feeding a polyphonic node reaches every voice (an LFO, say).
+  limiter still protects). A mono source feeding a polyphonic node reaches every voice (an LFO, say), except a
+  Drum Machine: it reaches voice 0 only, so drums sharing a Mixer with a Keyboard column sound once at any Voices.
 - A polyphonic node shows a small "×N" badge at its right end, and its tooltip ends in "(8 voices)".
 - A new note takes a free voice, the one released longest ago; with all voices busy it steals the voice
   holding the oldest note. Glide is per voice.
@@ -107,7 +108,8 @@ Unusual (few notes, odd behaviour):
 An 808/909-style drum machine in one node: eleven synthesized voices (no samples) played by a 32-step
 sequencer of 16th notes. It has no inputs and always runs as one voice. Output A is the mix; B to L carry one
 voice each (the same signal as its share of the mix), so the kick can feed a Compressor's Sidechain or the snare
-its own Reverb through the usual output picker.
+its own Reverb through the usual output picker. Fed into a polyphonic node (a Mixer shared with a Keyboard
+column), its outputs go to voice 0 only, so the drums play once whatever the Keyboard's Voices.
 
 - **Voices:** Kick, Snare, Low/Mid/High Tom, Rimshot, Clap, Closed Hat, Open Hat, Cymbal, Cowbell, after the
   well-known analog circuit recipes (a pitch-dropping sine kick, two-oscillator snare plus noise, six detuned

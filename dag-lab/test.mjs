@@ -632,6 +632,46 @@ if (!w || !w[1]) {
         checks.push([`drum_readout_stats: no tap ${none}; drum ${onDrum}/${e1}, ${onDrum2}/${e2}; Output ${onOut} = -1; drum again ${back}/${e3}, ${back2}/${e4}`, none === -1 && onDrum === e1 && onDrum2 === e2 && onOut === -1 && back === e3 && back2 === e4]);
       }
 
+      // drums_poly_mixer: a Keyboard (Voices 1, 2, 8) and a Drum Machine into one Mixer (Keyboard level 0) -> Output.
+      // The Mixer runs at the Keyboard's voice count; the drums reach its voice 0 only (never broadcast), so the Mixer
+      // tap (sum of its voices) and the Output are the same at every voice count (within 1 %). Then the Voices edit
+      // 1 -> 8 -> 2 -> 1 mid-play (graph messages, as the editor sends them): the master stays on the steady 1-voice
+      // run, by 1 ms RMS windows (level) and sample difference (click).
+      {
+        const rig = (voices) => {
+          const kb = makeNode("keyboard", 0, 0, 1), dr = makeNode("drums", 4, 0, 2), mx = makeNode("mix", 0, 1, 3), o = makeNode("output", 0, 2, 4);
+          kb.params.voices = voices; mx.w = 8; o.w = 8; mx.params.level1 = 0;
+          for (const s of [0, 4, 8, 12]) setDrumStep(dr, 0, s, 1);
+          return [kb, dr, mx, o];
+        };
+        const rows = [];
+        for (const v of [1, 2, 8]) {
+          const ns = rig(v), d = new EngineDriver(instance, 48000);
+          d.handle({ t: "graph", buf: graphOf(ns) });
+          d.handle({ t: "tap", id: 3, out: 0 });
+          let outPeak = 0, tapPeak = 0;
+          for (let i = 0; i < 300; i++) { for (const x of d.render(128, null)) outPeak = Math.max(outPeak, Math.abs(x)); tapPeak = Math.max(tapPeak, peakOf(bank())); }
+          rows.push({ v, mixV: resolveGraph(ns).voices[3], outPeak, tapPeak });
+        }
+        const r1 = rows[0], within = (a, b) => Math.abs(a - b) <= 0.01 * b;
+        const flat = rows.every((r) => within(r.tapPeak, r1.tapPeak) && within(r.outPeak, r1.outPeak)) && rows[2].mixV === 8 && r1.tapPeak > 0.05;
+        checks.push([`drums_poly_mixer: Voices ${rows.map((r) => `${r.v} (Mixer x${r.mixV}) tap ${r.tapPeak.toFixed(3)} out ${r.outPeak.toFixed(3)}`).join("; ")} equal within 1 %`, flat]);
+        const render = (edits) => {
+          const ns = rig(1), d = new EngineDriver(instance, 48000), x = new Float32Array(900 * 128);
+          d.handle({ t: "graph", buf: graphOf(ns) });
+          for (let i = 0; i < 900; i++) {
+            if (edits[i] != null) { ns[0].params.voices = edits[i]; d.handle({ t: "graph", buf: graphOf(ns) }); }
+            x.set(d.render(128, null), i * 128);
+          }
+          return x;
+        };
+        const steady = render({}), edited = render({ 200: 8, 450: 2, 600: 1 });
+        let diff = 0, worstRatio = 1;
+        for (let i = 0; i < steady.length; i++) diff = Math.max(diff, Math.abs(edited[i] - steady[i]));
+        for (let k = 0; k + 48 <= steady.length; k += 48) { const a = rms(steady, k), b = rms(edited, k); if (a > 1e-3) worstRatio = Math.max(worstRatio, Math.max(a / b, b / a)); }
+        checks.push([`drums_poly_voice_edit: Voices 1 -> 8 -> 2 -> 1 while the drums play: master differs from steady by ${diff.toExponential(2)} (< 1e-4), worst 1 ms RMS ratio ${worstRatio.toFixed(4)} (<= 1.01)`, diff < 1e-4 && worstRatio <= 1.01]);
+      }
+
       // drum_audio_on_restart: audio off then on again. SynthHost.start() on the existing engine sends a fresh loop
       // table ({t:'loops'}); every Keyboard restarts its loop at beat 0 and the Drum Machine must restart at step 0 on
       // the same block, so equal tempos stay locked. The same deterministic run twice (one engine at a time): tapping

@@ -3,7 +3,7 @@ use super::voices::{Voice, VoiceKind};
 use super::{DrumMachine, PARAMS, WORD_BASE};
 use crate::engine::Engine;
 use crate::node::{Ctx, Dsp};
-use crate::nodes::{TYPE_DRUMS, TYPE_KEYBOARD, TYPE_OUTPUT};
+use crate::nodes::{TYPE_AMP, TYPE_DRUMS, TYPE_KEYBOARD, TYPE_MIX, TYPE_OUTPUT, TYPE_TEST};
 
 const KICK: usize = 0;
 const SNARE: usize = 1;
@@ -815,4 +815,116 @@ fn new_drums_after_loops_start_at_step0() {
         assert_eq!(a.tap(), b.tap(), "block {blk}: drum Mix");
         assert_eq!(a.stats()[10], b.stats()[10], "block {blk}: step");
     }
+}
+
+/// Graph buffer v2 from (id, code, voices, params, links).
+fn graph_nodes(nodes: &[(f32, u32, usize, Vec<f32>, Vec<(f32, f32)>)]) -> Vec<f32> {
+    let mut b = vec![2.0, nodes.len() as f32];
+    for (id, code, voices, params, links) in nodes {
+        b.extend_from_slice(&[*id, *code as f32, *voices as f32, params.len() as f32]);
+        b.extend_from_slice(params);
+        b.push(links.len() as f32);
+        for (s, o) in links {
+            b.extend_from_slice(&[*s, *o]);
+        }
+    }
+    b
+}
+
+/// Drums 1 (kick on every step) and an `n`-voice source 4 (TestNode: voice index + 1) into
+/// an `n`-voice Mixer 3 (slot 1 the source at level 0, slot 2 the drums Mix at 1), into
+/// Output 2: a Keyboard column sharing a Mixer with the drums.
+fn poly_mixer_graph(n: usize) -> Vec<f32> {
+    let mut p = defaults();
+    p[WORD_BASE] = 0x5555 as f32;
+    p[WORD_BASE + 1] = 0x5555 as f32;
+    graph_nodes(&[
+        (1.0, TYPE_DRUMS, 1, p, vec![]),
+        (4.0, TYPE_TEST, n, vec![4.0], vec![]),
+        (3.0, TYPE_MIX, n, vec![0.0, 1.0, 1.0, 1.0], vec![(4.0, 0.0), (1.0, 0.0)]),
+        (2.0, TYPE_OUTPUT, 1, vec![1.0], vec![(3.0, 0.0)]),
+    ])
+}
+
+#[test]
+fn drums_not_broadcast_to_poly() {
+    // an N-voice node reading a drum output gets it on voice 0 only, so a merge downstream
+    // (the Output) sums it once: the same level at any voice count
+    let mut reference = Engine::new(48000.0);
+    reference.set_graph(&poly_mixer_graph(1));
+    reference.set_tap(2, 0);
+    let want = run_engine_tap(&mut reference, 400);
+    assert!(peak(&want) > 0.1, "the drums sound: {}", peak(&want));
+    for n in [2, 8] {
+        let mut e = Engine::new(48000.0);
+        e.set_graph(&poly_mixer_graph(n));
+        e.set_tap(2, 0);
+        let got = run_engine_tap(&mut e, 400);
+        let diff = got.iter().zip(&want).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(diff < 1e-6, "voices {n}: Output differs from 1 voice by {diff}");
+        let mix0 = e.node_out(1, 0, 0);
+        assert!(e.node_out(3, 0, 0).iter().zip(&mix0).all(|(a, b)| (a - b).abs() < 1e-6), "voices {n}: voice 0 reads the drums");
+        for v in 1..n {
+            assert!(e.node_out(3, 0, v).iter().all(|&x| x == 0.0), "voices {n}: voice {v} reads silence");
+        }
+    }
+    // every drum output (Mix and the eleven voices) into a 4-voice Amp: voice 0 only
+    for o in 0..12 {
+        let mut p = defaults();
+        for k in 0..11 {
+            p[WORD_BASE + 4 * k] = 0x5555 as f32;
+        }
+        let mut e = Engine::new(48000.0);
+        e.set_graph(&graph_nodes(&[
+            (1.0, TYPE_DRUMS, 1, p, vec![]),
+            (3.0, TYPE_AMP, 4, vec![1.0], vec![(1.0, o as f32), (-1.0, 0.0)]),
+            (2.0, TYPE_OUTPUT, 1, vec![1.0], vec![(3.0, 0.0)]),
+        ]));
+        for _ in 0..20 {
+            e.process(128);
+        }
+        let src = e.node_out(1, o, 0);
+        assert!(peak(&src) > 0.0, "output {o} sounds");
+        assert!(e.node_out(3, 0, 0).iter().zip(&src).all(|(a, b)| (a - b).abs() < 1e-6), "output {o}: voice 0");
+        for v in 1..4 {
+            assert!(e.node_out(3, 0, v).iter().all(|&x| x == 0.0), "output {o}: voice {v} silent");
+        }
+    }
+}
+
+#[test]
+fn drums_level_steady_across_voice_count_change() {
+    // the Keyboard's Voices raised and lowered while the drums play through the shared
+    // Mixer: the Output stays on the 1-voice signal (no jump in level, no click)
+    let mut base = Engine::new(48000.0);
+    let mut e = Engine::new(48000.0);
+    for x in [&mut base, &mut e] {
+        x.set_graph(&poly_mixer_graph(1));
+        x.set_tap(2, 0);
+    }
+    let mut worst = 0.0f32;
+    for blk in 0..900 {
+        match blk {
+            200 => assert_eq!(e.set_graph(&poly_mixer_graph(8)), 4),
+            450 => assert_eq!(e.set_graph(&poly_mixer_graph(2)), 4),
+            600 => assert_eq!(e.set_graph(&poly_mixer_graph(1)), 4),
+            _ => {}
+        }
+        base.process(128);
+        e.process(128);
+        for (a, b) in e.tap().iter().zip(base.tap()) {
+            worst = worst.max((a - b).abs());
+        }
+    }
+    assert!(worst < 1e-5, "Output differs from the steady 1-voice run by {worst}");
+}
+
+/// Renders `blocks` of 128 and returns the tap.
+fn run_engine_tap(e: &mut Engine, blocks: usize) -> Vec<f32> {
+    let mut v = Vec::new();
+    for _ in 0..blocks {
+        e.process(128);
+        v.extend_from_slice(e.tap());
+    }
+    v
 }

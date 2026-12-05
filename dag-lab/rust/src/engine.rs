@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::limiter::Limiter;
 use crate::node::{flush, Ctx, Dsp, KeyEvent, LoopData};
-use crate::nodes::{make_node, TYPE_OUTPUT};
+use crate::nodes::{make_node, TYPE_DRUMS, TYPE_OUTPUT};
 
 pub const MAX_FRAMES: usize = 4096;
 pub const MAX_VOICES: usize = 8;
@@ -62,6 +62,10 @@ struct Entry {
     shared: bool,
     /// Voice-major: `outs[v * nout + o]`.
     outs: Vec<Vec<f32>>,
+    /// A 1-voice node whose outputs reach every voice of a polyphonic consumer (the mono
+    /// broadcast rule). False for the Drum Machine: a poly node reads it on voice 0 only, so
+    /// a merge downstream sums it once, at any voice count.
+    broadcast: bool,
     slots: Vec<Slot>,
     /// Voice-major: `inbufs[v * slots.len() + k]`.
     inbufs: Vec<Vec<f32>>,
@@ -73,6 +77,7 @@ struct Entry {
 
 /// How consumer voice `v` (of `cv` running) reads a slot whose source had `sv` voices
 /// when linked (the source may run fewer now: voices it no longer has read as silence).
+/// A mono source reaches every voice when `broadcast`, else voice 0 only.
 enum Read {
     Voice(usize),
     Sum,
@@ -80,11 +85,15 @@ enum Read {
 }
 
 #[inline]
-fn read_rule(sv: usize, cv: usize, v: usize) -> Read {
+fn read_rule(sv: usize, cv: usize, v: usize, broadcast: bool) -> Read {
     if sv == cv {
         Read::Voice(v)
     } else if sv == 1 {
-        Read::Voice(0)
+        if broadcast || v == 0 {
+            Read::Voice(0)
+        } else {
+            Read::Silence
+        }
     } else if cv == 1 {
         Read::Sum
     } else if v < sv {
@@ -102,7 +111,7 @@ fn read_block(left: &[Entry], r: Resolved, sv: usize, cv: usize, v: usize, buf: 
         return;
     };
     let s = &left[p];
-    match read_rule(sv, cv, v) {
+    match read_rule(sv, cv, v, s.broadcast) {
         Read::Voice(u) if u < s.run => buf.copy_from_slice(&s.outs[u * s.nout + o][..n]),
         Read::Sum => {
             buf.copy_from_slice(&s.outs[o][..n]);
@@ -121,7 +130,7 @@ fn read_block(left: &[Entry], r: Resolved, sv: usize, cv: usize, v: usize, buf: 
 fn read_sample(left: &[Entry], r: Resolved, sv: usize, cv: usize, v: usize, k: usize) -> f32 {
     let Some((p, o)) = r else { return 0.0 };
     let s = &left[p];
-    match read_rule(sv, cv, v) {
+    match read_rule(sv, cv, v, s.broadcast) {
         Read::Voice(u) if u < s.run => s.outs[u * s.nout + o][k],
         Read::Sum => (0..sv.min(s.run)).map(|u| s.outs[u * s.nout + o][k]).sum(),
         Read::Voice(_) | Read::Silence => 0.0,
@@ -365,6 +374,7 @@ impl Engine {
             shared: dsps.first().map_or(false, |d| d.shared_voices()),
             dsps,
             outs: (0..nout).map(|_| vec![0.0; MAX_FRAMES]).collect(),
+            broadcast: code != TYPE_DRUMS,
             // a freshly created slot starts settled (fade = 1): no fade-in on creation
             slots: (0..nslots)
                 .map(|_| Slot { cur: None, cur_r: None, cur_sv: 1, cur_n: MAX_VOICES, olds: Vec::new(), fade: 1.0 })
