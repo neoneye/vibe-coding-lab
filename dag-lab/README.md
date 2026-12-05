@@ -123,7 +123,7 @@ column), its outputs go to voice 0 only, so the drums play once whatever the Key
   before each accented step), **Accent** (how much louder, and on kick and snare brighter, an accent is),
   **Length** (1-32 steps), **Volume**.
 - **Pattern:** the inspector's grid has a row per voice and a column per step, in groups of four; steps 17-32
-  form a second block under the first. Click a step to cycle off, on (green), accent (amber). Edits take effect
+  form a second block under the first. Click a step to cycle off, on (teal), accent (amber). Edits take effect
   at once without moving the beat. A light column marks the step playing while the node's inspector is open
   (the playhead comes from the scope tap, which follows the inspected node).
 - **Voice knobs:** click a row's name for its Tune (semitones), Decay, Tone and Level; one voice is open at a

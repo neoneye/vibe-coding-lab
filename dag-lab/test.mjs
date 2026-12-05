@@ -487,20 +487,18 @@ if (!w || !w[1]) {
         const kickDiffPeak = (() => { let m = 0; for (let i = (b0 - 1) * 128; i < Math.min(A.x.length, b0 * 128 + 4000); i++) m = Math.max(m, diff(i)); return m; })();
         // step bound: edited audio between the edit and the next bar's kick attack (the one deliberate new attack)
         // (the House pattern has its own attacks at step 12, so the bound is on what the edit changes: edited - base)
-        const dsig = Float32Array.from(A.x.map((v, i) => v - base.x[i]));
-        // (a) the edit itself: the difference to base is exactly zero from just before the edit to the first removed
-        // hit, so the edit cannot click. (b) after that the House pattern has its own noisy hat/clap attacks (steps
-        // above 0.05 are natural there), so the bound is relative: the edited signal never steps harder than base
-        // does over the same samples (up to the next-bar kick, the one new attack).
-        let around = 0;
-        for (let i = Math.max(1, eb * 128 - 600); i < d1; i++) around = Math.max(around, Math.abs(dsig[i] - dsig[i - 1]));
+        // (a) the edit itself: d1 is the first sample where edited and base differ, so everything from the edit to the
+        // first removed hit is bit-identical (the edit cannot click); the check is that d1 lands on that hit (hatGone).
+        // (b) after that the House pattern has its own noisy hat/clap attacks (steps above 0.05 are natural there), so
+        // the bound is relative: the edited signal never steps harder than base does over the same samples (up to the
+        // next-bar kick, the one new attack).
         const hi = (b0 - 1) * 128;
         const editedStep = maxStep(A.x, d1, hi), baseStep = maxStep(base.x, d1, hi);
         let jump = false;
         for (let i = 1; i < B.steps.length; i++) { const dd = (B.steps[i] - B.steps[i - 1] + 16) % 16; if (dd > 1 || B.steps[i] < 0) jump = true; }
         const same = B.steps.every((v, i) => v === probe.steps[i]);
-        checks.push([`drum_edit_mid_play: indices ${idxs.join(",")} valid, edit at block ${eb} (step ${probe.steps[eb]}); audio bit-identical to base until sample ${d1} (hat at step 10 ~ block ${b10}), hat gone ${hatGone}, next-bar kick differs by ${kickDiffPeak.toFixed(3)}; step readout = base (${same}), never skips/rewinds (${!jump}); edit-to-first-change difference step ${around.toFixed(4)} < 0.05, edited max step ${editedStep.toFixed(4)} <= base ${baseStep.toFixed(4)} afterwards`,
-          idxs.every((v) => v >= 0) && eb > 0 && b10 > eb && b0 > b10 && hatGone && kickDiffPeak > 0.01 && same && !jump && around < 0.05 && editedStep <= baseStep + 1e-9]);
+        checks.push([`drum_edit_mid_play: indices ${idxs.join(",")} valid, edit at block ${eb} (step ${probe.steps[eb]}); audio bit-identical to base until sample ${d1} (hat at step 10 ~ block ${b10}), hat gone ${hatGone}, next-bar kick differs by ${kickDiffPeak.toFixed(3)}; step readout = base (${same}), never skips/rewinds (${!jump}); edited max step ${editedStep.toFixed(4)} <= base ${baseStep.toFixed(4)} afterwards`,
+          idxs.every((v) => v >= 0) && eb > 0 && b10 > eb && b0 > b10 && hatGone && kickDiffPeak > 0.01 && same && !jump && editedStep <= baseStep + 1e-9]);
       }
 
       // drum_preset_restart: a Low Tom rings from the old pattern (a smooth tail, unlike a cymbal whose own
