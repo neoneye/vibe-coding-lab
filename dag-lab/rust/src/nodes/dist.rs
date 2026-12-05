@@ -1,6 +1,5 @@
 use crate::node::{flush, Ctx, Dsp};
 use crate::smooth::Smoothed;
-use std::sync::OnceLock;
 
 /// Modes (param 0): Soft, Hard, Fold, Tube.
 pub const MODES: u32 = 4;
@@ -90,32 +89,71 @@ fn pre(mode: u32, db: f32) -> f32 {
 }
 
 /// comp[mode][db]: the gain that brings a 0.5-amplitude sine, driven by `db`, back to the RMS it had
-/// dry, so turning Drive up changes the colour more than the loudness.
-fn comp_table() -> &'static [[f32; MAX_DB + 1]; MODES as usize] {
-    static T: OnceLock<[[f32; MAX_DB + 1]; MODES as usize]> = OnceLock::new();
-    T.get_or_init(|| {
-        let mut t = [[1.0f32; MAX_DB + 1]; MODES as usize];
-        let n = 2048;
-        let dry = 0.5 / 2f64.sqrt();
-        for (mode, row) in t.iter_mut().enumerate() {
-            for (db, c) in row.iter_mut().enumerate() {
-                let g = 10f64.powf(db as f64 / 20.0) * pre(mode as u32, db as f32) as f64;
-                let mut sum = 0.0f64;
-                for i in 0..n {
-                    let x = 0.5 * g * (2.0 * std::f64::consts::PI * (i as f64 + 0.5) / n as f64).sin();
-                    let y = shape(mode as u32, x as f32) as f64;
-                    sum += y * y;
-                }
-                let wet = (sum / n as f64).sqrt();
-                *c = if wet > 1e-9 { (dry / wet) as f32 } else { 1.0 };
+/// dry, so turning Drive up changes the colour more than the loudness. Measured by `measure_comp_table`
+/// (`dist_comp_table_is_precomputed` checks they agree); a const, so creating a Distortion does no work.
+#[cfg(test)]
+fn measure_comp_table() -> [[f32; MAX_DB + 1]; MODES as usize] {
+    let mut t = [[1.0f32; MAX_DB + 1]; MODES as usize];
+    let n = 2048;
+    let dry = 0.5 / 2f64.sqrt();
+    for (mode, row) in t.iter_mut().enumerate() {
+        for (db, c) in row.iter_mut().enumerate() {
+            let g = 10f64.powf(db as f64 / 20.0) * pre(mode as u32, db as f32) as f64;
+            let mut sum = 0.0f64;
+            for i in 0..n {
+                let x = 0.5 * g * (2.0 * std::f64::consts::PI * (i as f64 + 0.5) / n as f64).sin();
+                let y = shape(mode as u32, x as f32) as f64;
+                sum += y * y;
             }
+            let wet = (sum / n as f64).sqrt();
+            *c = if wet > 1e-9 { (dry / wet) as f32 } else { 1.0 };
         }
-        t
-    })
+    }
+    t
 }
 
+#[rustfmt::skip]
+const COMP: [[f32; MAX_DB + 1]; MODES as usize] = [
+    [
+        1.0610452, 0.959344, 0.87017727, 0.7922915, 0.7245614, 0.66596925, 0.6155867,
+        0.572558, 0.5360855, 0.50541836, 0.47984514, 0.45869073, 0.44131753, 0.42713052,
+        0.4155845, 0.40619177, 0.39852843, 0.39223757, 0.38702846, 0.38267142, 0.3789896,
+        0.37584925, 0.37314945, 0.37081367, 0.36878267, 0.36700976, 0.36545727, 0.36409438,
+        0.36289534, 0.36183867, 0.360906, 0.36008182, 0.35935265, 0.35870698, 0.3581348,
+        0.35762736, 0.35717708, 0.35677734, 0.35642225, 0.35610673, 0.3558263, 0.3555769,
+        0.3553551, 0.35515782, 0.35498226, 0.354826, 0.35468695, 0.35456312, 0.35445288,
+    ],
+    [
+        1.0, 0.89125097, 0.7943282, 0.70794576, 0.63095737, 0.56234133, 0.5011872,
+        0.46536344, 0.4439464, 0.42862242, 0.4169193, 0.40763706, 0.4000875, 0.39383733,
+        0.38859293, 0.38414618, 0.38034716, 0.3770781, 0.37425202, 0.3717967, 0.36965612,
+        0.36778462, 0.36614552, 0.36470383, 0.36343586, 0.36231777, 0.36133084, 0.36045924,
+        0.35968804, 0.3590046, 0.35839722, 0.35786003, 0.35738352, 0.35696012, 0.35658866,
+        0.35625026, 0.35595506, 0.35569382, 0.35545948, 0.35524836, 0.35505572, 0.3549014,
+        0.3547547, 0.35461584, 0.35450977, 0.35439795, 0.3543086, 0.35423487, 0.35414213,
+    ],
+    [
+        0.68810314, 0.65586376, 0.62588054, 0.5980709, 0.5723633, 0.5486976, 0.52702606,
+        0.5073145, 0.48954412, 0.47371346, 0.45984137, 0.4479707, 0.43817303, 0.43055516,
+        0.42526677, 0.42251006, 0.4225511, 0.42573124, 0.43247473, 0.44328237, 0.45868692,
+        0.47911793, 0.50457364, 0.53394514, 0.56391996, 0.5880146, 0.5976637, 0.58719,
+        0.5591209, 0.5228701, 0.48842216, 0.46250445, 0.44881752, 0.44959736, 0.4664877,
+        0.49929082, 0.54013294, 0.5650909, 0.54918814, 0.5053419, 0.4680503, 0.45763725,
+        0.48066467, 0.52820987, 0.55141497, 0.51181066, 0.46822172, 0.47169492, 0.5220328,
+    ],
+    [
+        1.1033001, 1.0052433, 0.9197284, 0.8454202, 0.78110564, 0.72568184, 0.67814684,
+        0.63759094, 0.60318816, 0.5741861, 0.54989547, 0.5296814, 0.5129567, 0.49918061,
+        0.48786062, 0.47855675, 0.47088593, 0.46452457, 0.45920733, 0.45472306, 0.4509074,
+        0.44763446, 0.4448079, 0.4423534, 0.44021285, 0.43833968, 0.43669605, 0.43525058,
+        0.43397707, 0.43285328, 0.43186036, 0.43098202, 0.43020436, 0.42951527, 0.42890418,
+        0.42836198, 0.42788061, 0.42745307, 0.42707318, 0.42673552, 0.42643526, 0.42616823,
+        0.42593068, 0.42571932, 0.4255312, 0.42536378, 0.42521474, 0.42508203, 0.42496386,
+    ],
+];
+
 fn comp(mode: u32, db: f32) -> f32 {
-    let t = &comp_table()[mode.min(MODES - 1) as usize];
+    let t = &COMP[mode.min(MODES - 1) as usize];
     let d = db.clamp(0.0, MAX_DB as f32);
     let i = (d.floor() as usize).min(MAX_DB - 1);
     let f = d - i as f32;
@@ -199,7 +237,6 @@ pub struct Distortion {
 
 impl Distortion {
     pub fn new(sr: f32) -> Distortion {
-        comp_table();
         let h = fir();
         let mut poly = [[0.0f32; PHASE_TAPS]; OS];
         for (p, row) in poly.iter_mut().enumerate() {
@@ -350,8 +387,8 @@ impl Dsp for Distortion {
             }
             if self.bits < 16 {
                 let l = (1u32 << (self.bits - 1)) as f32;
-                let k = (y * l).floor().clamp(-l, l - 1.0);
-                y = (k + 0.5) / l;
+                // mid-tread: 0 is a level, so silence stays silent
+                y = (y * l).round().clamp(-l, l - 1.0) / l;
             }
             // tone: two one-pole low-passes (12 dB/oct); open at 20 kHz
             let fc = self.tone.next();
@@ -493,6 +530,29 @@ mod tests {
         let big: Vec<usize> = (1..y.len()).filter(|&i| (y[i] - y[i - 1]).abs() > 0.01).collect();
         let off_grid = big.windows(2).filter(|w| (w[1] - w[0]) % 8 != 0).count();
         assert!(off_grid == 0, "{off_grid} steps off the 8-sample grid");
+    }
+
+    #[test]
+    fn dist_crusher_silence_is_zero() {
+        // a crusher with a zero level: silence stays silent at every Bits (a mid-rise one sits at 0.5/2^(bits-1))
+        for bits in [1.0f32, 2.0, 4.0, 8.0, 15.0] {
+            let mut d = dist(0.0, 12.0);
+            d.set_param(3, bits);
+            let y = &run(&mut d, SR, &[None], 4800, 1)[0];
+            assert!(y.iter().all(|v| *v == 0.0), "Bits {bits}: {}", y[4000]);
+        }
+    }
+
+    #[test]
+    fn dist_comp_table_is_precomputed() {
+        // the level-compensation table is a const (no 400k-sample measurement on the audio thread when the first
+        // Distortion is created); it must equal the measurement
+        let m = super::measure_comp_table();
+        for mode in 0..super::MODES as usize {
+            for db in 0..=super::MAX_DB {
+                assert_eq!(super::COMP[mode][db], m[mode][db], "mode {mode}, {db} dB");
+            }
+        }
     }
 
     #[test]

@@ -159,7 +159,7 @@ Oscillator → Envelope → Amp column in place of the keys. It always runs as o
   step with a Drum Machine (switching audio on, or a loop restart, starts both on the same sample).
 - **Clock:** with a gate in the Clock slot (a Drum Machine voice through an Envelope, a Keyboard's Gate, another
   Sequencer's Gate) each rising edge through 0.5 advances one step instead; Gate length is then measured
-  against the time between the last two edges.
+  against the time between the last two edges; an edge that comes sooner still retriggers the note.
 - **Gate** is the share of a step the gate stays high (at least 1 ms low before the next step, so an Envelope
   retriggers on repeated notes). **Accent** steps give Velocity 1 instead of 0.7. A **Slide** step keeps the gate
   high into the next step and glides there in **Glide** ms (the 303 slide): two slid steps on the same note tie
@@ -222,7 +222,8 @@ An echo with a tape-machine feel. **Sync** picks a note length (1/1, 1/2, 1/4, 1
 put the echoes on the beat. With Sync Off, **Time** sets the delay in ms. Synced times reach 6 s (a whole note at
 40 BPM) and are never cut short.
 
-- Changing the time while it plays glides like tape: the echoes bend in pitch (at most ±25 %) instead of clicking.
+- Small Time changes (up to 75 ms) glide like tape: the echoes bend in pitch (at most ±25 %) instead of clicking.
+  A Sync change, or a bigger jump, crossfades to the new time in 10 ms, so the echoes are never detuned for long.
 - **Feedback** repeats the echo; **Tone** darkens each repeat (a low-pass in the feedback path, open at
   20000 Hz). The feedback saturates gently, so even 0.95 with a loud input stays bounded.
 - **Time mod** adds the input × **Mod depth** ms to the time. Chorus: Time 20 ms, an Oscillator at 0.5 Hz (Pitch
@@ -241,7 +242,8 @@ the wave back on itself (a wavefolder: Drive counts half for Fold, so full drive
   5.1 kHz sine clipped at 24 dB: strongest alias −66 dB, against −14 dB unoversampled). That costs about 2-4 % of
   one CPU core per voice, and the oversampling filters delay the sound by 32 samples (0.7 ms at 48 kHz); the dry
   signal for Mix is delayed to match.
-- **Bits** and **Downsample** crush after the shaper, on purpose without anti-aliasing (16 bits and 1 = off).
+- **Bits** and **Downsample** crush after the shaper, on purpose without anti-aliasing (16 bits and 1 = off). The
+  bit levels include 0, so silence stays silent.
 - For drive that follows an envelope, put a Math (Multiply) before it.
 
 ## Slew

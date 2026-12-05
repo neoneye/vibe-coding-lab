@@ -8,8 +8,13 @@ const SYNC_BEATS: [f32; 9] = [0.0, 4.0, 2.0, 1.0, 1.5, 0.5, 0.75, 1.0 / 3.0, 0.2
 const MAX_S: f32 = 6.05;
 /// Time glide: a one-pole toward the new time, its speed capped so the pitch bends by at most
 /// ±25 % (the read point moves 0.75..1.25 samples a sample), like a tape machine.
-const GLIDE_S: f32 = 0.08;
-const MAX_SLOPE: f32 = 0.25;
+const GLIDE_S: f64 = 0.08;
+const MAX_SLOPE: f64 = 0.25;
+/// A change the glide would take more than ~0.3 s to cover (over 75 ms), and every Sync menu change, crossfades
+/// instead: a second read head at the new time fades in over `XFADE_S` (linear, so two in-phase heads never
+/// overshoot), as the spec's menu switches do.
+const JUMP_S: f64 = 0.075;
+const XFADE_S: f32 = 0.01;
 
 /// A synced delay time in seconds; None for Off (or an unknown index).
 pub fn sync_seconds(sync: u32, tempo: f32) -> Option<f32> {
@@ -23,7 +28,7 @@ pub fn sync_seconds(sync: u32, tempo: f32) -> Option<f32> {
 /// chorus and flanger). Outputs: 0 Mix (dry·(1 − mix) + wet·mix), 1 Wet. Params: 0 Time (ms),
 /// 1 Sync (`SYNC_BEATS`; Off uses Time), 2 Tempo (BPM, for Sync), 3 Feedback (0..0.95), 4 Tone
 /// (low-pass in the feedback path; 20000 Hz = open), 5 Mod depth (ms), 6 Mix.
-/// A time change glides (pitch bends, never clicks). The feedback path saturates gently (tanh),
+/// A small time change glides (pitch bends, never clicks); a big one or a Sync change crossfades. The feedback path saturates gently (tanh),
 /// so any setting stays bounded. The buffer holds `MAX_S`, allocated here.
 pub struct Delay {
     sr: f32,
@@ -32,15 +37,21 @@ pub struct Delay {
     time_ms: f32,
     sync: u32,
     tempo: f32,
-    /// Current (gliding) base delay in samples; None until the first block.
-    cur: Option<f32>,
+    /// Current (gliding) base delay in samples, f64 so a long glide reaches its target; None until the first block.
+    cur: Option<f64>,
+    /// During a crossfade: the old head's base delay, and the new head's weight 0..1.
+    old: Option<f64>,
+    xf: f32,
+    xf_inc: f32,
+    /// A Sync menu change waits for the next sample to crossfade.
+    sync_jump: bool,
     feedback: Smoothed,
     tone: Smoothed,
     depth: Smoothed,
     mix: Smoothed,
     lp: f32,
     tone_c: (f32, f32),
-    glide_k: f32,
+    glide_k: f64,
 }
 
 impl Delay {
@@ -54,29 +65,33 @@ impl Delay {
             sync: 0,
             tempo: 120.0,
             cur: None,
+            old: None,
+            xf: 1.0,
+            xf_inc: 1.0 / (XFADE_S * sr),
+            sync_jump: false,
             feedback: Smoothed::new(sr, 10.0).init(0.4),
             tone: Smoothed::new(sr, 10.0).init(6000.0),
             depth: Smoothed::new(sr, 10.0).init(0.0),
             mix: Smoothed::new(sr, 10.0).init(0.35),
             lp: 0.0,
             tone_c: (0.0, 0.0),
-            glide_k: 1.0 - (-1.0 / (GLIDE_S * sr)).exp(),
+            glide_k: 1.0 - (-1.0 / (GLIDE_S * sr as f64)).exp(),
         }
     }
 
     /// The base delay the knobs ask for, in samples.
-    fn target(&self) -> f32 {
-        let s = sync_seconds(self.sync, self.tempo).unwrap_or(self.time_ms * 0.001);
-        (s * self.sr).clamp(1.0, (self.buf.len() - 4) as f32)
+    fn target(&self) -> f64 {
+        let s = sync_seconds(self.sync, self.tempo).unwrap_or(self.time_ms * 0.001) as f64;
+        (s * self.sr as f64).clamp(2.0, (self.buf.len() - 4) as f64)
     }
 
     /// 4-point Hermite read `d` samples behind the write point.
     #[inline]
-    fn read(&self, d: f32) -> f32 {
+    fn read(&self, d: f64) -> f32 {
         let n = self.buf.len();
-        let pos = self.w as f32 - d;
+        let pos = self.w as f64 - d;
         let fl = pos.floor();
-        let f = pos - fl;
+        let f = (pos - fl) as f32;
         let i = (fl as i64).rem_euclid(n as i64) as usize;
         let at = |k: isize| self.buf[(i as isize + k).rem_euclid(n as isize) as usize];
         let (ym1, y0, y1, y2) = (at(-1), at(0), at(1), at(2));
@@ -94,7 +109,13 @@ impl Dsp for Delay {
         }
         match index {
             0 => self.time_ms = value.clamp(1.0, 2000.0),
-            1 => self.sync = value.round().clamp(0.0, (SYNC_BEATS.len() - 1) as f32) as u32,
+            1 => {
+                let sync = value.round().clamp(0.0, (SYNC_BEATS.len() - 1) as f32) as u32;
+                if sync != self.sync {
+                    self.sync = sync;
+                    self.sync_jump = true;
+                }
+            }
             2 => self.tempo = value.clamp(40.0, 300.0),
             3 => self.feedback.set_target(value.clamp(0.0, 0.95)),
             4 => self.tone.set_target(value.clamp(500.0, 20000.0)),
@@ -107,20 +128,42 @@ impl Dsp for Delay {
     fn process(&mut self, _ctx: &Ctx, inputs: &[&[f32]], connected: &[bool], outputs: &mut [Vec<f32>], frames: usize) {
         let (x, m) = (inputs[0], inputs[1]);
         let target = self.target();
+        if self.cur.is_none() {
+            self.sync_jump = false;
+        }
         let mut cur = self.cur.unwrap_or(target);
-        let max_d = (self.buf.len() - 4) as f32;
+        let max_d = (self.buf.len() - 4) as f64;
+        let jump = JUMP_S * self.sr as f64;
         let n = self.buf.len();
         for i in 0..frames {
             let xi = if x[i].is_finite() { x[i] } else { 0.0 };
-            let diff = target - cur;
-            cur += (diff * self.glide_k).clamp(-MAX_SLOPE, MAX_SLOPE);
-            if (target - cur).abs() < 1e-4 {
-                cur = target;
+            if self.old.is_none() {
+                if self.sync_jump || (target - cur).abs() > jump {
+                    // a new head at the target fades in; the old one stays where it was
+                    self.sync_jump = false;
+                    self.old = Some(cur);
+                    self.xf = 0.0;
+                    cur = target;
+                } else {
+                    let diff = target - cur;
+                    cur += (diff * self.glide_k).clamp(-MAX_SLOPE, MAX_SLOPE);
+                    if (target - cur).abs() < 1e-6 {
+                        cur = target;
+                    }
+                }
             }
             let depth = self.depth.next();
             let mv = if connected[1] && m[i].is_finite() { m[i] } else { 0.0 };
-            let d = (cur + mv * depth * 0.001 * self.sr).clamp(1.0, max_d);
-            let wet = self.read(d);
+            let md = (mv * depth * 0.001 * self.sr) as f64;
+            let mut wet = self.read((cur + md).clamp(2.0, max_d));
+            if let Some(old) = self.old {
+                self.xf = (self.xf + self.xf_inc).min(1.0);
+                let w0 = self.read((old + md).clamp(2.0, max_d));
+                wet = w0 + (wet - w0) * self.xf;
+                if self.xf >= 1.0 {
+                    self.old = None;
+                }
+            }
             // feedback: tone low-pass (open at 20 kHz), gentle saturation
             let fc = self.tone.next();
             let fb_in = if fc < 19999.0 {
@@ -147,7 +190,7 @@ impl Dsp for Delay {
 
     #[cfg(test)]
     fn state(&self) -> Vec<f32> {
-        vec![self.lp, self.cur.unwrap_or(0.0)]
+        vec![self.lp, self.cur.unwrap_or(0.0) as f32]
     }
 }
 
@@ -284,6 +327,65 @@ mod tests {
             max_step(&w[9600..]),
             steady
         );
+    }
+
+    /// A 440 Hz sine through a fully wet Delay; `change(d)` runs at block 1000 (2.67 s, so even a 2 s head reads
+    /// the sine). Returns the wet output and the 440 Hz / 330 Hz magnitudes over 100..300 ms after the change.
+    fn settle_after(time: f32, sync: f32, change: impl Fn(&mut dyn Dsp)) -> (Vec<f32>, f32, f32) {
+        let n = 4 * SR as usize;
+        let x = sine(SR, 440.0, 0.5, n);
+        let mut d = delay(time, 0.0, 20000.0, 1.0);
+        d.set_param(1, sync);
+        let o = run_with(&mut d, &ctx(SR), &[Some(&x), None], n, 2, |b, d| {
+            if b == 1000 {
+                change(d);
+            }
+        });
+        let w = &o[1][128000 + 4800..128000 + 14400];
+        (o[1].clone(), mag(w, SR, 440.0), mag(w, SR, 330.0))
+    }
+
+    #[test]
+    fn delay_sync_switch_settles() {
+        // Sync 1/16 -> 1/2 at 120 BPM (125 ms -> 1 s): a menu switch crossfades in ~10 ms instead of gliding
+        // for seconds with every echo detuned
+        let (w, a440, a330) = settle_after(375.0, 8.0, |d| d.set_param(1, 2.0));
+        assert!(
+            a440 > 0.45 && a330 < 0.02,
+            "100..300 ms after the switch: 440 Hz {a440}, 330 Hz {a330}"
+        );
+        assert!(max_step(&w[9600..]) <= 1.3 * max_step(&w[9600..20000]), "click");
+    }
+
+    #[test]
+    fn delay_big_time_change_settles() {
+        // Time 375 -> 2000 ms: far beyond what the tape glide covers in ~300 ms, so it crossfades
+        let (w, a440, a330) = settle_after(375.0, 0.0, |d| d.set_param(0, 2000.0));
+        assert!(
+            a440 > 0.45 && a330 < 0.02,
+            "100..300 ms after the change: 440 Hz {a440}, 330 Hz {a330}"
+        );
+        assert!(max_step(&w[9600..]) <= 1.3 * max_step(&w[9600..20000]), "click");
+    }
+
+    #[test]
+    fn delay_small_time_change_glides() {
+        // Time 100 -> 140 ms: the read point glides (pitch bends like tape), it does not jump or crossfade
+        let x = sine(SR, 440.0, 0.5, 96000);
+        let mut d = delay(100.0, 0.0, 20000.0, 1.0);
+        let mut mid = Vec::new();
+        run_with(&mut d, &ctx(SR), &[Some(&x), None], 96000, 2, |b, d| {
+            if b == 100 {
+                d.set_param(0, 140.0);
+            }
+            if (101..=110).contains(&b) {
+                mid.push(d.state()[1]);
+            }
+        });
+        let end = d.state()[1];
+        assert!(mid.windows(2).all(|w| w[1] > w[0]), "glides up steadily: {mid:?}");
+        assert!(mid[0] > 4800.0 && mid[0] < 5000.0, "starts near 100 ms: {}", mid[0]);
+        assert!((end - 6720.0).abs() < 0.01, "arrives at 140 ms: {end}");
     }
 
     #[test]

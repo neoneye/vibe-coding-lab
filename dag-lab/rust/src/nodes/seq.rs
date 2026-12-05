@@ -150,6 +150,10 @@ impl StepSeq {
         };
         let to = self.notes[s];
         let slid = prev >= 0 && self.flags[prev as usize] & (F_ON | F_SLIDE) == (F_ON | F_SLIDE);
+        // a new note while the gate is still high (a Clock edge sooner than the last gap) retriggers: one sample low
+        if !slid && self.last_gate >= 0.5 {
+            self.force_low = true;
+        }
         let len = (self.glide_ms as f64 * 0.001 * self.sr).round() as u32;
         match self.semis {
             Some(from) if slid && len > 0 && from != to => {
@@ -550,6 +554,21 @@ mod tests {
                 f[k] as i64 - r[k] as i64
             );
         }
+    }
+
+    #[test]
+    fn seq_clock_irregular_retriggers() {
+        // clock edges at 0, 48000, 96000 and 104320 (a hand-played Keyboard Gate): the last edge comes while the gate
+        // (50 % of the last 1 s gap) is still high; the new step must still retrigger (one sample low, then high)
+        let n = 120000;
+        let clk: Vec<f32> = (0..n)
+            .map(|i| if [0, 48000, 96000, 104320].iter().any(|&e| i >= e && i < e + 4000) { 1.0 } else { 0.0 })
+            .collect();
+        let steps: Vec<(usize, f32, f32)> = (0..16).map(|s| (s, 48.0 + s as f32, F_ON as f32)).collect();
+        let o = run(&mut seq(&steps), SR, &[Some(&clk)], n, 3);
+        let r = rises(&o[1]);
+        assert_eq!(r, vec![0, 48000, 96000, 104321]);
+        assert!((o[0][104330] - hz(51.0)).abs() < 0.01, "the 4th edge plays step 4");
     }
 
     #[test]
