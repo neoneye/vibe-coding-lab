@@ -5773,6 +5773,7 @@ const FPNPC = (() => {
       const q = { chairs, desk, serve, exit, ticket: 30 + rng.int(0, 60), serving: 0, busy: null, timer: 4, gap: 5 + rng.next() * 6, members: [] };
       const clerk = person(desk.stand[0], desk.stand[1], 0, "#f4f4f1"); Object.assign(clerk, { q, qClerk: true }); q.clerk = clerk;
       for (const ch of chairs.slice(0, Math.max(1, Math.min(6, chairs.length - 1)))) { const n = person(ch.stand[0], ch.stand[1], 0, rng.pick(["#3d6fb6", "#b23a2f", "#2f7d4f", "#d9a43a", "#6a4c93", "#5b6b7a", "#8a5a3c"])); Object.assign(n, { q, qState: "new", ticket: q.ticket++ }); q.members.push(n); }
+      q.serving = q.members.length ? q.members[0].ticket - 1 : q.ticket - 1;
       queues.push(q);
     }
     const crowd = { d, nav, rng, seats, uses, views, spots, npcs, queues, time: 0 };
@@ -5837,7 +5838,7 @@ const FPNPC = (() => {
     const q = n.q, rng = c.rng;
     if (n.qClerk) { const s = q.desk; s.taken = n.id; n.hold = s; n.plan = [{ go: s.stand }, { glide: [s.x, s.y] }, { anim: "sitType", dur: 1e6, seat: s, face: s.face, bubble: "📋" }, { glide: s.stand }]; advance(c, n); return; }
     if (n.qState === "seated") {   // called: to the desk
-      n.qState = "serving"; n.plan = [{ go: q.serve.stand }, { anim: "work", dur: 6 + rng.next() * 5, face: q.serve.face, bubble: "✍️" }];
+      n.qState = "serving"; n.plan = [{ go: q.serve.stand }, { anim: "work", dur: q.player ? 3 + rng.next() * 2 : 6 + rng.next() * 5, face: q.serve.face, bubble: "✍️" }];   // briskly while someone real waits
     } else if (n.qState === "serving") {   // signed: off to the way out
       n.qState = "leaving"; q.busy = null; q.timer = 0;
       n.plan = q.exit ? [{ go: q.exit }, { anim: "look", dur: 0.2, bubble: "" }] : [{ anim: "look", dur: 1, bubble: "" }];
@@ -5856,11 +5857,13 @@ const FPNPC = (() => {
   function stepQueues(c, dt) {
     for (const q of c.queues) {
       q.timer += dt; if (q.busy || q.timer < q.gap) continue;
-      // strictly in order: the lowest number waiting, once they sit (or stand about with no chair free)
+      // strictly in order: the lowest number waiting, once they sit (or stand about with no chair free); a mission player may hold a number too
       const next = q.members.filter(n => n.qState === "new" || n.qState === "seated").sort((a, b) => a.ticket - b.ticket)[0];
+      const pl = q.player && !q.player.called ? q.player : null;
+      if (pl && (!next || pl.ticket < next.ticket)) { if (pl.ready) { pl.called = true; q.busy = pl; q.serving = pl.ticket; q.timer = 0; } continue; }
       if (!next || next.attend || !next.act || next.path) continue;
       if (next.qState === "seated" ? !(next.act.queueSeat && next.act.t > 1.5) : next.act.anim !== "look") continue;
-      const n = next; q.busy = n; q.serving = n.ticket; q.timer = 0; q.gap = 4 + c.rng.next() * 8;
+      const n = next; q.busy = n; q.serving = n.ticket; q.timer = 0; q.gap = q.player ? 2 + c.rng.next() * 2 : 4 + c.rng.next() * 8;
       if (n.qState === "new") { n.qState = "seated"; n.plan = []; n.act.left = 0; } else { n.act.left = 1.2; n.act.bubble = "🔔"; }
     }
   }
@@ -6596,13 +6599,14 @@ const FPMISSION = (() => {
           { talk: 2, text: "Catch two classmates as they faint. Gently.", done: "Two saves. You are the class goalkeeper." },
           { use: "restroom", at: "sink", secs: 2, text: "Splash cold water on your face. You are a scientist now.", done: "Colour returning. Slowly. Mostly green." },
         ] },
-      { title: "Mr Bones Has Left the Building", role: "Head of anatomy, very tired", brief: "The teaching skeleton, Mr Bones, has escaped from his vitrine again. He was last heard clacking towards the lecture theatre. Retrieve him before the open day tour arrives.", start: "specimenMuseum", time: 300, npcs: { bones: { room: "lectureTheatre", look: "robe" } }, win: "Mr Bones is back on display. His plaque now reads 'FLIGHT RISK'.",
+      { title: "Donate Your Body", role: "Prospective donor, alive (for now)", brief: "You have decided to leave your body to science. The paperwork is long, the queue is longer, and the staff keep measuring you with their eyes. Get it signed before you change your mind.", start: "entry", win: "Paperwork done. You are now legally a teaching aid. Live long; they can wait.",
         steps: [
-          { use: "specimenMuseum", at: "vitrine", secs: 2, text: "Inspect the empty vitrine. The label says 'MR BONES'.", done: "Mr Bones has gone for a walk. Again." },
-          { talk: 2, text: "Ask two students if they saw a skeleton leave. In a hat.", done: "'He went thataway,' says one, fainting." },
-          { npc: "bones", secs: 2, text: "Find Mr Bones in the lecture theatre. Front row.", done: "He's taking better notes than the students." },
-          { chase: "bones", text: "Mr Bones bolts, rattling! Catch him before he reaches the exit.", done: "Caught. He only wanted a coffee. Through himself." },
-          { use: "specimenMuseum", at: "vitrine", secs: 3, text: "Reassemble Mr Bones in his vitrine. Left foot goes... somewhere.", done: "Two left feet. He'll manage." },
+          { use: "specimenMuseum", at: "jarShelf", secs: 3, text: "Tour the specimen museum. Picture yourself in a jar. Tastefully.", done: "You'd look great in formaldehyde. Everyone says so." },
+          { queue: "donationOffice", secs: 4, text: "Take a number at the body donation office, wait your turn, then sign.", done: "Signed in triplicate. One copy is for your future self." },
+          { talk: 2, text: "Introduce yourself to two students: 'Hi, I'm your future homework.'", done: "One faints. The other takes your measurements." },
+          { use: "dissectionHall", at: "dissectionTable", secs: 3, text: "Lie down on a dissection table to check the fit. Just for a moment.", done: "Perfect fit. The table is warming to you." },
+          { use: "bodyStore", secs: 3, text: "Reserve your spot in the body store. Ask for one with a view.", done: "No views. But a lovely 4 °C all year round." },
+          { exit: true, text: "Leave the building. Slowly. Look both ways. Twice." },
         ] },
     ],
     parliament: [
@@ -6901,7 +6905,7 @@ const FPMISSION = (() => {
   // every room key a mission names (for checks)
   function roomKeys(m) {
     const ks = new Set(); if (m.start && m.start !== "entry") ks.add(m.start);
-    for (const s of m.steps) { if (s.go) ks.add(s.go); if (s.use) ks.add(s.use); }
+    for (const s of m.steps) { if (s.go) ks.add(s.go); if (s.use) ks.add(s.use); if (s.queue) ks.add(s.queue); }
     for (const v of Object.values(m.npcs || {})) ks.add(v.room);
     return [...ks];
   }
@@ -6952,10 +6956,15 @@ const FPMISSION = (() => {
       }
     } else if (s.npc || s.chase) { const n = run.roles[s.npc || s.chase]; run.target = n ? { npc: n } : null; if (s.chase && n) { n.flee = n.comp >= 0 ? FPNPC.closestInComp(run.crowd.nav, run.door.x, run.door.y, n.comp) || run.exit : run.exit; n.escaped = false; } }
     else if (s.exit) run.target = { x: run.exit[0] - run.door.nx * 1.5, y: run.exit[1] - run.door.ny * 1.5, exit: true };
+    else if (s.queue) {   // take a number in that room's queue; the desk is the target once it is called
+      const inst = nearestInst(s.queue); const q = inst && run.crowd.queues.find(q => inRects(inst.rects, q.desk.x, q.desk.y));
+      run.qs = { phase: "go", zone: inst ? inst.rects : [], q, ticket: 0 }; run.target = inst ? { x: inst.cx, y: inst.cy, zone: inst.rects, kind: s.queue } : null;
+    }
     else run.target = null;
   }
   function complete(run, P) {
     const s = run.mission.steps[run.step];
+    if (s.queue && run.qs && run.qs.q) { const q = run.qs.q; if (q.busy === q.player) { q.busy = null; q.timer = 0; } q.player = null; run.note = ""; }
     run.toast = { text: s.done || "Done.", t: 3.5 }; run.events.push({ type: "step", i: run.step });
     run.step++; run.hold = 0;
     if (run.step >= run.mission.steps.length) { run.state = "won"; run.events.push({ type: "won" }); return; }
@@ -7011,6 +7020,27 @@ const FPMISSION = (() => {
       if (best && P.e) { run.hold += dt; if (run.hold >= HOLD_TALK) { run.talked.add(best.id); flash(best, "💬", 2.5); run.hold = 0; run.talkTarget = null; run.events.push({ type: "talk", n: run.talked.size }); if (run.talked.size >= s.talk) complete(run, P); } }
       else run.hold = Math.max(0, run.hold - dt * 2);
     } else if (s.exit) { if (outside(run.d, P.x, P.y)) complete(run, P); }
+    else if (s.queue) {
+      const Q = run.qs, q = Q.q, inRoom = inRects(Q.zone, P.x, P.y, 0.1); run.inZone = false;
+      if (!q) {   // no desk in that office: just hold E in the room
+        run.inZone = inRoom; if (inRoom && P.e) { run.hold += dt; if (run.hold >= (s.secs || 2)) complete(run, P); } else run.hold = Math.max(0, run.hold - dt * 2); return;
+      }
+      if (Q.phase === "go") {
+        if (!inRoom) return;
+        Q.ticket = q.ticket++; q.player = { ticket: Q.ticket, ready: true, called: false }; Q.phase = "wait"; run.target = null;
+        run.toast = { text: `You take number ${Q.ticket}. Now serving ${q.serving || Q.ticket - 6}. Get comfortable.`, t: 4.5 };
+      }
+      if (Q.phase === "wait") {
+        q.player.ready = inRoom;
+        const ahead = q.members.filter(n => n !== q.busy && (n.qState === "new" || n.qState === "seated") && n.ticket < Q.ticket).length + (q.busy && q.busy !== q.player ? 1 : 0);
+        run.note = inRoom ? `Now serving ${q.serving || "—"} · your number ${Q.ticket} · ${ahead ? ahead + " ahead of you" : "you're next"}` : `Your number ${Q.ticket} · stay in the office or they'll wait for you. Forever.`;
+        if (q.player.called) { Q.phase = "called"; run.target = { x: q.serve.stand[0], y: q.serve.stand[1], r: 1.3, kind: s.queue }; run.toast = { text: `NUMBER ${Q.ticket}, PLEASE. Number ${Q.ticket}.`, t: 4 }; run.events.push({ type: "called" }); }
+        return;
+      }
+      run.note = `Number ${Q.ticket}: to the desk`;
+      const T2 = run.target, near = Math.hypot(P.x - T2.x, P.y - T2.y) < T2.r; run.inZone = near;
+      if (near && P.e) { run.hold += dt; if (run.hold >= (s.secs || 2)) complete(run, P); } else run.hold = Math.max(0, run.hold - dt * 2);
+    }
   }
   // where the current objective is (for the beacon and the HUD), or null
   function objective(run) {
@@ -7441,7 +7471,7 @@ const FloorPlanTests = {
           assert(!m.guards || m.sneak, tag + " guards only when sneaking");
           for (const [role, v] of Object.entries(m.npcs || {})) assert(looks.has(v.look), tag + " look " + v.look);
           for (const st of m.steps) {
-            const kinds = ["go", "use", "npc", "chase", "talk", "exit"].filter(k => st[k] !== undefined); assert(kinds.length === 1, tag + " one kind per step");
+            const kinds = ["go", "use", "npc", "chase", "talk", "exit", "queue"].filter(k => st[k] !== undefined); assert(kinds.length === 1, tag + " one kind per step");
             assert(st.text && st.text.length <= 100 && (!st.done || st.done.length <= 80), tag + " step text length");
             if (st.npc || st.chase) assert(m.npcs && m.npcs[st.npc || st.chase], tag + " role declared " + (st.npc || st.chase));
           }
@@ -7466,6 +7496,12 @@ const FloorPlanTests = {
             else if (st.chase) { tick(1, false); const n = T.npc; assert(n.escaped || (n.path && n.step && n.step.flee), tag + " the runaway runs"); P0.x = n.x + 0.5; P0.y = n.y; tick(0.1, true, true); }
             else if (st.talk) { for (let k = 0; k < st.talk + 2 && run.step === i; k++) { const n = run.crowd.npcs.filter(o => !o.role && !run.talked.has(o.id))[0]; assert(n, tag + " someone to talk to"); P0.x = n.x + 0.5; P0.y = n.y; tick(FPMISSION.HOLD_TALK + 0.3, true); P0.x += 30; tick(0.1, false); } }
             else if (st.exit) { P0.x = T.x; P0.y = T.y; tick(0.1, false); }
+            else if (st.queue) {   // walk in, take a number, wait to be called, sign at the desk
+              const z = run.qs.zone; const q0 = z.reduce((a, b) => a.w * a.d >= b.w * b.d ? a : b); const c0 = FPNPC.nearest(nav, q0.x + q0.w / 2, q0.y + q0.d / 2, Math.min(q0.w, q0.d) / 2) || [q0.x + q0.w / 2, q0.y + q0.d / 2]; P0.x = c0[0]; P0.y = c0[1]; tick(0.1, false);
+              if (run.qs.q) { assert(run.qs.phase === "wait", tag + " took a number"); for (let w = 0; w < 400 && run.qs.phase === "wait"; w++) tick(1, false); assert(run.qs.phase === "called", tag + " number called");
+                const q = FPNPC.nearest(nav, run.target.x, run.target.y, 1.2) || [run.target.x, run.target.y]; P0.x = q[0]; P0.y = q[1]; }
+              tick((st.secs || 2) + 0.4, true);
+            }
             assert(run.step > i || run.state !== "running", tag + ` step ${i + 1} (${Object.keys(st)[0]}) did not complete`);
           }
           eq(run.state, "won", tag + " finished");
@@ -8365,7 +8401,8 @@ const FP3D = (() => {
         h += `<div class="mh-row"><span class="mh-arrow" style="transform:rotate(${ang}deg)">▲</span><span>${Math.round(Math.hypot(dx, dz))} m to the beacon</span></div>`; }
       const need = s.talk ? FPMISSION.HOLD_TALK : s.secs || 2;
       if (run.hold > 0 && !s.chase && !s.go && !s.exit) h += `<div class="mh-row"><span>Hold E</span><span class="mh-bar"><i style="width:${Math.min(100, Math.round(run.hold / need * 20) * 5)}%"></i></span></div>`;
-      else if (run.inZone && (s.use || s.npc || s.talk || s.chase)) h += `<div class="mh-row"><span>${s.chase ? "Press" : "Hold"} <kbd>E</kbd> ${s.chase ? "to grab them!" : s.talk ? "to talk to this person" : "here"}</span></div>`;
+      else if (run.inZone && (s.use || s.npc || s.talk || s.chase || s.queue)) h += `<div class="mh-row"><span>${s.chase ? "Press" : "Hold"} <kbd>E</kbd> ${s.chase ? "to grab them!" : s.talk ? "to talk to this person" : s.queue ? "to sign" : "here"}</span></div>`;
+      if (s.queue && run.note) h += `<div class="mh-row"><span>🎫 ${esc(run.note)}</span></div>`;
       if (m.sneak) h += `<div class="mh-row"><span>Seen</span><span class="mh-bar seen"><i style="width:${Math.round(Math.min(1, run.seen) * 20) * 5}%"></i></span></div>`;
     }
     if (run.toast) h += `<div class="mh-toast">${esc(run.toast.text)}</div>`;
