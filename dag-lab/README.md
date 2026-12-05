@@ -27,6 +27,7 @@ moved apart and back.
 | Keyboard | - | A Pitch (Hz), B Gate, C Velocity (per voice) | octave, glide, velocity, voices (1-8), loop (Off or one of 20 presets), tempo (40-240 BPM) |
 | Oscillator | Pitch, Pitch mod | A Audio | wave (sine, saw, square, noise), duty, frequency (used when Pitch is empty, so it doubles as an LFO), octave, semitone, fine, mod depth, level |
 | Microphone | - | A Audio | enabled (off by default), gain |
+| Drum Machine | - | A Mix, B Kick, C Snare, D Low Tom, E Mid Tom, F High Tom, G Rimshot, H Clap, I Closed Hat, J Open Hat, K Cymbal, L Cowbell | run, model (808 or 909), tempo (40-300 BPM), shuffle, flam (0-30 ms), accent, length (1-32 steps), volume, preset; per voice tune, decay, tone, level; the pattern (see [Drum Machine](#drum-machine)) |
 | Envelope | Gate | A Level | attack, decay, sustain, release, amount; triggers on a rising edge through 0.5 |
 | Amp | Audio, Level | A Audio | gain; with Level connected: audio x level x gain |
 | Mixer | Audio 1-4 | A Audio | level 1-4 |
@@ -100,6 +101,40 @@ Unusual (few notes, odd behaviour):
 18. Leaps: C1 to C7 jumps with overlaps (glide extremes, filter modulation range).
 19. Drone and pings: a long low drone, rare high pings, long silences (release and tails).
 20. Voice stealer: a 10-note cluster over a held chord, more notes than 8 voices (stealing).
+
+## Drum Machine
+
+An 808/909-style drum machine in one node: eleven synthesized voices (no samples) played by a 32-step
+sequencer of 16th notes. It has no inputs and always runs as one voice. Output A is the mix; B to L carry one
+voice each (the same signal as its share of the mix), so the kick can feed a Compressor's Sidechain or the snare
+its own Reverb through the usual output picker.
+
+- **Voices:** Kick, Snare, Low/Mid/High Tom, Rimshot, Clap, Closed Hat, Open Hat, Cymbal, Cowbell, after the
+  well-known analog circuit recipes (a pitch-dropping sine kick, two-oscillator snare plus noise, six detuned
+  square waves for the metal voices, burst-and-tail clap). The closed hat chokes the open hat with a short fade.
+- **Model** 808 or 909 changes every voice's recipe (808 boomy and round, 909 punchier and noisier). A switch
+  takes effect from each voice's next hit; a hit that is ringing finishes on its old model.
+- **Run / Stop:** Stop lets the sounding hits ring out; Run starts again at step 1. A new Drum Machine has an
+  empty pattern, so it is silent until you pick a preset or set steps.
+- **Tempo, Shuffle** (delays every second 16th, up to a 16th triplet), **Flam** (a quiet grace hit this many ms
+  before each accented step), **Accent** (how much louder, and on kick and snare brighter, an accent is),
+  **Length** (1-32 steps), **Volume**.
+- **Pattern:** the inspector's grid has a row per voice and a column per step, in groups of four; steps 17-32
+  form a second block under the first. Click a step to cycle off, on (green), accent (amber). Edits take effect
+  at once without moving the beat. A light column marks the step playing while the node's inspector is open
+  (the playhead comes from the scope tap, which follows the inspected node).
+- **Voice knobs:** click a row's name for its Tune (semitones), Decay, Tone and Level; one voice is open at a
+  time.
+- **Presets:** picking one sets the pattern, model, tempo, shuffle, flam and length, switches Run on and starts
+  at step 1 (it starts audio if it is off). The menu then shows the preset's name, followed by "(edited)" once
+  a step or one of those settings differs from the preset (Run, Accent, Volume and the voice knobs don't
+  count); undoing the change by hand clears it. Picking None only clears the menu: the pattern keeps playing.
+  The grid label shows the preset's name.
+  - Grooves (original patterns in generic styles): House, Techno, Electro, Boom-bap, Trap (one bar of 32nds),
+    Breakbeat, Disco, Dembow, Drum & bass, Electro-funk, Ballad, Shuffle groove.
+  - Tests: Sound check (each voice in turn), Accent ladder, Hat choke, Shuffle test.
+
+The pattern is saved with the patch (2 bits a step, packed into 44 hidden integer parameters).
 
 ## Playing
 
