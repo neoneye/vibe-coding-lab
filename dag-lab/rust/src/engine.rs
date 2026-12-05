@@ -14,6 +14,10 @@ const MIN_LOOP_BEATS: f32 = 1.0 / 16.0;
 const MAX_LOOP_BEATS: f32 = 1024.0;
 const CROSSFADE_MS: f32 = 20.0;
 const MAX_BAD: usize = 8;
+/// Stats floats: [0] master peak, [1] flagged-node count, [2..2+MAX_BAD] flagged ids,
+/// [2+MAX_BAD] the tapped node's readout (−1 when none).
+pub const STATS_LEN: usize = 3 + MAX_BAD;
+const STAT_READOUT: usize = 2 + MAX_BAD;
 /// Corner of the master-bus DC blocker (one-pole high-pass before the limiter).
 const DC_BLOCK_HZ: f32 = 5.0;
 
@@ -258,7 +262,11 @@ impl Engine {
             tap_sel: None,
             tap_buf: vec![0.0; MAX_FRAMES],
             tap_len: 0,
-            stats: vec![0.0; 2 + MAX_BAD],
+            stats: {
+                let mut s = vec![0.0; STATS_LEN];
+                s[STAT_READOUT] = -1.0;
+                s
+            },
         }
     }
 
@@ -579,6 +587,11 @@ impl Engine {
         self.stats[1] = bad as f32;
 
         self.tap_len = frames;
+        self.stats[STAT_READOUT] = self
+            .tap_sel
+            .and_then(|(id, _)| self.entries.iter().find(|e| e.id == id))
+            .and_then(|e| e.dsps.first())
+            .map_or(-1.0, |d| d.readout());
         // the tap of a polyphonic node is the sum of its voices
         let tap = &mut self.tap_buf[..frames];
         tap.fill(0.0);

@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use crate::engine::Engine;
 use crate::nodes::{
-    TYPE_AMP, TYPE_COMP, TYPE_ENV, TYPE_FILTER, TYPE_KEYBOARD, TYPE_MIC, TYPE_OSC, TYPE_OUTPUT,
+    TYPE_AMP, TYPE_COMP, TYPE_DRUMS, TYPE_ENV, TYPE_FILTER, TYPE_KEYBOARD, TYPE_MIC, TYPE_OSC, TYPE_OUTPUT,
     TYPE_REVERB,
 };
 
@@ -147,6 +147,37 @@ fn bench_poly_chain() {
     let elapsed = t.elapsed().as_secs_f64();
     let ratio = elapsed / 10.0;
     println!("bench_poly_chain: {:.3} s for 10 s of audio, ratio {:.4}", elapsed, ratio);
+    assert!(peak > 0.01, "patch is audible: {peak}");
+    assert!(e.stats()[1] == 0.0, "no node flagged");
+    assert!(ratio < 0.10, "render ratio {ratio}");
+}
+
+/// A Drum Machine with every voice on every 16th (accent on each beat, flam 10 ms, shuffle
+/// 0.3, long decays): all eleven voices ring and retrigger at once, through an Output.
+#[test]
+fn bench_drums() {
+    let sr = 48000.0;
+    let mut p = vec![1.0, 0.0, 120.0, 0.3, 10.0, 0.5, 16.0, 0.8, 0.0];
+    for _ in 0..11 {
+        p.extend_from_slice(&[0.0, 0.9, 0.5, 0.8]);
+    }
+    // per 8 steps: accent (2) on steps 0 and 4, on (1) elsewhere
+    let word = (0..8).fold(0u32, |w, s| w | (if s % 4 == 0 { 2 } else { 1 }) << (2 * s));
+    p.extend(std::iter::repeat(word as f32).take(44));
+    assert_eq!(p.len(), 97);
+    let g = graph(&[(1.0, TYPE_DRUMS, p, vec![]), (2.0, TYPE_OUTPUT, vec![0.7], vec![(1.0, 0.0)])]);
+    let mut e = Engine::new(sr);
+    assert_eq!(e.set_graph(&g), 2);
+    let blocks = (10.0 * sr / 128.0) as usize;
+    let mut peak = 0.0f32;
+    let t = Instant::now();
+    for _ in 0..blocks {
+        let o = e.process(128);
+        peak = o.iter().fold(peak, |m, v| m.max(v.abs()));
+    }
+    let elapsed = t.elapsed().as_secs_f64();
+    let ratio = elapsed / 10.0;
+    println!("bench_drums: {:.3} s for 10 s of audio, ratio {:.4}", elapsed, ratio);
     assert!(peak > 0.01, "patch is audible: {peak}");
     assert!(e.stats()[1] == 0.0, "no node flagged");
     assert!(ratio < 0.10, "render ratio {ratio}");

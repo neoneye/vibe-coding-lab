@@ -46,7 +46,7 @@ if (!w || !w[1]) {
     }
     checks.push([`tail ${tail.toExponential(2)} < 1e-3`, tail < 1e-3]);
     const s = d.stats();
-    checks.push(["stats shape", typeof s.peak === "number" && Array.isArray(s.bad) && s.tap instanceof Float32Array]);
+    checks.push(["stats shape", typeof s.peak === "number" && Array.isArray(s.bad) && s.tap instanceof Float32Array && s.step === -1]);
     checks.push(["no bad ids", s.bad.length === 0]);
     // Scope tap: a rolling 2048-sample window across blocks, cleared when the tap changes.
     d.handle({ t: "tap", id: 2, out: 0 }); // demo Osc (saw)
@@ -298,6 +298,22 @@ if (!w || !w[1]) {
       // The demo patch level: a four-note chord at the keys' velocity peaks between 0.35 and 0.7 at the Output.
       const chord = demoPeak([57, 60, 64, 67], 0.8);
       checks.push([`demo_chord_level: four-note chord peak ${chord.toFixed(4)} in [0.35, 0.7]`, chord >= 0.35 && chord <= 0.7]);
+    }
+    {
+      // Drum Machine seam: a kick on every beat through an Output; the tapped node reports its step.
+      const { setDrumStep } = core;
+      const dr = makeNode("drums", 0, 0, 1), o = makeNode("output", 0, 1, 2);
+      for (const s of [0, 4, 8, 12]) setDrumStep(dr, 0, s, 1);
+      const ns = [dr, o];
+      const d = new EngineDriver(instance, 48000);
+      d.handle({ t: "graph", buf: graphOf(ns) });
+      d.handle({ t: "tap", id: 1, out: 1 });
+      const r = run(d, 100); // 12800 samples: steps 0..2 at 6000 each
+      const step = d.stats().step;
+      d.handle({ t: "param", id: 1, index: 0, value: 0 });
+      d.render(128, null);
+      const off = d.stats().step;
+      checks.push([`drums_seam: kick tap peak ${r.tap.toFixed(4)} > 0.1, finite, step ${step} = 2, Run off step ${off} = -1`, r.finite && r.tap > 0.1 && step === 2 && off === -1]);
     }
     for (const [n, p] of checks) { console.log((p ? "PASS wasm " : "FAIL wasm ") + n); if (!p) ok = false; }
   } catch (e) {

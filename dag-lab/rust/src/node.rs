@@ -63,6 +63,10 @@ pub trait Dsp {
     }
     /// Voice count of a shared-voices node (called at creation and on every change).
     fn set_voices(&mut self, _n: usize) {}
+    /// A value the page shows for the tapped node (Drum Machine: the current step); −1 = none.
+    fn readout(&self) -> f32 {
+        -1.0
+    }
     /// Test hook: the node's recursive DSP state (filter integrators, delay lines, detectors).
     #[cfg(test)]
     fn state(&self) -> Vec<f32> {

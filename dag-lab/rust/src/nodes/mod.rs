@@ -24,6 +24,7 @@ pub const TYPE_FILTER: u32 = 6;
 pub const TYPE_COMP: u32 = 7;
 pub const TYPE_REVERB: u32 = 8;
 pub const TYPE_OUTPUT: u32 = 9;
+pub const TYPE_DRUMS: u32 = 10;
 #[cfg(test)]
 pub const TYPE_TEST: u32 = 99;
 
@@ -44,6 +45,7 @@ pub fn make_node(type_code: u32, sr: f32, voice: usize) -> Option<(Box<dyn Dsp>,
         TYPE_REVERB => Some((Box::new(reverb::Reverb::new(sr)), 2, 1)),
         // Output keeps one internal (volume-scaled) output that the engine sums.
         TYPE_OUTPUT => Some((Box::new(output::Output::new(sr)), 1, 1)),
+        TYPE_DRUMS => Some((Box::new(drums::DrumMachine::new(sr)), drums::OUTPUTS, 0)),
         #[cfg(test)]
         TYPE_TEST => Some((Box::new(test_node::TestNode::new(sr, voice)), 1, 0)),
         _ => None,
