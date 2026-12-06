@@ -11,13 +11,14 @@ html, body { margin: 0; height: 100%; background: #0d0b0a; color: #e8dccb; font:
 #stage { position: relative; flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 #viewWrap { position: relative; flex: 1 1 auto; min-height: 0; }
 #view { display: block; width: 100%; height: 100%; }
+#hud { position: absolute; left: 12px; top: 10px; pointer-events: none; font-size: 13px; text-shadow: 0 1px 2px #000; max-width: 60%; }
 #panel { flex: 0 0 340px; overflow-y: auto; padding: 14px 16px; box-sizing: border-box; background: #17130f; border-left: 1px solid #2c241c; }
 </style>
 </head>
 <body>
 <div id="app">
   <div id="stage">
-    <div id="viewWrap"><canvas id="view"></canvas></div>
+    <div id="viewWrap"><canvas id="view"></canvas><div id="hud"></div></div>
   </div>
   <aside id="panel"></aside>
 </div>
@@ -40,21 +41,21 @@ const Forge = {};
       key: "c1084", name: "1084 carbon steel", steel: true, hardenable: true,
       workHot: 1150, workCold: 800, burn: 1250, ac1: 727, ac3: 750, quenchAt: 815,
       tcrit: 1.9, hvMart: 830, hvSoft: 260, coldDamage: 1, crackFactor: 1.3,
-      albedo: [0.42, 0.42, 0.43],
+      albedo: [0.17, 0.17, 0.18],
       history: "A simple eutectoid steel (0.84% carbon): forgiving to forge and easy to harden in oil. The usual first steel for a new bladesmith.",
     },
     c1095: {
       key: "c1095", name: "1095 high-carbon steel", steel: true, hardenable: true,
       workHot: 1100, workCold: 820, burn: 1200, ac1: 727, ac3: 770, quenchAt: 800,
       tcrit: 0.9, hvMart: 850, hvSoft: 280, coldDamage: 2, crackFactor: 1.0,
-      albedo: [0.41, 0.41, 0.42],
+      albedo: [0.16, 0.16, 0.17],
       history: "0.95% carbon and shallow-hardening: it needs a fast quench, and that is what lets clay draw a hamon on it, like Japanese tamahagane edge steel.",
     },
     wrought: {
       key: "wrought", name: "Wrought iron", steel: false, hardenable: false,
       workHot: 1300, workCold: 900, burn: 1400, ac1: 727, ac3: 900, quenchAt: null,
       tcrit: null, hvMart: null, hvSoft: 110, coldDamage: 1.5, crackFactor: 0,
-      albedo: [0.38, 0.37, 0.36],
+      albedo: [0.15, 0.14, 0.13],
       history: "Almost carbon-free iron with glassy slag fibres. It forges and welds easily, but no quench hardens it; Polybius described Celtic swords that bent and had to be straightened underfoot.",
     },
     bronze: {
@@ -62,14 +63,14 @@ const Forge = {};
       workHot: 400, workCold: 20, burn: 950, hotShort: 700, anneal: 500,
       ac1: null, ac3: null, quenchAt: null, tcrit: null, hvMart: null, hvSoft: 90, hvMax: 230,
       coldDamage: 1, crackFactor: 0,
-      albedo: [0.62, 0.45, 0.24],
+      albedo: [0.42, 0.27, 0.13],
       history: "Bronze-age blades were cast, then their edges were hammered cold to harden them, with annealing at a dull red in between so the metal did not crack.",
     },
     pattern: {
       key: "pattern", name: "Pattern-welded (1084 + 15N20)", steel: true, hardenable: true,
       workHot: 1150, workCold: 800, burn: 1300, weldMin: 1200, ac1: 727, ac3: 750, quenchAt: 815,
       tcrit: 1.9, hvMart: 830, hvSoft: 260, coldDamage: 1.2, crackFactor: 1.3,
-      albedo: [0.44, 0.44, 0.45],
+      albedo: [0.18, 0.18, 0.19],
       history: "Layers of two steels forge-welded, folded and twisted. Migration-era and Viking smiths used it; the etch shows the layers as a pattern.",
     },
   };
@@ -2059,7 +2060,729 @@ const ForgeTests = (() => {
 })();
 </script>
 
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
 <script type="module">
+import * as THREE from "three";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+
+// ---- state ------------------------------------------------------------------------------------
+// World units are millimetres: x to the right along the row of stations, y up, z toward the
+// viewer. The anvil face is y = 0. A bar's model plane (x along, y across) maps to world x and −z;
+// thickness is world y (or, standing on its edge, width is world y).
+const F = Forge;
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const STATIONS = {
+  forge: { x: -1050, y: 40, env: "forge", label: "Forge", cam: { yaw: -0.15, pitch: 0.62, dist: 1150 } },
+  anvil: { x: 0, y: 0, env: "anvil", label: "Anvil", cam: { yaw: 0.0, pitch: 0.72, dist: 950 } },
+  tank: { x: 900, y: 140, env: "air", label: "Quench tank", cam: { yaw: 0.1, pitch: 0.75, dist: 1300 } },
+  oven: { x: 1650, y: 40, env: "oven", label: "Temper oven", cam: { yaw: 0.05, pitch: 0.35, dist: 1250 } },
+  vice: { x: 2450, y: 120, env: "air", label: "Vice", cam: { yaw: 0.0, pitch: 1.15, dist: 1400 } },
+};
+const FIRE_HALF = 110;   // the hot part of the coal bed, mm either side of its centre
+const S = {
+  shape: null, metal: null, bar: null, env: F.createEnv(), station: "forge", slide: 0,
+  tool: "flat", peen: "X", ff: false, seed: Math.max(1, parseInt(params.get("seed") || "1", 10) || 1), rng: null,
+  quenchant: "water", entry: "tip", clay: null, quenched: false, tempered: false, finished: false,
+  hover: null, charge: null, msg: "", msgUntil: 0, thermometer: false, listeners: [],
+};
+window.__forgeState = S;
+
+// ---- renderer, scene, camera --------------------------------------------------------------------
+const wrap = $("viewWrap"), canvas = $("view");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NoToneMapping;   // the glow colours are already what the eye sees
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0807);
+scene.fog = new THREE.Fog(0x0b0807, 2500, 6000);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.22;
+const camera = new THREE.PerspectiveCamera(38, 1, 5, 20000);
+const cam = { tx: 0, ty: 0, tz: 0, yaw: 0, pitch: 0.7, dist: 950, goal: null };
+
+scene.add(new THREE.HemisphereLight(0x8c8478, 0x1c140f, 0.55));
+const key = new THREE.DirectionalLight(0xfff1e0, 1.1);
+key.position.set(-400, 1600, 900);
+scene.add(key);
+const fireLight = new THREE.PointLight(0xff7a2a, 2, 2200, 0);
+fireLight.position.set(STATIONS.forge.x, 260, 120);
+scene.add(fireLight);
+const ovenLight = new THREE.PointLight(0xff9a50, 0.0, 700, 0);
+ovenLight.position.set(STATIONS.oven.x, 120, 40);
+scene.add(ovenLight);
+
+// ---- the smithy ---------------------------------------------------------------------------------
+const mat = (color, rough = 0.85, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+const box = (w, h, d, m, x, y, z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); scene.add(o); return o; };
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(12000, 6000), mat(0x2a2119, 1));
+floor.rotation.x = -Math.PI / 2;
+floor.position.y = -820;
+scene.add(floor);
+const backWall = new THREE.Mesh(new THREE.PlaneGeometry(12000, 3000), mat(0x1d1612, 1));
+backWall.position.set(0, 600, -1400);
+scene.add(backWall);
+
+// anvil: face at y = 0 from x −220 to 220, horn to +x, on a wooden stump
+const iron = mat(0x2c2d30, 0.45, 0.85);
+box(440, 90, 110, iron, 0, -45, 0);
+box(300, 140, 80, iron, 0, -160, 0);
+box(420, 80, 220, iron, 0, -270, 0);
+const horn = new THREE.Mesh(new THREE.ConeGeometry(48, 230, 24), iron);
+horn.rotation.z = -Math.PI / 2;
+horn.position.set(334, -48, 0);
+scene.add(horn);
+box(22, 4, 22, mat(0x050505), -175, 0.5, 0);   // hardy hole
+const stump = new THREE.Mesh(new THREE.CylinderGeometry(260, 280, 510, 24), mat(0x4a3424, 0.95));
+stump.position.set(0, -565, 0);
+scene.add(stump);
+
+// coal forge: a brick hearth with a bed of coal lumps whose glow follows the fire
+const brick = mat(0x5a3328, 0.95);
+box(900, 760, 640, brick, STATIONS.forge.x, -440, -60);
+const coals = [];
+{
+  const g = new THREE.DodecahedronGeometry(1, 0);
+  const rnd = F.mulberry32(11);
+  for (let k = 0; k < 220; k++) {
+    const r = Math.sqrt(rnd()), a = rnd() * Math.PI * 2;
+    const x = STATIONS.forge.x + Math.cos(a) * r * 300, z = -60 + Math.sin(a) * r * 220;
+    const s = 14 + rnd() * 22;
+    const m = new THREE.MeshStandardMaterial({ color: 0x111010, roughness: 0.9, emissive: 0xff5a10, emissiveIntensity: 0 });
+    const o = new THREE.Mesh(g, m);
+    o.position.set(x, -60 + rnd() * 40 + (1 - r) * 40, z);
+    o.scale.setScalar(s);
+    o.rotation.set(rnd() * 6, rnd() * 6, rnd() * 6);
+    o.userData = { core: 1 - r, flick: rnd() * 10 };
+    scene.add(o);
+    coals.push(o);
+  }
+}
+// quench tank
+const tankMat = mat(0x3b3a38, 0.5, 0.6);
+const tank = new THREE.Mesh(new THREE.CylinderGeometry(240, 240, 760, 32, 1, true), tankMat);
+tank.position.set(STATIONS.tank.x, -440, 0);
+scene.add(tank);
+const liquid = new THREE.Mesh(new THREE.CircleGeometry(236, 40), new THREE.MeshStandardMaterial({ color: 0x1d3446, roughness: 0.08, metalness: 0.2, transparent: true, opacity: 0.92 }));
+liquid.rotation.x = -Math.PI / 2;
+liquid.position.set(STATIONS.tank.x, -90, 0);
+scene.add(liquid);
+const LIQUID = { water: 0x1d3446, brine: 0x2a4450, fastOil: 0x3a2a0c, slowOil: 0x5a4612 };
+// temper oven: a steel box with an open front and a glowing element
+box(900, 520, 520, mat(0x34302c, 0.6, 0.5), STATIONS.oven.x, -280, -260);
+const ovenGlow = box(820, 8, 400, new THREE.MeshStandardMaterial({ color: 0x220a04, emissive: 0xff4010, emissiveIntensity: 0 }), STATIONS.oven.x, -20, -260);
+// vice
+box(140, 260, 160, iron, STATIONS.vice.x, -10, 0);
+box(140, 90, 40, iron, STATIONS.vice.x, 150, 50);
+box(140, 90, 40, iron, STATIONS.vice.x, 150, -50);
+box(200, 500, 200, mat(0x4a3424, 0.95), STATIONS.vice.x, -380, 0);
+
+// tongs and hammer
+const tongs = new THREE.Group();
+{
+  const tm = mat(0x1c1c1e, 0.5, 0.8);
+  for (const s of [-1, 1]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(460, 10, 10), tm);
+    arm.position.set(-230, 0, s * 9);
+    arm.rotation.y = s * 0.035;
+    tongs.add(arm);
+  }
+  const jaw = new THREE.Mesh(new THREE.BoxGeometry(60, 14, 34), tm);
+  jaw.position.set(10, 0, 0);
+  tongs.add(jaw);
+}
+scene.add(tongs);
+const hammer = new THREE.Group();
+{
+  const head = new THREE.Mesh(new THREE.BoxGeometry(44, 44, 120), mat(0x3a3b3e, 0.4, 0.9));
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(11, 13, 360, 12), mat(0x7a5634, 0.8));
+  handle.rotation.x = Math.PI / 2;
+  handle.position.set(0, 0, 230);
+  head.position.y = 0;
+  hammer.add(head, handle);
+  hammer.userData.head = head;
+}
+hammer.visible = false;
+scene.add(hammer);
+const hammerAnim = { t: 1, x: 0, y: 0, z: 0 };
+
+// footprint outline and charge ring
+const footLine = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x9fd0ff, transparent: true, opacity: 0.85, depthTest: false }));
+footLine.renderOrder = 10;
+scene.add(footLine);
+const chargeLine = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffd060, depthTest: false }));
+chargeLine.renderOrder = 11;
+scene.add(chargeLine);
+
+// ---- particles ----------------------------------------------------------------------------------
+function makeParticles(n, size, additive) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  const m = new THREE.PointsMaterial({ size, vertexColors: true, transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending, sizeAttenuation: true });
+  const pts = new THREE.Points(g, m);
+  pts.frustumCulled = false;
+  scene.add(pts);
+  return { pts, n, items: [] };
+}
+const sparks = makeParticles(1500, 6, true), flakes = makeParticles(800, 7, false), steam = makeParticles(600, 60, false);
+steam.pts.material.opacity = 0.35;
+const prand = F.mulberry32(77);
+function spawn(sys, kind, p, count, o = {}) {
+  for (let k = 0; k < count; k++) {
+    if (sys.items.length >= sys.n) sys.items.shift();
+    const a = prand() * Math.PI * 2, sp = (o.speed || 1) * (0.4 + prand());
+    const it = { x: p[0] + (prand() - 0.5) * (o.spread || 20), y: p[1], z: p[2] + (prand() - 0.5) * (o.spread || 20), life: 0, max: (o.life || 0.8) * (0.5 + prand()), kind };
+    if (kind === "spark") { it.vx = Math.cos(a) * 900 * sp; it.vz = Math.sin(a) * 900 * sp; it.vy = 300 + 900 * prand() * sp; }
+    else if (kind === "flake") { it.vx = Math.cos(a) * 300 * sp; it.vz = Math.sin(a) * 300 * sp; it.vy = 150 + 350 * prand(); }
+    else { it.vx = (prand() - 0.5) * 60; it.vz = (prand() - 0.5) * 60; it.vy = 160 + 140 * prand(); }
+    sys.items.push(it);
+  }
+}
+function stepParticles(sys, dt) {
+  const pos = sys.pts.geometry.attributes.position.array, col = sys.pts.geometry.attributes.color.array;
+  const keep = [];
+  for (const it of sys.items) {
+    it.life += dt;
+    if (it.life > it.max) continue;
+    if (it.kind === "steam") { it.vy *= 0.98; } else it.vy -= 9800 * dt * (it.kind === "flake" ? 0.6 : 0.35);
+    it.x += it.vx * dt; it.y += it.vy * dt; it.z += it.vz * dt;
+    if (it.kind === "flake" && it.y < -0 && Math.abs(it.x) < 220 && Math.abs(it.z) < 55 && it.vy < 0) { it.y = 0; it.vy *= -0.3; it.vx *= 0.5; it.vz *= 0.5; }
+    keep.push(it);
+  }
+  sys.items = keep;
+  for (let k = 0; k < sys.n; k++) {
+    const it = sys.items[k];
+    if (!it) { pos[3 * k + 1] = -1e6; continue; }
+    pos[3 * k] = it.x; pos[3 * k + 1] = it.y; pos[3 * k + 2] = it.z;
+    const f = 1 - it.life / it.max;
+    if (it.kind === "spark") { col[3 * k] = 1 * f; col[3 * k + 1] = 0.75 * f * f; col[3 * k + 2] = 0.35 * f * f * f; }
+    else if (it.kind === "flake") { col[3 * k] = 0.08; col[3 * k + 1] = 0.07; col[3 * k + 2] = 0.065; }
+    else { col[3 * k] = col[3 * k + 1] = col[3 * k + 2] = 0.55 * f; }
+  }
+  sys.pts.geometry.attributes.position.needsUpdate = true;
+  sys.pts.geometry.attributes.color.needsUpdate = true;
+}
+
+// ---- the bar: mesh and textures -----------------------------------------------------------------
+const TEX = 4;   // texels per cell each way
+const GLOW_LUT = new Float32Array(1701 * 3);
+for (let T = 0; T <= 1700; T++) { const c = F.glowColor(T); GLOW_LUT.set(c, T * 3); }
+const toSrgb8 = (v) => Math.max(0, Math.min(255, Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055))));
+const barMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 1.15, roughness: 0.55, metalness: 0.4 });
+const barMesh = new THREE.Mesh(new THREE.BufferGeometry(), barMat);
+scene.add(barMesh);
+let topo = { nx: -1, ny: -1 }, albedoTex = null, emisTex = null;
+
+function rebuildTopology(bar) {
+  const { nx, ny } = bar, NN = (nx + 1) * (ny + 1);
+  const nv = 2 * NN + 4 * (nx + 1) + 4 * (ny + 1);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(nv * 3), 3));
+  g.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(nv * 3), 3));
+  const uv = new Float32Array(nv * 2);
+  const idx = [];
+  const T = (i, j) => j * (nx + 1) + i, B = (i, j) => NN + j * (nx + 1) + i;
+  const oF = 2 * NN, oK = oF + 2 * (nx + 1), oL = oK + 2 * (nx + 1), oR = oL + 2 * (ny + 1);
+  const setUV = (v, u, w) => { uv[2 * v] = u; uv[2 * v + 1] = w; };
+  for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) { setUV(T(i, j), i / nx, j / ny); setUV(B(i, j), i / nx, j / ny); }
+  for (let i = 0; i <= nx; i++) for (let k = 0; k < 2; k++) { setUV(oF + 2 * i + k, i / nx, 0.5 / (ny * TEX)); setUV(oK + 2 * i + k, i / nx, 1 - 0.5 / (ny * TEX)); }
+  for (let j = 0; j <= ny; j++) for (let k = 0; k < 2; k++) { setUV(oL + 2 * j + k, 0.5 / (nx * TEX), j / ny); setUV(oR + 2 * j + k, 1 - 0.5 / (nx * TEX), j / ny); }
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    idx.push(T(i, j), T(i + 1, j), T(i + 1, j + 1), T(i, j), T(i + 1, j + 1), T(i, j + 1));
+    idx.push(B(i, j), B(i + 1, j + 1), B(i + 1, j), B(i, j), B(i, j + 1), B(i + 1, j + 1));
+  }
+  for (let i = 0; i < nx; i++) {
+    const a = oF + 2 * i, b = oF + 2 * (i + 1);
+    idx.push(a, a + 1, b + 1, a, b + 1, b);
+    const c = oK + 2 * i, d = oK + 2 * (i + 1);
+    idx.push(c, d + 1, c + 1, c, d, d + 1);
+  }
+  for (let j = 0; j < ny; j++) {
+    const a = oL + 2 * j, b = oL + 2 * (j + 1);
+    idx.push(a, b, b + 1, a, b + 1, a + 1);
+    const c = oR + 2 * j, d = oR + 2 * (j + 1);
+    idx.push(c, d + 1, d, c, c + 1, d + 1);
+  }
+  g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  barMesh.geometry.dispose();
+  barMesh.geometry = g;
+  const W = nx * TEX, H = ny * TEX;
+  if (albedoTex) albedoTex.dispose();
+  if (emisTex) emisTex.dispose();
+  const mk = () => { const t = new THREE.DataTexture(new Uint8Array(W * H * 4), W, H, THREE.RGBAFormat); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; return t; };
+  albedoTex = mk();
+  emisTex = mk();
+  barMat.map = albedoTex;
+  barMat.emissiveMap = emisTex;
+  barMat.needsUpdate = true;
+  topo = { nx, ny, oF, oK, oL, oR, NN };
+}
+
+// The bar's frame: column 0 (the tang end) at the origin, the end-to-end chord along +x.
+function barFrame(bar) {
+  const a = F.node(bar, 0, bar.ny >> 1), b = F.node(bar, bar.nx, bar.ny >> 1);
+  const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+  return { ox: a[0], oy: a[1], c: Math.cos(ang), s: Math.sin(ang) };
+}
+const toLocal = (fr, x, y) => { const dx = x - fr.ox, dy = y - fr.oy; return [fr.c * dx + fr.s * dy, -fr.s * dx + fr.c * dy]; };
+const toModel = (fr, u, v) => [fr.ox + fr.c * u - fr.s * v, fr.oy + fr.s * u + fr.c * v];
+let place = null;   // current placement used by picking
+
+function updateBarMesh() {
+  const bar = S.bar;
+  if (topo.nx !== bar.nx || topo.ny !== bar.ny) rebuildTopology(bar);
+  const { nx, ny } = bar, NN = topo.NN;
+  const fr = barFrame(bar), st = STATIONS[S.station];
+  let minBot = Infinity, minV = Infinity;
+  const nodeH = (field, i, j) => {
+    let s = 0, n = 0;
+    for (const [ci, cj] of [[i - 1, j - 1], [i, j - 1], [i - 1, j], [i, j]]) if (ci >= 0 && cj >= 0 && ci < nx && cj < ny) { s += bar[field][cj * nx + ci]; n++; }
+    return s / n;
+  };
+  const loc = new Float64Array(NN * 2), hT = new Float64Array(NN), hB = new Float64Array(NN), wz = new Float64Array(nx + 1);
+  for (let i = 0; i <= nx; i++) wz[i] = 0.5 * (bar.warpZ[Math.max(0, i - 1)] + bar.warpZ[Math.min(nx - 1, i)]);
+  for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
+    const n = j * (nx + 1) + i, p = F.node(bar, i, j), l = toLocal(fr, p[0], p[1]);
+    loc[2 * n] = l[0]; loc[2 * n + 1] = l[1];
+    hT[n] = nodeH("top", i, j); hB[n] = nodeH("bot", i, j);
+    minBot = Math.min(minBot, hB[n]); minV = Math.min(minV, l[1]);
+  }
+  const edge = bar.onEdge;
+  const X = (u) => st.x + u - S.slide;
+  const pos = barMesh.geometry.attributes.position.array;
+  const put = (v, x, y, z) => { pos[3 * v] = x; pos[3 * v + 1] = y; pos[3 * v + 2] = z; };
+  const world = (n, h, i) => edge
+    ? [X(loc[2 * n]), st.y + (loc[2 * n + 1] - minV) + wz[i] * 0, -(h - minBot) + 6 + wz[i]]
+    : [X(loc[2 * n]), st.y + (h - minBot) + wz[i], -loc[2 * n + 1]];
+  for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
+    const n = j * (nx + 1) + i;
+    put(n, ...world(n, hT[n], i));
+    put(NN + n, ...world(n, hB[n], i));
+  }
+  for (let i = 0; i <= nx; i++) {
+    const a = i, b = ny * (nx + 1) + i;
+    put(topo.oF + 2 * i, ...world(a, hT[a], i)); put(topo.oF + 2 * i + 1, ...world(a, hB[a], i));
+    put(topo.oK + 2 * i, ...world(b, hT[b], i)); put(topo.oK + 2 * i + 1, ...world(b, hB[b], i));
+  }
+  for (let j = 0; j <= ny; j++) {
+    const a = j * (nx + 1), b = j * (nx + 1) + nx;
+    put(topo.oL + 2 * j, ...world(a, hT[a], 0)); put(topo.oL + 2 * j + 1, ...world(a, hB[a], 0));
+    put(topo.oR + 2 * j, ...world(b, hT[b], nx)); put(topo.oR + 2 * j + 1, ...world(b, hB[b], nx));
+  }
+  barMesh.geometry.attributes.position.needsUpdate = true;
+  barMesh.geometry.computeVertexNormals();
+  barMesh.geometry.computeBoundingSphere();
+  place = { fr, st, minBot, minV, edge };
+  // tongs grip the tang end
+  const t0 = world(Math.round(ny / 2) * (nx + 1), hT[Math.round(ny / 2) * (nx + 1)], 0);
+  tongs.position.set(t0[0] + 15, edge ? st.y + 20 : t0[1] - 3, edge ? t0[2] - 10 : t0[2]);
+  tongs.rotation.z = edge ? 0 : 0.08;
+}
+
+// Per texel: glow from temperature (bilinear), albedo from the surface state.
+const hash = (x, y) => { let h = (x * 374761393 + y * 668265263) >>> 0; h = ((h ^ (h >>> 13)) * 1274126177) >>> 0; return (h & 0xffff) / 65535; };
+function paintTextures() {
+  const bar = S.bar, { nx, ny } = bar, W = nx * TEX, H = ny * TEX;
+  const A = albedoTex.image.data, E = emisTex.image.data;
+  const m = F.METALS[bar.metal], base = m.albedo;
+  const fin = bar.finished, single = S.shape && S.shape.single;
+  const crackMask = new Uint8Array(W * H);
+  for (const cr of F.cracks(bar)) {
+    const c = cr.j * nx + cr.i, cellLen = cr.dir === "x" ? bar.lx[c] : bar.ly[c];
+    const n = Math.max(TEX, Math.round((cr.len / cellLen) * TEX));
+    let px = cr.i * TEX + TEX / 2, py = cr.dir === "x" ? cr.j * TEX + TEX / 2 : (cr.j < ny / 2 ? 0 : H - 1);
+    const dy = cr.j < ny / 2 ? 1 : -1;
+    for (let k = 0; k < n; k++) {
+      if (px >= 0 && px < W && py >= 0 && py < H) crackMask[py * W + px] = 1;
+      if (cr.dir === "x") { px += 1; if (hash(k, cr.i) > 0.7) py += hash(cr.j, k) > 0.5 ? 1 : -1; }
+      else { py += dy; if (hash(k, cr.i) > 0.65) px += hash(cr.j, k) > 0.5 ? 1 : -1; }
+    }
+  }
+  for (let py = 0; py < H; py++) {
+    const fy = Math.min(ny - 1.0001, Math.max(0, (py + 0.5) / TEX - 0.5)), j0 = Math.floor(fy), j1 = Math.min(ny - 1, j0 + 1), wy = fy - j0;
+    const cj = Math.min(ny - 1, (py / TEX) | 0);
+    for (let px = 0; px < W; px++) {
+      const fx = Math.min(nx - 1.0001, Math.max(0, (px + 0.5) / TEX - 0.5)), i0 = Math.floor(fx), i1 = Math.min(nx - 1, i0 + 1), wx = fx - i0;
+      const T = (bar.T[j0 * nx + i0] * (1 - wx) + bar.T[j0 * nx + i1] * wx) * (1 - wy) + (bar.T[j1 * nx + i0] * (1 - wx) + bar.T[j1 * nx + i1] * wx) * wy;
+      const c = cj * nx + Math.min(nx - 1, (px / TEX) | 0), o = 4 * (py * W + px);
+      const nz = hash(px, py);
+      let r = base[0], g = base[1], b = base[2];
+      if (fin) {
+        let v = 0.72;
+        if (bar.metal === "pattern" && bar.layerCount) v = F.layerAt(bar, c, Math.min(0.999, Math.max(0, (bar.etchDepth ? bar.etchDepth[c] : 0.5) + (nz - 0.5) * 0.04))) ? 0.86 : 0.34;
+        else if (m.hardenable) v = bar.mart[c] > 0.5 ? 0.84 + 0.08 * hash(px >> 1, py) : 0.55;
+        r = g = b = v;
+        if (bar.metal === "bronze") { r = 0.85 * v + 0.15; g = 0.62 * v + 0.05; b = 0.32 * v; }
+        const tint = F.temperTint(bar.tmax[c]);
+        r *= tint[0] / 0.78; g *= tint[1] / 0.79; b *= tint[2] / 0.8;
+      } else {
+        const sc = Math.min(1, bar.scale[c] / 0.08) * (0.6 + 0.4 * nz);
+        const scol = bar.metal === "bronze" ? [0.12, 0.06, 0.04] : [0.07, 0.065, 0.06];
+        r += (scol[0] - r) * sc; g += (scol[1] - g) * sc; b += (scol[2] - b) * sc;
+        const v = 0.88 + 0.24 * nz;
+        r *= v; g *= v; b *= v;
+      }
+      if (bar.burnt[c]) { const d = nz > 0.6 ? 0.02 : 0.25; r *= d; g *= d; b *= d; }
+      if (bar.weld && bar.weld[c] === -1 && ((py % TEX) === 1)) { r *= 0.15; g *= 0.15; b *= 0.15; }
+      let gl = 1;
+      if (crackMask[py * W + px]) { r = g = b = 0.01; gl = 0.25; }
+      const li = Math.max(0, Math.min(1700, T | 0)) * 3;
+      // glowing metal is seen by its own light: the lit surface colour fades out under the glow
+      const dim = Math.max(0.05, 1 - 3 * GLOW_LUT[li]);
+      r *= dim; g *= dim; b *= dim;
+      A[o] = toSrgb8(r); A[o + 1] = toSrgb8(g); A[o + 2] = toSrgb8(b); A[o + 3] = 255;
+      E[o] = 255 * GLOW_LUT[li] * gl; E[o + 1] = 255 * GLOW_LUT[li + 1] * gl; E[o + 2] = 255 * GLOW_LUT[li + 2] * gl; E[o + 3] = 255;
+    }
+  }
+  albedoTex.needsUpdate = true;
+  emisTex.needsUpdate = true;
+  barMat.metalness = fin ? 0.85 : 0.35;
+  barMat.roughness = fin ? 0.22 : 0.6;
+}
+
+// ---- picking and the footprint --------------------------------------------------------------------
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+function pickBar(ev) {
+  const r = canvas.getBoundingClientRect();
+  ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  const hit = ray.intersectObject(barMesh, false)[0];
+  if (!hit || !place) return null;
+  const u = hit.point.x - place.st.x + S.slide;
+  const v = place.edge ? 0 : -hit.point.z;
+  const pm = toModel(place.fr, u, v);
+  return { world: hit.point.clone(), u, v, x: pm[0], y: pm[1] };
+}
+function toolKey() { return S.tool === "peen" ? "peen" + S.peen : S.tool; }
+function footprintOutline(h) {
+  const t = F.TOOLS[toolKey()], pts = [];
+  const W = F.barWidth(S.bar) / 2 + 4;
+  const y = h.world.y + 1.5;
+  const at = (du, dv) => pts.push(h.world.x + du, y, h.world.z - dv);
+  if (S.bar.onEdge && t.disc) { for (let k = 0; k <= 4; k++) at(k < 2 ? -t.disc : t.disc, 0); return pts; }
+  if (t.disc) for (let k = 0; k < 40; k++) { const a = (k / 40) * Math.PI * 2; at(Math.cos(a) * t.disc, Math.sin(a) * t.disc); }
+  else {
+    const hv = t.hv === Infinity ? W : t.hv;
+    const dv0 = t.hv === Infinity ? h.v : 0;
+    for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) at(a * t.hu, b * hv - dv0);
+  }
+  return pts;
+}
+function setLine(line, pts) {
+  line.geometry.dispose();
+  line.geometry = new THREE.BufferGeometry();
+  line.geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pts), 3));
+}
+
+// ---- simulation, stations, actions ----------------------------------------------------------------
+function say(text, secs = 3.5) { S.msg = text; S.msgUntil = performance.now() + secs * 1000; emit(); }
+function emit() { for (const f of S.listeners) f(S); }
+
+function newBar(shapeKey, metal) {
+  S.shape = F.SHAPES.find((s) => s.key === shapeKey) || F.SHAPES[2];
+  S.metal = metal || S.shape.metal;
+  S.bar = F.createForShape(S.shape, S.metal);
+  S.bar.seed = S.seed;
+  S.rng = F.mulberry32(S.seed);
+  S.env = F.createEnv();
+  S.quenched = S.tempered = S.finished = false;
+  S.clay = null;
+  S.quenchant = (S.shape.quench && S.shape.quench.quenchant) || "fastOil";
+  setStation("forge", true);
+  S.slide = Math.max(0, F.barLength(S.bar) - 120);   // the far end (where the point goes) in the fire
+  emit();
+}
+function setStation(name, instant = false) {
+  if (!STATIONS[name]) return;
+  if (name !== "anvil" && S.bar.onEdge) F.setEdge(S.bar, false);
+  S.station = name;
+  S.env.station = STATIONS[name].env;
+  const L = F.barLength(S.bar);
+  if (name === "anvil") S.slide = Math.min(Math.max(S.slide, 60), L - 60);
+  if (name === "tank" || name === "oven" || name === "vice") S.slide = L / 2;
+  const st = STATIONS[name];
+  // back off far enough that the whole bar fits across the view
+  const aspect = Math.max(0.5, camera.aspect || 1.3);
+  const fit = (0.62 * Math.max(L, 300)) / (Math.tan((camera.fov * Math.PI) / 360) * aspect);
+  const tx = name === "anvil" || name === "forge" ? st.x : st.x;
+  cam.goal = { tx, ty: st.y + 20, tz: 0, ...st.cam, dist: Math.max(st.cam.dist, fit), t: instant ? 1 : 0 };
+  if (instant) Object.assign(cam, cam.goal);
+  emit();
+}
+function slide(dx) {
+  const L = F.barLength(S.bar);
+  S.slide = Math.max(-200, Math.min(L + 200, S.slide + dx));
+}
+function simulate(dt) {
+  const env = S.env;
+  env.forgeRange = [S.slide - FIRE_HALF, S.slide + FIRE_HALF];
+  F.stepThermal(S.bar, env, dt);
+  const d = F.checkDelayed(S.bar, env, S.rng);
+  if (d.cracked) say("Ping! Left untempered, the hard blade cracked on its own.");
+}
+function strikeAt(h, energy) {
+  if (S.station !== "anvil") return null;
+  const bar = S.bar, tool = toolKey();
+  const r = F.strike(bar, { tool, x: h.x, y: h.y, energy, side: h.v >= 0 ? 1 : -1 });
+  if (!r.moved && !r.cracked) return r;
+  hammerAnim.t = 0; hammerAnim.x = h.world.x; hammerAnim.y = h.world.y; hammerAnim.z = h.world.z;
+  const p = [h.world.x, h.world.y + 4, h.world.z];
+  if (r.flaked > 0) spawn(flakes, "flake", p, Math.min(40, 3 + Math.round(r.flaked / 25)), { spread: 30 });
+  const c = nearestCell(h);
+  const T = c >= 0 ? bar.T[c] : 20;
+  if (r.burnt || T > 1180) spawn(sparks, "spark", p, r.burnt ? 60 : 18, { speed: 1, life: 0.7 });
+  if (r.cracked) say(F.METALS[bar.metal].key === "bronze" && T > 650 ? "It crumbled: bronze is hot-short. Work it cold." : "Crack! Hammered too cold.");
+  else if (r.burnt) say("Sparks: the steel is burning!");
+  for (const f of S.onStrike || []) f(r, T, tool, energy);
+  emit();
+  return r;
+}
+function nearestCell(h) {
+  const bar = S.bar;
+  let best = -1, bd = Infinity;
+  for (let c = 0; c < bar.nx * bar.ny; c++) { const p = F.cellCenter(bar, c), d = (p[0] - h.x) ** 2 + (p[1] - h.y) ** 2; if (d < bd) { bd = d; best = c; } }
+  return best;
+}
+function doQuench(opts = {}) {
+  const prev = S.station;
+  setStation("tank");
+  const clay = opts.clay !== undefined ? opts.clay : S.clay;
+  const r = F.quench(S.bar, S.env, { quenchant: opts.quenchant || S.quenchant, clay, entry: opts.entry || S.entry, rng: S.rng });
+  S.quenched = true;
+  const st = STATIONS.tank;
+  spawn(steam, "steam", [st.x, -80, 0], 120, { spread: 300, life: 2.5 });
+  liquid.material.color.setHex(LIQUID[opts.quenchant || S.quenchant] || LIQUID.water);
+  for (const f of S.onQuench || []) f(r, opts.quenchant || S.quenchant);
+  say(r.message, 6);
+  if (prev === "forge" && !r) setStation(prev);
+  return r;
+}
+function doTemper(T, minutes) {
+  setStation("oven");
+  S.env.ovenT = T;
+  const total = minutes * 60;
+  for (let t = 0; t < total; t += 2) { S.bar.T.fill(T); F.updatePhases(S.bar, S.env, 2); S.env.time += 2; }
+  S.tempered = true;
+  say(`Tempered at ${T} °C for ${minutes} minutes.`);
+  emit();
+}
+function doFinish() {
+  if (F.finish) F.finish(S.bar);
+  S.bar.finished = true;
+  S.finished = true;
+  emit();
+}
+
+// ---- review params -------------------------------------------------------------------------------
+function applyParams() {
+  const shapeKey = params.get("shape") || "gladius";
+  const sh = F.SHAPES.find((s) => s.key === shapeKey) || F.SHAPES[2];
+  const metal = F.METALS[params.get("metal")] ? params.get("metal") : sh.metal;
+  newBar(sh.key, metal);
+  const stage = params.get("stage") || "stock";
+  if (stage !== "stock") {
+    S.bar = F.makeBarFromShape(sh, metal);
+    S.bar.seed = S.seed;
+    const m = F.METALS[metal];
+    if (stage !== "forged" && m.hardenable) {
+      S.bar.T.fill(m.quenchAt);
+      S.clay = F.clayPreset(S.bar, sh.quench && sh.quench.clay);
+      doQuench({ quenchant: (sh.quench && sh.quench.quenchant) || "fastOil", clay: S.clay, entry: "tip" });
+      if (stage === "tempered" || stage === "finished") doTemper(sh.temperC || 250, 60);
+    }
+    if (stage === "finished") doFinish();
+    S.bar.T.fill(20);
+    setStation(params.get("station") || (stage === "forged" ? "anvil" : stage === "finished" ? "vice" : "tank"), true);
+  }
+  if (params.get("T")) S.bar.T.fill(+params.get("T"));
+  if (params.get("station")) setStation(params.get("station"), true);
+}
+
+// ---- input ---------------------------------------------------------------------------------------
+let drag = null;
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+canvas.addEventListener("pointerdown", (ev) => {
+  canvas.setPointerCapture(ev.pointerId);
+  if (ev.button === 2) { drag = { kind: "orbit", x: ev.clientX, y: ev.clientY }; return; }
+  if (ev.button !== 0) return;
+  const h = pickBar(ev);
+  const nearTongs = h && h.u < 50;
+  if (S.station === "anvil" && h && !nearTongs && !ev.shiftKey) { S.charge = { t0: performance.now(), h }; return; }
+  drag = { kind: "slide", x: ev.clientX };
+});
+canvas.addEventListener("pointermove", (ev) => {
+  if (drag && drag.kind === "orbit") {
+    cam.yaw -= (ev.clientX - drag.x) * 0.005;
+    cam.pitch = Math.max(0.08, Math.min(1.45, cam.pitch + (ev.clientY - drag.y) * 0.005));
+    drag.x = ev.clientX; drag.y = ev.clientY;
+    if (cam.goal) cam.goal = null;
+    return;
+  }
+  if (drag && drag.kind === "slide") {
+    const r = canvas.getBoundingClientRect();
+    const mmPerPx = (2 * cam.dist * Math.tan((camera.fov * Math.PI) / 360)) / r.height;
+    slide(-(ev.clientX - drag.x) * mmPerPx * (S.station === "forge" ? -1 : -1));
+    drag.x = ev.clientX;
+    return;
+  }
+  S.hover = pickBar(ev);
+  if (S.charge && S.hover) S.charge.h = S.hover;
+});
+canvas.addEventListener("pointerup", (ev) => {
+  if (S.charge && ev.button === 0) {
+    const held = (performance.now() - S.charge.t0) / 1000;
+    const energy = 0.15 + 0.85 * Math.min(1, held / 0.8);
+    strikeAt(S.charge.h, energy);
+    S.charge = null;
+  }
+  drag = null;
+});
+canvas.addEventListener("pointerleave", () => { S.hover = null; });
+canvas.addEventListener("wheel", (ev) => {
+  ev.preventDefault();
+  if (ev.shiftKey) { slide(ev.deltaY * 0.5); return; }
+  cam.dist = Math.max(300, Math.min(3500, cam.dist * Math.exp(ev.deltaY * 0.001)));
+  if (cam.goal) cam.goal.dist = cam.dist;
+}, { passive: false });
+const TOOL_KEYS = { Digit1: "flat", Digit2: "peen", Digit3: "fuller", Digit4: "horn", Digit5: "hardy" };
+addEventListener("keydown", (ev) => {
+  if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "SELECT" || ev.target.tagName === "TEXTAREA")) return;
+  const k = ev.code;
+  if (TOOL_KEYS[k]) { S.tool = TOOL_KEYS[k]; emit(); }
+  else if (k === "KeyP") { S.peen = S.peen === "X" ? "Y" : "X"; emit(); }
+  else if (k === "KeyF") { F.flip(S.bar); say("Turned over."); }
+  else if (k === "KeyE" && S.station === "anvil") { F.setEdge(S.bar, !S.bar.onEdge); say(S.bar.onEdge ? "Standing on its edge: blows knock the width in." : "Lying flat again."); }
+  else if (k === "KeyB") { F.setBellows(S.env, true); }
+  else if (k === "KeyX") { if (Math.max(...S.bar.T) > 800) { F.flux(S.bar); say("Flux sprinkled on: it melts into a glaze."); } else say("Flux only melts onto hot steel."); }
+  else if (k === "Space") { ev.preventDefault(); setStation(S.station === "forge" ? "anvil" : "forge"); }
+  else if (k === "ArrowLeft") slide(-20);
+  else if (k === "ArrowRight") slide(20);
+  else if (k === "Period") S.ff = true;
+  else if (k === "KeyQ" && S.openQuench) S.openQuench();
+  else return;
+  ev.preventDefault();
+});
+addEventListener("keyup", (ev) => {
+  if (ev.code === "KeyB") F.setBellows(S.env, false);
+  if (ev.code === "Period") S.ff = false;
+});
+
+// ---- frame ---------------------------------------------------------------------------------------
+let lastW = 0, lastH = 0;
+function resize() {
+  const w = wrap.clientWidth, h = wrap.clientHeight;
+  if (!w || !h) return false;
+  if (w !== lastW || h !== lastH) {
+    lastW = w; lastH = h;
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  return true;
+}
+function updateCamera(dt) {
+  if (cam.goal) {
+    const g = cam.goal;
+    g.t = Math.min(1, g.t + dt / 0.6);
+    const e = g.t * g.t * (3 - 2 * g.t);
+    for (const k of ["tx", "ty", "tz", "yaw", "pitch", "dist"]) cam[k] += (g[k] - cam[k]) * (g.t >= 1 ? 1 : e * 0.25 + 0.05);
+    if (g.t >= 1) cam.goal = null;
+  }
+  const cp = Math.cos(cam.pitch);
+  camera.position.set(cam.tx + Math.sin(cam.yaw) * cp * cam.dist, cam.ty + Math.sin(cam.pitch) * cam.dist, cam.tz + Math.cos(cam.yaw) * cp * cam.dist);
+  camera.lookAt(cam.tx, cam.ty, cam.tz);
+}
+function animateScene(dt, now) {
+  const heat = Math.max(0, (S.env.fireT - 900) / 450);
+  for (const o of coals) o.material.emissiveIntensity = (0.25 + 1.6 * heat) * o.userData.core * (0.8 + 0.2 * Math.sin(now * 0.003 + o.userData.flick));
+  fireLight.intensity = 1.2 + 3 * heat * (0.9 + 0.1 * Math.sin(now * 0.011));
+  const ov = S.env.station === "oven" ? Math.max(0, (S.env.ovenT - 100) / 400) : 0;
+  ovenGlow.material.emissiveIntensity = ov;
+  ovenLight.intensity = ov * 2;
+  if (S.station === "forge" && prand() < dt * 8) spawn(sparks, "spark", [STATIONS.forge.x + (prand() - 0.5) * 300, -30, -60 + (prand() - 0.5) * 200], 1, { speed: 0.25, life: 1.2 });
+  if (S.station === "anvil" && Math.max(...S.bar.burnt) > 0 && Math.max(...S.bar.T) > 1150 && prand() < dt * 20) spawn(sparks, "spark", [STATIONS.anvil.x + (prand() - 0.5) * 200, 20, 0], 2, { speed: 0.6 });
+  stepParticles(sparks, dt); stepParticles(flakes, dt); stepParticles(steam, dt);
+  // hammer swing: down in 70 ms, back up over 200 ms
+  hammerAnim.t += dt;
+  const ht = hammerAnim.t;
+  if (ht < 0.27) {
+    hammer.visible = true;
+    const lift = ht < 0.07 ? 1 - ht / 0.07 : (ht - 0.07) / 0.2;
+    hammer.position.set(hammerAnim.x, hammerAnim.y + 22 + 260 * lift, hammerAnim.z);
+    hammer.rotation.x = -0.6 * lift;
+    hammer.rotation.y = S.tool === "peen" && S.peen === "Y" ? Math.PI / 2 : 0;
+  } else if (S.charge) {
+    const c = Math.min(1, (performance.now() - S.charge.t0) / 800);
+    hammer.visible = true;
+    hammer.position.set(S.charge.h.world.x, S.charge.h.world.y + 80 + 260 * c, S.charge.h.world.z);
+    hammer.rotation.x = -0.6 * c;
+  } else hammer.visible = false;
+}
+function renderFrame() {
+  if (!resize()) return;
+  updateBarMesh();
+  paintTextures();
+  const h = S.station === "anvil" ? (S.charge ? S.charge.h : S.hover) : null;
+  footLine.visible = !!h;
+  chargeLine.visible = !!S.charge;
+  if (h) setLine(footLine, footprintOutline(h));
+  if (S.charge) {
+    const c = Math.min(1, (performance.now() - S.charge.t0) / 800), r = 6 + 24 * c, pts = [];
+    for (let k = 0; k < 32; k++) { const a = (k / 32) * Math.PI * 2; pts.push(S.charge.h.world.x + Math.cos(a) * r, S.charge.h.world.y + 2, S.charge.h.world.z + Math.sin(a) * r); }
+    setLine(chargeLine, pts);
+    chargeLine.material.color.setHSL(0.13 - 0.13 * c, 1, 0.6);
+  }
+  renderer.render(scene, camera);
+}
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+  last = now;
+  const scale = S.ff && S.station !== "anvil" ? 8 : 1;
+  simulate(dt * scale);
+  updateCamera(dt);
+  animateScene(dt, now);
+  renderFrame();
+  if (S.onFrame) for (const f of S.onFrame) f(dt);
+  requestAnimationFrame(loop);
+}
+
+// ---- debug handle --------------------------------------------------------------------------------
+window.__forge = {
+  get bar() { return S.bar; }, get env() { return S.env; }, get shape() { return S.shape; }, S,
+  setShape(key, metal) { newBar(key, metal); },
+  setStation, slide,
+  strike(s, v = 0, energy = 1, tool) {
+    if (tool) { if (tool.startsWith("peen")) { S.tool = "peen"; S.peen = tool.slice(4) || "X"; } else S.tool = tool; }
+    if (S.station !== "anvil") setStation("anvil", true);
+    const p = F.pointAt(S.bar, s, v);
+    updateBarMesh();
+    const fr = barFrame(S.bar), l = toLocal(fr, p[0], p[1]);
+    const st = STATIONS.anvil;
+    return strikeAt({ x: p[0], y: p[1], u: l[0], v: l[1], world: new THREE.Vector3(st.x + l[0] - S.slide, st.y + 8, -l[1]) }, energy);
+  },
+  step(seconds, dt = 0.05) {
+    for (let t = 0; t < seconds; t += dt) { simulate(dt); animateScene(dt, performance.now()); }
+    updateCamera(1);
+    renderFrame();
+  },
+  quench: doQuench, temper: doTemper, finish: doFinish,
+  report() { return F.report(S.bar, S.shape); },
+  render() { updateCamera(1); renderFrame(); },
+  say,
+};
+
+applyParams();
+renderFrame();
+requestAnimationFrame(loop);
+new ResizeObserver(() => renderFrame()).observe(wrap);
+if (window.__forgeReady) window.__forgeReady();
 </script>
 </body>
 </html>
