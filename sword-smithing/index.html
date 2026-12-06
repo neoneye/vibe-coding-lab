@@ -2623,7 +2623,7 @@ function simulate(dt) {
   env.forgeRange = [S.slide - FIRE_HALF, S.slide + FIRE_HALF];
   F.stepThermal(S.bar, env, dt);
   const d = F.checkDelayed(S.bar, env, S.rng);
-  if (d.cracked) say("Ping! Left untempered, the hard blade cracked on its own.");
+  if (d.cracked) { say("Ping! Left untempered, the hard blade cracked on its own."); if (S.onCrack) S.onCrack(); }
 }
 function strikeAt(h, energy) {
   if (S.station !== "anvil") return null;
@@ -2652,12 +2652,13 @@ function doQuench(opts = {}) {
   const prev = S.station;
   setStation("tank");
   const clay = opts.clay !== undefined ? opts.clay : S.clay;
+  const T0 = Math.max(...S.bar.T), area = Math.min(1, F.barLength(S.bar) * F.barWidth(S.bar) / 40000);
   const r = F.quench(S.bar, S.env, { quenchant: opts.quenchant || S.quenchant, clay, entry: opts.entry || S.entry, rng: S.rng });
   S.quenched = true;
   const st = STATIONS.tank;
   spawn(steam, "steam", [st.x, -80, 0], 120, { spread: 300, life: 2.5 });
   liquid.material.color.setHex(LIQUID[opts.quenchant || S.quenchant] || LIQUID.water);
-  for (const f of S.onQuench || []) f(r, opts.quenchant || S.quenchant);
+  for (const f of S.onQuench || []) f(r, opts.quenchant || S.quenchant, T0, area);
   say(r.message, 6);
   if (prev === "forge" && !r) setStation(prev);
   return r;
@@ -2764,6 +2765,7 @@ addEventListener("keydown", (ev) => {
   else if (k === "ArrowRight") slide(20);
   else if (k === "Period") S.ff = true;
   else if (k === "KeyQ" && S.openQuench) S.openQuench();
+  else if (k === "KeyM" && S.toggleMute) S.toggleMute();
   else return;
   ev.preventDefault();
 });
@@ -2870,6 +2872,7 @@ panel.innerHTML = `
 <h2>Heat</h2>
 <canvas id="legend" class="legend"></canvas>
 <label class="chk"><input type="checkbox" id="chkThermo"> Thermometer: show °C under the cursor</label>
+<label class="chk"><input type="checkbox" id="chkSound" checked> Sound <kbd>M</kbd></label>
 <p class="foot">Each blow ≈ 5 real blows; heating and cooling run in real time. Hold <kbd>.</kbd> to fast-forward away from the anvil. Right-drag turns the view, the wheel zooms.</p>`;
 const selShape = $("selShape"), selMetal = $("selMetal");
 for (const sh of F.SHAPES) selShape.add(new Option(sh.name, sh.key));
@@ -3192,6 +3195,216 @@ S.listeners.push(() => {
 });
 S.onFrame.renderNow = () => { uiTick = 1; uiFrame(0); };
 
+// ---- sound ---------------------------------------------------------------------------------------
+// Everything is synthesised with Web Audio. The AudioContext is created on the first gesture.
+// Every short event is a "voice": a gain node on the master bus that its sources feed. At most
+// MAX_VOICES live at once; beyond that the oldest is faded out and dropped (wild hammering
+// stays bounded). The bellows roar is a bed outside the voice count.
+const clamp = F.clamp;
+const Sound = {
+  MAX_VOICES: 24,
+  ctx: null, master: null, analyser: null, noiseBuf: null, voices: [], muted: false, volume: 0.7,
+  bed: null, rnd: Math.random,
+  init() {
+    if (this.ctx) { if (this.ctx.state === "suspended") this.ctx.resume(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const ctx = (this.ctx = new AC());
+    this.master = ctx.createGain();
+    this.master.gain.value = this.muted ? 0 : this.volume;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -14; comp.knee.value = 10; comp.ratio.value = 4; comp.attack.value = 0.002; comp.release.value = 0.2;
+    this.master.connect(comp);
+    comp.connect(ctx.destination);
+    this.analyser = ctx.createAnalyser();
+    this.analyser.fftSize = 2048;
+    comp.connect(this.analyser);
+    const n = ctx.sampleRate * 2, buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    this.noiseBuf = buf;
+    // bellows bed: low-passed noise whose level breathes with the strokes
+    const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+    const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 420; lp.Q.value = 0.4;
+    const g = ctx.createGain(); g.gain.value = 0;
+    const lfo = ctx.createOscillator(); lfo.frequency.value = 0.7;
+    const lfoAmt = ctx.createGain(); lfoAmt.gain.value = 0;
+    lfo.connect(lfoAmt); lfoAmt.connect(g.gain);
+    src.connect(lp); lp.connect(g); g.connect(this.master);
+    src.start(); lfo.start();
+    this.bed = { g, lfoAmt, on: false };
+  },
+  now() { return this.ctx.currentTime; },
+  prune() {
+    const t = this.ctx ? this.ctx.currentTime : 0;
+    this.voices = this.voices.filter((v) => v.end > t);
+  },
+  activeVoices() { this.prune(); return this.voices.length; },
+  // a new voice: returns its output gain node, or null when there is no audio
+  voice(dur) {
+    if (!this.ctx || this.muted) return null;
+    this.prune();
+    const t = this.ctx.currentTime;
+    while (this.voices.length >= this.MAX_VOICES) {
+      const old = this.voices.shift();
+      old.out.gain.cancelScheduledValues(t);
+      old.out.gain.setValueAtTime(old.out.gain.value, t);
+      old.out.gain.linearRampToValueAtTime(0, t + 0.012);
+      for (const s of old.srcs) try { s.stop(t + 0.02); } catch (e) {}
+      setTimeout(() => old.out.disconnect(), 60);
+    }
+    const out = this.ctx.createGain();
+    out.connect(this.master);
+    const v = { out, srcs: [], end: t + dur };
+    this.voices.push(v);
+    setTimeout(() => { try { out.disconnect(); } catch (e) {} }, (dur + 0.2) * 1000);
+    return v;
+  },
+  noise(v, t0, dur, filterType, freq, q, gain, attack = 0.001) {
+    const ctx = this.ctx, s = ctx.createBufferSource();
+    s.buffer = this.noiseBuf;
+    s.playbackRate.value = 0.9 + 0.2 * this.rnd();
+    const f = ctx.createBiquadFilter(); f.type = filterType; f.frequency.value = freq; f.Q.value = q;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t0);
+    g.gain.linearRampToValueAtTime(gain, t0 + attack);
+    g.gain.exponentialRampToValueAtTime(1e-4, t0 + dur);
+    s.connect(f); f.connect(g); g.connect(v.out);
+    s.start(t0, this.rnd() * 1.5); s.stop(t0 + dur + 0.02);
+    v.srcs.push(s);
+    return g;
+  },
+  tone(v, t0, freq, gain, decay, type = "sine", glideTo = 0) {
+    const ctx = this.ctx, o = ctx.createOscillator();
+    o.type = type; o.frequency.setValueAtTime(freq, t0);
+    if (glideTo) o.frequency.exponentialRampToValueAtTime(glideTo, t0 + decay);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t0);
+    g.gain.linearRampToValueAtTime(gain, t0 + 0.002);
+    g.gain.exponentialRampToValueAtTime(1e-4, t0 + decay);
+    o.connect(g); g.connect(v.out);
+    o.start(t0); o.stop(t0 + decay + 0.02);
+    v.srcs.push(o);
+  },
+  // the anvil's inharmonic modes
+  RATIOS: [1, 2.32, 3.86, 5.41, 7.12, 9.04],
+  AMPS: [1, 0.62, 0.42, 0.3, 0.2, 0.13],
+  strike(energy, T, metal, tool) {
+    if (!this.ctx || this.muted) return;
+    const hot = clamp((T - 450) / 550, 0, 1);              // a hot bar on the face damps the ring
+    const decay = (0.8 + 1.7 * energy) * (1 - hot) + 0.25 * hot;
+    const base = (tool === "horn" ? 640 : 820) * (1 + 0.012 * (this.rnd() - 0.5));
+    const v = this.voice(decay + 0.1);
+    if (!v) return;
+    const t = this.now() + 0.005, ring = 0.22 * energy * (1 - 0.7 * hot);
+    // the blow itself: brighter when cold, a dull thud when hot
+    this.noise(v, t, 0.03 + 0.05 * hot, "bandpass", 3600 - 2700 * hot, 0.7, 0.5 * energy);
+    if (hot > 0) this.tone(v, t, 110, 0.35 * energy * hot, 0.09, "sine", 60);
+    for (let k = 0; k < 6; k++) this.tone(v, t, base * this.RATIOS[k], ring * this.AMPS[k], decay / Math.sqrt(this.RATIOS[k]));
+    if (metal === "bronze" && T < 400) { this.tone(v, t, 2950, 0.08 * energy, 0.12); this.tone(v, t, 4420, 0.05 * energy, 0.08); }
+    if (tool === "hardy") this.noise(v, t + 0.01, 0.12, "highpass", 1800, 0.5, 0.15 * energy);
+    // the hammer bounces on the anvil between blows: 1–3 light taps
+    const taps = 1 + Math.floor(this.rnd() * 3 * Math.max(0.35, energy));
+    let dt = 0;
+    for (let k = 0; k < taps; k++) { dt += 0.09 + 0.07 * this.rnd(); this.rebound(dt, 0.3 * Math.pow(0.55, k) * (0.5 + 0.5 * energy)); }
+  },
+  rebound(delay = 0.12, level = 0.25) {
+    if (!this.ctx || this.muted) return;
+    const v = this.voice(delay + 0.5);
+    if (!v) return;
+    const t = this.now() + delay, base = 820 * (1 + 0.06 * (this.rnd() - 0.5));
+    this.noise(v, t, 0.012, "highpass", 4000, 0.5, 0.25 * level);
+    for (let k = 0; k < 3; k++) this.tone(v, t, base * this.RATIOS[k], 0.4 * level * this.AMPS[k], 0.4 / Math.sqrt(this.RATIOS[k]));
+  },
+  quench(quenchant, T, area = 1) {
+    if (!this.ctx || this.muted) return;
+    const heat = clamp((T - 200) / 700, 0, 1), oil = quenchant === "fastOil" || quenchant === "slowOil";
+    const dur = 1.2 + 2.8 * heat, lvl = heat * clamp(Math.sqrt(area), 0.3, 1);
+    if (lvl <= 0) return;
+    const v = this.voice(dur + 0.3);
+    if (!v) return;
+    const t = this.now() + 0.01;
+    // hiss of the vapour blanket
+    this.noise(v, t, dur, "highpass", oil ? 1500 : 2600, 0.5, (oil ? 0.12 : 0.3) * lvl, 0.04);
+    // boiling: short rising chirps
+    const n = Math.round((oil ? 25 : 70) * dur * lvl);
+    for (let k = 0; k < n; k++) {
+      const tk = t + Math.pow(this.rnd(), 1.6) * dur, f = (oil ? 220 : 450) + this.rnd() * (oil ? 500 : 1200);
+      this.tone(v, tk, f, 0.04 + 0.05 * this.rnd(), 0.03 + 0.04 * this.rnd(), "sine", f * 1.7);
+    }
+    // oil flashes into a flame for a moment
+    if (oil && T > 400) {
+      const g = this.noise(v, t, 1.4, "lowpass", 380, 0.6, 0.45 * lvl, 0.25);
+      g.gain.setValueAtTime(0.45 * lvl, t + 0.4);
+      g.gain.exponentialRampToValueAtTime(1e-4, t + 1.4);
+    }
+  },
+  crack() {
+    if (!this.ctx || this.muted) return;
+    const v = this.voice(0.45);
+    if (!v) return;
+    const t = this.now() + 0.005;
+    this.noise(v, t, 0.006, "highpass", 4500, 0.7, 0.6);
+    this.tone(v, t, 3120, 0.12, 0.3); this.tone(v, t, 3190, 0.09, 0.25); this.tone(v, t, 5400, 0.05, 0.15);
+  },
+  click(freq, gain) {
+    const v = this.voice(0.03);
+    if (!v) return;
+    this.noise(v, this.now() + 0.005 * this.rnd(), 0.004 + 0.008 * this.rnd(), "bandpass", freq, 1.2, gain);
+  },
+  bellows(on) {
+    if (!this.bed) return;
+    on = !!on && !this.muted;
+    if (on === this.bed.on) return;
+    this.bed.on = on;
+    const t = this.now();
+    this.bed.g.gain.cancelScheduledValues(t);
+    this.bed.g.gain.setTargetAtTime(on ? 0.4 : 0, t, on ? 0.15 : 0.3);
+    this.bed.lfoAmt.gain.setTargetAtTime(on ? 0.15 : 0, t, 0.2);
+  },
+  // called every frame: sparse crackles from the coals (level 0..1) and from burning steel
+  coals(level, dt = 1 / 60) { if (this.ctx && !this.muted && this.rnd() < level * dt * 7) this.click(1800 + 3000 * this.rnd(), 0.05 + 0.12 * this.rnd() * level); },
+  sparks(rate, dt = 1 / 60) { if (this.ctx && !this.muted && this.rnd() < rate * dt * 30) this.click(4500 + 3000 * this.rnd(), 0.1 + 0.1 * this.rnd()); },
+  setMuted(b) {
+    this.muted = !!b;
+    if (!this.master) return;
+    const t = this.now();
+    this.master.gain.cancelScheduledValues(t);
+    this.master.gain.setValueAtTime(this.muted ? 0 : this.volume, t);
+    if (this.muted) this.bellows(false);
+  },
+  setVolume(v) { this.volume = clamp(v, 0, 1); if (!this.muted) this.setMuted(false); },
+  rms() {
+    if (!this.analyser) return 0;
+    const a = new Float32Array(this.analyser.fftSize);
+    this.analyser.getFloatTimeDomainData(a);
+    let s = 0;
+    for (const x of a) s += x * x;
+    return Math.sqrt(s / a.length);
+  },
+};
+for (const type of ["pointerdown", "keydown"]) addEventListener(type, () => Sound.init(), { capture: true });
+S.onStrike = (S.onStrike || []).concat([(r, T, tool, energy) => {
+  Sound.strike(energy, T, S.bar.metal, tool);
+  if (r.cracked) Sound.crack();
+}]);
+S.onQuench = (S.onQuench || []).concat([(r, q, T0, area) => {
+  Sound.quench(q, T0, area);
+  if (r && r.cracked) setTimeout(() => Sound.crack(), 500);
+}]);
+S.onFrame.push((dt) => {
+  if (!Sound.ctx) return;
+  Sound.bellows(S.env.bellows && S.station === "forge");
+  const near = S.station === "forge" ? 1 : 0.15;
+  Sound.coals(near * clamp((S.env.fireT - 700) / 600, 0, 1), dt);
+  const T = S.bar.T;
+  let burning = 0;
+  for (let c = 0; c < T.length; c++) if (T[c] > F.METALS[S.bar.metal].burn - 20) burning++;
+  if (burning) Sound.sparks(Math.min(1, burning / 40), dt);
+});
+S.onCrack = () => Sound.crack();
+S.toggleMute = () => { Sound.setMuted(!Sound.muted); $("chkSound").checked = !Sound.muted; say(Sound.muted ? "Sound off." : "Sound on."); };
+$("chkSound").onchange = (e) => { Sound.init(); Sound.setMuted(!e.target.checked); };
+
 // ---- debug handle --------------------------------------------------------------------------------
 window.__forge = {
   get bar() { return S.bar; }, get env() { return S.env; }, get shape() { return S.shape; }, S,
@@ -3215,7 +3428,7 @@ window.__forge = {
   quench: doQuench, temper: doTemper, finish: doFinish,
   report() { return F.report(S.bar, S.shape); },
   render() { updateCamera(1); renderFrame(); },
-  say,
+  say, Sound,
 };
 
 applyParams();
