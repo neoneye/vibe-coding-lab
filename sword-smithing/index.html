@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sword Smithing</title>
+<meta name="description" content="Heat, hammer and heat-treat real sword blades in five metals: colour is temperature, cold steel cracks, quench and temper decide the sword.">
+<style>
+html, body { margin: 0; height: 100%; background: #0d0b0a; color: #e8dccb; font: 14px/1.4 system-ui, sans-serif; }
+#app { display: flex; height: 100%; }
+#stage { position: relative; flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+#viewWrap { position: relative; flex: 1 1 auto; min-height: 0; }
+#view { display: block; width: 100%; height: 100%; }
+#panel { flex: 0 0 340px; overflow-y: auto; padding: 14px 16px; box-sizing: border-box; background: #17130f; border-left: 1px solid #2c241c; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <div id="viewWrap"><canvas id="view"></canvas></div>
+  </div>
+  <aside id="panel"></aside>
+</div>
+
+<script id="shared-code">
+// Forge: the smithing model. A bar is a Lagrangian quad mesh in the blade's plane; each cell carries
+// top/bottom heights, temperature and metallurgical state. Pure logic, no DOM: the page and test.mjs
+// both run it. Units: mm, °C, seconds of simulated time. Hardness stored as HV.
+const Forge = {};
+
+// ---------------------------------------------------------------- metals, glow colour, rng
+(() => {
+  const BLOW_SCALE = 5;   // each simulated blow moves about five real blows' worth of metal
+
+  // Approximate but real ranges. work: [hot, cold] forging window. tcrit: the slowest 800→500 °C
+  // cooling time (s) that still gives full martensite. hvMart / hvSoft: as-quenched and
+  // normalised hardness.
+  const METALS = {
+    c1084: {
+      key: "c1084", name: "1084 carbon steel", steel: true, hardenable: true,
+      workHot: 1150, workCold: 800, burn: 1250, ac1: 727, ac3: 750, quenchAt: 815,
+      tcrit: 1.5, hvMart: 830, hvSoft: 260, coldDamage: 1, crackFactor: 1.3,
+      albedo: [0.42, 0.42, 0.43],
+      history: "A simple eutectoid steel (0.84% carbon): forgiving to forge and easy to harden in oil. The usual first steel for a new bladesmith.",
+    },
+    c1095: {
+      key: "c1095", name: "1095 high-carbon steel", steel: true, hardenable: true,
+      workHot: 1100, workCold: 820, burn: 1200, ac1: 727, ac3: 770, quenchAt: 800,
+      tcrit: 0.9, hvMart: 850, hvSoft: 280, coldDamage: 2, crackFactor: 1.0,
+      albedo: [0.41, 0.41, 0.42],
+      history: "0.95% carbon and shallow-hardening: it needs a fast quench, and that is what lets clay draw a hamon on it, like Japanese tamahagane edge steel.",
+    },
+    wrought: {
+      key: "wrought", name: "Wrought iron", steel: false, hardenable: false,
+      workHot: 1300, workCold: 900, burn: 1400, ac1: 727, ac3: 900, quenchAt: null,
+      tcrit: null, hvMart: null, hvSoft: 110, coldDamage: 1.5, crackFactor: 0,
+      albedo: [0.38, 0.37, 0.36],
+      history: "Almost carbon-free iron with glassy slag fibres. It forges and welds easily, but no quench hardens it; Polybius described Celtic swords that bent and had to be straightened underfoot.",
+    },
+    bronze: {
+      key: "bronze", name: "Tin bronze (10% Sn)", steel: false, hardenable: false,
+      workHot: 400, workCold: 20, burn: 950, hotShort: 700, anneal: 500,
+      ac1: null, ac3: null, quenchAt: null, tcrit: null, hvMart: null, hvSoft: 90, hvMax: 230,
+      coldDamage: 1, crackFactor: 0,
+      albedo: [0.62, 0.45, 0.24],
+      history: "Bronze-age blades were cast, then their edges were hammered cold to harden them, with annealing at a dull red in between so the metal did not crack.",
+    },
+    pattern: {
+      key: "pattern", name: "Pattern-welded (1084 + 15N20)", steel: true, hardenable: true,
+      workHot: 1150, workCold: 800, burn: 1300, weldMin: 1200, ac1: 727, ac3: 750, quenchAt: 815,
+      tcrit: 1.5, hvMart: 830, hvSoft: 260, coldDamage: 1.2, crackFactor: 1.3,
+      albedo: [0.44, 0.44, 0.45],
+      history: "Layers of two steels forge-welded, folded and twisted. Migration-era and Viking smiths used it; the etch shows the layers as a pattern.",
+    },
+  };
+
+  // Emissive colour of hot metal as a smith sees it, display RGB 0..1. The channel ratios are true
+  // Planck radiance at 610/550/465 nm, but the eye adapts: dull red at 750 °C is clearly visible
+  // although it is a thousand times dimmer than yellow heat. So an exposure k(T) (log-linear between
+  // the anchor points) is applied per channel with a saturating response 1 − exp(−k·L). That is why
+  // steel looks orange-yellow at 1100 °C and nearly white at 1300 °C while its red channel dominates
+  // the actual spectrum.
+  function planck(lambdaNm, TK) {
+    const l = lambdaNm * 1e-9, c2 = 0.014388;
+    return 1 / (Math.pow(l, 5) * (Math.exp(c2 / (l * TK)) - 1));
+  }
+  const EXPO = [[480, -2.6], [520, -2.0], [750, -0.37], [1100, 0.48], [1300, 1.1], [1600, 1.6]];
+  function exposureLog(T) {
+    if (T >= EXPO[EXPO.length - 1][0]) return EXPO[EXPO.length - 1][1];
+    for (let i = 1; i < EXPO.length; i++) {
+      if (T <= EXPO[i][0]) {
+        const [t0, v0] = EXPO[i - 1], [t1, v1] = EXPO[i];
+        return v0 + (v1 - v0) * (T - t0) / (t1 - t0);
+      }
+    }
+    return EXPO[0][1];
+  }
+  function glowColor(T) {
+    if (T <= 480) return [0, 0, 0];
+    const TK = T + 273.15;
+    const r = planck(610, TK), k = Math.pow(10, exposureLog(T)) / r;
+    return [1 - Math.exp(-k * r), 1 - Math.exp(-k * planck(550, TK)), 1 - Math.exp(-k * planck(465, TK))];
+  }
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
+  Object.assign(Forge, { BLOW_SCALE, METALS, glowColor, mulberry32, clamp });
+})();
+
+// ---------------------------------------------------------------- tests
+const ForgeTests = (() => {
+  const tests = [];
+  const add = (name, fn) => tests.push({ name, fn });
+  const assert = (cond, msg) => { if (!cond) throw new Error(msg || "assertion failed"); };
+  const near = (a, b, tol, msg) => assert(Math.abs(a - b) <= tol, `${msg || ""} expected ${b}±${tol}, got ${a}`);
+  function run(filter = "") {
+    let pass = 0, fail = 0;
+    const log = typeof console !== "undefined" ? console.log : () => {};
+    for (const t of tests) {
+      if (filter && !t.name.includes(filter)) continue;
+      try { t.fn(); pass++; log(`ok   ${t.name}`); }
+      catch (e) { fail++; log(`FAIL ${t.name}: ${e.message}`); }
+    }
+    log(`${pass} passed, ${fail} failed`);
+    return fail === 0 && pass > 0;
+  }
+  return { add, assert, near, run, tests };
+})();
+
+(() => {
+  const { add, assert } = ForgeTests;
+  const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+
+  add("metals: windows ordered", () => {
+    for (const m of Object.values(Forge.METALS)) {
+      if (m.key === "bronze") continue;
+      assert(m.workCold < m.workHot && m.workHot < m.burn, `${m.key} window`);
+      if (m.hardenable) assert(m.ac1 <= m.ac3 && m.ac3 < m.quenchAt, `${m.key} critical temps`);
+    }
+  });
+  add("glow: invisible below 480 °C", () => assert(Math.max(...Forge.glowColor(450)) < 0.01));
+  add("glow: dull red at 750 °C", () => { const c = Forge.glowColor(750); assert(c[0] > 4 * c[1], `r/g ${c}`); });
+  add("glow: orange-yellow at 1100 °C", () => {
+    const c = Forge.glowColor(1100), q = c[1] / c[0];
+    assert(q > 0.35 && q < 0.8, `g/r ${q}`);
+  });
+  add("glow: near white at 1300 °C", () => { const c = Forge.glowColor(1300); assert(c[2] / c[0] > 0.3, `b/r ${c[2] / c[0]}`); });
+  add("glow: brightness rises", () => {
+    const l = [600, 800, 1000, 1200].map((T) => lum(Forge.glowColor(T)));
+    for (let i = 1; i < l.length; i++) assert(l[i] > l[i - 1], `lum ${l}`);
+  });
+  add("rng: deterministic", () => {
+    const a = Forge.mulberry32(42), b = Forge.mulberry32(42);
+    for (let i = 0; i < 5; i++) assert(a() === b());
+  });
+})();
+</script>
+
+<script type="module">
+</script>
+</body>
+</html>
