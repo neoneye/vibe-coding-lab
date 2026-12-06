@@ -364,7 +364,10 @@ const Forge = {};
     // forge welding: a blow at welding heat on fluxed, clean steel sets the weld
     if (m.weldMin && tool !== "hardy" && tool !== "horn") {
       for (let c = 0; c < N; c++) if (w[c] > 0.05 && bar.weld[c] === 0 && bar.fluxed && bar.T[c] >= m.weldMin) bar.weld[c] = 1;
+      if (bar.weld.every((v) => v === 1) && bar.log[bar.log.length - 1] !== "welded") bar.log.push("welded");
     }
+    bar.toolUse = bar.toolUse || {};
+    bar.toolUse[tool] = (bar.toolUse[tool] || 0) + 1;
     // brittle or burning, whatever the tool
     for (let c = 0; c < N; c++) {
       if (w[c] < 0.2) continue;
@@ -740,7 +743,10 @@ const Forge = {};
       const T = bar.T[c];
       if (T >= annealAt) {
         bar.annealT[c] += dt;
-        if (bar.annealT[c] >= 10) { bar.strain[c] = 0; bar.damage[c] = 0; bar.annealT[c] = 0; }
+        if (bar.annealT[c] >= 10) {
+          if (bar.strain[c] > 0.05 && m.key === "bronze" && bar.log[bar.log.length - 1] !== "anneal") bar.log.push("anneal");
+          bar.strain[c] = 0; bar.damage[c] = 0; bar.annealT[c] = 0;
+        }
       } else bar.annealT[c] = 0;
       if (!m.hardenable) continue;
       const a = clamp((T - m.ac1) / (m.ac3 - m.ac1));
@@ -990,6 +996,332 @@ const Forge = {};
   const resample = (bar, nx) => Forge.resampleX(bar, nx);
 
   Object.assign(Forge, { createBillet, flux, fold, layerAt, resample });
+})();
+
+// ---------------------------------------------------------------- shapes and the guide
+// Six historical blades as target outlines (x from the tang's end to the tip, y across) with a
+// spine thickness along the length and a cross-section type. Each has step-by-step guidance whose
+// ticks are computed from the bar itself.
+(() => {
+  const { METALS, clamp } = Forge;
+  const lerpTab = (tab, x) => {
+    if (x <= tab[0][0]) return tab[0][1];
+    for (let i = 1; i < tab.length; i++) if (x <= tab[i][0]) {
+      const [x0, y0] = tab[i - 1], [x1, y1] = tab[i];
+      return y0 + ((y1 - y0) * (x - x0)) / (x1 - x0);
+    }
+    return tab[tab.length - 1][1];
+  };
+  // smooth through blade control points t∈[0,1] (smoothstep between them)
+  const smoothTab = (tab, t) => {
+    if (t <= tab[0][0]) return tab[0][1];
+    for (let i = 1; i < tab.length; i++) if (t <= tab[i][0]) {
+      const [x0, y0] = tab[i - 1], [x1, y1] = tab[i], f = (t - x0) / (x1 - x0);
+      return y0 + (y1 - y0) * f * f * (3 - 2 * f);
+    }
+    return tab[tab.length - 1][1];
+  };
+
+  function build(def) {
+    const L = def.tang + def.blade, sh = { ...def, length: L, tangEnd: def.tang };
+    const upper = [], lower = [];
+    for (let x = 0; x <= L + 1e-9; x += 2.5) {
+      let up, lo;
+      if (x < def.tang) {
+        const hw = def.tangW[0] / 2 + ((def.tangW[1] - def.tangW[0]) / 2) * (x / def.tang);
+        up = hw; lo = -hw;
+        if (def.single) { up = def.upper[0][1]; lo = up - 2 * hw; }   // a katana's nakago runs on from the spine
+      } else {
+        const t = (x - def.tang) / def.blade;
+        up = smoothTab(def.upper, t);
+        lo = def.lower ? smoothTab(def.lower, t) : -up;
+      }
+      if (up - lo < 2) { const c = (up + lo) / 2; up = c + 1; lo = c - 1; }
+      upper.push([x, up]);
+      lower.push([x, lo]);
+    }
+    sh.upper = upper;
+    sh.lower = lower;
+    sh.spine = [[0, def.tangThick], [def.tang - 1e-6, def.tangThick], [def.tang, def.spineT[0]], [L, def.spineT[1]]];
+    sh.steps = stepsFor(sh, sh.metal);
+    return sh;
+  }
+
+  const shapeEdgesAt = (sh, x) => [lerpTab(sh.lower, x), lerpTab(sh.upper, x)];
+  function shapeThickAt(sh, x, y) {
+    if (x < sh.tangEnd) return sh.tangThick;
+    const ts = lerpTab(sh.spine, x), te = sh.edge;
+    const [lo, up] = shapeEdgesAt(sh, x), c = (lo + up) / 2, hw = Math.max(0.5, (up - lo) / 2);
+    const u = clamp(Math.abs(y - c) / hw);
+    let t;
+    if (sh.section === "single-edge") t = te + (ts - te) * Math.min(1, clamp((y - lo) / (up - lo)) / 0.7);
+    else if (sh.section === "diamond") t = te + (ts - te) * (1 - u);
+    else t = te + (ts - te) * Math.sqrt(Math.max(0, 1 - u * u));
+    if (sh.fuller) {
+      const [f0, f1, fw, fd] = sh.fuller, t0 = (x - sh.tangEnd) / (sh.length - sh.tangEnd);
+      if (t0 >= f0 && t0 <= f1 && Math.abs(y - c) < fw / 2) t -= fd * 0.5 * (1 + Math.cos((Math.PI * Math.abs(y - c)) / (fw / 2)));
+    }
+    return Math.max(te * 0.8, t);
+  }
+  function shapeVolume(sh) {
+    let v = 0;
+    const dx = 2;
+    for (let x = dx / 2; x < sh.length; x += dx) {
+      const [lo, up] = shapeEdgesAt(sh, x), n = 24, dy = (up - lo) / n;
+      for (let k = 0; k < n; k++) v += shapeThickAt(sh, x, lo + (k + 0.5) * dy) * dy * dx;
+    }
+    return v;
+  }
+
+  // A blade already at the target (for review shots and tests). Flagged synthetic.
+  function makeBarFromShape(sh, metal = sh.metal) {
+    const L = sh.length, nx = Math.round(L / 6), ny = 12;
+    const bar = Forge.createBar({ metal, length: L, width: 20, thick: 6, nx, ny });
+    for (let i = 0; i < nx; i++) {
+      const x = ((i + 0.5) * L) / nx, [lo, up] = shapeEdgesAt(sh, x), dy = (up - lo) / ny;
+      for (let j = 0; j < ny; j++) {
+        const c = j * nx + i, t = shapeThickAt(sh, x, lo + (j + 0.5) * dy);
+        bar.ly[c] = dy;
+        bar.top[c] = t / 2;
+        bar.bot[c] = -t / 2;
+      }
+    }
+    Forge.settle(bar);
+    if (metal === "pattern") bar.layerCount = 56, bar.weld.fill(1);
+    bar.synthetic = true;
+    bar.shapeKey = sh.key;
+    return bar;
+  }
+  // The starting piece: a bar of stock, a layered billet, or (bronze) a cast blank.
+  function createForShape(sh, metal = sh.metal) {
+    const V = 1.15 * shapeVolume(sh);
+    let bar;
+    if (metal === "bronze") {
+      // cast close to shape, narrower and with thick edges: hammering the edges thin spreads them
+      bar = makeBarFromShape(sh, "bronze");
+      for (let c = 0; c < bar.nx * bar.ny; c++) {
+        const i = c % bar.nx, x = ((i + 0.5) * sh.length) / bar.nx;
+        if (x < sh.tangEnd) continue;
+        bar.ly[c] *= 0.85;
+        const t = Math.max(bar.top[c] - bar.bot[c], 3);
+        bar.top[c] = t / 2; bar.bot[c] = -t / 2;
+      }
+      Forge.settle(bar);
+      bar.synthetic = false;
+      bar.cast = true;
+    } else if (metal === "pattern") {
+      bar = Forge.createBillet({ layers: 7, width: 40, layerThick: 3, length: V / (40 * 21) });
+    } else {
+      const st = sh.stock && sh.stock.width ? sh.stock : { width: 30, thick: 12 };
+      bar = Forge.createBar({ metal, length: V / (st.width * st.thick), width: st.width, thick: st.thick });
+    }
+    bar.shapeKey = sh.key;
+    return bar;
+  }
+
+  const thick = (bar, c) => bar.top[c] - bar.bot[c];
+  // Widths and thicknesses of the bar along its length (column 0 is the tang end).
+  function profile(bar) {
+    const out = [];
+    for (let i = 0; i < bar.nx; i++) {
+      let mx = 0, mn = Infinity, sum = 0;
+      for (let j = 0; j < bar.ny; j++) { const t = thick(bar, j * bar.nx + i); mx = Math.max(mx, t); mn = Math.min(mn, t); sum += t; }
+      out.push({ x: Forge.columnX(bar, i), x0: bar.colArc[i], x1: bar.colArc[i + 1], w: Forge.columnWidth(bar, i), tmax: mx, tmin: mn, tmean: sum / bar.ny });
+    }
+    return out;
+  }
+  function shapeMatch(bar, sh) {
+    const pr = profile(bar), Lb = Forge.barLength(bar), Lt = sh.length, X = Math.max(Lb, Lt);
+    let k = 0, smin = 0, smax = 0, terr = 0, tref = 0;
+    for (let x = 1; x < X; x += 2) {
+      while (k < pr.length - 1 && pr[k].x1 < x) k++;
+      const inB = x < Lb, inT = x < Lt;
+      const wb = inB ? pr[k].w : 0;
+      let wt = 0, tmaxT = 0, tmeanT = 0;
+      if (inT) {
+        const [lo, up] = shapeEdgesAt(sh, x);
+        wt = up - lo;
+        for (let q = 0; q < 12; q++) { const t = shapeThickAt(sh, x, lo + ((q + 0.5) * wt) / 12); tmaxT = Math.max(tmaxT, t); tmeanT += t / 12; }
+      }
+      smin += Math.min(wb, wt);
+      smax += Math.max(wb, wt);
+      const tb = inB ? pr[k].tmax : 0, tbm = inB ? pr[k].tmean : 0;
+      terr += Math.abs(tb - tmaxT) + Math.abs(tbm - tmeanT);
+      tref += 2 * Math.max(tmaxT, tb);
+    }
+    const outlineIoU = smax > 0 ? smin / smax : 0, thicknessErr = tref > 0 ? terr / tref : 1;
+    const percent = 100 * (0.7 * outlineIoU + 0.3 * Math.max(0, 1 - thicknessErr));
+    return { percent, outlineIoU, thicknessErr };
+  }
+
+  // Measurements the guide's ticks use. Regions scale with the bar's length.
+  function measure(bar, sh) {
+    const pr = profile(bar), L = Forge.barLength(bar), tangX = (sh.tangEnd / sh.length) * L;
+    const blade = pr.filter((p) => p.x > tangX + 0.03 * L && p.x < L * 0.96);
+    const tang = pr.filter((p) => p.x < tangX * 0.9);
+    const tip = pr.filter((p) => p.x > L * 0.96);
+    const avg = (a, f) => (a.length ? a.reduce((s, p) => s + f(p), 0) / a.length : 0);
+    let sym = 0, n = 0, edgeHV = 0, ne = 0, mart = 0, nm = 0, tp = 0;
+    for (let c = 0; c < bar.nx * bar.ny; c++) {
+      const i = c % bar.nx, j = (c / bar.nx) | 0, x = Forge.columnX(bar, i);
+      if (x <= tangX) continue;
+      sym += Math.abs(bar.top[c] + bar.bot[c]); n++;
+      if (j === 0 || j === bar.ny - 1) { edgeHV += Forge.hardnessHV(bar, c); ne++; }
+      mart += bar.mart[c]; nm++;
+      tp = Math.max(tp, bar.temperP[c]);
+    }
+    return {
+      length: L,
+      tangWidth: tang.length ? Math.max(...tang.map((p) => p.w)) : 0,
+      bladeWidth: blade.length ? Math.max(...blade.map((p) => p.w)) : 0,
+      tipWidth: avg(tip, (p) => p.w),
+      edgeThick: avg(blade, (p) => p.tmin),
+      spineThick: avg(blade, (p) => p.tmax),
+      asym: n ? sym / n : 0,
+      edgeHV: ne ? edgeHV / ne : 0,
+      mart: nm ? mart / nm : 0,
+      temperP: tp,
+      sag: Forge.curvatureSag(bar),
+      warp: Math.max(0, ...Array.from(bar.warpZ, Math.abs)),
+      maxT: Math.max(...bar.tmax),
+    };
+  }
+  function fullerDepth(bar, sh) {
+    if (!sh.fuller) return 0;
+    const L = Forge.barLength(bar), [f0, f1] = sh.fuller, tangX = (sh.tangEnd / sh.length) * L;
+    let d = 0, n = 0;
+    const jm = bar.ny >> 1;
+    for (let i = 0; i < bar.nx; i++) {
+      const t0 = (Forge.columnX(bar, i) - tangX) / (L - tangX);
+      if (t0 < f0 + 0.05 || t0 > f1 - 0.05) continue;
+      const mid = 0.5 * (thick(bar, (jm - 1) * bar.nx + i) + thick(bar, jm * bar.nx + i));
+      const side = 0.5 * (thick(bar, (jm - 4) * bar.nx + i) + thick(bar, (jm + 3) * bar.nx + i));
+      d += side - mid; n++;
+    }
+    return n ? d / n : 0;
+  }
+
+  function stepsFor(sh, metal) {
+    const m = METALS[metal], M = (b, s) => measure(b, s);
+    const st = (kind, text, why, done) => ({ kind, text, why, done });
+    const heat = st("heat", `Heat the bar to a bright orange, about ${m.workHot - 50} °C`,
+      "Steel only moves easily inside its forging window. Judge by colour: cherry red is the bottom of the window, bright orange the middle.",
+      (b) => M(b, sh).maxT >= m.workHot - 100);
+    const point = st("shape", "Forge the point first",
+      "Hammering the tip to a point while there is plenty of metal behind it keeps the point thick enough not to burn, and fixes the length the rest is drawn to.",
+      (b) => { const q = M(b, sh); return q.bladeWidth > 0 && q.tipWidth < 0.6 * q.bladeWidth; });
+    const tang = st("shape", "Draw out the tang, leaving shoulders",
+      "The tang carries the grip. Drawing it narrower than the blade leaves the shoulders that the guard sits against.",
+      (b) => { const q = M(b, sh); return q.tangWidth > 0 && q.tangWidth <= sh.tangW[1] + 3 && q.bladeWidth >= q.tangWidth + 4; });
+    const length = st("shape", `Draw the blade out to about ${Math.round(sh.length)} mm overall`,
+      "Draw out with the cross-peen, or with the flat face and then on edge to knock the width back in. A round face alone spreads the bar about as much as it lengthens it.",
+      (b) => M(b, sh).length >= 0.93 * sh.length);
+    const fuller = st("shape", "Forge the fuller down the middle (tool 3)",
+      "The groove stiffens the blade and makes it lighter for the same strength. It also widens the blade a little.",
+      (b) => fullerDepth(b, sh) > 0.3);
+    const bevel = st("shape", "Bevel the edges, flipping the blade often",
+      "The anvil is flat, so each blow only shapes the top face. Turning the blade over (F) keeps the two faces matched. Thinning one edge lengthens it, so an edge bevelled alone curves the blade.",
+      (b) => { const q = M(b, sh); return q.spineThick > 0 && q.edgeThick <= 0.65 * q.spineThick && q.asym < 0.6; });
+    const straight = sh.single
+      ? st("shape", "Keep the blade nearly straight before the quench",
+        "A katana gets most of its curve (sori) in the quench, when the hardened edge swells against the soft spine. The smith forges it almost straight.",
+        (b, ctx) => ctx.quenched || (Math.abs(M(b, sh).sag) <= 8 && M(b, sh).warp <= 2))
+      : st("shape", "Straighten the blade",
+        "Sight down it: bends from uneven bevels or a careless blow are straightened now, while the steel is soft. Use the horn or blows on the high side.",
+        (b) => { const q = M(b, sh); return Math.abs(q.sag) <= 3 && q.warp <= 2; });
+    const normalise = st("heat", "Normalise three times: heat to about 830 °C (non-magnetic), cool in air",
+      "Forging at high heat grows the steel's grain. Each short cycle just above the critical temperature refines it, and relieves the stresses of forging before the quench.",
+      (b) => b.cycles >= 3);
+    const finish = st("finish", "Grind, polish and etch",
+      "Grinding removes the scale and refines the surface; the polish and a light etch reveal what the steel has become.",
+      (b, ctx) => !!(ctx.finished || b.finished));
+    const steps = [];
+    if (metal === "bronze") {
+      steps.push(st("work", "Hammer the edges cold, from the midrib out",
+        "A cast bronze blade is soft. Cold hammering thins the edges and hardens them, roughly doubling their hardness.",
+        (b) => M(b, sh).edgeHV >= 150));
+      steps.push(st("heat", "Anneal at a dull red (500–650 °C) when it gets stiff",
+        "Cold-worked bronze becomes hard and brittle. A short anneal softens it again; hammer on without one and the edge cracks.",
+        (b) => b.log.includes("anneal")));
+      steps.push(st("shape", "Thin the edges to about 1 mm",
+        "Thin edges cut; the thick midrib keeps the blade stiff.",
+        (b) => { const q = M(b, sh); return q.edgeThick > 0 && q.edgeThick <= 1.6; }));
+      steps.push(straight);
+      steps.push(st("work", "Finish with a last cold pass so the edges stay hard",
+        "The last working must be cold: an anneal at the end would leave the edges soft.",
+        (b) => { const q = M(b, sh); return q.edgeHV >= 180 && q.edgeThick <= 1.6; }));
+      steps.push(finish);
+      return steps;
+    }
+    if (metal === "pattern") {
+      steps.push(st("weld", "Flux the hot billet with borax (X)",
+        "Flux melts into a glaze that keeps air off the steel, so the layers' surfaces stay clean enough to weld.",
+        (b) => b.log.includes("flux")));
+      steps.push(st("weld", "Weld it at a yellow-white heat, about 1250 °C, with light blows",
+        "Forge welding joins the layers in the solid state; it only takes when they are clean and at welding heat. A cold weld comes apart later.",
+        (b) => b.log.includes("welded")));
+      steps.push(st("weld", "Cut, fold and weld again, until there are 56 layers",
+        "Each fold doubles the layers. Viking-age smiths twisted and combined such bars; here the folds give a random pattern after etching.",
+        (b) => (b.layerCount || 0) >= 56));
+    }
+    steps.push(heat, point, tang, length);
+    if (sh.fuller) steps.push(fuller);
+    steps.push(bevel, straight);
+    if (m.hardenable) {
+      const q = sh.quench || { quenchant: "fastOil", clay: null };
+      const qn = Forge.QUENCHANTS[q.quenchant].name.toLowerCase();
+      const Pt = ((sh.temperC || 250) + 273.15) * 20;
+      steps.push(normalise);
+      steps.push(st("ht", q.clay ? `Clay the blade, heat to ${m.quenchAt} °C and quench in ${qn}` : `Heat to ${m.quenchAt} °C (just past non-magnetic) and quench in ${qn}`,
+        q.clay
+          ? "Thick clay on the spine slows its cooling so only the edge turns to hard martensite: the line between them is the hamon."
+          : "Quenching from just above the critical temperature turns the steel into martensite, hard but brittle as glass.",
+        (b, ctx) => !!(ctx.quenched || b.log.some((l) => l.startsWith("quench"))) && M(b, sh).mart > 0.3));
+      steps.push(st("ht", `Temper at ${sh.temperC || 250} °C for an hour`,
+        "Untempered martensite shatters. Tempering trades some hardness for toughness; a sword is tempered softer than a knife because it must flex.",
+        (b) => M(b, sh).temperP >= 0.97 * Pt));
+    }
+    steps.push(finish);
+    return steps;
+  }
+
+  function clayPreset(bar, kind) {
+    if (kind !== "katana") return null;
+    const cl = new Float64Array(bar.nx * bar.ny);
+    for (let j = 0; j < bar.ny; j++) for (let i = 0; i < bar.nx; i++) cl[j * bar.nx + i] = j >= bar.ny / 3 ? 1 : 0.1;
+    return cl;
+  }
+
+  const DEFS = [
+    { key: "leaf", name: "Bronze-age leaf sword", metal: "bronze", tang: 120, blade: 480, tangW: [16, 26], tangThick: 6,
+      upper: [[0, 15], [0.25, 12.5], [0.6, 21], [0.72, 22.5], [0.88, 15], [1, 1]], spineT: [6, 3], edge: 1, section: "diamond",
+      stock: { cast: true }, temperC: null,
+      history: "Late Bronze Age Europe, about 1300–800 BC (Naue II type): cast in a two-piece mould with its hilt plate, then the edges were cold-hammered and ground." },
+    { key: "latene", name: "Celtic La Tène sword", metal: "wrought", tang: 150, blade: 600, tangW: [12, 20], tangThick: 6,
+      upper: [[0, 22.5], [0.88, 22.5], [0.97, 14], [1, 2]], spineT: [5, 4], edge: 1.5, section: "lenticular",
+      stock: { width: 35, thick: 10 }, temperC: null,
+      history: "Iron Age Gaul, 3rd–1st century BC: a long, parallel-sided slashing sword. Many were soft iron; Polybius wrote that they bent after a blow." },
+    { key: "gladius", name: "Roman gladius (Mainz type)", metal: "c1084", tang: 150, blade: 500, tangW: [12, 20], tangThick: 7,
+      upper: [[0, 27.5], [0.35, 24], [0.58, 26], [0.7, 25], [1, 1]], spineT: [6, 3], edge: 1, section: "diamond",
+      stock: { width: 30, thick: 12 }, quench: { quenchant: "fastOil", clay: null }, temperC: 280,
+      history: "Early Roman Empire, 1st century AD: a short sword with a waisted blade and a long point for thrusting from behind a shield." },
+    { key: "viking", name: "Viking sword", metal: "pattern", tang: 150, blade: 780, tangW: [12, 22], tangThick: 6,
+      upper: [[0, 27.5], [0.75, 24], [0.93, 15], [1, 3]], spineT: [5, 3], edge: 1, section: "lenticular", fuller: [0.02, 0.8, 15, 1.2],
+      stock: null, quench: { quenchant: "fastOil", clay: null }, temperC: 300,
+      history: "Scandinavia, 8th–10th century: a broad, double-edged blade with a wide fuller. Earlier ones had pattern-welded cores; later ones were often of imported crucible steel." },
+    { key: "katana", name: "Katana", metal: "c1095", tang: 220, blade: 700, tangW: [22, 28], tangThick: 7, single: true,
+      upper: [[0, 16], [0.94, 13], [1, 11]], lower: [[0, -16], [0.94, -13], [0.985, 4], [1, 10]],
+      spineT: [7, 5], edge: 1, section: "single-edge",
+      stock: { width: 35, thick: 12 }, quench: { quenchant: "water", clay: "katana" }, temperC: 200, sori: 15,
+      history: "Japan, from the 13th century: a single-edged blade differentially hardened under clay. The water quench gives the curve (sori) and the hamon." },
+    { key: "longsword", name: "Longsword", metal: "c1084", tang: 250, blade: 900, tangW: [12, 20], tangThick: 7,
+      upper: [[0, 25], [0.5, 19], [0.85, 12], [1, 1]], spineT: [7, 3], edge: 1, section: "diamond",
+      stock: { width: 32, thick: 14 }, quench: { quenchant: "fastOil", clay: null }, temperC: 300,
+      history: "Late medieval Europe, 14th–15th century: a two-handed sword with a stiff, tapering diamond section for thrusting at armour." },
+  ];
+  const SHAPES = DEFS.map(build);
+
+  Object.assign(Forge, { SHAPES, stepsFor, shapeEdgesAt, shapeThickAt, shapeVolume, makeBarFromShape, createForShape, shapeMatch, measure, profile, clayPreset, fullerDepth });
 })();
 
 // ---------------------------------------------------------------- tests
@@ -1515,6 +1847,80 @@ const ForgeTests = (() => {
     let changes = 0, prev = F.layerAt(b, 0, 0.001);
     for (let k = 1; k <= 700; k++) { const v = F.layerAt(b, 0, Math.min(0.999, k / 700)); if (v !== prev) changes++; prev = v; }
     assert(changes === b.layerCount - 1, `changes ${changes}`);
+  });
+})();
+
+// ---------------------------------------------------------------- tests: shapes and guide
+(() => {
+  const { add, assert } = ForgeTests;
+  const F = Forge;
+  const ctx0 = () => ({ env: F.createEnv(), quenched: false, tempered: false, finished: false, history: [] });
+
+  add("shapes: six, with valid outlines", () => {
+    assert(F.SHAPES.length === 6, `${F.SHAPES.length}`);
+    for (const sh of F.SHAPES) {
+      assert(F.METALS[sh.metal], `${sh.key} metal`);
+      for (let k = 1; k < sh.upper.length; k++) assert(sh.upper[k][0] > sh.upper[k - 1][0], `${sh.key} upper x`);
+      for (let x = 0; x <= sh.length; x += 5) {
+        const [lo, up] = F.shapeEdgesAt(sh, x);
+        assert(up > lo, `${sh.key} at ${x}: ${lo}..${up}`);
+        assert(F.shapeThickAt(sh, x, 0.5 * (lo + up)) > 0.5, `${sh.key} thickness at ${x}`);
+      }
+      assert(sh.tangEnd >= 100, `${sh.key} tang`);
+    }
+  });
+  add("shapes: stock holds 1.10–1.25× the blade's metal (a cast blank 1.0–1.15×)", () => {
+    for (const sh of F.SHAPES) {
+      const b = F.createForShape(sh, sh.metal), r = F.volume(b) / F.shapeVolume(sh);
+      if (b.cast) assert(r >= 1.0 && r <= 1.15, `${sh.key} (cast): ${r}`);
+      else assert(r >= 1.1 && r <= 1.25, `${sh.key}: ${r}`);
+    }
+  });
+  add("shapes: a finished blade matches its outline > 95 %", () => {
+    for (const sh of F.SHAPES) {
+      const m = F.shapeMatch(F.makeBarFromShape(sh, sh.metal), sh);
+      assert(m.percent > 95, `${sh.key}: ${m.percent}`);
+    }
+  });
+  add("shapes: the raw stock matches < 40 % (a cast blank is near-net but not there)", () => {
+    for (const sh of F.SHAPES) {
+      const b = F.createForShape(sh, sh.metal), m = F.shapeMatch(b, sh);
+      if (b.cast) assert(m.percent < 92 && sh.steps.some((st) => !st.done(b, { history: [] }, sh)), `${sh.key} (cast): ${m.percent}`);
+      else assert(m.percent < 40, `${sh.key}: ${m.percent}`);
+    }
+  });
+  add("shapes: every step says what and why, and can be checked", () => {
+    for (const sh of F.SHAPES) {
+      assert(sh.steps.length >= 5, `${sh.key} steps`);
+      for (const st of sh.steps) {
+        assert(st.text && st.why && st.why.length > 20, `${sh.key}: ${st.text}`);
+        for (const b of [F.createForShape(sh, sh.metal), F.makeBarFromShape(sh, sh.metal)]) {
+          const v = st.done(b, ctx0(), sh);
+          assert(typeof v === "boolean", `${sh.key}: ${st.text} → ${v}`);
+        }
+      }
+      const first = sh.steps.map((st) => st.done(F.createForShape(sh, sh.metal), ctx0(), sh));
+      assert(!first.every(Boolean), `${sh.key}: everything ticked on the raw stock`);
+    }
+  });
+  add("shapes: the forging steps tick on a finished blade", () => {
+    for (const sh of F.SHAPES) {
+      const b = F.makeBarFromShape(sh, sh.metal);
+      const geo = sh.steps.filter((st) => st.kind === "shape");
+      assert(geo.length >= 2, `${sh.key} has shape steps`);
+      for (const st of geo) assert(st.done(b, ctx0(), sh), `${sh.key}: ${st.text}`);
+    }
+  });
+  add("shapes: a katana quenched by its recipe gets sori and a hamon", () => {
+    const sh = F.SHAPES.find((s) => s.key === "katana");
+    const b = F.makeBarFromShape(sh, "c1095");
+    b.T.fill(800);
+    const s0 = F.curvatureSag(b);
+    F.quench(b, F.createEnv(), { quenchant: sh.quench.quenchant, clay: F.clayPreset(b, sh.quench.clay), entry: "tip", rng: F.mulberry32(5) });
+    const sori = F.curvatureSag(b) - s0;
+    const rowMart = (j) => { let s = 0, n = 0; for (let i = 0; i < b.nx; i++) if (F.columnX(b, i) > sh.tangEnd) { s += b.mart[j * b.nx + i]; n++; } return s / n; };
+    assert(rowMart(0) > 0.9 && rowMart(b.ny - 1) < 0.2, `edge ${rowMart(0)} spine ${rowMart(b.ny - 1)}`);
+    assert(sori < -6, `sori ${sori} (edge at −j convex)`);
   });
 })();
 </script>
