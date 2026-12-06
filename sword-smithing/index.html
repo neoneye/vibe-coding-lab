@@ -117,6 +117,457 @@ const Forge = {};
   Object.assign(Forge, { BLOW_SCALE, METALS, glowColor, mulberry32, clamp });
 })();
 
+// ---------------------------------------------------------------- the bar: mesh and strikes
+// Cells sit on an nx × ny grid: i runs along the bar, j across it. Each cell stores its rest size
+// (lx along, ly across), its top and bottom surface heights (the anvil side is flat), temperature
+// and state. Node positions are rebuilt from the rest sizes column by column (each column edge is a
+// straight line; a difference of lx across the width turns the next edge), then fitted rigidly
+// back onto the old pose. Volume is conserved by construction: a blow that thins a cell grows its
+// area by the same factor.
+(() => {
+  const { METALS, BLOW_SCALE, clamp } = Forge;
+  // how each per-cell field merges when columns are resampled: "len" (sum along), "area"
+  // (area-weighted from lx·ly), "vol" (volume-weighted heights), "avg" (area-weighted mean),
+  // "max", "min". Later sections add their own fields here.
+  const CELL_FIELDS = {
+    lx: "len", ly: "area", top: "vol", bot: "vol", T: "avg", strain: "avg", damage: "avg",
+    burnt: "max", grain: "avg", aust: "avg", mart: "avg", temperP: "avg", crackLen: "max", crackDir: "max",
+  };
+  const CELL_DEFAULTS = { T: 20, grain: 1 };
+  const COL_FIELDS = { warpZ: "avg", cut: "max" };
+  const MIN_THICK = 0.8;
+
+  function createBar({ metal = "c1084", length = 300, width = 25, thick = 10, nx, ny = 12 } = {}) {
+    nx = nx || Math.max(4, Math.round(length / 6));
+    const bar = { metal, nx, ny, cellTarget: length / nx, flips: 0, onEdge: false, seed: 1, log: [], cycles: 0 };
+    allocFields(bar, nx, ny);
+    bar.lx.fill(length / nx);
+    bar.ly.fill(width / ny);
+    bar.top.fill(thick / 2);
+    bar.bot.fill(-thick / 2);
+    reconstruct(bar);
+    return bar;
+  }
+  function allocFields(bar, nx, ny) {
+    for (const k of Object.keys(CELL_FIELDS)) bar[k] = new Float64Array(nx * ny).fill(CELL_DEFAULTS[k] || 0);
+    for (const k of Object.keys(COL_FIELDS)) bar[k] = new Float64Array(nx);
+    bar.nodes = new Float64Array((nx + 1) * (ny + 1) * 2);
+    bar.colArc = new Float64Array(nx + 1);
+    bar.colAng = new Float64Array(nx + 1);
+  }
+
+  // Lay out the nodes from rest sizes, starting at column edge 0 at P0 with angle ang0.
+  function reconstruct(bar, P0 = [0, 0], ang0 = 0) {
+    const { nx, ny, lx, ly, nodes } = bar, jm = ny >> 1;
+    const s = new Float64Array(ny + 1);
+    let px = P0[0], py = P0[1], a = ang0, arc = 0;
+    for (let i = 0; i <= nx; i++) {
+      s[0] = 0;
+      for (let j = 0; j < ny; j++) {
+        const c0 = j * nx + Math.max(0, i - 1), c1 = j * nx + Math.min(nx - 1, i);
+        s[j + 1] = s[j] + 0.5 * (ly[c0] + ly[c1]);
+      }
+      const dx = -Math.sin(a), dy = Math.cos(a);
+      for (let j = 0; j <= ny; j++) {
+        const o = s[j] - s[jm], n = (j * (nx + 1) + i) * 2;
+        nodes[n] = px + dx * o;
+        nodes[n + 1] = py + dy * o;
+      }
+      bar.colArc[i] = arc;
+      bar.colAng[i] = a;
+      if (i === nx) break;
+      // fit lx(v) = lm + g·v across this column; g turns the next edge
+      let sv = 0, sl = 0, svv = 0, svl = 0, vmax = 0;
+      for (let j = 0; j < ny; j++) {
+        const v = 0.5 * (s[j] + s[j + 1]) - s[jm], l = lx[j * nx + i];
+        sv += v; sl += l; svv += v * v; svl += v * l;
+        vmax = Math.max(vmax, Math.abs(s[j] - s[jm]), Math.abs(s[j + 1] - s[jm]));
+      }
+      const mv = sv / ny, ml = sl / ny, den = svv - ny * mv * mv;
+      let g = den > 1e-12 ? (svl - ny * mv * ml) / den : 0;
+      const lm = Math.max(1e-3, ml - g * mv);
+      const gmax = (0.8 * lm) / Math.max(vmax, 1e-6);
+      g = clamp(g, -gmax, gmax);
+      const dth = -g;
+      const ah = a + dth / 2;
+      px += Math.cos(ah) * lm;
+      py += Math.sin(ah) * lm;
+      a += dth;
+      arc += lm;
+    }
+  }
+
+  // Rigid 2D fit (Kabsch) of the bar's nodes onto target points: moves nodes, colAng.
+  function fitRigid(bar, src, dst) {
+    let cx = 0, cy = 0, ox = 0, oy = 0;
+    const n = src.length / 2;
+    for (let k = 0; k < n; k++) { cx += src[2 * k]; cy += src[2 * k + 1]; ox += dst[2 * k]; oy += dst[2 * k + 1]; }
+    cx /= n; cy /= n; ox /= n; oy /= n;
+    let sc = 0, sd = 0;
+    for (let k = 0; k < n; k++) {
+      const ax = src[2 * k] - cx, ay = src[2 * k + 1] - cy, bx = dst[2 * k] - ox, by = dst[2 * k + 1] - oy;
+      sc += ax * by - ay * bx;
+      sd += ax * bx + ay * by;
+    }
+    const phi = Math.atan2(sc, sd), co = Math.cos(phi), si = Math.sin(phi);
+    const nd = bar.nodes;
+    for (let k = 0; k < nd.length; k += 2) {
+      const x = nd[k] - cx, y = nd[k + 1] - cy;
+      nd[k] = ox + co * x - si * y;
+      nd[k + 1] = oy + si * x + co * y;
+    }
+    for (let i = 0; i < bar.colAng.length; i++) bar.colAng[i] += phi;
+  }
+  // Rebuild nodes after a change of rest sizes, keeping the bar where it was.
+  function settle(bar, oldNodes) {
+    reconstruct(bar);
+    if (oldNodes && oldNodes.length === bar.nodes.length) fitRigid(bar, bar.nodes.slice(), oldNodes);
+  }
+
+  const node = (bar, i, j) => { const n = (j * (bar.nx + 1) + i) * 2; return [bar.nodes[n], bar.nodes[n + 1]]; };
+  function cellArea(bar, c) {
+    const i = c % bar.nx, j = (c / bar.nx) | 0;
+    const p = [node(bar, i, j), node(bar, i + 1, j), node(bar, i + 1, j + 1), node(bar, i, j + 1)];
+    let a = 0;
+    for (let k = 0; k < 4; k++) { const q = p[k], r = p[(k + 1) & 3]; a += q[0] * r[1] - r[0] * q[1]; }
+    return a / 2;
+  }
+  function cellCenter(bar, c) {
+    const i = c % bar.nx, j = (c / bar.nx) | 0;
+    const a = node(bar, i, j), b = node(bar, i + 1, j), d = node(bar, i + 1, j + 1), e = node(bar, i, j + 1);
+    return [(a[0] + b[0] + d[0] + e[0]) / 4, (a[1] + b[1] + d[1] + e[1]) / 4];
+  }
+  // Volume of metal from each cell's own rest size (what the model conserves); drawnVolume uses the
+  // laid-out node geometry, which approximates it within a percent or two.
+  function volume(bar) {
+    let v = 0;
+    for (let c = 0; c < bar.nx * bar.ny; c++) v += bar.lx[c] * bar.ly[c] * (bar.top[c] - bar.bot[c]);
+    return v;
+  }
+  function drawnVolume(bar) {
+    let v = 0;
+    for (let c = 0; c < bar.nx * bar.ny; c++) v += cellArea(bar, c) * (bar.top[c] - bar.bot[c]);
+    return v;
+  }
+  const barLength = (bar) => bar.colArc[bar.nx];
+  function columnWidth(bar, i) { let w = 0; for (let j = 0; j < bar.ny; j++) w += bar.ly[j * bar.nx + i]; return w; }
+  function barWidth(bar) { let w = 0; for (let i = 0; i < bar.nx; i++) w += columnWidth(bar, i); return w / bar.nx; }
+  const columnX = (bar, i) => 0.5 * (bar.colArc[i] + bar.colArc[i + 1]);
+  function centerline(bar) {
+    const out = [];
+    for (let i = 0; i <= bar.nx; i++) out.push(node(bar, i, bar.ny >> 1));
+    return out;
+  }
+  // World point at arc s along the midline and offset v across (toward +j).
+  function pointAt(bar, s, v = 0) {
+    const { nx } = bar, jm = bar.ny >> 1;
+    let i = 0;
+    while (i < nx - 1 && bar.colArc[i + 1] < s) i++;
+    const s0 = bar.colArc[i], s1 = bar.colArc[i + 1], f = (s - s0) / Math.max(1e-9, s1 - s0);
+    const a = node(bar, i, jm), b = node(bar, i + 1, jm);
+    const ang = bar.colAng[i] + (bar.colAng[i + 1] - bar.colAng[i]) * clamp(f);
+    const x = a[0] + (b[0] - a[0]) * f, y = a[1] + (b[1] - a[1]) * f;
+    return [x - Math.sin(ang) * v, y + Math.cos(ang) * v];
+  }
+  // Signed largest offset of the midline from its end-to-end chord; > 0 when the +j side is convex.
+  function curvatureSag(bar) {
+    const cl = centerline(bar), a = cl[0], b = cl[cl.length - 1];
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const nx = -(b[1] - a[1]) / L, ny = (b[0] - a[0]) / L;
+    let best = 0;
+    for (const p of cl) {
+      const o = (p[0] - a[0]) * nx + (p[1] - a[1]) * ny;
+      if (Math.abs(o) > Math.abs(best)) best = o;
+    }
+    return best;
+  }
+  function cracks(bar) {
+    const out = [];
+    for (let c = 0; c < bar.nx * bar.ny; c++) {
+      if (bar.crackLen[c] > 0) out.push({ i: c % bar.nx, j: (c / bar.nx) | 0, len: bar.crackLen[c], dir: bar.crackDir[c] === 1 ? "x" : "y" });
+    }
+    return out;
+  }
+
+  // How readily the metal moves at T (1 = best forging heat).
+  function effOf(m, T) {
+    if (m.key === "bronze") return 0.6;
+    if (T >= m.workHot) return 1;
+    if (T >= m.workCold) return 0.35 + (0.65 * (T - m.workCold)) / (m.workHot - m.workCold);
+    return Math.max(0.1, 0.35 - (0.25 * (m.workCold - T)) / 150);
+  }
+
+  // Footprints: half extents along (hu) and across (hv) the bar, in mm. hv Infinity = whole column.
+  const TOOLS = {
+    flat: { disc: 15 },
+    peenX: { hu: 3, hv: 20 },
+    peenY: { hu: 20, hv: 3 },
+    fuller: { hu: 15, hv: 3 },
+    horn: { hu: 15, hv: Infinity },
+    hardy: { hu: 3, hv: Infinity },
+  };
+  const cosw = (d, r) => (d < r ? 0.5 * (1 + Math.cos((Math.PI * d) / r)) : 0);
+  function footprintWeight(tool, u, v, edge) {
+    const t = TOOLS[tool];
+    if (edge && tool !== "horn" && tool !== "hardy") return cosw(Math.abs(u), t.disc || t.hu);
+    if (t.disc) return cosw(Math.hypot(u, v), t.disc);
+    if (t.hv === Infinity) return cosw(Math.abs(u), t.hu);
+    // short axis tapers with a cosine, long axis is a soft-edged box
+    if (t.hu < t.hv) return cosw(Math.abs(u), t.hu) * clamp((t.hv - Math.abs(v)) / 3);
+    return cosw(Math.abs(v), t.hv) * clamp((t.hu - Math.abs(u)) / 3);
+  }
+  function addDamage(bar, c, amount, energy) {
+    bar.damage[c] += amount;
+    if (bar.damage[c] >= 1 && bar.crackLen[c] === 0) {
+      bar.crackLen[c] = 4 + 6 * energy;
+      bar.crackDir[c] = bar.metal === "wrought" ? 1 : 2;
+      return true;
+    }
+    return false;
+  }
+
+  function strike(bar, { tool = "flat", x, y, energy = 1, side = 1 } = {}) {
+    const m = METALS[bar.metal], res = { moved: false, dh: 0, cracked: false, burnt: false, flaked: 0 };
+    const { nx, ny } = bar, N = nx * ny;
+    energy = clamp(energy, 0, 1);
+    // local frame per cell: u along the bar, v across, relative to the hammer point
+    const w = new Float64Array(N), vloc = new Float64Array(N);
+    let total = 0, onBar = false;
+    for (let c = 0; c < N; c++) {
+      const i = c % nx, j = (c / nx) | 0;
+      const ctr = cellCenter(bar, c);
+      const a = 0.5 * (bar.colAng[i] + bar.colAng[i + 1]);
+      const tx = Math.cos(a), ty = Math.sin(a);
+      const dx = ctr[0] - x, dy = ctr[1] - y;
+      const u = dx * tx + dy * ty, v = -dx * ty + dy * tx;
+      vloc[c] = (j + 0.5 - ny / 2);
+      if (Math.abs(u) < bar.lx[c] && Math.abs(v) < bar.ly[c] * 0.75) onBar = true;
+      w[c] = footprintWeight(tool, u, v, bar.onEdge);
+      total += w[c];
+    }
+    // the hammer must land on the bar itself (within half a cell of some cell centre)
+    if (!onBar) {
+      for (let c = 0; c < N && !onBar; c++) {
+        const ctr = cellCenter(bar, c);
+        if (Math.hypot(ctr[0] - x, ctr[1] - y) < Math.max(bar.lx[c], bar.ly[c])) onBar = true;
+      }
+    }
+    if (!onBar || total < 0.05) return res;
+    const old = bar.nodes.slice();
+
+    // brittle or burning, whatever the tool
+    for (let c = 0; c < N; c++) {
+      if (w[c] < 0.2) continue;
+      if (bar.T[c] > m.burn) { bar.burnt[c] = 1; res.burnt = true; }
+      if (bar.mart[c] > 0.5 && bar.temperP[c] < 9000 && bar.T[c] < 300) {
+        if (addDamage(bar, c, 1.5, energy)) res.cracked = true;
+      }
+      if (bar.crackLen[c] > 0) bar.crackLen[c] += 3 * energy * w[c];
+    }
+
+    if (tool === "hardy") {
+      // cut at the column edge nearest the hammer
+      let best = -1, bd = Infinity;
+      for (let c = 0; c < nx; c++) if (w[c] > 0 && 1 - w[c] < bd) { bd = 1 - w[c]; best = c; }
+      if (best < 0) return res;
+      let hm = 0, em = 0;
+      for (let j = 0; j < ny; j++) { const c = j * nx + best; hm += bar.top[c] - bar.bot[c]; em += effOf(m, bar.T[c]); }
+      hm /= ny; em /= ny;
+      bar.cut[best] += 0.6 * energy * em * BLOW_SCALE;
+      res.moved = true;
+      if (bar.cut[best] >= hm) {
+        const sHit = columnX(bar, best);
+        const pHit = pointAt(bar, sHit, 0);
+        const sProj = sHit + ((x - pHit[0]) * Math.cos(bar.colAng[best]) + (y - pHit[1]) * Math.sin(bar.colAng[best]));
+        const e = Math.round(clamp(sProj, 0, barLength(bar)) / (barLength(bar) / nx));
+        if (e > 0 && e < nx) {
+          if (e >= nx / 2) sliceColumns(bar, 0, e);
+          else sliceColumns(bar, e, nx);
+          bar.log.push("cut");
+        }
+      }
+      return res;
+    }
+
+    if (tool === "horn") {
+      for (let c = 0; c < N; c++) {
+        if (w[c] <= 0) continue;
+        const k = 0.02 * energy * effOf(m, bar.T[c]) * w[c];
+        bar.lx[c] *= Math.sign(vloc[c]) === Math.sign(side) ? 1 + k : 1 - k;
+      }
+      res.moved = true;
+      settle(bar, old);
+      return res;
+    }
+
+    const t = TOOLS[tool];
+    if (bar.onEdge) {
+      // standing on its edge: each struck column loses width and gains thickness
+      for (let i = 0; i < nx; i++) {
+        let wc = 0, ec = 0, hc = 0;
+        for (let j = 0; j < ny; j++) { const c = j * nx + i; wc = Math.max(wc, w[c]); ec += effOf(m, bar.T[c]); hc += bar.top[c] - bar.bot[c]; }
+        if (wc <= 0) continue;
+        ec /= ny; hc /= ny;
+        const W = columnWidth(bar, i), dl = BLOW_SCALE * 0.4 * energy * ec * wc;
+        const f = Math.max((W - dl) / W, Math.min(1, (1.2 * hc) / W));
+        if (f >= 1) continue;
+        for (let j = 0; j < ny; j++) {
+          const c = j * nx + i, mid = 0.5 * (bar.top[c] + bar.bot[c]), h = (bar.top[c] - bar.bot[c]) / f;
+          bar.ly[c] *= f;
+          bar.top[c] = mid + h / 2;
+          bar.bot[c] = mid - h / 2;
+          bar.strain[c] += -Math.log(f);
+          damageForStrain(bar, m, c, -Math.log(f), energy, res);
+        }
+        res.moved = true;
+        res.dh = Math.max(res.dh, dl);
+      }
+      settle(bar, old);
+      return res;
+    }
+
+    // flat-side blows: thin under the face, spread by the shape of the contact patch
+    const wx = t.disc ? 2 * t.disc : 2 * t.hu;
+    const wyRaw = t.disc ? 2 * t.disc : 2 * t.hv;
+    for (let c = 0; c < N; c++) {
+      if (w[c] <= 0) continue;
+      const i = c % nx;
+      const wy = Math.min(wyRaw, columnWidth(bar, i));
+      const h = bar.top[c] - bar.bot[c];
+      const dh = BLOW_SCALE * 0.4 * energy * effOf(m, bar.T[c]) * w[c];
+      const h2 = Math.max(MIN_THICK, h - dh);
+      if (h2 >= h) continue;
+      const L = Math.log(h / h2);
+      bar.lx[c] *= Math.exp((L * wy) / (wx + wy));
+      bar.ly[c] *= Math.exp((L * wx) / (wx + wy));
+      bar.top[c] -= h - h2;
+      bar.strain[c] += L;
+      damageForStrain(bar, m, c, L, energy, res);
+      res.dh = Math.max(res.dh, h - h2);
+      res.moved = true;
+    }
+    if (tool === "flat") {
+      for (let i = 0; i < nx; i++) {
+        let wc = 0, ec = 0;
+        for (let j = 0; j < ny; j++) { const c = j * nx + i; wc = Math.max(wc, w[c]); ec += effOf(m, bar.T[c]); }
+        if (wc > 0) { bar.warpZ[i] *= 1 - 0.5 * energy * (ec / ny) * wc; res.moved = true; }
+      }
+    }
+    if (res.moved) {
+      settle(bar, old);
+      maybeRemesh(bar);
+    }
+    return res;
+  }
+
+  function damageForStrain(bar, m, c, dStrain, energy, res) {
+    const T = bar.T[c];
+    let d = 0;
+    if (m.key === "bronze") {
+      if (T >= m.hotShort) d = dStrain * 10;
+    } else if (T < m.workCold) {
+      d = dStrain * m.coldDamage * (1 + (m.workCold - T) / 100);
+    }
+    if (d > 0 && addDamage(bar, c, d, energy)) res.cracked = true;
+  }
+
+  // Turn the bar over about its length (as with tongs on the tang): the old top lies on the anvil
+  // and the edges swap sides (j → ny−1−j).
+  function flip(bar) {
+    const { nx, ny } = bar;
+    const P0 = node(bar, 0, ny >> 1), ang0 = bar.colAng[0];
+    for (const k of Object.keys(CELL_FIELDS)) {
+      const a = bar[k];
+      for (let j = 0; j < ny >> 1; j++) for (let i = 0; i < nx; i++) {
+        const c = j * nx + i, d = (ny - 1 - j) * nx + i, t = a[c];
+        a[c] = a[d]; a[d] = t;
+      }
+    }
+    for (let c = 0; c < nx * ny; c++) { const t = bar.top[c]; bar.top[c] = -bar.bot[c]; bar.bot[c] = -t; }
+    bar.flips = (bar.flips || 0) + 1;
+    reconstruct(bar, P0, ang0);
+  }
+  function setEdge(bar, on) { bar.onEdge = !!on; }
+
+  // Keep columns [a, b) and drop the rest (a hardy cut). Keeps the kept part where it was.
+  function sliceColumns(bar, a, b) {
+    const { nx, ny } = bar, nx2 = b - a;
+    const P0 = node(bar, a, ny >> 1), ang0 = bar.colAng[a];
+    const old = {};
+    for (const k of Object.keys(CELL_FIELDS)) old[k] = bar[k];
+    for (const k of Object.keys(COL_FIELDS)) old[k] = bar[k];
+    allocFields(bar, nx2, ny);
+    bar.nx = nx2;
+    for (const k of Object.keys(CELL_FIELDS)) for (let j = 0; j < ny; j++) for (let i = 0; i < nx2; i++) bar[k][j * nx2 + i] = old[k][j * nx + a + i];
+    for (const k of Object.keys(COL_FIELDS)) for (let i = 0; i < nx2; i++) bar[k][i] = old[k][a + i];
+    reconstruct(bar, P0, ang0);
+  }
+
+  // Resample along the bar to nx2 columns, conserving each row's length and each cell's volume.
+  function resampleX(bar, nx2) {
+    const { nx, ny } = bar;
+    const P0 = node(bar, 0, ny >> 1), ang0 = bar.colAng[0];
+    const old = {};
+    for (const k of Object.keys(CELL_FIELDS)) old[k] = bar[k];
+    for (const k of Object.keys(COL_FIELDS)) old[k] = bar[k];
+    const arc = bar.colArc.slice(), L = arc[nx];
+    allocFields(bar, nx2, ny);
+    bar.nx = nx2;
+    for (let i2 = 0; i2 < nx2; i2++) {
+      const a = (i2 / nx2) * L, b = ((i2 + 1) / nx2) * L;
+      for (let j = 0; j < ny; j++) {
+        const acc = {};
+        for (const k of Object.keys(CELL_FIELDS)) acc[k] = CELL_FIELDS[k] === "min" ? Infinity : 0;
+        let len = 0, area = 0, vol = 0, mid = 0;
+        for (let i = 0; i < nx; i++) {
+          const f = Math.max(0, Math.min(b, arc[i + 1]) - Math.max(a, arc[i])) / Math.max(1e-12, arc[i + 1] - arc[i]);
+          if (f <= 0) continue;
+          const c = j * nx + i, l = old.lx[c] * f, ar = l * old.ly[c], h = old.top[c] - old.bot[c];
+          len += l; area += ar; vol += ar * h; mid += ar * 0.5 * (old.top[c] + old.bot[c]);
+          for (const k of Object.keys(CELL_FIELDS)) {
+            const mode = CELL_FIELDS[k];
+            if (mode === "avg") acc[k] += ar * old[k][c];
+            else if (mode === "max") acc[k] = Math.max(acc[k], old[k][c]);
+            else if (mode === "min") acc[k] = Math.min(acc[k], old[k][c]);
+          }
+        }
+        const c2 = j * nx2 + i2;
+        for (const k of Object.keys(CELL_FIELDS)) {
+          const mode = CELL_FIELDS[k];
+          if (mode === "avg") bar[k][c2] = acc[k] / area;
+          else if (mode === "max" || mode === "min") bar[k][c2] = acc[k];
+        }
+        bar.lx[c2] = len;
+        bar.ly[c2] = area / len;
+        const h = vol / area, m0 = mid / area;
+        bar.top[c2] = m0 + h / 2;
+        bar.bot[c2] = m0 - h / 2;
+      }
+      for (const k of Object.keys(COL_FIELDS)) {
+        let acc = 0, wsum = 0;
+        for (let i = 0; i < nx; i++) {
+          const f = Math.max(0, Math.min(b, arc[i + 1]) - Math.max(a, arc[i]));
+          if (f <= 0) continue;
+          if (COL_FIELDS[k] === "max") acc = Math.max(acc, old[k][i]);
+          else { acc += f * old[k][i]; wsum += f; }
+        }
+        bar[k][i2] = COL_FIELDS[k] === "max" ? acc : acc / Math.max(1e-12, wsum);
+      }
+    }
+    reconstruct(bar, P0, ang0);
+  }
+  function maybeRemesh(bar) {
+    const want = Math.max(4, Math.round(barLength(bar) / bar.cellTarget));
+    if (want > bar.nx * 1.4 || want < bar.nx / 1.4) resampleX(bar, want);
+  }
+
+  Object.assign(Forge, {
+    CELL_FIELDS, CELL_DEFAULTS, COL_FIELDS, TOOLS, MIN_THICK,
+    createBar, reconstruct, settle, cellArea, cellCenter, volume, drawnVolume, barLength, barWidth, columnWidth, columnX,
+    centerline, pointAt, curvatureSag, cracks, effOf, strike, flip, setEdge, sliceColumns, resampleX, maybeRemesh, node,
+  });
+})();
+
 // ---------------------------------------------------------------- tests
 const ForgeTests = (() => {
   const tests = [];
@@ -162,6 +613,192 @@ const ForgeTests = (() => {
   add("rng: deterministic", () => {
     const a = Forge.mulberry32(42), b = Forge.mulberry32(42);
     for (let i = 0; i < 5; i++) assert(a() === b());
+  });
+})();
+
+// ---------------------------------------------------------------- tests: bar and strikes
+(() => {
+  const { add, assert } = ForgeTests;
+  const F = Forge;
+  const heat = (bar, T) => bar.T.fill(T);
+  const bar0 = (metal = "c1084", T = 1100, o = {}) => {
+    const b = F.createBar({ metal, length: 300, width: 25, thick: 10, ...o });
+    heat(b, T);
+    return b;
+  };
+  const meanThick = (b) => { let s = 0; for (let c = 0; c < b.nx * b.ny; c++) s += b.top[c] - b.bot[c]; return s / (b.nx * b.ny); };
+  const drawOut = (b, tool = "flat", n = 40) => {
+    for (let k = 0; k < n; k++) {
+      const p = F.pointAt(b, 10 + (k / (n - 1)) * 280, 0);
+      F.strike(b, { tool, x: p[0], y: p[1], energy: 1 });
+      heat(b, 1100);
+    }
+  };
+  const noNaN = (b) => { for (const v of b.nodes) if (!Number.isFinite(v)) return false; return true; };
+  const minArea = (b) => { let m = Infinity; for (let c = 0; c < b.nx * b.ny; c++) m = Math.min(m, F.cellArea(b, c)); return m; };
+
+  add("bar: created flat and consistent", () => {
+    const b = bar0();
+    assert(Math.abs(F.volume(b) - 300 * 25 * 10) < 1, `volume ${F.volume(b)}`);
+    assert(Math.abs(F.barLength(b) - 300) < 0.5 && Math.abs(F.barWidth(b) - 25) < 0.1);
+    assert(Math.abs(F.curvatureSag(b)) < 1e-6);
+  });
+  add("strike: volume conserved", () => {
+    const b = bar0(), v0 = F.volume(b);
+    drawOut(b);
+    const dv = Math.abs(F.volume(b) - v0) / v0;
+    assert(dv < 0.005, `dV ${dv}`);
+  });
+  add("strike: a round face spreads about as much as it lengthens", () => {
+    const b = bar0(), t0 = meanThick(b);
+    drawOut(b);
+    const l = F.barLength(b) / 300 - 1, w = F.barWidth(b) / 25 - 1;
+    assert(meanThick(b) < t0 * 0.85, `thick ${meanThick(b)}`);
+    assert(l > 0.05 && w > 0.05 && l / w > 0.5 && l / w < 2, `length +${l} width +${w}`);
+  });
+  add("strike: drawing out (flat then on edge) lengthens", () => {
+    const b = bar0();
+    for (let pass = 0; pass < 2; pass++) {
+      F.setEdge(b, false); drawOut(b);
+      F.setEdge(b, true); drawOut(b);
+    }
+    const L = F.barLength(b), W = F.barWidth(b);
+    assert(L > 300 * 1.2, `length ${L}`);
+    assert(Math.abs(W / 25 - 1) < 0.25, `width ${W}`);
+  });
+  add("mesh: drawn geometry matches the metal", () => {
+    const b = bar0();
+    drawOut(b);
+    for (let k = 0; k < 20; k++) F.strike(b, { tool: "horn", x: 150, y: 0, energy: 1, side: 1 });
+    const d = Math.abs(F.drawnVolume(b) / F.volume(b) - 1);
+    assert(d < 0.02, `drawn vs metal ${d}`);
+  });
+  add("mesh: flip turns the bar over", () => {
+    const b = bar0();
+    for (let k = 0; k < 30; k++) { const p = F.pointAt(b, 20 + k * 9, 12); F.strike(b, { tool: "flat", x: p[0], y: p[1], energy: 1 }); heat(b, 1100); }
+    const s = F.curvatureSag(b), topEdge = b.top[(b.ny - 1) * b.nx + 20];
+    F.flip(b);
+    assert(Math.abs(F.curvatureSag(b) + s) < 0.5, `sag ${s} → ${F.curvatureSag(b)}`);
+    assert(Math.abs(-b.bot[20] - topEdge) < 1e-9, "the bevelled edge is now on the anvil side at −j");
+  });
+  add("mesh: remesh keeps volume and length", () => {
+    const b = bar0(), v = F.volume(b), L = F.barLength(b);
+    drawOut(b);
+    const v1 = F.volume(b), L1 = F.barLength(b);
+    F.resampleX(b, Math.round(b.nx * 1.7));
+    assert(Math.abs(F.volume(b) / v1 - 1) < 1e-9 && Math.abs(F.barLength(b) / L1 - 1) < 0.01, "resample");
+    assert(Math.abs(v1 / v - 1) < 1e-9 && L1 > L);
+  });
+  add("strike: peen direction", () => {
+    const a = bar0(), b = bar0();
+    drawOut(a, "peenX", 30);
+    drawOut(b, "peenY", 30);
+    const la = F.barLength(a) / 300 - 1, wa = F.barWidth(a) / 25 - 1;
+    const lb = F.barLength(b) / 300 - 1, wb = F.barWidth(b) / 25 - 1;
+    assert(la > wa, `peenX length ${la} width ${wa}`);
+    assert(wb > lb, `peenY length ${lb} width ${wb}`);
+  });
+  add("strike: bevel curves the blade (+y edge convex)", () => {
+    const b = bar0();
+    for (let k = 0; k < 30; k++) {
+      const p = F.pointAt(b, 20 + k * 9, 12);
+      F.strike(b, { tool: "flat", x: p[0], y: p[1], energy: 1 });
+      heat(b, 1100);
+    }
+    const s = F.curvatureSag(b);
+    assert(s > 2, `sag ${s}`);
+  });
+  add("strike: cold barely moves, then cracks", () => {
+    const hot = bar0("c1084", 1100), cold = bar0("c1084", 600);
+    const dh = F.strike(hot, { tool: "flat", x: 150, y: 0, energy: 1 }).dh;
+    const dc = F.strike(cold, { tool: "flat", x: 150, y: 0, energy: 1 }).dh;
+    assert(dc < 0.2 * dh, `cold ${dc} hot ${dh}`);
+    const blowsToCrack = (metal) => {
+      const b = bar0(metal, 600);
+      for (let k = 1; k <= 30; k++) {
+        F.strike(b, { tool: "flat", x: 150, y: 0, energy: 1 });
+        if (F.cracks(b).length) return k;
+      }
+      return 99;
+    };
+    const n84 = blowsToCrack("c1084"), n95 = blowsToCrack("c1095");
+    assert(n84 <= 30, `1084 needed ${n84}`);
+    assert(n95 < n84, `1095 ${n95} vs 1084 ${n84}`);
+  });
+  add("strike: wrought iron splits lengthwise", () => {
+    const b = bar0("wrought", 700);
+    for (let k = 0; k < 30 && !F.cracks(b).length; k++) F.strike(b, { tool: "flat", x: 150, y: 0, energy: 1 });
+    const cr = F.cracks(b);
+    assert(cr.length && cr[0].dir === "x", JSON.stringify(cr[0]));
+  });
+  add("strike: burning", () => {
+    const b = bar0("c1084", 1300);
+    assert(F.strike(b, { tool: "flat", x: 150, y: 0, energy: 1 }).burnt);
+    assert(b.burnt.some((v) => v > 0));
+  });
+  add("strike: bronze works cold, crumbles hot", () => {
+    const b = bar0("bronze", 20);
+    const r = F.strike(b, { tool: "flat", x: 150, y: 0, energy: 1 });
+    assert(r.dh > 0 && Math.max(...b.strain) > 0, "cold bronze moves");
+    const h = bar0("bronze", 750);
+    for (let k = 0; k < 5; k++) F.strike(h, { tool: "flat", x: 150, y: 0, energy: 1 });
+    assert(F.cracks(h).length > 0, "hot-short bronze cracks");
+  });
+  add("strike: hardy cuts off the end", () => {
+    const b = bar0(), v0 = F.volume(b);
+    for (let k = 0; k < 8; k++) F.strike(b, { tool: "hardy", x: 280, y: 0, energy: 1 });
+    const L = F.barLength(b), dv = 1 - F.volume(b) / v0;
+    assert(Math.abs(L - 280) < 10, `length ${L}`);
+    assert(Math.abs(dv - 20 / 300) < 0.03, `volume drop ${dv}`);
+  });
+  add("strike: horn bends without thinning", () => {
+    const b = bar0(), t0 = meanThick(b);
+    for (let k = 0; k < 10; k++) F.strike(b, { tool: "horn", x: 150, y: 0, energy: 1, side: 1 });
+    const s = F.curvatureSag(b);
+    assert(Math.abs(s) > 3, `sag ${s}`);
+    assert(Math.abs(meanThick(b) / t0 - 1) < 0.02, "thickness kept");
+  });
+  add("strike: flat blows straighten warp", () => {
+    const b = bar0("c1084", 900);
+    for (let i = 0; i < b.nx; i++) {
+      const x = F.columnX(b, i);
+      if (Math.abs(x - 150) < 20) b.warpZ[i] = 10;
+    }
+    for (let k = 0; k < 6; k++) for (const x of [135, 150, 165]) F.strike(b, { tool: "flat", x, y: 0, energy: 1 });
+    const m = Math.max(...b.warpZ.map(Math.abs));
+    assert(m < 4, `warp ${m}`);
+  });
+  add("strike: untempered hardened steel cracks", () => {
+    const b = bar0("c1084", 20);
+    b.mart.fill(1);
+    b.temperP.fill(0);
+    F.strike(b, { tool: "flat", x: 150, y: 0, energy: 0.5 });
+    assert(F.cracks(b).length > 0);
+  });
+  add("strike: misses are no-ops", () => {
+    const b = bar0(), v0 = F.volume(b);
+    assert(!F.strike(b, { tool: "flat", x: 150, y: 100, energy: 1 }).moved, "off the bar");
+    assert(!F.strike(b, { tool: "flat", x: 500, y: 0, energy: 1 }).moved, "past the end");
+    assert(F.volume(b) === v0);
+    for (let k = 0; k < 200; k++) { F.strike(b, { tool: "flat", x: 150, y: 0, energy: 1 }); heat(b, 1100); }
+    let mn = Infinity;
+    for (let c = 0; c < b.nx * b.ny; c++) mn = Math.min(mn, b.top[c] - b.bot[c]);
+    assert(mn >= 0.8 - 1e-9, `min thickness ${mn}`);
+    assert(noNaN(b), "NaN in nodes");
+  });
+  add("mesh: never inverts", () => {
+    const b = bar0(), rnd = F.mulberry32(7);
+    const tools = ["flat", "peenX", "peenY", "fuller", "horn"];
+    for (let k = 0; k < 400; k++) {
+      if (rnd() < 0.05) F.flip(b);
+      if (rnd() < 0.05) F.setEdge(b, !b.onEdge);
+      const p = F.pointAt(b, 5 + rnd() * (F.barLength(b) - 10), (rnd() - 0.5) * F.barWidth(b));
+      F.strike(b, { tool: tools[Math.floor(rnd() * tools.length)], x: p[0], y: p[1], energy: 0.2 + 0.8 * rnd(), side: rnd() < 0.5 ? -1 : 1 });
+      heat(b, 1100);
+      assert(noNaN(b), `NaN after ${k}`);
+    }
+    const m = minArea(b);
+    assert(m > 0, `min signed area ${m}`);
   });
 })();
 </script>
