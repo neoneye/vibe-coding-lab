@@ -12,13 +12,55 @@ html, body { margin: 0; height: 100%; background: #0d0b0a; color: #e8dccb; font:
 #viewWrap { position: relative; flex: 1 1 auto; min-height: 0; }
 #view { display: block; width: 100%; height: 100%; }
 #hud { position: absolute; left: 12px; top: 10px; pointer-events: none; font-size: 13px; text-shadow: 0 1px 2px #000; max-width: 60%; }
-#panel { flex: 0 0 340px; overflow-y: auto; padding: 14px 16px; box-sizing: border-box; background: #17130f; border-left: 1px solid #2c241c; }
+#panel { flex: 0 0 340px; overflow-y: auto; padding: 14px 16px 18px; box-sizing: border-box; background: #17130f; border-left: 1px solid #2c241c; }
+#side { flex: 0 0 120px; width: 100%; height: 120px; display: block; background: #120f0c; border-top: 1px solid #2c241c; }
+#hud b { color: #fff; }
+#hud .ok { color: #b8e6a0; } #hud .warn { color: #e8d08a; } #hud .bad { color: #ff9a80; font-weight: 600; }
+#hud .msg { margin-top: 6px; padding: 5px 8px; background: rgba(20, 14, 10, 0.75); border-left: 3px solid #e09a40; border-radius: 3px; }
+h1 { font-size: 19px; margin: 0 0 6px; letter-spacing: 0.02em; color: #f3e6d2; }
+h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: #b9a58c; margin: 16px 0 6px; }
+.intro, .hist, .note, .tip, .foot { margin: 6px 0; color: #c9bba8; }
+.hist { font-size: 12.5px; color: #a89a88; } .note { font-size: 12.5px; color: #e0c48a; } .tip { font-size: 12.5px; color: #a89a88; }
+.foot { font-size: 12px; color: #8d8070; margin-top: 12px; }
+.pick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+.pick label { display: flex; gap: 6px; align-items: center; }
+select, input[type="range"] { max-width: 100%; }
+select, button { font: inherit; font-size: 13px; background: #2a221b; color: #eee1cf; border: 1px solid #4a3c2e; border-radius: 4px; padding: 4px 8px; }
+button { cursor: pointer; } button:hover { background: #3a2e23; } button.on { background: #6b4a26; border-color: #c08a4a; } button.go { background: #7a3e18; border-color: #d0783a; }
+kbd { font: 11px ui-monospace, monospace; padding: 0 3px; border: 1px solid #5a4a3a; border-radius: 3px; color: #d9c8b2; }
+.stations { display: flex; flex-wrap: wrap; gap: 4px; margin: 10px 0 4px; }
+.stations button { flex: 1 1 auto; }
+.btns, .tools { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0; }
+.quench { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 8px; margin: 6px 0; }
+.risk { font-weight: 600; color: #ffb08a; margin: 6px 0; }
+.swatch { display: inline-block; width: 26px; height: 16px; border-radius: 3px; border: 1px solid #555; }
+.steps { padding-left: 20px; margin: 0; }
+.steps li { margin: 3px 0; color: #d8cab8; }
+.steps li.done { color: #8fd28a; }
+.steps li.done summary::after { content: " ✓"; }
+.steps summary { cursor: pointer; }
+.steps details p { margin: 3px 0 6px; font-size: 12.5px; color: #a89a88; }
+.legend { display: block; width: 100%; height: 240px; }
+.chk { display: block; margin: 6px 0; font-size: 13px; }
+#report { position: absolute; inset: 0; background: rgba(8, 6, 5, 0.6); display: flex; align-items: center; justify-content: center; z-index: 5; }
+#report[hidden] { display: none; }
+#report .card { background: #1d1813; border: 1px solid #4a3c2e; border-radius: 8px; padding: 16px 20px; max-width: 560px; max-height: 85%; overflow: auto; box-sizing: border-box; margin: 12px; }
+#report table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 13px; }
+#report td { padding: 3px 6px; border-bottom: 1px solid #2c241c; vertical-align: top; }
+#report td:first-child { color: #a89a88; white-space: nowrap; }
+@media (max-width: 760px) {
+  #app { flex-direction: column; height: auto; min-height: 100%; }
+  #stage { height: 70vh; flex: 0 0 auto; }
+  #panel { flex: 0 0 auto; border-left: none; border-top: 1px solid #2c241c; }
+}
 </style>
 </head>
 <body>
 <div id="app">
   <div id="stage">
     <div id="viewWrap"><canvas id="view"></canvas><div id="hud"></div></div>
+    <canvas id="side"></canvas>
+    <div id="report" hidden></div>
   </div>
   <aside id="panel"></aside>
 </div>
@@ -1392,10 +1434,40 @@ const Forge = {};
     for (const i of cols) for (let j = 0; j < ny; j++) hv.push(Forge.hardnessHV(bar, j * nx + i));
     const med = median(hv);
     if (med > 450) return { result: "springs", reason: `Hardened and tempered steel (median ${Math.round(med)} HV) has a high yield strength: it flexes and springs back true.` };
+    let edge = 0;
+    for (const i of cols) edge = Math.max(edge, Forge.hardnessHV(bar, i), Forge.hardnessHV(bar, (ny - 1) * nx + i));
+    if (edge > 550) return { result: "bent", reason: `A hard edge (${Math.round(edge)} HV) on a soft spine (median ${Math.round(med)} HV): the spine yields and the blade takes a set instead of snapping. Like a real differentially hardened sword, it is straightened afterwards.` };
     return { result: "bent", reason: `Soft metal (median ${Math.round(med)} HV) yields: the blade takes a set and has to be straightened.` };
   }
 
-  Object.assign(Forge, { report, flexTest });
+  // Grind, polish, etch. Grinding takes each cross-section down to a straight bevel (removing the
+  // hammer marks and the scale), polishing removes old oxide colours, and the etch shows what is
+  // underneath: the hamon on hardened steel, the layers on pattern-welded steel.
+  function finish(bar) {
+    const { nx, ny } = bar, N = nx * ny;
+    Forge.CELL_FIELDS.etchDepth = "avg";
+    if (!bar.etchDepth || bar.etchDepth.length !== N) bar.etchDepth = new Float64Array(N);
+    const hash = (c) => { let h = (c * 2654435761) >>> 0; h ^= h >>> 15; h = Math.imul(h, 2246822519) >>> 0; return (h & 0xffff) / 65535; };
+    for (let i = 0; i < nx; i++) {
+      // least-squares line through the top surface across this column
+      let sv = 0, st = 0, svv = 0, svt = 0;
+      for (let j = 0; j < ny; j++) { const v = j - (ny - 1) / 2, t = bar.top[j * nx + i]; sv += v; st += t; svv += v * v; svt += v * t; }
+      const g = (svt - (sv * st) / ny) / (svv - (sv * sv) / ny), t0 = st / ny;
+      for (let j = 0; j < ny; j++) {
+        const c = j * nx + i, h = bar.top[c] - bar.bot[c];
+        const plane = t0 + g * (j - (ny - 1) / 2);
+        const d = Math.min(0.4 * h, Math.max(0, bar.top[c] - plane) + 0.12 + 0.25 * hash(c));
+        bar.top[c] -= d;
+        bar.etchDepth[c] = Math.min(0.999, Math.max(0, (bar.top[c] - bar.bot[c]) / (h)));
+        bar.scale[c] = 0;
+        bar.tmax[c] = Math.min(bar.tmax[c], 20);
+      }
+    }
+    bar.finished = true;
+    bar.log.push("finished");
+  }
+
+  Object.assign(Forge, { report, flexTest, finish });
 })();
 
 // ---------------------------------------------------------------- tests
@@ -2033,6 +2105,11 @@ const ForgeTests = (() => {
     for (let c = 0; c < b.nx * b.ny; c++) b.strain[c] = 0.8;
     assert(F.flexTest(b).result === "bent", F.flexTest(b).reason);
   });
+  add("flex: a clay-hardened katana bends at its soft spine, not because it is soft all through", () => {
+    const { b, sh } = hardened("katana", "c1095", { temper: 200 });
+    const fx = F.flexTest(b, sh);
+    assert(fx.result === "bent" && /hard edge/.test(fx.reason), fx.result + ": " + fx.reason);
+  });
   add("flex: a cracked blade snaps", () => {
     const { b } = hardened("gladius", "c1084", { temper: 300 });
     const c = 3 * b.nx + Math.round(b.nx * 0.5);
@@ -2056,6 +2133,27 @@ const ForgeTests = (() => {
     w.burnt[5 * w.nx + 60] = 1; w.grain.fill(3); w.warpZ[40] = 6;
     const k2 = F.report(w, S("gladius")).flaws.map((f) => f.kind);
     for (const k of ["burnt", "coarseGrain", "warp", "softEdge"]) assert(k2.includes(k), `${k} in ${k2}`);
+  });
+})();
+
+// ---------------------------------------------------------------- tests: finishing
+(() => {
+  const { add, assert } = ForgeTests;
+  const F = Forge;
+  add("finish: grinds off scale, polishes, and exposes the layers unevenly", () => {
+    const sh = F.SHAPES.find((s) => s.key === "viking");
+    const b = F.makeBarFromShape(sh, "pattern");
+    b.scale.fill(0.1);
+    b.tmax.fill(400);
+    for (let c = 0; c < b.nx * b.ny; c++) b.top[c] += 0.4 * Math.sin(c * 0.7);
+    const v0 = F.volume(b);
+    F.finish(b);
+    assert(b.finished && b.scale.every((v) => v === 0), "scale gone");
+    assert(b.tmax.every((v) => v <= 20), "polishing removes old oxide colours");
+    assert(F.volume(b) < v0 && F.volume(b) > 0.85 * v0, "a little metal ground away");
+    const seen = new Set();
+    for (let c = 0; c < b.nx * b.ny; c++) seen.add(F.layerAt(b, c, b.etchDepth[c]));
+    assert(seen.size === 2, "both layer colours show on the ground surface");
   });
 })();
 </script>
@@ -2356,9 +2454,10 @@ function updateBarMesh() {
   const X = (u) => st.x + u - S.slide;
   const pos = barMesh.geometry.attributes.position.array;
   const put = (v, x, y, z) => { pos[3 * v] = x; pos[3 * v + 1] = y; pos[3 * v + 2] = z; };
+  const fo = S.flex && S.flexOffset ? S.flexOffset : null;
   const world = (n, h, i) => edge
     ? [X(loc[2 * n]), st.y + (loc[2 * n + 1] - minV) + wz[i] * 0, -(h - minBot) + 6 + wz[i]]
-    : [X(loc[2 * n]), st.y + (h - minBot) + wz[i], -loc[2 * n + 1]];
+    : [X(loc[2 * n]), st.y + (h - minBot) + wz[i] + (fo ? fo(loc[2 * n]) : 0), -loc[2 * n + 1]];
   for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
     const n = j * (nx + 1) + i;
     put(n, ...world(n, hT[n], i));
@@ -2504,12 +2603,13 @@ function setStation(name, instant = false) {
   S.env.station = STATIONS[name].env;
   const L = F.barLength(S.bar);
   if (name === "anvil") S.slide = Math.min(Math.max(S.slide, 60), L - 60);
-  if (name === "tank" || name === "oven" || name === "vice") S.slide = L / 2;
+  if (name === "tank" || name === "oven") S.slide = L / 2;
+  if (name === "vice") S.slide = Math.max(40, (S.shape.tangEnd / S.shape.length) * L - 15);   // the tang in the jaws
   const st = STATIONS[name];
   // back off far enough that the whole bar fits across the view
   const aspect = Math.max(0.5, camera.aspect || 1.3);
   const fit = (0.62 * Math.max(L, 300)) / (Math.tan((camera.fov * Math.PI) / 360) * aspect);
-  const tx = name === "anvil" || name === "forge" ? st.x : st.x;
+  const tx = name === "vice" ? st.x + L / 2 - S.slide : st.x;   // in the vice, look at the middle of the blade
   cam.goal = { tx, ty: st.y + 20, tz: 0, ...st.cam, dist: Math.max(st.cam.dist, fit), t: instant ? 1 : 0 };
   if (instant) Object.assign(cam, cam.goal);
   emit();
@@ -2753,6 +2853,345 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 
+// ---- panel, legend, side view, dialogs, report ---------------------------------------------------
+const panel = $("panel");
+const M = () => F.METALS[S.bar.metal];
+const fmtT = (T) => `${Math.round(T)} °C`;
+panel.innerHTML = `
+<h1>Sword Smithing</h1>
+<p class="intro">Heat the bar until it glows, hammer it while it is hot, then harden and temper it. The colour of the metal is its temperature.</p>
+<div class="pick"><label>Sword <select id="selShape"></select></label><label>Metal <select id="selMetal"></select></label><button id="btnNew" title="Start again with fresh stock">New bar</button></div>
+<p id="mismatch" class="note"></p>
+<p id="history" class="hist"></p>
+<div id="stations" class="stations"></div>
+<div id="ctl" class="ctl"></div>
+<h2>Steps</h2>
+<ol id="steps" class="steps"></ol>
+<h2>Heat</h2>
+<canvas id="legend" class="legend"></canvas>
+<label class="chk"><input type="checkbox" id="chkThermo"> Thermometer: show °C under the cursor</label>
+<p class="foot">Each blow ≈ 5 real blows; heating and cooling run in real time. Hold <kbd>.</kbd> to fast-forward away from the anvil. Right-drag turns the view, the wheel zooms.</p>`;
+const selShape = $("selShape"), selMetal = $("selMetal");
+for (const sh of F.SHAPES) selShape.add(new Option(sh.name, sh.key));
+for (const m of Object.values(F.METALS)) selMetal.add(new Option(m.name, m.key));
+selShape.onchange = () => { const sh = F.SHAPES.find((s) => s.key === selShape.value); newBar(sh.key, sh.metal); };
+selMetal.onchange = () => newBar(S.shape.key, selMetal.value);
+$("btnNew").onclick = () => newBar(S.shape.key, S.metal);
+$("chkThermo").onchange = (e) => { S.thermometer = e.target.checked; };
+const stationsEl = $("stations");
+for (const [k, st] of Object.entries(STATIONS)) {
+  const b = document.createElement("button");
+  b.textContent = st.label + (k === "forge" || k === "anvil" ? "" : "");
+  b.dataset.st = k;
+  b.onclick = () => setStation(k);
+  stationsEl.appendChild(b);
+}
+const holdButton = (el, on, off) => {
+  el.addEventListener("pointerdown", (e) => { e.preventDefault(); on(); });
+  for (const ev of ["pointerup", "pointerleave", "pointercancel"]) el.addEventListener(ev, off);
+};
+
+function renderControls() {
+  const ctl = $("ctl"), st = S.station, m = M();
+  let h = "";
+  if (st === "forge") {
+    h += `<p class="tip">Drag sideways to slide the bar through the fire; the hottest coals are in the middle.</p>
+      <div class="btns"><button id="bBellows">Bellows <kbd>B</kbd></button><button id="bFF">Fast-forward <kbd>.</kbd></button></div>`;
+    if (m.weldMin) h += `<div class="btns"><button id="bFlux">Flux <kbd>X</kbd></button><button id="bFold">Cut and fold</button></div><p class="tip" id="layers"></p>`;
+  } else if (st === "anvil") {
+    const tools = [["flat", "Flat face", 1], ["peen", "Cross-peen", 2], ["fuller", "Fuller", 3], ["horn", "Horn (bend)", 4], ["hardy", "Hardy (cut)", 5]];
+    h += `<div class="tools">${tools.map(([k, n, d]) => `<button data-tool="${k}" class="${S.tool === k ? "on" : ""}"><kbd>${d}</kbd> ${n}</button>`).join("")}</div>
+      <div class="btns"><button id="bPeen">Peen ${S.peen === "X" ? "across: draws out" : "along: spreads"} <kbd>P</kbd></button></div>
+      <div class="btns"><button id="bFlip">Turn over <kbd>F</kbd></button><button id="bEdge" class="${S.bar.onEdge ? "on" : ""}">On its edge <kbd>E</kbd></button><button id="bBack">Back to the fire <kbd>Space</kbd></button></div>
+      <p class="tip">Click the bar to strike; hold the button longer for a heavier blow. Drag the tongs end or press ←/→ to move the bar along the anvil.</p>`;
+  } else if (st === "tank") {
+    const qs = Object.values(F.QUENCHANTS);
+    h += `<div class="quench">${qs.map((q) => `<label title="${q.note}"><input type="radio" name="qn" value="${q.key}" ${S.quenchant === q.key ? "checked" : ""}> ${q.name}</label>`).join("")}</div>
+      <p class="tip" id="qNote"></p>
+      <div class="pick"><label>Into the tank <select id="qEntry"><option value="tip">tip first, straight down</option><option value="flat">flat, sideways</option></select></label></div>
+      <div class="pick"><label>Clay <select id="qClay"><option value="">none</option><option value="katana">thick on the spine, thin at the edge</option><option value="wash">a thin wash all over</option></select></label></div>
+      <p id="magnet" class="tip"></p><p id="risk" class="risk"></p>
+      <div class="btns"><button id="bHeatQ">Back to the fire</button><button id="bPlunge" class="go">Plunge</button></div>`;
+  } else if (st === "oven") {
+    h += `<div class="pick"><label>Oven <input type="range" id="oT" min="150" max="450" step="10" value="${S.env.ovenT}"> <span id="oTv">${S.env.ovenT} °C</span></label><span id="oTint" class="swatch"></span></div>
+      <div class="pick"><label>Time <select id="oMin"><option>30</option><option selected>60</option><option>120</option></select> minutes</label></div>
+      <div class="btns"><button id="bTemper" class="go">Temper</button></div>
+      <p class="tip">The swatch is the oxide colour polished steel takes at that heat; it shows on the blade only if it has been polished first.</p>`;
+  } else if (st === "vice") {
+    h += `<div class="btns"><button id="bFinish">Grind, polish and etch</button><button id="bReport" class="go">Report</button><button id="bFlex">Flex test</button></div>
+      <p class="tip">The flex test bends the blade in the vice: hardened and tempered steel springs back, soft metal stays bent, brittle steel snaps. It is only a demonstration; the blade is not harmed.</p>`;
+  }
+  ctl.innerHTML = h;
+  const on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
+  if ($("bBellows")) holdButton($("bBellows"), () => F.setBellows(S.env, true), () => F.setBellows(S.env, false));
+  if ($("bFF")) holdButton($("bFF"), () => { S.ff = true; }, () => { S.ff = false; });
+  on("bFlux", () => { if (Math.max(...S.bar.T) > 800) { F.flux(S.bar); say("Flux sprinkled on: it melts into a glaze."); } else say("Flux only melts onto hot steel."); });
+  on("bFold", () => { const r = F.fold(S.bar); say(r.message); if (r.ok) S.slide = F.barLength(S.bar) / 2; emit(); });
+  for (const b of ctl.querySelectorAll("[data-tool]")) b.onclick = () => { S.tool = b.dataset.tool; emit(); };
+  on("bPeen", () => { S.peen = S.peen === "X" ? "Y" : "X"; emit(); });
+  on("bFlip", () => { F.flip(S.bar); say("Turned over."); });
+  on("bEdge", () => { F.setEdge(S.bar, !S.bar.onEdge); emit(); });
+  on("bBack", () => setStation("forge"));
+  on("bHeatQ", () => setStation("forge"));
+  for (const r of ctl.querySelectorAll('input[name="qn"]')) r.onchange = () => { S.quenchant = r.value; updateQuenchInfo(); };
+  if ($("qEntry")) { $("qEntry").value = S.entry; $("qEntry").onchange = (e) => { S.entry = e.target.value; }; }
+  if ($("qClay")) {
+    $("qClay").value = S.clayKind || "";
+    $("qClay").onchange = (e) => { S.clayKind = e.target.value; S.clay = makeClay(S.clayKind); updateQuenchInfo(); };
+  }
+  on("bPlunge", () => { doQuench({}); renderControls(); });
+  if ($("oT")) {
+    const upd = () => { $("oTv").textContent = `${$("oT").value} °C`; const t = F.temperTint(+$("oT").value); $("oTint").style.background = `rgb(${t.map((v) => Math.round(255 * Math.min(1, v))).join(",")})`; };
+    $("oT").oninput = () => { S.env.ovenT = +$("oT").value; upd(); };
+    upd();
+  }
+  on("bTemper", () => doTemper(+$("oT").value, +$("oMin").value));
+  on("bFinish", () => { doFinish(); say("Ground, polished and etched."); });
+  on("bReport", showReport);
+  on("bFlex", startFlex);
+  updateQuenchInfo();
+}
+function makeClay(kind) {
+  if (kind === "katana") return F.clayPreset(S.bar, "katana");
+  if (kind === "wash") return new Float64Array(S.bar.nx * S.bar.ny).fill(0.1);
+  return null;
+}
+function updateQuenchInfo() {
+  if (!$("risk")) return;
+  const m = M(), bar = S.bar, q = F.QUENCHANTS[S.quenchant];
+  $("qNote").textContent = q.note;
+  if (S.clay && S.clay.length !== bar.nx * bar.ny) S.clay = makeClay(S.clayKind);
+  const meanT = bar.T.reduce((a, v) => a + v, 0) / bar.T.length;
+  const magnetic = m.key !== "bronze" && meanT < 770;
+  $("magnet").textContent = m.key === "bronze" ? "Magnet: bronze is never magnetic." : magnetic
+    ? `Magnet: it still sticks (${fmtT(meanT)}). Steel loses its magnetism at about 770 °C, close to where it hardens.`
+    : `Magnet: it no longer sticks (${fmtT(meanT)}). ${m.hardenable ? (meanT > m.quenchAt + 40 ? "Hotter than it needs to be: overheating raises the crack risk." : "Ready to quench.") : ""}`;
+  const r = F.quenchRisk(bar, { quenchant: S.quenchant, clay: S.clay });
+  $("risk").textContent = !m.hardenable ? "This metal does not harden in a quench." : r > 0 ? `Chance of a quench crack: about ${Math.round(r * 100)} %.` : "Not hot enough to harden yet.";
+}
+
+// steps checklist
+function renderSteps() {
+  const ol = $("steps"), ctx = { env: S.env, quenched: S.quenched, tempered: S.tempered, finished: S.finished, history: S.bar.log };
+  const steps = F.stepsFor(S.shape, S.metal);
+  const done = steps.map((st) => { try { return st.done(S.bar, ctx, S.shape); } catch (e) { return false; } });
+  const key = done.join() + steps.length + S.shape.key + S.metal;
+  if (ol.dataset.key === key) return;
+  const open = new Set([...ol.querySelectorAll("details[open]")].map((d) => d.dataset.i));
+  ol.dataset.key = key;
+  ol.innerHTML = steps.map((st, i) => `<li class="${done[i] ? "done" : ""}"><details data-i="${i}" ${open.has(String(i)) ? "open" : ""}><summary>${st.text}</summary><p>${st.why}</p></details></li>`).join("");
+}
+
+// heat legend: a glowing colour bar with the metal's temperatures marked
+const legend = $("legend");
+function drawLegend() {
+  const W = legend.clientWidth, H = 240, dpr = Math.min(2, devicePixelRatio || 1);
+  if (!W) return;
+  if (legend.width !== Math.round(W * dpr)) { legend.width = Math.round(W * dpr); legend.height = Math.round(H * dpr); legend.style.height = H + "px"; }
+  const g = legend.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const m = M(), [t0, t1] = m.key === "bronze" ? [0, 1000] : [400, 1400];
+  const y = (T) => 8 + (H - 16) * (1 - (T - t0) / (t1 - t0));
+  for (let py = 8; py < H - 8; py++) {
+    const T = t0 + (t1 - t0) * (1 - (py - 8) / (H - 16)), c = F.glowColor(T);
+    const base = 0.09;
+    g.fillStyle = `rgb(${c.map((v) => Math.round(255 * Math.min(1, v + base * (1 - v)))).join(",")})`;
+    g.fillRect(6, py, 22, 1);
+  }
+  const marks = [];
+  if (m.key === "bronze") {
+    marks.push([20, 100, "#9fd0ff", "hammer cold"]);
+    marks.push([m.anneal, 650, "#9fe0a0", "anneal"]);
+    marks.push([m.hotShort, null, "#ff8a6a", "hot-short: crumbles"]);
+    marks.push([m.burn, null, "#ff5040", "melts"]);
+  } else {
+    marks.push([m.workCold, m.workHot, "#9fe0a0", `forging ${m.workCold}–${m.workHot}`]);
+    if (m.weldMin) marks.push([m.weldMin, m.burn - 10, "#ffe080", "welding heat"]);
+    marks.push([m.burn, null, "#ff5040", "burns"]);
+    if (m.hardenable) { marks.push([m.quenchAt, null, "#9fd0ff", "quench from here"]); marks.push([m.ac1, null, "#c0b0ff", `critical ${m.ac1}`]); }
+    marks.push([770, null, "#a0a0a0", "magnet lets go"]);
+  }
+  // ranges as brackets beside the bar
+  let bx = 32;
+  for (const [a, b, col] of marks) if (b) { g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); g.moveTo(bx, y(a)); g.lineTo(bx + 4, y(a)); g.lineTo(bx + 4, y(b)); g.lineTo(bx, y(b)); g.stroke(); bx += 6; }
+  // labels, spread so they never overlap
+  const labs = marks.map(([a, b, col, txt]) => ({ y0: b ? y((a + b) / 2) : y(a), col, txt, line: !b })).sort((p, q) => p.y0 - q.y0);
+  let prev = -Infinity;
+  for (const l of labs) { l.y = Math.max(l.y0, prev + 14); prev = l.y; }
+  const over = labs.length ? labs[labs.length - 1].y - (H - 6) : 0;
+  if (over > 0) for (const l of labs) l.y -= over;
+  g.font = "12px system-ui, sans-serif";
+  g.textBaseline = "middle";
+  for (const l of labs) {
+    g.strokeStyle = l.col; g.fillStyle = l.col; g.lineWidth = 1;
+    if (l.line) { g.beginPath(); g.moveTo(4, l.y0); g.lineTo(30, l.y0); g.stroke(); }
+    g.beginPath(); g.moveTo(bx + 2, l.y0); g.lineTo(bx + 10, l.y); g.stroke();
+    g.fillText(l.txt, bx + 13, l.y);
+  }
+  // the bar's temperature now
+  const T = currentT();
+  if (T !== null) {
+    const yy = y(Math.max(t0, Math.min(t1, T)));
+    g.fillStyle = "#fff"; g.beginPath(); g.moveTo(0, yy - 5); g.lineTo(6, yy); g.lineTo(0, yy + 5); g.fill();
+  }
+}
+function hoverCell() { return S.hover ? nearestCell(S.hover) : -1; }
+function currentT() {
+  const c = hoverCell();
+  if (c >= 0) return S.bar.T[c];
+  return Math.max(...S.bar.T);
+}
+function heatStatus(T) {
+  const m = M();
+  if (m.key === "bronze") {
+    if (T >= m.burn) return ["melting!", "bad"];
+    if (T >= m.hotShort) return ["too hot for bronze: it crumbles under the hammer", "bad"];
+    if (T >= m.anneal) return ["annealing heat", "ok"];
+    if (T > 150) return ["warm: let it cool before cold-working", "warn"];
+    return ["cold: right for hammering bronze", "ok"];
+  }
+  if (T >= m.burn) return ["burning! sparks and ruined steel", "bad"];
+  if (m.weldMin && T >= m.weldMin) return ["welding heat", "ok"];
+  if (T >= m.workHot) return ["very hot: soft and moving fast", "ok"];
+  if (T >= m.workCold) return [T > (m.workCold + m.workHot) / 2 ? "good forging heat" : "still in the window, getting stiff", "ok"];
+  if (T > 500) return ["too cold to forge: back in the fire", "bad"];
+  return ["cold", "warn"];
+}
+const hud = $("hud");
+function updateHud() {
+  const st = STATIONS[S.station], m = M();
+  const T = currentT();
+  const [txt, cls] = heatStatus(T);
+  const tool = S.station === "anvil" ? ` · ${S.tool === "peen" ? `cross-peen (${S.peen === "X" ? "across" : "along"})` : S.tool}${S.bar.onEdge ? " · on edge" : ""}` : "";
+  const thermo = S.thermometer && S.hover ? ` · <b>${fmtT(T)}</b>` : "";
+  const magnet = m.key !== "bronze" && S.station === "forge" && Math.min(...S.bar.T.filter((_, c) => true)) >= 770 ? " · non-magnetic" : "";
+  const msg = performance.now() < S.msgUntil ? `<div class="msg">${S.msg}</div>` : "";
+  hud.innerHTML = `<div><b>${st.label}</b>${tool}${S.bar.synthetic ? " · <i>synthetic blade</i>" : ""}</div><div class="${cls}">${S.hover || S.station === "forge" || S.station === "anvil" ? txt : ""}${thermo}${magnet}</div>${msg}`;
+}
+
+// side view: the bar's outline and thickness against the target
+const side = $("side");
+function drawSide() {
+  const W = side.clientWidth, H = side.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);
+  if (!W || !H) return;
+  if (side.width !== Math.round(W * dpr) || side.height !== Math.round(H * dpr)) { side.width = Math.round(W * dpr); side.height = Math.round(H * dpr); }
+  const g = side.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const bar = S.bar, sh = S.shape, pr = F.profile(bar), Lb = F.barLength(bar), Lt = sh.length;
+  const pad = 14, labW = 74, X = Math.max(Lb, Lt) * 1.02;
+  const sx = (x) => labW + (x / X) * (W - labW - pad);
+  const half = (H - 10) / 2, maxW = Math.max(60, ...pr.map((p) => p.w)) * 1.1, maxT = Math.max(12, ...pr.map((p) => p.tmax)) * 1.15;
+  const yo = 6 + half / 2, scaleW = Math.min((half - 8) / maxW, ((W - labW - pad) / X) * 1.0);
+  const yt = 6 + half + half - 4, scaleT = (half - 14) / maxT;
+  g.font = "11px system-ui, sans-serif"; g.fillStyle = "#a89a88"; g.textBaseline = "middle";
+  g.fillText("outline", 8, yo); g.fillText("thickness", 8, yt - half / 2 + 6);
+  g.fillText(`${Math.round(Lb)} / ${Math.round(Lt)} mm`, 8, yo + 14);
+  // bar outline coloured by heat
+  for (const p of pr) {
+    const T = (() => { let s = 0; const i = pr.indexOf(p); for (let j = 0; j < bar.ny; j++) s += bar.T[j * bar.nx + i]; return s / bar.ny; })();
+    const c = F.glowColor(T), lit = c[0] > 0.05;
+    g.fillStyle = lit ? `rgb(${c.map((v) => Math.round(255 * Math.min(1, v))).join(",")})` : "#6d6a66";
+    g.fillRect(sx(p.x0), yo - (p.w / 2) * scaleW, Math.max(1, sx(p.x1) - sx(p.x0) + 0.5), p.w * scaleW);
+    g.fillRect(sx(p.x0), yt - p.tmax * scaleT, Math.max(1, sx(p.x1) - sx(p.x0) + 0.5), p.tmax * scaleT);
+    g.fillStyle = "rgba(0,0,0,0.35)";
+    g.fillRect(sx(p.x0), yt - p.tmin * scaleT, Math.max(1, sx(p.x1) - sx(p.x0) + 0.5), p.tmin * scaleT);
+  }
+  // target as a dashed ghost
+  g.setLineDash([4, 3]); g.strokeStyle = "#8fc8ff"; g.lineWidth = 1.2;
+  g.beginPath();
+  for (let x = 0; x <= Lt; x += 4) { const [lo, up] = F.shapeEdgesAt(sh, x), w = up - lo; const px = sx(x), py = yo - (w / 2) * scaleW; x ? g.lineTo(px, py) : g.moveTo(px, py); }
+  for (let x = Lt; x >= 0; x -= 4) { const [lo, up] = F.shapeEdgesAt(sh, x), w = up - lo; g.lineTo(sx(x), yo + (w / 2) * scaleW); }
+  g.closePath(); g.stroke();
+  g.beginPath();
+  for (let x = 0; x <= Lt; x += 4) { const [lo, up] = F.shapeEdgesAt(sh, x); let t = 0; for (let q = 0; q < 12; q++) t = Math.max(t, F.shapeThickAt(sh, x, lo + ((q + 0.5) * (up - lo)) / 12)); x ? g.lineTo(sx(x), yt - t * scaleT) : g.moveTo(sx(x), yt - t * scaleT); }
+  g.stroke();
+  g.setLineDash([]);
+  g.strokeStyle = "#3a322a"; g.beginPath(); g.moveTo(labW, yt + 0.5); g.lineTo(W - pad, yt + 0.5); g.stroke();
+}
+
+// report and flex test
+const reportEl = $("report");
+function showReport() {
+  const r = F.report(S.bar, S.shape), fx = F.flexTest(S.bar, S.shape), m = M();
+  const hard = (hv, hrc) => (hrc ? `${hrc.toFixed(0)} HRC` : `${Math.round(hv)} HV`);
+  reportEl.innerHTML = `<div class="card"><h2>${S.shape.name} in ${m.name.toLowerCase()}</h2>
+    ${r.synthetic ? `<p class="note">This blade was made by the review shortcut (?stage=), not forged by hand.</p>` : ""}
+    <p>${r.summary}</p>
+    <table><tr><td>Edge hardness</td><td>${hard(r.edgeHV, r.edgeHRC)}</td></tr>
+    <tr><td>Spine hardness</td><td>${hard(r.spineHV, r.spineHRC)}</td></tr>
+    <tr><td>Toughness</td><td>${Math.round(r.toughness * 100)} / 100</td></tr>
+    <tr><td>Shape against the outline</td><td>${r.match.percent.toFixed(0)} % (outline ${Math.round(r.match.outlineIoU * 100)} %, thickness ${Math.round(Math.max(0, 1 - r.match.thicknessErr) * 100)} %)</td></tr>
+    <tr><td>Curve</td><td>${Math.abs(r.sag).toFixed(1)} mm${S.shape.sori ? ` (a katana's sori is about ${S.shape.sori} mm)` : ""}</td></tr>
+    <tr><td>Flex test</td><td>${fx.result}: ${fx.reason}</td></tr>
+    <tr><td>Quench seed</td><td>${r.seed}</td></tr></table>
+    ${r.flaws.length ? `<h3>Flaws</h3><ul>${r.flaws.map((f) => `<li><b>${f.kind}</b> (${f.where}): ${f.text}</li>`).join("")}</ul>` : ""}
+    <div class="btns"><button id="rFlex" class="go">Flex test</button><button id="rClose">Close</button></div></div>`;
+  reportEl.hidden = false;
+  $("rClose").onclick = () => { reportEl.hidden = true; };
+  $("rFlex").onclick = () => { reportEl.hidden = true; startFlex(); };
+}
+function startFlex() {
+  if (S.station !== "vice") setStation("vice");
+  const fx = F.flexTest(S.bar, S.shape);
+  const L = F.barLength(S.bar);
+  S.flex = { t: 0, result: fx.result, reason: fx.reason, tang: (S.shape.tangEnd / S.shape.length) * L, L, breakAt: L * 0.55 };
+  cam.goal = { tx: STATIONS.vice.x + L / 2 - S.slide, ty: STATIONS.vice.y + 60, tz: 0, yaw: 0, pitch: 0.18, dist: Math.max(1400, L * 1.6), t: 0 };
+  say(`Flex test: ${fx.result}. ${fx.reason}`, 6);
+}
+// extra height of column u during the flex animation
+S.flexOffset = (u) => {
+  const fl = S.flex;
+  if (!fl || u <= fl.tang) return 0;
+  const t = fl.t, f = Math.pow((u - fl.tang) / (fl.L - fl.tang), 2);
+  const peak = 0.3 * fl.L;
+  let a;
+  if (t < 1.2) a = peak * (t / 1.2);
+  else if (fl.result === "springs") a = peak * Math.max(0, 1 - (t - 1.2) / 0.25) * Math.cos((t - 1.2) * 18) * Math.exp(-(t - 1.2) * 3);
+  else if (fl.result === "bent") a = peak * (0.35 + 0.65 * Math.max(0, 1 - (t - 1.2) / 0.5));
+  else a = u < fl.breakAt ? peak * Math.max(0, 1 - (t - 1.2) / 0.15) * 0.6 : peak - 4000 * (t - 1.2) * (t - 1.2) - 600 * (t - 1.2);
+  return a * f;
+};
+S.onFrame = [(dt) => {
+  if (S.flex) {
+    const was = S.flex.t;
+    S.flex.t += dt;
+    if (S.flex.result === "snaps" && was < 1.2 && S.flex.t >= 1.2) spawn(sparks, "spark", [STATIONS.vice.x + S.flex.breakAt - S.slide, STATIONS.vice.y + 0.3 * S.flex.L * 0.3, 0], 40, { speed: 0.5 });
+    if (S.flex.t > 4) S.flex = null;
+  }
+}];
+S.openQuench = () => setStation("tank");
+
+let uiTick = 0;
+function uiFrame(dt) {
+  updateHud();
+  uiTick += dt;
+  if (uiTick > 0.25) {
+    uiTick = 0;
+    renderSteps();
+    drawLegend();
+    drawSide();
+    if (S.station === "tank") updateQuenchInfo();
+    const lay = $("layers");
+    if (lay) lay.textContent = `${S.bar.layerCount || 0} layers · ${S.bar.fluxed ? "fluxed" : "no flux"} · ${S.bar.weld.every((v) => v === 1) ? "welded" : S.bar.weld.some((v) => v === -1) ? "delaminated in places" : "not yet welded"}`;
+  }
+}
+S.onFrame.push(uiFrame);
+S.listeners.push(() => {
+  selShape.value = S.shape.key;
+  selMetal.value = S.metal;
+  const m = M();
+  $("history").textContent = S.shape.history;
+  $("mismatch").textContent = S.metal !== S.shape.metal
+    ? `Historically: ${F.METALS[S.shape.metal].name.toLowerCase()}. With ${m.name.toLowerCase()} the steps follow that metal's own process.`
+    : m.history;
+  for (const b of stationsEl.children) b.classList.toggle("on", b.dataset.st === S.station);
+  if (renderControls.last !== S.station + S.tool + S.peen + S.bar.onEdge + S.metal) { renderControls.last = S.station + S.tool + S.peen + S.bar.onEdge + S.metal; renderControls(); }
+  uiTick = 1;
+});
+S.onFrame.renderNow = () => { uiTick = 1; uiFrame(0); };
+
 // ---- debug handle --------------------------------------------------------------------------------
 window.__forge = {
   get bar() { return S.bar; }, get env() { return S.env; }, get shape() { return S.shape; }, S,
@@ -2768,9 +3207,10 @@ window.__forge = {
     return strikeAt({ x: p[0], y: p[1], u: l[0], v: l[1], world: new THREE.Vector3(st.x + l[0] - S.slide, st.y + 8, -l[1]) }, energy);
   },
   step(seconds, dt = 0.05) {
-    for (let t = 0; t < seconds; t += dt) { simulate(dt); animateScene(dt, performance.now()); }
+    for (let t = 0; t < seconds; t += dt) { simulate(dt); animateScene(dt, performance.now()); if (S.flex) S.onFrame[0](dt); }
     updateCamera(1);
     renderFrame();
+    if (S.onFrame.renderNow) S.onFrame.renderNow();
   },
   quench: doQuench, temper: doTemper, finish: doFinish,
   report() { return F.report(S.bar, S.shape); },
