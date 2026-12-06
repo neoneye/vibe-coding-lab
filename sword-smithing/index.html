@@ -39,7 +39,7 @@ const Forge = {};
     c1084: {
       key: "c1084", name: "1084 carbon steel", steel: true, hardenable: true,
       workHot: 1150, workCold: 800, burn: 1250, ac1: 727, ac3: 750, quenchAt: 815,
-      tcrit: 1.5, hvMart: 830, hvSoft: 260, coldDamage: 1, crackFactor: 1.3,
+      tcrit: 1.9, hvMart: 830, hvSoft: 260, coldDamage: 1, crackFactor: 1.3,
       albedo: [0.42, 0.42, 0.43],
       history: "A simple eutectoid steel (0.84% carbon): forgiving to forge and easy to harden in oil. The usual first steel for a new bladesmith.",
     },
@@ -68,7 +68,7 @@ const Forge = {};
     pattern: {
       key: "pattern", name: "Pattern-welded (1084 + 15N20)", steel: true, hardenable: true,
       workHot: 1150, workCold: 800, burn: 1300, weldMin: 1200, ac1: 727, ac3: 750, quenchAt: 815,
-      tcrit: 1.5, hvMart: 830, hvSoft: 260, coldDamage: 1.2, crackFactor: 1.3,
+      tcrit: 1.9, hvMart: 830, hvSoft: 260, coldDamage: 1.2, crackFactor: 1.3,
       albedo: [0.44, 0.44, 0.45],
       history: "Layers of two steels forge-welded, folded and twisted. Migration-era and Viking smiths used it; the etch shows the layers as a pattern.",
     },
@@ -291,7 +291,7 @@ const Forge = {};
 
   // How readily the metal moves at T (1 = best forging heat).
   function effOf(m, T) {
-    if (m.key === "bronze") return 0.6;
+    if (m.key === "bronze") return 0.6;   // see strike(): work hardening lowers it further
     if (T >= m.workHot) return 1;
     if (T >= m.workCold) return 0.35 + (0.65 * (T - m.workCold)) / (m.workHot - m.workCold);
     return Math.max(0.1, 0.35 - (0.25 * (m.workCold - T)) / 150);
@@ -435,7 +435,8 @@ const Forge = {};
       const i = c % nx;
       const wy = Math.min(wyRaw, columnWidth(bar, i));
       const h = bar.top[c] - bar.bot[c];
-      const dh = BLOW_SCALE * 0.4 * energy * effOf(m, bar.T[c]) * w[c];
+      const hardF = m.key === "bronze" ? 1 - 0.5 * (1 - Math.exp(-bar.strain[c] / 0.6)) : 1;
+      const dh = BLOW_SCALE * 0.4 * energy * effOf(m, bar.T[c]) * hardF * w[c];
       const h2 = Math.max(MIN_THICK, h - dh);
       if (h2 >= h) continue;
       const L = Math.log(h / h2);
@@ -466,6 +467,7 @@ const Forge = {};
     let d = 0;
     if (m.key === "bronze") {
       if (T >= m.hotShort) d = dStrain * 10;
+      else if (bar.strain[c] > 1.2) d = dStrain * 2;   // exhausted: anneal before working on
     } else if (T < m.workCold) {
       d = dStrain * m.coldDamage * (1 + (m.workCold - T) / 100);
     }
@@ -678,6 +680,222 @@ const Forge = {};
   }
 
   Object.assign(Forge, { createEnv, setBellows, stepThermal, FIRE_BASE, FIRE_MAX });
+})();
+
+// ---------------------------------------------------------------- heat treatment
+// Austenite forms between Ac1 and Ac3. A quench turns it into martensite where the cell cools
+// through 800 → 500 °C faster than the steel's critical time (t85 = k_quenchant · √thickness, slowed
+// by clay); elsewhere it becomes soft pearlite. Martensite expands about 0.4 % in each direction,
+// which bends a blade with a soft spine (sori). Tempering trades hardness for toughness by the
+// Hollomon–Jaffe parameter P = T(K) · (20 + log10 t[h]). Bronze hardens by cold work and is
+// softened by annealing; so are cold-worked steel and iron.
+(() => {
+  const { METALS, CELL_FIELDS, clamp } = Forge;
+  Object.assign(CELL_FIELDS, { annealT: "avg" });
+
+  const QUENCHANTS = {
+    brine: { key: "brine", name: "Brine", k: 0.15, risk: 0.25, note: "Salt water: the fastest and harshest quench." },
+    water: { key: "water", name: "Water", k: 0.25, risk: 0.15, note: "Fast. Needed by shallow-hardening steels, and it cracks blades." },
+    fastOil: { key: "fastOil", name: "Fast oil", k: 0.6, risk: 0.01, note: "A commercial fast quench oil: hard and safe for 1084." },
+    slowOil: { key: "slowOil", name: "Slow oil", k: 1.2, risk: 0.005, note: "Vegetable oil: gentle, too slow for thick 1095." },
+  };
+  // Rockwell C ↔ Vickers (approximate ASTM E140 values)
+  const HRC_HV = [[20, 238], [25, 266], [30, 302], [35, 345], [40, 392], [45, 446], [50, 513], [55, 595], [60, 697], [62, 746], [64, 800], [65, 832], [66, 865], [67, 900], [68, 940]];
+  function interp(tab, x, a, b) {
+    if (x <= tab[0][a]) return tab[0][b];
+    for (let i = 1; i < tab.length; i++) if (x <= tab[i][a]) {
+      const p = tab[i - 1], q = tab[i];
+      return p[b] + ((q[b] - p[b]) * (x - p[a])) / (q[a] - p[a]);
+    }
+    return tab[tab.length - 1][b];
+  }
+  const hrcToHv = (h) => interp(HRC_HV, h, 0, 1);
+  const hvToHrc = (v) => interp(HRC_HV, v, 1, 0);
+  const P0 = 8130;   // below this the martensite counts as untempered
+
+  function updatePhases(bar, env, dt) {
+    const m = METALS[bar.metal], N = bar.nx * bar.ny;
+    const annealAt = m.key === "bronze" ? m.anneal : 650;
+    for (let c = 0; c < N; c++) {
+      const T = bar.T[c];
+      if (T >= annealAt) {
+        bar.annealT[c] += dt;
+        if (bar.annealT[c] >= 10) { bar.strain[c] = 0; bar.damage[c] = 0; bar.annealT[c] = 0; }
+      } else bar.annealT[c] = 0;
+      if (!m.hardenable) continue;
+      const a = clamp((T - m.ac1) / (m.ac3 - m.ac1));
+      bar.aust[c] = a;
+      if (a > 0) { bar.mart[c] *= 1 - a; bar.temperP[c] *= 1 - a; }
+      if (bar.mart[c] > 0 && T > 100 && T < m.ac1 && dt > 0) {
+        // additivity: the time at T that gives the present P, plus dt
+        const TK = T + 273.15;
+        const teq = bar.temperP[c] > 0 ? Math.pow(10, bar.temperP[c] / TK - 20) : 0;
+        const P = TK * (20 + Math.log10(teq + dt / 3600));
+        if (P > bar.temperP[c]) bar.temperP[c] = P;
+      }
+    }
+  }
+
+  function austenitised(bar) {
+    let n = 0, sumT = 0;
+    for (let c = 0; c < bar.nx * bar.ny; c++) if (bar.aust[c] > 0.05) { n++; sumT += bar.T[c]; }
+    return { frac: n / (bar.nx * bar.ny), meanT: n ? sumT / n : 0 };
+  }
+  function maxSectionRatio(bar) {
+    const { nx, ny } = bar;
+    let r = 1;
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const c = j * nx + i, h = bar.top[c] - bar.bot[c];
+      if (i + 1 < nx) { const d = bar.top[c + 1] - bar.bot[c + 1]; r = Math.max(r, h / d, d / h); }
+      if (j + 1 < ny) { const d = bar.top[c + nx] - bar.bot[c + nx]; r = Math.max(r, h / d, d / h); }
+    }
+    return r;
+  }
+  function quenchRisk(bar, { quenchant, clay = null } = {}) {
+    const m = METALS[bar.metal], q = QUENCHANTS[quenchant];
+    if (!m.hardenable || !q) return 0;
+    updatePhases(bar, null, 0);
+    const au = austenitised(bar);
+    if (au.frac < 0.02) return 0;
+    const section = 1 + 0.5 * Math.max(0, maxSectionRatio(bar) - 2);
+    const overheat = au.meanT > m.quenchAt + 40 ? 2 : 1;
+    const grainF = bar.grain.reduce((a, v) => a + v, 0) / bar.grain.length > 2 ? 1.5 : 1;
+    const clayF = clay && clay.some((v) => v > 0.5) ? 0.6 : 1;
+    return Math.min(0.9, q.risk * m.crackFactor * section * overheat * grainF * clayF);
+  }
+  function addCrackAt(bar, c, len) {
+    bar.crackLen[c] = Math.max(bar.crackLen[c], len);
+    bar.crackDir[c] = 2;
+    bar.damage[c] = Math.max(bar.damage[c], 1);
+  }
+  // the most stressed hardened cell: thin and next to a change of section, near the middle
+  function crackSite(bar, rng) {
+    const { nx, ny } = bar;
+    let best = 0, bs = -1;
+    for (let c = 0; c < nx * ny; c++) {
+      if (bar.mart[c] < 0.5) continue;
+      const i = c % nx, h = bar.top[c] - bar.bot[c];
+      const score = (1 / h) * (1 + 0.5 * Math.sin((Math.PI * (i + 0.5)) / nx)) * (0.8 + 0.4 * rng());
+      if (score > bs) { bs = score; best = c; }
+    }
+    return best;
+  }
+
+  function quench(bar, env, { quenchant = "water", clay = null, entry = "tip", rng = Math.random } = {}) {
+    const m = METALS[bar.metal], q = QUENCHANTS[quenchant], N = bar.nx * bar.ny;
+    updatePhases(bar, env, 0);
+    const res = { hardened: 0, cracked: false, risk: 0, sag: 0, warp: 0, message: "" };
+    const finish = () => {
+      bar.T.fill(60);
+      updatePhases(bar, env, 0);
+      bar.quenchedAt = env ? env.time : 0;
+      bar.quenchedWith = quenchant;
+      bar.delayedChecked = false;
+      bar.log.push(`quench:${quenchant}`);
+      return res;
+    };
+    if (!m.hardenable) {
+      res.message = m.key === "bronze"
+        ? "Bronze does not harden in a quench. Quenching after annealing just cools it; hammer the edges cold to harden them."
+        : "Wrought iron has almost no carbon, so no quench can harden it. It stays soft and tough.";
+      return finish();
+    }
+    const au = austenitised(bar);
+    if (au.frac < 0.02) {
+      res.message = `Too cold to harden: below ${m.ac1} °C the steel has not turned to austenite (a magnet still sticks). Heat it to about ${m.quenchAt} °C first.`;
+      return finish();
+    }
+    res.risk = quenchRisk(bar, { quenchant, clay });
+    const s0 = Forge.curvatureSag(bar), old = bar.nodes.slice();
+    let hard = 0;
+    for (let c = 0; c < N; c++) {
+      const h = bar.top[c] - bar.bot[c], cl = clay ? clay[c] : 0;
+      const t85 = q.k * Math.sqrt(h) * (1 + 3 * cl);
+      const r = t85 / m.tcrit;
+      const f = r <= 0.8 ? 1 : r >= 1.4 ? 0 : (1.4 - r) / 0.6;
+      const mt = bar.aust[c] * f;
+      bar.mart[c] = mt;
+      bar.temperP[c] = 0;
+      if (mt > 0.5) hard++;
+      const e = 1 + 0.004 * mt, mid = 0.5 * (bar.top[c] + bar.bot[c]);
+      bar.lx[c] *= e;
+      bar.ly[c] *= e;
+      bar.top[c] = mid + (h * e) / 2;
+      bar.bot[c] = mid - (h * e) / 2;
+    }
+    Forge.settle(bar, old);
+    const sev = 0.25 / q.k, L = Forge.barLength(bar);
+    const amp = entry === "flat" ? 8 * sev : 0.3 * sev;
+    for (let i = 0; i < bar.nx; i++) bar.warpZ[i] += amp * Math.sin((Math.PI * Forge.columnX(bar, i)) / L);
+    res.hardened = hard / N;
+    res.sag = Forge.curvatureSag(bar) - s0;
+    res.warp = Math.max(...bar.warpZ.map(Math.abs));
+    res.cracked = rng() < res.risk;
+    if (res.cracked && hard > 0) addCrackAt(bar, crackSite(bar, rng), 10 + 20 * rng());
+    res.message = res.hardened > 0.02
+      ? `${Math.round(res.hardened * 100)} % of the blade hardened.` + (res.cracked ? " With a sharp ping, it cracked." : "")
+      : `It cooled too slowly to harden: ${q.name.toLowerCase()} is too gentle for this steel at this thickness.`;
+    bar.quenchRisk = res.risk;
+    return finish();
+  }
+
+  // A water- or brine-quenched blade left untempered can crack on its own minutes later.
+  function checkDelayed(bar, env, rng = Math.random) {
+    const out = { cracked: false };
+    if (bar.delayedChecked || !(bar.quenchedWith === "water" || bar.quenchedWith === "brine")) return out;
+    if (env.time - bar.quenchedAt < 600) return out;
+    bar.delayedChecked = true;
+    let tempered = false;
+    for (let c = 0; c < bar.nx * bar.ny; c++) if (bar.mart[c] > 0.5 && bar.temperP[c] > 9000) { tempered = true; break; }
+    if (tempered || !bar.mart.some((v) => v > 0.5)) return out;
+    if (rng() < (bar.quenchRisk || 0) * 0.5) {
+      addCrackAt(bar, crackSite(bar, rng), 8 + 12 * rng());
+      out.cracked = true;
+      bar.log.push("delayed crack");
+    }
+    return out;
+  }
+
+  function temperedHRC(m, P) {
+    const asq = hvToHrc(m.hvMart);
+    return Math.min(asq, 65 - 0.003 * (P - P0));
+  }
+  function hardnessHV(bar, c) {
+    const m = METALS[bar.metal];
+    if (m.key === "bronze") return m.hvSoft + (m.hvMax - m.hvSoft) * (1 - Math.exp(-bar.strain[c] / 0.6));
+    if (!m.hardenable) return m.hvSoft;
+    const mt = bar.mart[c];
+    return mt * hrcToHv(temperedHRC(m, bar.temperP[c])) + (1 - mt) * m.hvSoft;
+  }
+  function toughness(bar, c) {
+    const m = METALS[bar.metal];
+    if (bar.burnt[c]) return 0.05;
+    let t;
+    if (m.key === "bronze") t = 0.7 - 0.3 * (1 - Math.exp(-bar.strain[c] / 0.6));
+    else if (!m.hardenable) t = 0.9;
+    else {
+      const tm = 0.1 + 0.8 * clamp((bar.temperP[c] - P0) / 5000);
+      t = bar.mart[c] * tm + (1 - bar.mart[c]) * 0.6;
+    }
+    if (bar.grain[c] > 2) t *= 0.6;
+    return t;
+  }
+  // Oxide colour on polished steel by the highest temperature it reached.
+  const TINT = [[150, [0.78, 0.79, 0.8]], [190, [0.86, 0.8, 0.6]], [215, [0.86, 0.7, 0.38]], [240, [0.68, 0.46, 0.25]],
+    [265, [0.55, 0.3, 0.45]], [285, [0.28, 0.25, 0.62]], [305, [0.25, 0.4, 0.72]], [330, [0.48, 0.6, 0.72]], [380, [0.58, 0.6, 0.62]]];
+  function temperTint(T) {
+    if (T <= TINT[0][0]) return TINT[0][1].slice();
+    for (let i = 1; i < TINT.length; i++) if (T <= TINT[i][0]) {
+      const [t0, a] = TINT[i - 1], [t1, b] = TINT[i], f = (T - t0) / (t1 - t0);
+      return [0, 1, 2].map((k) => a[k] + (b[k] - a[k]) * f);
+    }
+    return TINT[TINT.length - 1][1].slice();
+  }
+
+  Object.assign(Forge, {
+    QUENCHANTS, hrcToHv, hvToHrc, updatePhases, quenchRisk, quench, checkDelayed, hardnessHV, toughness,
+    temperedHRC, temperTint, austenitised,
+  });
 })();
 
 // ---------------------------------------------------------------- tests
@@ -995,6 +1213,152 @@ const ForgeTests = (() => {
     const g = Math.max(...b.grain);
     assert(g < 1.5, `grain after normalising ${g}`);
     assert(b.cycles === 3, `cycles ${b.cycles}`);
+  });
+})();
+
+// ---------------------------------------------------------------- tests: heat treatment
+(() => {
+  const { add, assert } = ForgeTests;
+  const F = Forge;
+  // a single-edged test blade: thin edge at −j, thick spine at +j
+  const blade = (metal = "c1095", { length = 700, width = 32, spine = 6, edge = 1 } = {}) => {
+    const b = F.createBar({ metal, length, width, thick: spine });
+    for (let j = 0; j < b.ny; j++) {
+      const t = edge + ((spine - edge) * (j + 0.5)) / b.ny;
+      for (let i = 0; i < b.nx; i++) { const c = j * b.nx + i; b.top[c] = t / 2; b.bot[c] = -t / 2; }
+    }
+    F.settle(b);
+    return b;
+  };
+  const plateB = (metal, thick, o = {}) => F.createBar({ metal, length: 200, width: 30, thick, ...o });
+  const heatTo = (b, T) => { b.T.fill(T); F.updatePhases(b, F.createEnv(), 0); return b; };
+  const mean = (a) => a.reduce((s, v) => s + v, 0) / a.length;
+  const rowMean = (b, field, j) => { let s = 0; for (let i = 0; i < b.nx; i++) s += b[field][j * b.nx + i]; return s / b.nx; };
+  const clayKatana = (b) => { const cl = new Float64Array(b.nx * b.ny); for (let j = 0; j < b.ny; j++) for (let i = 0; i < b.nx; i++) cl[j * b.nx + i] = j >= b.ny / 3 ? 1 : 0.1; return cl; };
+  const Q = (b, quenchant, o = {}) => F.quench(b, F.createEnv(), { quenchant, clay: null, entry: "tip", rng: F.mulberry32(1), ...o });
+
+  add("quench: 1084 hardens in fast oil at 6 mm", () => {
+    const b = heatTo(plateB("c1084", 6), 815);
+    Q(b, "fastOil");
+    assert(mean(b.mart) > 0.9, `mart ${mean(b.mart)}`);
+  });
+  add("quench: 1095 hardens in water, soft core in slow oil", () => {
+    const a = heatTo(plateB("c1095", 6), 800), b = heatTo(plateB("c1095", 6), 800);
+    Q(a, "water"); Q(b, "slowOil");
+    assert(mean(a.mart) > 0.9 && mean(b.mart) < 0.2, `water ${mean(a.mart)} slow oil ${mean(b.mart)}`);
+  });
+  add("quench: 1095 thin edge hardens in fast oil, thick spine doesn't", () => {
+    const b = heatTo(blade("c1095"), 800);
+    Q(b, "fastOil");
+    const e = rowMean(b, "mart", 0), sp = rowMean(b, "mart", b.ny - 1);
+    assert(e > 0.9 && sp < 0.3, `edge ${e} spine ${sp}`);
+  });
+  add("quench: clay gives a hamon", () => {
+    const b = heatTo(blade("c1095"), 800);
+    Q(b, "water", { clay: clayKatana(b) });
+    const e = rowMean(b, "mart", 0), sp = rowMean(b, "mart", b.ny - 1);
+    assert(e > 0.9 && sp < 0.2, `edge ${e} spine ${sp}`);
+  });
+  add("quench: clay gives sori with the edge convex", () => {
+    const b = heatTo(blade("c1095"), 800), s0 = F.curvatureSag(b);
+    Q(b, "water", { clay: clayKatana(b) });
+    const sori = F.curvatureSag(b) - s0;
+    assert(sori < -8 && sori > -30, `sori ${sori} (edge is at −j, so negative = edge convex)`);
+  });
+  add("quench: flat entry warps, tip entry doesn't", () => {
+    const a = heatTo(blade("c1084"), 815), b = heatTo(blade("c1084"), 815);
+    Q(a, "fastOil", { entry: "flat" }); Q(b, "fastOil", { entry: "tip" });
+    const wa = Math.max(...a.warpZ.map(Math.abs)), wb = Math.max(...b.warpZ.map(Math.abs));
+    assert(wa > 3 && wb < 1, `flat ${wa} tip ${wb}`);
+  });
+  add("quench: risk ordering", () => {
+    const b = heatTo(blade("c1095"), 800);
+    const r = (q, o = {}) => F.quenchRisk(b, { quenchant: q, clay: null, entry: "tip", ...o });
+    assert(r("brine") > r("water") && r("water") > r("fastOil") && r("fastOil") > r("slowOil"), "order");
+    const normal = r("water");
+    heatTo(b, 900);
+    assert(Math.abs(r("water") / normal - 2) < 0.01, "overheating doubles it");
+    assert(F.quenchRisk(heatTo(plateB("wrought", 6), 900), { quenchant: "water" }) === 0, "wrought iron can't crack this way");
+    const clayed = heatTo(blade("c1095"), 800);
+    assert(F.quenchRisk(clayed, { quenchant: "water", clay: clayKatana(clayed) }) < normal, "clay lowers it");
+  });
+  add("quench: seeded outcome", () => {
+    const mk = () => heatTo(plateB("c1095", 6, { length: 60 }), 800);
+    const r1 = Q(mk(), "brine", { rng: F.mulberry32(99) }), r2 = Q(mk(), "brine", { rng: F.mulberry32(99) });
+    assert(r1.cracked === r2.cracked, "same seed, same outcome");
+    let n = 0, risk = 0;
+    for (let seed = 1; seed <= 2000; seed++) { const r = Q(mk(), "brine", { rng: F.mulberry32(seed) }); n += r.cracked ? 1 : 0; risk = r.risk; }
+    assert(Math.abs(n / 2000 - risk) < 0.03, `rate ${n / 2000} risk ${risk}`);
+  });
+  add("quench: nothing to harden", () => {
+    for (const [metal, T] of [["wrought", 900], ["bronze", 600], ["c1084", 650]]) {
+      const b = heatTo(plateB(metal, 6), T);
+      const r = Q(b, "water");
+      assert(Math.max(...b.mart) === 0 && r.hardened === 0 && r.message.length > 0, `${metal} ${r.message}`);
+    }
+  });
+  add("phases: reheating wipes the hardening", () => {
+    const b = heatTo(plateB("c1084", 6), 815);
+    Q(b, "fastOil");
+    heatTo(b, 800);
+    const env = F.createEnv(); env.station = "air";
+    for (let t = 0; t < 300 && Math.max(...b.T) > 300; t += 0.1) F.stepThermal(b, env, 0.1);
+    assert(Math.max(...b.mart) < 0.01, `mart ${Math.max(...b.mart)}`);
+  });
+  add("temper: hardness falls with temperature", () => {
+    const hrc = (T) => {
+      const b = heatTo(plateB("c1084", 6, { length: 60 }), 815);
+      Q(b, "fastOil");
+      const env = F.createEnv(); env.station = "oven"; env.ovenT = T;
+      b.T.fill(T);
+      for (let t = 0; t < 3600; t += 1) { b.T.fill(T); F.updatePhases(b, env, 1); }
+      return F.hvToHrc(F.hardnessHV(b, (b.ny >> 1) * b.nx + 3));
+    };
+    const h2 = hrc(200), h3 = hrc(300), h4 = hrc(400);
+    assert(h2 >= 60 && h2 <= 62, `200 °C: ${h2}`);
+    assert(h3 >= 54 && h3 <= 56, `300 °C: ${h3}`);
+    assert(h4 >= 48 && h4 <= 51, `400 °C: ${h4}`);
+  });
+  add("temper: untempered martensite is brittle", () => {
+    const b = heatTo(plateB("c1084", 6, { length: 60 }), 815);
+    Q(b, "fastOil");
+    const c = (b.ny >> 1) * b.nx + 3;
+    assert(F.toughness(b, c) < 0.15, `untempered ${F.toughness(b, c)}`);
+    for (let t = 0; t < 3600; t += 1) { b.T.fill(300); F.updatePhases(b, F.createEnv(), 1); }
+    assert(F.toughness(b, c) > 0.4, `tempered ${F.toughness(b, c)}`);
+  });
+  add("temper: delayed cracking after a water quench left untempered", () => {
+    let n = 0;
+    for (let seed = 1; seed <= 400; seed++) {
+      const b = heatTo(plateB("c1095", 6, { length: 60 }), 800), env = F.createEnv();
+      const r = F.quench(b, env, { quenchant: "brine", clay: null, entry: "tip", rng: F.mulberry32(seed) });
+      if (r.cracked) continue;
+      env.time += 700;
+      if (F.checkDelayed(b, env, F.mulberry32(seed + 7)).cracked) n++;
+    }
+    assert(n > 10, `delayed cracks ${n}`);
+  });
+  add("temper: colours run straw → blue", () => {
+    const [s, p, bl] = [F.temperTint(210), F.temperTint(270), F.temperTint(300)];
+    assert(s[0] > s[2] + 0.2, "straw is yellowish");
+    assert(bl[2] > bl[0], "blue at 300 °C");
+    assert(p[0] > p[1] && p[2] > p[1], "purple at 270 °C");
+  });
+  add("bronze: work-hardens cold, annealing resets it", () => {
+    const b = plateB("bronze", 6);
+    const c = (b.ny >> 1) * b.nx + Math.round(b.nx / 2);
+    const hv0 = F.hardnessHV(b, c);
+    for (let k = 0; k < 6; k++) F.strike(b, { tool: "flat", x: 100, y: 0, energy: 0.6 });
+    const hv1 = F.hardnessHV(b, c);
+    assert(hv0 < 100 && hv1 > 150, `HV ${hv0} → ${hv1}`);
+    const env = F.createEnv(); env.station = "air";
+    for (let t = 0; t < 12; t += 0.1) { b.T.fill(600); F.stepThermal(b, env, 0.1); }
+    assert(F.hardnessHV(b, c) < 100, `annealed ${F.hardnessHV(b, c)}`);
+  });
+  add("bronze: cold-worked too far without annealing, it cracks", () => {
+    const b = plateB("bronze", 6);
+    for (let k = 0; k < 40 && !F.cracks(b).length; k++) F.strike(b, { tool: "flat", x: 100, y: 0, energy: 1 });
+    assert(F.cracks(b).length > 0);
   });
 })();
 </script>
