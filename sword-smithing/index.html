@@ -355,6 +355,16 @@ const Forge = {};
     if (!onBar || total < 0.05) return res;
     const old = bar.nodes.slice();
 
+    // flux burns off on a blow below 1000 °C
+    if (bar.fluxed) {
+      let hot = 0, n = 0;
+      for (let c = 0; c < N; c++) if (w[c] > 0.2) { hot += bar.T[c]; n++; }
+      if (n && hot / n < 1000) bar.fluxed = false;
+    }
+    // forge welding: a blow at welding heat on fluxed, clean steel sets the weld
+    if (m.weldMin && tool !== "hardy" && tool !== "horn") {
+      for (let c = 0; c < N; c++) if (w[c] > 0.05 && bar.weld[c] === 0 && bar.fluxed && bar.T[c] >= m.weldMin) bar.weld[c] = 1;
+    }
     // brittle or burning, whatever the tool
     for (let c = 0; c < N; c++) {
       if (w[c] < 0.2) continue;
@@ -418,6 +428,7 @@ const Forge = {};
           bar.top[c] = mid + h / 2;
           bar.bot[c] = mid - h / 2;
           bar.strain[c] += -Math.log(f);
+          unwelded(bar, m, c, -Math.log(f));
           damageForStrain(bar, m, c, -Math.log(f), energy, res);
         }
         res.moved = true;
@@ -444,6 +455,8 @@ const Forge = {};
       bar.ly[c] *= Math.exp((L * wx) / (wx + wy));
       bar.top[c] -= h - h2;
       bar.strain[c] += L;
+      unwelded(bar, m, c, L);
+      if (m.weldMin) bar.layerWarp[c] += 0.6 * L * (w[c] - 0.5);
       damageForStrain(bar, m, c, L, energy, res);
       res.dh = Math.max(res.dh, h - h2);
       res.moved = true;
@@ -462,6 +475,12 @@ const Forge = {};
     return res;
   }
 
+  // Working an unwelded stack shears the layers apart: past 10 % strain it delaminates for good.
+  function unwelded(bar, m, c, dStrain) {
+    if (!m.weldMin || bar.weld[c] !== 0) return;
+    bar.unweld[c] += dStrain;
+    if (bar.unweld[c] > 0.1) bar.weld[c] = -1;
+  }
   function damageForStrain(bar, m, c, dStrain, energy, res) {
     const T = bar.T[c];
     let d = 0;
@@ -663,6 +682,7 @@ const Forge = {};
       if (Forge.updatePhases) Forge.updatePhases(bar, env, h);
     }
     env.time += dt;
+    if (bar.fluxed) { bar.fluxAge = (bar.fluxAge || 0) + dt; if (bar.fluxAge > 60) bar.fluxed = false; }
     // a normalising cycle completes when the whole bar is back below 500 °C
     if (m.steel) {
       let maxT = -Infinity, minPeak = Infinity, maxPeak = -Infinity;
@@ -896,6 +916,80 @@ const Forge = {};
     QUENCHANTS, hrcToHv, hvToHrc, updatePhases, quenchRisk, quench, checkDelayed, hardnessHV, toughness,
     temperedHRC, temperTint, austenitised,
   });
+})();
+
+// ---------------------------------------------------------------- pattern welding
+// A billet of alternating 1084 (dark after etching) and 15N20 (bright, with nickel) layers. Flux
+// keeps the surfaces clean; a blow at welding heat sets the weld. Folding halves the length,
+// doubles the thickness and the layer count, and leaves a fresh seam that needs welding.
+(() => {
+  const { CELL_FIELDS } = Forge;
+  Object.assign(CELL_FIELDS, { weld: "min", unweld: "avg", layerWarp: "avg" });
+
+  function createBillet({ layers = 7, width = 40, layerThick = 3, length = 120 } = {}) {
+    const bar = Forge.createBar({ metal: "pattern", length, width, thick: layers * layerThick });
+    bar.layerCount = layers;
+    return bar;
+  }
+  function flux(bar) { bar.fluxed = true; bar.fluxAge = 0; bar.log.push("flux"); }
+
+  function fold(bar) {
+    const N = bar.nx * bar.ny;
+    let minT = Infinity, welded = 0, delam = 0;
+    for (let c = 0; c < N; c++) { minT = Math.min(minT, bar.T[c]); welded += bar.weld[c] === 1; delam += bar.weld[c] === -1; }
+    if (bar.metal !== "pattern") return { ok: false, message: "Only a layered billet is folded." };
+    if (delam) return { ok: false, message: "Part of the billet has delaminated; folding would trap the open seam." };
+    if (welded < N) return { ok: false, message: "Weld the whole billet first: flux it and strike it at welding heat." };
+    if (minT < 900) return { ok: false, message: "Too cold to fold: bring it back to a bright orange heat." };
+    const n = Math.max(2, Math.ceil(bar.nx / 2));
+    Forge.resampleX(bar, 2 * n);
+    const { ny } = bar, nx = 2 * n;
+    const P0 = Forge.node(bar, 0, ny >> 1), ang0 = bar.colAng[0];
+    const old = {};
+    for (const k of Object.keys(CELL_FIELDS)) old[k] = bar[k];
+    const oldCol = { warpZ: bar.warpZ, cut: bar.cut };
+    for (const k of Object.keys(CELL_FIELDS)) bar[k] = new Float64Array(n * ny);
+    bar.warpZ = new Float64Array(n);
+    bar.cut = new Float64Array(n);
+    bar.nodes = new Float64Array((n + 1) * (ny + 1) * 2);
+    bar.colArc = new Float64Array(n + 1);
+    bar.colAng = new Float64Array(n + 1);
+    bar.nx = n;
+    for (let j = 0; j < ny; j++) for (let i = 0; i < n; i++) {
+      const a = j * nx + i, b = j * nx + (nx - 1 - i), c = j * n + i;
+      const Aa = old.lx[a] * old.ly[a], Ab = old.lx[b] * old.ly[b];
+      const Va = Aa * (old.top[a] - old.bot[a]), Vb = Ab * (old.top[b] - old.bot[b]);
+      for (const k of Object.keys(CELL_FIELDS)) {
+        const mode = CELL_FIELDS[k];
+        bar[k][c] = mode === "max" ? Math.max(old[k][a], old[k][b]) : mode === "min" ? Math.min(old[k][a], old[k][b]) : 0.5 * (old[k][a] + old[k][b]);
+      }
+      bar.lx[c] = 0.5 * (old.lx[a] + old.lx[b]);
+      bar.ly[c] = (0.5 * (Aa + Ab)) / bar.lx[c];
+      const h = (Va + Vb) / (bar.lx[c] * bar.ly[c]);
+      bar.top[c] = h / 2;
+      bar.bot[c] = -h / 2;
+      bar.layerWarp[c] = 0.5 * (old.layerWarp[a] - old.layerWarp[b]);
+      bar.weld[c] = 0;
+      bar.unweld[c] = 0;
+    }
+    for (let i = 0; i < n; i++) { bar.warpZ[i] = 0.5 * (oldCol.warpZ[i] + oldCol.warpZ[nx - 1 - i]); bar.cut[i] = 0; }
+    Forge.reconstruct(bar, P0, ang0);
+    Forge.maybeRemesh(bar);
+    bar.layerCount *= 2;
+    bar.fluxed = false;
+    bar.log.push(`fold:${bar.layerCount}`);
+    return { ok: true, message: `Folded: ${bar.layerCount} layers. Flux and weld the new seam.` };
+  }
+
+  // 1 = bright 15N20 layer, 0 = dark 1084, at a fractional depth through the cell (0 = anvil side).
+  function layerAt(bar, c, depthFrac) {
+    const n = bar.layerCount || 1;
+    const ph = depthFrac * n + bar.layerWarp[c];
+    return ((Math.floor(ph) % 2) + 2) % 2;
+  }
+  const resample = (bar, nx) => Forge.resampleX(bar, nx);
+
+  Object.assign(Forge, { createBillet, flux, fold, layerAt, resample });
 })();
 
 // ---------------------------------------------------------------- tests
@@ -1359,6 +1453,68 @@ const ForgeTests = (() => {
     const b = plateB("bronze", 6);
     for (let k = 0; k < 40 && !F.cracks(b).length; k++) F.strike(b, { tool: "flat", x: 100, y: 0, energy: 1 });
     assert(F.cracks(b).length > 0);
+  });
+})();
+
+// ---------------------------------------------------------------- tests: pattern welding
+(() => {
+  const { add, assert } = ForgeTests;
+  const F = Forge;
+  const billet = (T = 1250) => { const b = F.createBillet({ layers: 7, width: 40, layerThick: 3, length: 120 }); b.T.fill(T); return b; };
+  const sweep = (b, T, energy = 0.5, passes = 2) => {
+    for (let p = 0; p < passes; p++) for (let k = 0; k <= 12; k++) {
+      for (const v of [-12, 0, 12]) {
+        const q = F.pointAt(b, 5 + (k / 12) * (F.barLength(b) - 10), v);
+        F.strike(b, { tool: "flat", x: q[0], y: q[1], energy });
+      }
+      b.T.fill(T);
+    }
+  };
+  const weldAll = (b) => { b.T.fill(1250); F.flux(b); sweep(b, 1250, 0.3, 1); };
+  const count = (a, v) => a.reduce((n, x) => n + (x === v ? 1 : 0), 0);
+
+  add("weld: hot and fluxed, the layers weld", () => {
+    const b = billet(1250);
+    F.flux(b);
+    sweep(b, 1250, 0.3, 1);
+    assert(count(b.weld, 1) === b.weld.length, `welded ${count(b.weld, 1)} of ${b.weld.length}`);
+    assert(count(b.weld, -1) === 0);
+  });
+  add("weld: without flux, or below welding heat, the layers come apart", () => {
+    const a = billet(1250);
+    sweep(a, 1250, 1, 3);
+    assert(count(a.weld, -1) > 0, "no flux");
+    const b = billet(1120);
+    F.flux(b);
+    sweep(b, 1120, 1, 3);
+    assert(count(b.weld, -1) > 0, "too cold");
+  });
+  add("fold: needs a sound weld, doubles the layers, conserves metal", () => {
+    const b = billet(1250);
+    assert(!F.fold(b).ok, "unwelded billet can't be folded");
+    weldAll(b);
+    const v = F.volume(b), L = F.barLength(b), n = b.layerCount;
+    const r = F.fold(b);
+    assert(r.ok, r.message);
+    assert(b.layerCount === 2 * n, `layers ${b.layerCount}`);
+    assert(Math.abs(F.volume(b) / v - 1) < 0.01, `volume ${F.volume(b) / v}`);
+    assert(Math.abs(F.barLength(b) / (L / 2) - 1) < 0.08, `length ${F.barLength(b)} vs ${L / 2}`);
+    assert(b.weld.every((x) => x === 0), "the new seam needs welding");
+  });
+  add("fold: the mesh stays valid after 3 folds and drawing out", () => {
+    const b = billet(1250);
+    for (let k = 0; k < 3; k++) { weldAll(b); assert(F.fold(b).ok); }
+    weldAll(b);
+    sweep(b, 1150, 1, 3);
+    let m = Infinity;
+    for (let c = 0; c < b.nx * b.ny; c++) m = Math.min(m, F.cellArea(b, c));
+    assert(m > 0 && b.layerCount === 56, `area ${m} layers ${b.layerCount}`);
+  });
+  add("layers: alternate through the thickness", () => {
+    const b = billet();
+    let changes = 0, prev = F.layerAt(b, 0, 0.001);
+    for (let k = 1; k <= 700; k++) { const v = F.layerAt(b, 0, Math.min(0.999, k / 700)); if (v !== prev) changes++; prev = v; }
+    assert(changes === b.layerCount - 1, `changes ${changes}`);
   });
 })();
 </script>
