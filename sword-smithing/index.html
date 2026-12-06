@@ -1324,6 +1324,79 @@ const Forge = {};
   Object.assign(Forge, { SHAPES, stepsFor, shapeEdgesAt, shapeThickAt, shapeVolume, makeBarFromShape, createForShape, shapeMatch, measure, profile, clayPreset, fullerDepth });
 })();
 
+// ---------------------------------------------------------------- report and flex test
+(() => {
+  const { METALS } = Forge;
+  const bladeCols = (bar, sh) => {
+    const L = Forge.barLength(bar), tangX = sh ? (sh.tangEnd / sh.length) * L : 0.2 * L, out = [];
+    for (let i = 0; i < bar.nx; i++) if (Forge.columnX(bar, i) > tangX) out.push(i);
+    return out;
+  };
+  const median = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; };
+
+  function report(bar, sh) {
+    const m = METALS[bar.metal], { nx, ny } = bar, cols = bladeCols(bar, sh);
+    const single = sh && sh.single;
+    const edgeRows = single ? [0] : [0, ny - 1], spineRows = single ? [ny - 1] : [(ny >> 1) - 1, ny >> 1];
+    const avgHV = (rows) => { let s = 0, n = 0; for (const i of cols) for (const j of rows) { s += Forge.hardnessHV(bar, j * nx + i); n++; } return n ? s / n : 0; };
+    const edgeHV = avgHV(edgeRows), spineHV = avgHV(spineRows);
+    const hrc = (hv) => (hv >= Forge.hrcToHv(20) ? Forge.hvToHrc(hv) : null);
+    let tough = 0, nt = 0;
+    for (const i of cols) for (let j = 0; j < ny; j++) { tough += Forge.toughness(bar, j * nx + i); nt++; }
+    const flaws = [];
+    const where = (c) => `${Math.round(Forge.columnX(bar, c % nx))} mm from the tang end`;
+    const cr = Forge.cracks(bar);
+    if (cr.length) {
+      const worst = cr.reduce((a, b) => (b.len > a.len ? b : a));
+      flaws.push({ kind: "crack", where: where(worst.j * nx + worst.i), text: `${cr.length > 1 ? cr.length + " cracks" : "A crack"}, the worst ${Math.round(worst.len)} mm long${worst.dir === "x" ? ", split along the iron's fibres" : ""}.` });
+    }
+    const burntC = bar.burnt.findIndex((v) => v > 0);
+    if (burntC >= 0) flaws.push({ kind: "burnt", where: where(burntC), text: m.key === "bronze" ? "Part of it melted in the fire." : "Burnt steel: overheated until the grain boundaries oxidised. It is weak and cannot be repaired, only cut off." });
+    const g = bar.grain.reduce((a, v) => a + v, 0) / bar.grain.length;
+    if (m.steel && g > 2) flaws.push({ kind: "coarseGrain", where: "throughout", text: "Coarse grain from long soaks at high heat: tougher steel needs normalising cycles before the quench." });
+    const del = bar.weld.findIndex((v) => v === -1);
+    if (del >= 0) flaws.push({ kind: "delamination", where: where(del), text: "Delaminated layers: a weld made too cold, or without flux, has opened." });
+    const warp = Math.max(0, ...Array.from(bar.warpZ, Math.abs)), sag = Forge.curvatureSag(bar);
+    if (warp > 2) flaws.push({ kind: "warp", where: "along the blade", text: `Warped ${warp.toFixed(1)} mm out of flat.` });
+    if (!(sh && sh.single) && Math.abs(sag) > 3) flaws.push({ kind: "warp", where: "along the blade", text: `Bent ${Math.abs(sag).toFixed(0)} mm sideways.` });
+    if (m.hardenable && edgeHV < Forge.hrcToHv(50)) flaws.push({ kind: "softEdge", where: "the edge", text: bar.log.some((l) => l.startsWith("quench")) ? "The edge did not harden: the quench was too slow or too cold." : "Never hardened: the steel is still soft." });
+    if (m.key === "bronze" && edgeHV < 150) flaws.push({ kind: "softEdge", where: "the edge", text: "The edges were not work-hardened: hammer them cold." });
+    let untemp = false;
+    for (let c = 0; c < nx * ny && !untemp; c++) if (bar.mart[c] > 0.5 && bar.temperP[c] < 9000) untemp = true;
+    if (untemp) flaws.push({ kind: "untempered", where: "the hardened steel", text: "Untempered martensite: hard, and brittle as glass." });
+    const match = sh ? Forge.shapeMatch(bar, sh) : null;
+    const eh = hrc(edgeHV);
+    const summary = flaws.length
+      ? `${flaws.length === 1 ? "One flaw" : flaws.length + " flaws"}: ${flaws.map((f) => f.kind).join(", ")}. Edge ${eh ? eh.toFixed(0) + " HRC" : Math.round(edgeHV) + " HV"}.`
+      : `A sound blade. Edge ${eh ? eh.toFixed(0) + " HRC" : Math.round(edgeHV) + " HV"}, spine ${hrc(spineHV) ? hrc(spineHV).toFixed(0) + " HRC" : Math.round(spineHV) + " HV"}.`;
+    return {
+      edgeHV, spineHV, edgeHRC: eh, spineHRC: hrc(spineHV), toughness: nt ? tough / nt : 0,
+      match, flaws, seed: bar.seed, synthetic: !!bar.synthetic, summary, sag, warp,
+    };
+  }
+
+  function flexTest(bar, sh) {
+    const { nx, ny } = bar, cols = bladeCols(bar, sh);
+    for (const i of cols) {
+      let len = 0;
+      for (let j = 0; j < ny; j++) len += bar.crackLen[j * nx + i];
+      if (len > 0.3 * Forge.columnWidth(bar, i)) return { result: "snaps", reason: `It breaks at the crack ${Math.round(Forge.columnX(bar, i))} mm along.` };
+    }
+    for (const i of cols) for (let j = 0; j < ny; j++) if (bar.burnt[j * nx + i]) return { result: "snaps", reason: "It breaks where the steel was burnt." };
+    const jm = ny >> 1;
+    for (const i of cols) for (const j of [jm - 1, jm]) {
+      if (Forge.toughness(bar, j * nx + i) < 0.2) return { result: "snaps", reason: "Untempered martensite through the middle of the blade: it shatters like glass." };
+    }
+    const hv = [];
+    for (const i of cols) for (let j = 0; j < ny; j++) hv.push(Forge.hardnessHV(bar, j * nx + i));
+    const med = median(hv);
+    if (med > 450) return { result: "springs", reason: `Hardened and tempered steel (median ${Math.round(med)} HV) has a high yield strength: it flexes and springs back true.` };
+    return { result: "bent", reason: `Soft metal (median ${Math.round(med)} HV) yields: the blade takes a set and has to be straightened.` };
+  }
+
+  Object.assign(Forge, { report, flexTest });
+})();
+
 // ---------------------------------------------------------------- tests
 const ForgeTests = (() => {
   const tests = [];
@@ -1921,6 +1994,67 @@ const ForgeTests = (() => {
     const rowMart = (j) => { let s = 0, n = 0; for (let i = 0; i < b.nx; i++) if (F.columnX(b, i) > sh.tangEnd) { s += b.mart[j * b.nx + i]; n++; } return s / n; };
     assert(rowMart(0) > 0.9 && rowMart(b.ny - 1) < 0.2, `edge ${rowMart(0)} spine ${rowMart(b.ny - 1)}`);
     assert(sori < -6, `sori ${sori} (edge at −j convex)`);
+  });
+})();
+
+// ---------------------------------------------------------------- tests: report and flex test
+(() => {
+  const { add, assert } = ForgeTests;
+  const F = Forge;
+  const S = (k) => F.SHAPES.find((s) => s.key === k);
+  const hardened = (key, metal, { temper = null, quenchant } = {}) => {
+    const sh = S(key), b = F.makeBarFromShape(sh, metal), m = F.METALS[metal], env = F.createEnv();
+    b.T.fill(m.quenchAt || 800);
+    F.quench(b, env, { quenchant: quenchant || (sh.quench && sh.quench.quenchant) || "fastOil", clay: F.clayPreset(b, sh.quench && sh.quench.clay), entry: "tip", rng: () => 0.999 });
+    if (temper) for (let t = 0; t < 3600; t += 2) { b.T.fill(temper); F.updatePhases(b, env, 2); }
+    b.T.fill(20);
+    return { b, sh };
+  };
+
+  add("flex: wrought iron bends and stays bent", () => {
+    const b = F.makeBarFromShape(S("latene"), "wrought");
+    assert(F.flexTest(b).result === "bent", F.flexTest(b).reason);
+  });
+  add("flex: untempered 1084 snaps", () => {
+    const { b } = hardened("gladius", "c1084");
+    assert(F.flexTest(b).result === "snaps", F.flexTest(b).reason);
+  });
+  add("flex: 1084 tempered at 300 °C springs back", () => {
+    const { b } = hardened("gladius", "c1084", { temper: 300 });
+    assert(F.flexTest(b).result === "springs", F.flexTest(b).reason);
+  });
+  add("flex: unhardened 1084 bends", () => {
+    const b = F.makeBarFromShape(S("gladius"), "c1084");
+    assert(F.flexTest(b).result === "bent", F.flexTest(b).reason);
+  });
+  add("flex: bronze bends", () => {
+    const b = F.makeBarFromShape(S("leaf"), "bronze");
+    for (let c = 0; c < b.nx * b.ny; c++) b.strain[c] = 0.8;
+    assert(F.flexTest(b).result === "bent", F.flexTest(b).reason);
+  });
+  add("flex: a cracked blade snaps", () => {
+    const { b } = hardened("gladius", "c1084", { temper: 300 });
+    const c = 3 * b.nx + Math.round(b.nx * 0.5);
+    b.crackLen[c] = 25; b.crackDir[c] = 2;
+    assert(F.flexTest(b).result === "snaps", F.flexTest(b).reason);
+  });
+  add("report: a clay-quenched katana has a hard edge and a soft spine", () => {
+    const { b, sh } = hardened("katana", "c1095", { temper: 200 });
+    const r = F.report(b, sh);
+    assert(r.edgeHRC > 55 && (r.spineHRC === null || r.spineHRC < 30), `edge ${r.edgeHRC} spine ${r.spineHRC}`);
+    assert(r.synthetic === true && r.summary.length > 10 && r.match.percent > 80);
+  });
+  add("report: lists the flaws", () => {
+    const { b, sh } = hardened("gladius", "c1084");
+    const kinds = F.report(b, sh).flaws.map((f) => f.kind);
+    assert(kinds.includes("untempered"), kinds.join());
+    const v = F.createBillet(); v.T.fill(1120);
+    for (let k = 0; k < 12; k++) F.strike(v, { tool: "flat", x: 10 + k * 8, y: 0, energy: 1 });
+    assert(F.report(v, S("viking")).flaws.some((f) => f.kind === "delamination"), "delamination");
+    const w = F.makeBarFromShape(S("gladius"), "c1084");
+    w.burnt[5 * w.nx + 60] = 1; w.grain.fill(3); w.warpZ[40] = 6;
+    const k2 = F.report(w, S("gladius")).flaws.map((f) => f.kind);
+    for (const k of ["burnt", "coarseGrain", "warp", "softEdge"]) assert(k2.includes(k), `${k} in ${k2}`);
   });
 })();
 </script>
