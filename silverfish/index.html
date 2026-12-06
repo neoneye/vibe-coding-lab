@@ -43,6 +43,7 @@
   .stage { position: relative; aspect-ratio: 16 / 10; border-radius: 6px; overflow: hidden; background: #050505; box-shadow: 0 2px 18px rgba(0,0,0,.6); touch-action: pan-y; }
   .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   .scalebar { position: absolute; left: 14px; bottom: 12px; color: #e8e8e6; font: 12px system-ui, sans-serif; text-shadow: 0 1px 2px #000; pointer-events: none; }
+  .scalebar small { display: block; margin-top: 5px; font-size: 11px; opacity: 0.85; }
   .scalebar i { display: block; height: 4px; border: 1.5px solid #e8e8e6; border-top: 0; margin-top: 2px; box-shadow: 0 1px 2px #000; }
   .err { position: absolute; inset: 0; display: grid; place-items: center; color: #ddd; padding: 20px; text-align: center; background: #222; }
   .readout { font-size: 12.5px; color: var(--ink-2); margin-top: 8px; min-height: 2.6em; }
@@ -90,7 +91,7 @@
 <main>
 <header>
   <h1>Silverfish</h1>
-  <p>Silverfish and their relatives, built from their parts and seen up close: the flat, tapering body of overlapping plates covered in silvery scales, the long sweeping antennae, the three tails, the six legs. Start from a real species, change anything, and watch it explore, dart and freeze, squeeze into the gap under a cover, or, if it is a bristletail, jump. Put a crowd of them in the room and switch the light on. The camera sits at their level with a slight fish-eye lens and the shallow depth of field of a macro photo.</p>
+  <p>Silverfish and their relatives, built from their parts and seen up close: the flat, tapering body of overlapping plates covered in silvery scales, the long sweeping antennae, the three tails, the six legs. Start from a real species, change anything, and watch it explore, dart and freeze, squeeze into the gap under a cover, or, if it is a bristletail, jump. Put a crowd of them in the room and switch the light on. The camera sits at their level with a slight fish-eye lens and the shallow depth of field of a macro photo. Small cubes and spheres of a round size (shown by the scale bar) lie on the ground for reference: the animals really are that flat and wide.</p>
 </header>
 <div class="work">
   <div class="stagecol">
@@ -115,7 +116,7 @@
     </div>
     <div class="stage" id="stage">
       <canvas id="cv" role="img" aria-label="Silverfish in 3D"></canvas>
-      <div class="scalebar" id="scalebar"><span id="scaleTxt">10 mm</span><i id="scaleLine" style="width:80px"></i></div>
+      <div class="scalebar" id="scalebar"><span id="scaleTxt">10 mm</span><i id="scaleLine" style="width:80px"></i><small id="propTxt"></small></div>
       <div class="err" id="err" hidden></div>
     </div>
     <div class="readout" id="readout">Loading three.js…</div>
@@ -132,6 +133,7 @@
     </details>
     <details open id="viewGroup"><summary>View</summary>
       <label class="chk"><input type="checkbox" id="dof" checked> Macro depth of field</label>
+      <label class="chk" title="Cubes and spheres of a round size scattered on the ground. They show the true proportions (the picture is not stretched; only the slight fish-eye bends the edges) and give a sense of scale."><input type="checkbox" id="props" checked> Cubes and spheres for scale</label>
       <label class="sl"><span>Fish-eye <output id="fishOut"></output></span><input type="range" id="fish" min="0" max="1" step="0.01" value="0.45" aria-label="Fish-eye strength"></label>
       <label class="sl"><span>Field of view <output id="fovOut"></output></span><input type="range" id="fov" min="25" max="100" step="1" value="55" aria-label="Field of view"></label>
       <label class="sl"><span>Camera distance <output id="distOut"></output></span><input type="range" id="dist" min="-1.5" max="2.5" step="0.05" value="0" aria-label="Camera distance"></label>
@@ -351,7 +353,7 @@ const SilverfishCore = (() => {
   }
 
   // ---- world -------------------------------------------------------------------------------------
-  function makeWorld(A, scene, n = 1, seed = 7, gap = 1.5) {
+  function makeWorld(A, scene, n = 1, seed = 7, gap = 1.5, withProps = true) {
     const L = A.L, r = rng(seed * 13 + 1), R = L * Math.max(6, 2.3 * Math.sqrt(n));
     const stones = [], shelters = [];
     const outdoor = scene === "forest" || scene === "shore" || scene === "cave";
@@ -375,6 +377,22 @@ const SilverfishCore = (() => {
       }
       for (const st of stones) { st.cs = Math.cos(st.rot); st.sn = Math.sin(st.rot); }
     }
+    // reference cubes and spheres, a round size in mm, so the eye can judge proportions and scale
+    const props = [], cand = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50];
+    const propSize = cand.reduce((a, b) => Math.abs(Math.log(b / (0.13 * L))) < Math.abs(Math.log(a / (0.13 * L))) ? b : a);
+    if (withProps) {
+      const pr = rng(seed * 7 + 11), want = Math.min(60, Math.round(R * R / (1.4 * L * L)));
+      for (let tries = 0; props.length < want && tries < 600; tries++) {
+        const near = props.length < 4, a = pr() * TAU, d = near ? (1.4 + 1.2 * pr()) * L : Math.sqrt(pr()) * 0.9 * R;
+        const x = Math.cos(a) * d, z = Math.sin(a) * d, sz = propSize * (pr() < 0.25 ? 2 : 1), rad = sz * 0.75;
+        if (shelters.some(sh => { const dx = x - sh.x, dz = z - sh.z, u = dx * sh.c + dz * sh.s, v = -dx * sh.s + dz * sh.c; return Math.abs(u) < sh.hx + rad + 0.3 * L && Math.abs(v) < sh.hz + rad + 0.3 * L; })) continue;
+        if (stones.some(st => Math.hypot(x - st.x, z - st.z) < st.a + rad + 0.2 * L)) continue;
+        if (props.some(q => Math.hypot(x - q.x, z - q.z) < (q.s + sz) * 0.75 + 0.6 * L)) continue;
+        if (Math.hypot(x, z) < 1.2 * L) continue;
+        props.push({ kind: props.length % 2 ? "sphere" : "cube", x, z, s: sz, rot: pr() * Math.PI, y0: 0 });
+      }
+      for (const q of props) { q.cs = Math.cos(q.rot); q.sn = Math.sin(q.rot); }
+    }
     const k1 = 1.9 / L, k2 = 4.7 / L;
     const amp = { bathroom: 0.002, library: 0.015, floor: 0.004, forest: 0.05, shore: 0.06, cave: 0.07 }[scene] * L;
     const tile = 10 * L, groutW = 0.2 * L, plank = 12 * L, plankGap = 0.12 * L;
@@ -389,7 +407,7 @@ const SilverfishCore = (() => {
       }
       return h;
     }
-    function height(x, z) {
+    function terrain(x, z) {   // the ground and stones, without the reference props
       let h = base(x, z);
       for (const st of stones) {
         const dx = x - st.x, dz = z - st.z; if (dx * dx + dz * dz > st.a * st.a) continue;
@@ -398,14 +416,25 @@ const SilverfishCore = (() => {
       }
       return h;
     }
+    function height(x, z) {
+      let h = terrain(x, z);
+      for (const q of props) {
+        const dx = x - q.x, dz = z - q.z; if (dx * dx + dz * dz > q.s * q.s) continue;
+        if (q.kind === "cube") { const u = dx * q.cs + dz * q.sn, v = -dx * q.sn + dz * q.cs; if (Math.abs(u) <= q.s / 2 && Math.abs(v) <= q.s / 2 && q.y0 + q.s > h) h = q.y0 + q.s; }
+        else { const r = q.s / 2, d2 = dx * dx + dz * dz; if (d2 < r * r) { const y = q.y0 + r + Math.sqrt(r * r - d2); if (y > h) h = y; } }
+      }
+      return h;
+    }
     for (const sh of shelters) sh.y0 = height(sh.x, sh.z);
+    for (const q of props) q.y0 = base(q.x, q.z);
+    function propAt(x, z, margin = 0) { for (const q of props) if (Math.hypot(x - q.x, z - q.z) < q.s * 0.72 + margin) return q; return null; }
     function shelterAt(x, z, margin = 0) {
       for (const sh of shelters) { const dx = x - sh.x, dz = z - sh.z, u = dx * sh.c + dz * sh.s, v = -dx * sh.s + dz * sh.c; if (Math.abs(u) < sh.hx + margin && Math.abs(v) < sh.hz + margin) return sh; }
       return null;
     }
     function ceil(x, z) { const sh = shelterAt(x, z); return sh ? sh.y0 + sh.gap : Infinity; }
     function normal(x, z, e = L * 0.01) { const hx = height(x + e, z) - height(x - e, z), hz = height(x, z + e) - height(x, z - e); return norm([-hx, 2 * e, -hz]); }
-    return { L, scene, R, n, gap, stones, shelters, height, ceil, shelterAt, normal, cover: COVER[scene], outdoor };
+    return { L, scene, R, n, gap, stones, shelters, props, propSize, height, terrain, ceil, shelterAt, propAt, normal, cover: COVER[scene], outdoor };
   }
   function setGap(world, gap) { world.gap = gap; for (const sh of world.shelters) sh.gap = gap; }
 
@@ -529,6 +558,10 @@ const SilverfishCore = (() => {
     // heading: towards turnTo, wander noise, away from the edge, covers (unless hiding) and other animals
     if (sim.turnTo !== null) { const e = wrapA(sim.turnTo - sim.psi); turn += clamp(e * 9, -9, 9); if (Math.abs(e) < 0.02) sim.turnTo = mode === "hide" ? sim.turnTo : null; }
     const [hx, hz] = sim.chain[0];
+    if (vt > 0) {   // walk round the reference cubes and spheres (also when hiding)
+      const q = w.propAt(hx + Math.cos(sim.psi) * 0.5 * L, hz + Math.sin(sim.psi) * 0.5 * L, 0.25 * L);
+      if (q) { const e = wrapA(Math.atan2(hz - q.z, hx - q.x) - sim.psi); turn += Math.sign(e || 1) * 7; }
+    }
     if (steer && vt > 0) {
       const s = sim.t * 0.8 + sim.noise;
       if (mode === "explore") turn += 1.4 * (0.6 * Math.sin(s * 0.9) + 0.4 * Math.sin(s * 2.3 + 1)) * Math.min(1, 30 / Math.max(P.walk, 1)) ;
@@ -692,14 +725,19 @@ const SilverfishCore = (() => {
   }
 
   function curve(base, f, u, r, yaw0, pitch0, length, n, bendYaw, droop, wob, w, rad, ceilFn) {
-    const pts = [base.slice()]; let p = base;
-    const seg = length / n;
+    let p = base.slice(); const g0 = w.height(p[0], p[2]) + rad; if (p[1] < g0) p[1] = g0;   // the root rides over a prop it brushes
+    const pts = [p]; const seg = length / n;
     for (let k = 1; k <= n; k++) {
       const t = k / n;
       const yaw = yaw0 + bendYaw * t + wob(t), pitch = pitch0 - droop * Math.pow(t, 1.4);
       const d = norm(add(add(mul(f, Math.cos(pitch) * Math.cos(yaw)), mul(r, Math.cos(pitch) * Math.sin(yaw))), mul(u, Math.sin(pitch))));
-      p = madd(p, d, seg);
-      const g = w.height(p[0], p[2]) + rad * (1 - 0.6 * t); if (p[1] < g) p = [p[0], g, p[2]];
+      const prev = p; p = madd(p, d, seg);
+      let g = w.height(p[0], p[2]) + rad * (1 - 0.6 * t);
+      for (let it = 0; it < 4 && p[1] < g; it++) {   // lifted by the ground or a prop: keep the link length
+        p = madd(prev, norm(sub([p[0], g, p[2]], prev)), seg); g = w.height(p[0], p[2]) + rad * (1 - 0.6 * t);
+      }
+      if (p[1] < g) { const upP = [prev[0], prev[1] + seg, prev[2]];   // against a prop's side: bend up along it
+        p = upP[1] >= w.height(upP[0], upP[2]) + rad * (1 - 0.6 * t) ? upP : [p[0], g, p[2]]; }
       const c = ceilFn(p[0], p[2]) - rad; if (p[1] > c) p = [p[0], Math.max(g, c), p[2]];
       pts.push(p);
     }
@@ -748,15 +786,15 @@ const SilverfishCore = (() => {
   }
 
   // ---- a group of animals in one world -----------------------------------------------------------
-  function createSwarm(Pin, scene, n = 1, seed = 7, gap = 1.5, keep = null) {
-    const P = validate(Pin), A = anatomy(P), world = makeWorld(A, scene, n, seed, gap);
+  function createSwarm(Pin, scene, n = 1, seed = 7, gap = 1.5, keep = null, props = true) {
+    const P = validate(Pin), A = anatomy(P), world = makeWorld(A, scene, n, seed, gap, props);
     const r = rng(seed * 31 + 5), sims = [];
     for (let i = 0; i < n; i++) {
       let start = [0, 0, 0], psi = 0.3;
       if (keep && keep[i]) { start = keep[i].start; psi = keep[i].psi; }
       else if (i > 0) for (let k = 0; k < 40; k++) {
         const a = r() * TAU, d = Math.sqrt(r()) * 0.75 * world.R; start = [Math.cos(a) * d, 0, Math.sin(a) * d]; psi = r() * TAU;
-        if (!world.shelterAt(start[0], start[2], A.L * 1.2) && Math.hypot(start[0], start[2]) > 1.5 * A.L) break;
+        if (!world.shelterAt(start[0], start[2], A.L * 1.2) && !world.propAt(start[0], start[2], A.L * 0.6) && Math.hypot(start[0], start[2]) > 1.5 * A.L) break;
       }
       sims.push(create(P, A, world, { start, psi, seed: seed * 1000 + i * 17 + 1, hero: i === 0 }));
     }
@@ -855,6 +893,18 @@ const SilverfishCore = (() => {
         const p = s.chain[0].slice(); for (let i = 0; i < 60; i++) step(s, 1 / 60);
         return Math.hypot(p[0] - s.chain[0][0], p[1] - s.chain[0][1]) < 1e-6 ? true : "moved while hidden";
       });
+      T("reference cubes and spheres: round sizes, solid, and walked round", () => {
+        for (const s0 of SPECIES) {
+          const sw = createSwarm(s0.P, s0.scene, 1, 7, 2), w = sw.world;
+          if (w.props.length < 6) return s0.id + " only " + w.props.length + " props";
+          if (![0.1, 0.2, 0.5, 1, 2, 5, 10].includes(w.propSize)) return "size " + w.propSize;
+          for (const q of w.props) { const top = w.height(q.x, q.z) - q.y0; const want = q.kind === "cube" ? q.s : q.s; if (Math.abs(top - want) > 1e-6) return q.kind + " top " + top; }
+        }
+        const sw = swarm("lepisma", "dart"), s = sw.sims[0]; let on = 0, n = 0;
+        for (let i = 0; i < 1800; i++) { step(s, 1 / 60); for (const k of [2, 6]) { n++; if (s.world.propAt(s.chain[k][0], s.chain[k][1])) on++; } }
+        if (on / n > 0.02) return "body over a prop " + (100 * on / n).toFixed(1) + "% of the time";
+        return createSwarm(sp("lepisma"), "bathroom", 1, 7, 2, null, false).world.props.length === 0 ? true : "props not switched off";
+      });
       T("a cover lower than the body keeps it out", () => {
         const sp0 = SPECIES.find(q => q.id === "petrobius"), A = anatomy(validate(sp0.P)), sw = createSwarm(sp0.P, "shore", 1, 7, 0.5 * A.hmax), s = sw.sims[0];
         setSwarmMode(sw, "hide"); for (let i = 0; i < 1200; i++) { step(s, 1 / 60); for (const q of s.chain) if (s.world.shelterAt(q[0], q[1], -0.05 * A.L)) return "got under a too-low cover"; }
@@ -929,7 +979,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 const C = SilverfishCore, V = C.v, NSEG = C.NSEG;
 const $ = id => document.getElementById(id);
 const Q = new URLSearchParams(location.search);
-const st = { P: null, speciesId: "lepisma", scene: "bathroom", n: 1, gap: 1.5, mode: "explore", cam: "face", paused: false, slow: 0, fish: 0.45, fov: 55, zoom: 1, dof: true, light: true, seed: 7 };
+const st = { P: null, speciesId: "lepisma", scene: "bathroom", n: 1, gap: 1.5, mode: "explore", cam: "face", paused: false, slow: 0, fish: 0.45, fov: 55, zoom: 1, dof: true, light: true, seed: 7, props: true };
 let sw = null;
 const hero = () => sw.sims[0];
 
@@ -1103,6 +1153,11 @@ function scaleCanvas(P) {
 
 // ---------- world meshes --------------------------------------------------------------------------
 let worldGroup = null, worldKey = "";
+const worldKeyOf = w => `${w.scene}|${w.R}|${w.gap}|${st.seed}|${w.props.length}`;
+function updatePropLabel() {
+  const w = sw.world, s = w.propSize, txt = s < 1 ? `${+(s * 1000).toPrecision(3)} µm` : `${+s.toPrecision(3)} mm`;
+  $("propTxt").textContent = w.props.length ? `cubes and spheres: ${txt} and ${s < 0.5 ? `${+(2 * s * 1000).toPrecision(3)} µm` : `${+(2 * s).toPrecision(3)} mm`}` : "";
+}
 const disposeLater = [];
 function disposeGroup(gr) { if (!gr) return; scene.remove(gr); disposeLater.push(gr); }
 function flushDispose() { while (disposeLater.length) { const gr = disposeLater.pop(); gr.traverse(o => { if (o.geometry && !o.userData.sharedGeo) o.geometry.dispose(); if (o.material && !o.userData.sharedMat) [].concat(o.material).forEach(m => { for (const k of ["map", "bumpMap", "roughnessMap"]) if (m[k] && m[k].userData.own) m[k].dispose(); m.dispose(); }); }); } }
@@ -1115,7 +1170,7 @@ function buildWorld() {
   const geo = new THREE.PlaneGeometry(2 * G, 2 * G, n, n); geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position, uv = geo.attributes.uv;
   const T = { bathroom: 10 * L, library: 60, floor: 12 * L, forest: 6 * L, shore: 8 * L, cave: 8 * L }[kind];
-  for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i); pos.setY(i, w.height(x, z)); uv.setXY(i, x / T, -z / T); }
+  for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i); pos.setY(i, w.terrain(x, z)); uv.setXY(i, x / T, -z / T); }
   geo.computeVertexNormals();
   const sc = sceneCanvas(kind);
   const map = ownTex(sc.c), bump = ownTex(sc.c, false);
@@ -1151,8 +1206,22 @@ function buildWorld() {
     const cp = new THREE.Mesh(new THREE.PlaneGeometry(2 * sh.hx * 1.25, 2 * sh.hz * 1.35), new THREE.MeshBasicMaterial({ map: ownTex(contactC(), false), transparent: true, depthWrite: false, opacity: 0.9 }));
     cp.rotation.x = -Math.PI / 2; cp.rotation.z = -sh.ang; cp.position.set(sh.x, sh.y0 + 0.004 * L, sh.z); worldGroup.add(cp);
   }
+  // reference cubes and spheres of a round size: true shapes show the picture is not stretched
+  if (w.props.length) {
+    const cube = new THREE.BoxGeometry(1, 1, 1), ball = new THREE.SphereGeometry(0.5, 48, 32), edges = new THREE.EdgesGeometry(cube);
+    const cm = new THREE.MeshStandardMaterial({ color: 0xd6d3cc, roughness: 0.75 }), bm = new THREE.MeshStandardMaterial({ color: 0x8fa7bd, roughness: 0.55 }), em = new THREE.LineBasicMaterial({ color: 0x3a3833 });
+    for (const q of w.props) {
+      const me = new THREE.Mesh(q.kind === "cube" ? cube : ball, q.kind === "cube" ? cm : bm);
+      me.scale.setScalar(q.s); me.position.set(q.x, q.y0 + q.s / 2, q.z); me.rotation.y = -q.rot; me.castShadow = me.receiveShadow = true;
+      me.userData.sharedGeo = me.userData.sharedMat = true; worldGroup.add(me);
+      if (q.kind === "cube") { const ln = new THREE.LineSegments(edges, em); ln.userData.sharedGeo = ln.userData.sharedMat = true; me.add(ln); }
+    }
+    const holder = new THREE.Group(); holder.visible = false; worldGroup.add(holder);   // so the shared pieces are disposed with the world
+    for (const [g, m] of [[cube, cm], [ball, bm], [edges, em]]) holder.add(g === edges ? new THREE.LineSegments(g, m) : new THREE.Mesh(g, m));
+  }
   scene.background.set(BGC[kind]); scene.fog.color.set(BGC[kind]); scene.fog.density = 0.36 / w.R;
-  worldKey = `${kind}|${w.R}|${w.gap}|${st.seed}`;
+  worldKey = worldKeyOf(w);
+  updatePropLabel();
 }
 
 // ---------- animal geometry -----------------------------------------------------------------------
@@ -1596,13 +1665,12 @@ function rebuild(fresh) {
   const old = sw;
   let keep = null;
   if (old && !fresh) { const k = C.anatomy(st.P).L / old.A.L; keep = old.sims.map(s => ({ start: [s.chain[0][0] * k, 0, s.chain[0][1] * k], psi: s.psi })); }
-  sw = C.createSwarm(st.P, st.scene, st.n, st.seed, st.gap, keep);
+  sw = C.createSwarm(st.P, st.scene, st.n, st.seed, st.gap, keep, st.props);
   sw.light = st.light;
   C.setSwarmMode(sw, st.mode);
   if (st.mode === "hide") for (const s of sw.sims) s.panic = st.light;
   C.stepSwarm(sw, 1 / 60);
-  const wk = `${sw.world.scene}|${sw.world.R}|${sw.world.gap}|${st.seed}`;
-  if (wk !== worldKey) { buildWorld(); clearSkins(); }
+  if (worldKeyOf(sw.world) !== worldKey) { buildWorld(); clearSkins(); }
   if (old && old.A.L !== sw.A.L) clearSkins();
   buildAnimals();
   updateMeshes();
@@ -1662,6 +1730,7 @@ $("fov").addEventListener("input", e => { st.fov = +e.target.value; outs(); });
 $("slow").addEventListener("input", e => { st.slow = +e.target.value; outs(); });
 $("dist").addEventListener("input", e => { st.zoom = Math.pow(2, +e.target.value); outs(); });
 $("dof").addEventListener("change", e => { st.dof = e.target.checked; });
+$("props").addEventListener("change", e => { st.props = e.target.checked; rebuild(false); });
 $("pause").addEventListener("click", () => { st.paused = !st.paused; $("pause").textContent = st.paused ? "Play" : "Pause"; });
 $("moult").addEventListener("click", moult);
 $("save").addEventListener("click", () => { updateMeshes(); render(); const a = document.createElement("a"); a.href = cv.toDataURL("image/png"); a.download = (st.speciesId || "my-silverfish") + ".png"; a.click(); });
@@ -1687,6 +1756,7 @@ if (Q.get("cam")) st.cam = Q.get("cam");
 if (Q.get("fish")) st.fish = +Q.get("fish");
 if (Q.get("zoom")) st.zoom = +Q.get("zoom");
 if (Q.get("dof") === "0") st.dof = false;
+if (Q.get("props") === "0") { st.props = false; $("props").checked = false; }
 if (Q.get("seed")) st.seed = +Q.get("seed") || 7;
 syncPanel(); outs();
 rebuild(true);
@@ -1739,6 +1809,11 @@ if (/[?&]selftest\b/.test(location.search)) (async () => {
   notes.jump = W.hero.lastJump && +W.hero.lastJump.distBL.toFixed(2); check(notes.jump > 2, "bristletail jump " + notes.jump);
   const coreOk = SilverfishCore.Tests.run(() => {}); check(coreOk, "SilverfishCore tests failed");
   W.setSpecies("lepisma"); W.setMode("explore"); W.setCam("face");
+  await act("props off and on", () => {
+    const n0 = W.sw.world.props.length; check(n0 >= 6, "only " + n0 + " props"); check(/cubes and spheres: \d/.test($("propTxt").textContent), "no prop label");
+    $("props").checked = false; $("props").dispatchEvent(new Event("change")); W.pump(10, 1 / 30); check(W.sw.world.props.length === 0 && !$("propTxt").textContent, "props did not switch off");
+    $("props").checked = true; $("props").dispatchEvent(new Event("change")); W.pump(10, 1 / 30); check(W.sw.world.props.length === n0, "props did not come back");
+  });
   const res = { ok: !errors.length, actions, notes, errors: errors.slice(0, 20), ua: navigator.userAgent };
   document.title = `SELFTEST ${res.ok ? "PASS" : "FAIL"}`;
   const mm = location.search.match(/[?&]report=([^&]+)/);
