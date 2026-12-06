@@ -429,7 +429,7 @@ const Forge = {};
     for (let c = 0; c < N; c++) {
       if (w[c] < 0.2) continue;
       if (bar.T[c] > m.burn) { bar.burnt[c] = 1; res.burnt = true; }
-      if (bar.mart[c] > 0.5 && bar.temperP[c] < 9000 && bar.T[c] < 300) {
+      if (bar.mart[c] > 0.5 && bar.temperP[c] < Forge.P0 && bar.T[c] < 300) {
         if (addDamage(bar, c, 1.5, energy)) res.cracked = true;
       }
       if (bar.crackLen[c] > 0) bar.crackLen[c] += 3 * energy * w[c];
@@ -531,6 +531,7 @@ const Forge = {};
     if (res.moved) {
       settle(bar, old);
       maybeRemesh(bar);
+      bar.finished = false;   // hammered again: it needs grinding and polishing again
     }
     return res;
   }
@@ -678,11 +679,14 @@ const Forge = {};
     if (env.bellows) env.fireT = Math.min(FIRE_MAX, env.fireT + 40 * dt);
     else env.fireT = Math.max(FIRE_BASE, env.fireT - 15 * dt);
     const pc = rhoC(m), k = kCond(m), alpha = k / pc;
+    // Heat flow along the bar is explicit, so the step is limited by the cell length only; across
+    // the bar (rows can be a fraction of a millimetre wide at a point) it is solved implicitly.
     let minDim = Infinity;
-    for (let c = 0; c < N; c++) minDim = Math.min(minDim, bar.lx[c], bar.ly[c]);
+    for (let c = 0; c < N; c++) minDim = Math.min(minDim, bar.lx[c]);
     const n = Math.max(1, Math.ceil(dt / Math.min(0.1, (0.2 * minDim * minDim) / alpha)));
     const h = dt / n;
     const dE = new Float64Array(N);
+    const ta = new Float64Array(ny), tb = new Float64Array(ny), tc = new Float64Array(ny), td = new Float64Array(ny);
     const Ta = env.airT, TaK4 = Math.pow(Ta + 273.15, 4);
     const TfK4 = Math.pow(env.fireT + 273.15, 4), ToK4 = Math.pow(env.ovenT + 273.15, 4);
     const inForge = new Uint8Array(nx);
@@ -707,25 +711,33 @@ const Forge = {};
         }
         dE[c] += q * h;
       }
-      // conduction between neighbours
-      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-        const c = j * nx + i, hc = bar.top[c] - bar.bot[c];
-        if (i + 1 < nx) {
-          const d = c + 1, hd = bar.top[d] - bar.bot[d];
-          const area = 0.5 * (bar.ly[c] * hc + bar.ly[d] * hd), dist = 0.5 * (bar.lx[c] + bar.lx[d]);
-          const f = (k * area * (bar.T[d] - bar.T[c]) * h) / dist;
-          dE[c] += f; dE[d] -= f;
+      // conduction along the bar (explicit)
+      for (let j = 0; j < ny; j++) for (let i = 0; i + 1 < nx; i++) {
+        const c = j * nx + i, d = c + 1, hc = bar.top[c] - bar.bot[c], hd = bar.top[d] - bar.bot[d];
+        const area = 0.5 * (bar.ly[c] * hc + bar.ly[d] * hd), dist = 0.5 * (bar.lx[c] + bar.lx[d]);
+        const f = (k * area * (bar.T[d] - bar.T[c]) * h) / dist;
+        dE[c] += f; dE[d] -= f;
+      }
+      // explicit part, then conduction across each column by backward Euler (a tridiagonal solve)
+      const Tn = new Float64Array(N);
+      for (let c = 0; c < N; c++) Tn[c] = bar.T[c] + dE[c] / (pc * bar.lx[c] * bar.ly[c] * (bar.top[c] - bar.bot[c]));
+      for (let i = 0; i < nx; i++) {
+        for (let j = 0; j < ny; j++) {
+          const c = j * nx + i, Cc = (pc * bar.lx[c] * bar.ly[c] * (bar.top[c] - bar.bot[c])) / h;
+          let gDown = 0, gUp = 0;
+          if (j > 0) { const d = c - nx; gDown = (k * 0.5 * (bar.lx[c] * (bar.top[c] - bar.bot[c]) + bar.lx[d] * (bar.top[d] - bar.bot[d]))) / (0.5 * (bar.ly[c] + bar.ly[d])); }
+          if (j + 1 < ny) { const d = c + nx; gUp = (k * 0.5 * (bar.lx[c] * (bar.top[c] - bar.bot[c]) + bar.lx[d] * (bar.top[d] - bar.bot[d]))) / (0.5 * (bar.ly[c] + bar.ly[d])); }
+          ta[j] = -gDown; tc[j] = -gUp; tb[j] = Cc + gDown + gUp; td[j] = Cc * Tn[c];
         }
-        if (j + 1 < ny) {
-          const d = c + nx, hd = bar.top[d] - bar.bot[d];
-          const area = 0.5 * (bar.lx[c] * hc + bar.lx[d] * hd), dist = 0.5 * (bar.ly[c] + bar.ly[d]);
-          const f = (k * area * (bar.T[d] - bar.T[c]) * h) / dist;
-          dE[c] += f; dE[d] -= f;
-        }
+        // Thomas algorithm
+        for (let j = 1; j < ny; j++) { const w = ta[j] / tb[j - 1]; tb[j] -= w * tc[j - 1]; td[j] -= w * td[j - 1]; }
+        let x = td[ny - 1] / tb[ny - 1];
+        Tn[(ny - 1) * nx + i] = x;
+        for (let j = ny - 2; j >= 0; j--) { x = (td[j] - tc[j] * x) / tb[j]; Tn[j * nx + i] = x; }
       }
       for (let c = 0; c < N; c++) {
-        const hc = bar.top[c] - bar.bot[c], V = bar.lx[c] * bar.ly[c] * hc;
-        const T = clamp(bar.T[c] + dE[c] / (pc * V), Ta, 1600);
+        const hc = bar.top[c] - bar.bot[c];
+        const T = clamp(Tn[c], Ta, 1600);
         bar.T[c] = T;
         if (T > m.burn) { bar.overburn[c] += h; if (bar.overburn[c] > 2) bar.burnt[c] = 1; }
         else bar.overburn[c] = Math.max(0, bar.overburn[c] - h);
@@ -771,7 +783,8 @@ const Forge = {};
 // softened by annealing; so are cold-worked steel and iron.
 (() => {
   const { METALS, CELL_FIELDS, clamp } = Forge;
-  Object.assign(CELL_FIELDS, { annealT: "avg" });
+  // martExp: the martensite fraction whose 0.4 % expansion is currently in the cell's size
+  Object.assign(CELL_FIELDS, { annealT: "avg", martExp: "avg" });
 
   const QUENCHANTS = {
     brine: { key: "brine", name: "Brine", k: 0.15, risk: 0.25, note: "Salt water: the fastest and harshest quench." },
@@ -892,6 +905,8 @@ const Forge = {};
     const s0 = Forge.curvatureSag(bar), old = bar.nodes.slice();
     let hard = 0;
     for (let c = 0; c < N; c++) {
+      // only steel that was turned to austenite changes; the rest keeps its hardness and temper
+      if (bar.aust[c] <= 0.02) { if (bar.mart[c] > 0.5) hard++; continue; }
       const h = bar.top[c] - bar.bot[c], cl = clay ? clay[c] : 0;
       const t85 = q.k * Math.sqrt(h) * (1 + 3 * cl);
       const r = t85 / m.tcrit;
@@ -900,7 +915,9 @@ const Forge = {};
       bar.mart[c] = mt;
       bar.temperP[c] = 0;
       if (mt > 0.5) hard++;
-      const e = 1 + 0.004 * mt, mid = 0.5 * (bar.top[c] + bar.bot[c]);
+      // martensite is 0.4 % bigger; replace whatever expansion an earlier hardening left
+      const e = (1 + 0.004 * mt) / (1 + 0.004 * bar.martExp[c]), mid = 0.5 * (bar.top[c] + bar.bot[c]);
+      bar.martExp[c] = mt;
       bar.lx[c] *= e;
       bar.ly[c] *= e;
       bar.top[c] = mid + (h * e) / 2;
@@ -929,7 +946,7 @@ const Forge = {};
     if (env.time - bar.quenchedAt < 600) return out;
     bar.delayedChecked = true;
     let tempered = false;
-    for (let c = 0; c < bar.nx * bar.ny; c++) if (bar.mart[c] > 0.5 && bar.temperP[c] > 9000) { tempered = true; break; }
+    for (let c = 0; c < bar.nx * bar.ny; c++) if (bar.mart[c] > 0.5 && bar.temperP[c] > P0) { tempered = true; break; }
     if (tempered || !bar.mart.some((v) => v > 0.5)) return out;
     if (rng() < (bar.quenchRisk || 0) * 0.5) {
       addCrackAt(bar, crackSite(bar, rng), 8 + 12 * rng());
@@ -977,7 +994,7 @@ const Forge = {};
 
   Object.assign(Forge, {
     QUENCHANTS, hrcToHv, hvToHrc, updatePhases, quenchRisk, quench, checkDelayed, hardnessHV, toughness,
-    temperedHRC, temperTint, austenitised,
+    temperedHRC, temperTint, austenitised, P0,
   });
 })();
 
@@ -1342,10 +1359,24 @@ const Forge = {};
     return steps;
   }
 
+  // Which long side is the edge of a single-edged blade: the thinner half of the cross-section
+  // (over the middle of the bar, away from the tang). 0 = the low rows (j = 0), 1 = the high rows.
+  function edgeSide(bar) {
+    const { nx, ny } = bar;
+    let lo = 0, hi = 0;
+    for (let i = Math.floor(nx * 0.35); i < Math.ceil(nx * 0.9); i++) for (let j = 0; j < ny; j++) {
+      const c = j * nx + i, h = bar.top[c] - bar.bot[c];
+      if (j < ny / 2) lo += h; else hi += h;
+    }
+    return lo <= hi ? 0 : 1;
+  }
   function clayPreset(bar, kind) {
     if (kind !== "katana") return null;
-    const cl = new Float64Array(bar.nx * bar.ny);
-    for (let j = 0; j < bar.ny; j++) for (let i = 0; i < bar.nx; i++) cl[j * bar.nx + i] = j >= bar.ny / 3 ? 1 : 0.1;
+    const cl = new Float64Array(bar.nx * bar.ny), side = edgeSide(bar);
+    for (let j = 0; j < bar.ny; j++) {
+      const fromEdge = side === 0 ? j : bar.ny - 1 - j;
+      for (let i = 0; i < bar.nx; i++) cl[j * bar.nx + i] = fromEdge >= bar.ny / 3 ? 1 : 0.1;
+    }
     return cl;
   }
 
@@ -1378,7 +1409,7 @@ const Forge = {};
   ];
   const SHAPES = DEFS.map(build);
 
-  Object.assign(Forge, { SHAPES, stepsFor, shapeEdgesAt, shapeThickAt, shapeVolume, makeBarFromShape, createForShape, shapeMatch, measure, profile, clayPreset, fullerDepth });
+  Object.assign(Forge, { SHAPES, stepsFor, shapeEdgesAt, shapeThickAt, shapeVolume, makeBarFromShape, createForShape, shapeMatch, measure, profile, clayPreset, edgeSide, fullerDepth });
 })();
 
 // ---------------------------------------------------------------- report and flex test
@@ -1390,11 +1421,13 @@ const Forge = {};
     return out;
   };
   const median = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; };
+  Forge.CELL_FIELDS.etchDepth = "avg";   // how deep the finish ground into the layers
 
   function report(bar, sh) {
     const m = METALS[bar.metal], { nx, ny } = bar, cols = bladeCols(bar, sh);
     const single = sh && sh.single;
-    const edgeRows = single ? [0] : [0, ny - 1], spineRows = single ? [ny - 1] : [(ny >> 1) - 1, ny >> 1];
+    const side = single ? Forge.edgeSide(bar) : 0;
+    const edgeRows = single ? [side ? ny - 1 : 0] : [0, ny - 1], spineRows = single ? [side ? 0 : ny - 1] : [(ny >> 1) - 1, ny >> 1];
     const avgHV = (rows) => { let s = 0, n = 0; for (const i of cols) for (const j of rows) { s += Forge.hardnessHV(bar, j * nx + i); n++; } return n ? s / n : 0; };
     const edgeHV = avgHV(edgeRows), spineHV = avgHV(spineRows);
     const hrc = (hv) => (hv >= Forge.hrcToHv(20) ? Forge.hvToHrc(hv) : null);
@@ -1419,7 +1452,7 @@ const Forge = {};
     if (m.hardenable && edgeHV < Forge.hrcToHv(50)) flaws.push({ kind: "softEdge", where: "the edge", text: bar.log.some((l) => l.startsWith("quench")) ? "The edge did not harden: the quench was too slow or too cold." : "Never hardened: the steel is still soft." });
     if (m.key === "bronze" && edgeHV < 150) flaws.push({ kind: "softEdge", where: "the edge", text: "The edges were not work-hardened: hammer them cold." });
     let untemp = false;
-    for (let c = 0; c < nx * ny && !untemp; c++) if (bar.mart[c] > 0.5 && bar.temperP[c] < 9000) untemp = true;
+    for (let c = 0; c < nx * ny && !untemp; c++) if (bar.mart[c] > 0.5 && bar.temperP[c] < Forge.P0) untemp = true;
     if (untemp) flaws.push({ kind: "untempered", where: "the hardened steel", text: "Untempered martensite: hard, and brittle as glass." });
     const match = sh ? Forge.shapeMatch(bar, sh) : null;
     const eh = hrc(edgeHV);
@@ -1442,7 +1475,10 @@ const Forge = {};
     for (const i of cols) for (let j = 0; j < ny; j++) if (bar.burnt[j * nx + i]) return { result: "snaps", reason: "It breaks where the steel was burnt." };
     const jm = ny >> 1;
     for (const i of cols) for (const j of [jm - 1, jm]) {
-      if (Forge.toughness(bar, j * nx + i) < 0.2) return { result: "snaps", reason: "Untempered martensite through the middle of the blade: it shatters like glass." };
+      const c = j * nx + i;
+      if (Forge.toughness(bar, c) < 0.2) return { result: "snaps", reason: bar.temperP[c] < Forge.P0
+        ? "Untempered martensite through the middle of the blade: it shatters like glass."
+        : "Hard martensite through the middle of the blade, tempered too little for a sword: it snaps. Temper hotter." };
     }
     const hv = [];
     for (const i of cols) for (let j = 0; j < ny; j++) hv.push(Forge.hardnessHV(bar, j * nx + i));
@@ -1459,7 +1495,7 @@ const Forge = {};
   // underneath: the hamon on hardened steel, the layers on pattern-welded steel.
   function finish(bar) {
     const { nx, ny } = bar, N = nx * ny;
-    Forge.CELL_FIELDS.etchDepth = "avg";
+    if (bar.finished) return;   // already ground and polished; another pass would only thin it
     if (!bar.etchDepth || bar.etchDepth.length !== N) bar.etchDepth = new Float64Array(N);
     const hash = (c) => { let h = (c * 2654435761) >>> 0; h ^= h >>> 15; h = Math.imul(h, 2246822519) >>> 0; return (h & 0xffff) / 65535; };
     for (let i = 0; i < nx; i++) {
@@ -1470,7 +1506,7 @@ const Forge = {};
       for (let j = 0; j < ny; j++) {
         const c = j * nx + i, h = bar.top[c] - bar.bot[c];
         const plane = t0 + g * (j - (ny - 1) / 2);
-        const d = Math.min(0.4 * h, Math.max(0, bar.top[c] - plane) + 0.12 + 0.25 * hash(c));
+        const d = Math.max(0, Math.min(0.4 * h, h - Forge.MIN_THICK, Math.max(0, bar.top[c] - plane) + 0.12 + 0.25 * hash(c)));
         bar.top[c] -= d;
         bar.etchDepth[c] = Math.min(0.999, Math.max(0, (bar.top[c] - bar.bot[c]) / (h)));
         bar.scale[c] = 0;
@@ -2170,6 +2206,70 @@ const ForgeTests = (() => {
     assert(seen.size === 2, "both layer colours show on the ground surface");
   });
 })();
+
+// ---------------------------------------------------------------- tests: final-review regressions
+(() => {
+  const { add, assert } = ForgeTests;
+  const F = Forge;
+  const S = (k) => F.SHAPES.find((s) => s.key === k);
+  const hardenAt = (b, quenchant, clay, rng = () => 0.999) => {
+    b.T.fill(F.METALS[b.metal].quenchAt);
+    return F.quench(b, F.createEnv(), { quenchant, clay, entry: "tip", rng });
+  };
+  add("clay: on a turned-over katana the clay still covers the spine, so the thin edge hardens", () => {
+    const sh = S("katana"), b = F.makeBarFromShape(sh, "c1095");
+    F.flip(b);
+    hardenAt(b, "water", F.clayPreset(b, "katana"));
+    const { nx, ny } = b, i = Math.round(nx * 0.6);
+    const lo = b.top[i] - b.bot[i], hi = b.top[(ny - 1) * nx + i] - b.bot[(ny - 1) * nx + i];
+    const thin = lo < hi ? i : (ny - 1) * nx + i, thick = lo < hi ? (ny - 1) * nx + i : i;
+    assert(b.mart[thin] > 0.5 && b.mart[thick] < 0.5, `thin side mart ${b.mart[thin]}, thick side ${b.mart[thick]}`);
+    const r = F.report(b, sh);
+    assert(r.edgeHV > r.spineHV + 200, `edge ${r.edgeHV} spine ${r.spineHV}`);
+  });
+  add("quench: re-hardening one end leaves the rest of the blade hard", () => {
+    const b = F.makeBarFromShape(S("gladius"), "c1084");
+    hardenAt(b, "fastOil", null);
+    const hard0 = b.mart.filter((v) => v > 0.5).length;
+    b.T.fill(20);
+    for (let j = 0; j < b.ny; j++) for (let i = 0; i < 10; i++) b.T[j * b.nx + i] = 815;
+    F.quench(b, F.createEnv(), { quenchant: "fastOil", rng: () => 0.999 });
+    const hard1 = b.mart.filter((v) => v > 0.5).length;
+    assert(hard1 > 0.8 * hard0, `hard cells ${hard0} → ${hard1}`);
+  });
+  add("quench: hardening the same blade again does not grow it", () => {
+    const b = F.makeBarFromShape(S("gladius"), "c1084");
+    hardenAt(b, "fastOil", null);
+    const v1 = F.volume(b), L1 = F.barLength(b);
+    for (let k = 0; k < 3; k++) hardenAt(b, "fastOil", null);
+    assert(Math.abs(F.volume(b) / v1 - 1) < 0.002 && Math.abs(F.barLength(b) - L1) < 0.5, `volume ×${(F.volume(b) / v1).toFixed(4)}, length ${L1.toFixed(1)} → ${F.barLength(b).toFixed(1)}`);
+  });
+  add("temper: an hour at 150 °C counts as tempered", () => {
+    const sh = S("gladius"), b = F.makeBarFromShape(sh, "c1084"), env = F.createEnv();
+    hardenAt(b, "fastOil", null);
+    for (let t = 0; t < 3600; t += 2) { b.T.fill(150); F.updatePhases(b, env, 2); }
+    b.T.fill(20);
+    const r = F.report(b, sh);
+    assert(!r.flaws.some((f) => f.kind === "untempered"), r.summary);
+  });
+  add("finish: pressing it again does not keep grinding", () => {
+    const b = F.makeBarFromShape(S("viking"), "pattern");
+    F.finish(b);
+    const v1 = F.volume(b);
+    F.finish(b); F.finish(b);
+    assert(Math.abs(F.volume(b) / v1 - 1) < 1e-9, `volume ×${F.volume(b) / v1}`);
+    for (let c = 0; c < b.nx * b.ny; c++) assert(b.top[c] - b.bot[c] >= F.MIN_THICK - 1e-9, "thinner than MIN_THICK");
+  });
+  add("heat: a frame of heat flow on a pointed bronze blank is cheap", () => {
+    const b = F.createForShape(S("leaf"), "bronze"), env = F.createEnv();
+    env.forgeRange = [0, 300];
+    F.stepThermal(b, env, 0.05);
+    const t0 = Date.now();
+    for (let k = 0; k < 20; k++) F.stepThermal(b, env, 0.05);
+    const ms = (Date.now() - t0) / 20;
+    assert(ms < 4, `${ms.toFixed(1)} ms per frame`);
+  });
+})();
 </script>
 
 <script type="importmap">
@@ -2600,11 +2700,14 @@ function newBar(shapeKey, metal) {
   S.shape = F.SHAPES.find((s) => s.key === shapeKey) || F.SHAPES[2];
   S.metal = metal || S.shape.metal;
   S.bar = F.createForShape(S.shape, S.metal);
+  // a fresh seed for every bar, so the quench odds are real; ?seed= pins it for reproducible shots
+  if (!params.has("seed")) S.seed = 1 + Math.floor(Math.random() * 999999);
   S.bar.seed = S.seed;
   S.rng = F.mulberry32(S.seed);
   S.env = F.createEnv();
   S.quenched = S.tempered = S.finished = false;
   S.clay = null;
+  S.clayKind = "";
   S.quenchant = (S.shape.quench && S.shape.quench.quenchant) || "fastOil";
   setStation("forge", true);
   S.slide = Math.max(0, F.barLength(S.bar) - 120);   // the far end (where the point goes) in the fire
@@ -2665,7 +2768,7 @@ function nearestCell(h) {
 function doQuench(opts = {}) {
   const prev = S.station;
   setStation("tank");
-  const clay = opts.clay !== undefined ? opts.clay : S.clay;
+  const clay = opts.clay !== undefined ? opts.clay : (S.clay = makeClay(S.clayKind));
   const T0 = Math.max(...S.bar.T), area = Math.min(1, F.barLength(S.bar) * F.barWidth(S.bar) / 40000);
   const r = F.quench(S.bar, S.env, { quenchant: opts.quenchant || S.quenchant, clay, entry: opts.entry || S.entry, rng: S.rng });
   S.quenched = true;
@@ -2706,7 +2809,8 @@ function applyParams() {
     const m = F.METALS[metal];
     if (stage !== "forged" && m.hardenable) {
       S.bar.T.fill(m.quenchAt);
-      S.clay = F.clayPreset(S.bar, sh.quench && sh.quench.clay);
+      S.clayKind = (sh.quench && sh.quench.clay) || "";
+      S.clay = makeClay(S.clayKind);
       doQuench({ quenchant: (sh.quench && sh.quench.quenchant) || "fastOil", clay: S.clay, entry: "tip" });
       if (stage === "tempered" || stage === "finished") doTemper(sh.temperC || 250, 60);
     }
@@ -2766,7 +2870,9 @@ canvas.addEventListener("wheel", (ev) => {
 }, { passive: false });
 const TOOL_KEYS = { Digit1: "flat", Digit2: "peen", Digit3: "fuller", Digit4: "horn", Digit5: "hardy" };
 addEventListener("keydown", (ev) => {
-  if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "SELECT" || ev.target.tagName === "TEXTAREA")) return;
+  // leave keys to fields that use them; checkboxes, radios and buttons don't stop the shortcuts
+  const tg = ev.target;
+  if (tg && (tg.tagName === "SELECT" || tg.tagName === "TEXTAREA" || (tg.tagName === "INPUT" && !["checkbox", "radio", "button"].includes(tg.type)))) return;
   const k = ev.code;
   if (TOOL_KEYS[k]) { S.tool = TOOL_KEYS[k]; emit(); }
   else if (k === "KeyP") { S.peen = S.peen === "X" ? "Y" : "X"; emit(); }
@@ -2977,7 +3083,7 @@ function updateQuenchInfo() {
   if (!$("risk")) return;
   const m = M(), bar = S.bar, q = F.QUENCHANTS[S.quenchant];
   $("qNote").textContent = q.note;
-  if (S.clay && S.clay.length !== bar.nx * bar.ny) S.clay = makeClay(S.clayKind);
+  S.clay = makeClay(S.clayKind);   // follows the bar: turning it over moves the clay to its spine
   const meanT = bar.T.reduce((a, v) => a + v, 0) / bar.T.length;
   const magnetic = m.key !== "bronze" && meanT < 770;
   $("magnet").textContent = m.key === "bronze" ? "Magnet: bronze is never magnetic." : magnetic
