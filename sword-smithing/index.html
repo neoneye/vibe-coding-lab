@@ -363,6 +363,7 @@ const Forge = {};
         if (addDamage(bar, c, 1.5, energy)) res.cracked = true;
       }
       if (bar.crackLen[c] > 0) bar.crackLen[c] += 3 * energy * w[c];
+      if (bar.scale && bar.scale[c] > 0) { res.flaked += bar.scale[c] * bar.lx[c] * bar.ly[c]; bar.scale[c] = 0; }
     }
 
     if (tool === "hardy") {
@@ -566,6 +567,117 @@ const Forge = {};
     createBar, reconstruct, settle, cellArea, cellCenter, volume, drawnVolume, barLength, barWidth, columnWidth, columnX,
     centerline, pointAt, curvatureSag, cracks, effOf, strike, flip, setEdge, sliceColumns, resampleX, maybeRemesh, node,
   });
+})();
+
+// ---------------------------------------------------------------- heat
+// Per-cell lumped heat balance. Out of the fire a cell loses heat from both faces by radiation
+// (ε 0.8) and convection (15 W/m²K); on the anvil the bottom face also conducts into the anvil.
+// In the coals both faces exchange heat with the fire. Conduction runs between neighbouring cells.
+// Scale grows on hot steel and eats a little metal; grain coarsens when soaked very hot and is
+// refined by a normalising cycle (austenitised, not above 900 °C, then cooled in air).
+(() => {
+  const { METALS, CELL_FIELDS, MIN_THICK, clamp } = Forge;
+  Object.assign(CELL_FIELDS, { scale: "avg", overburn: "avg", peak: "max", tmax: "max" });
+  const SIGMA = 5.670e-8, EPS = 0.8;
+  const FIRE_BASE = 1100, FIRE_MAX = 1350;
+
+  function createEnv() {
+    return {
+      fireT: FIRE_BASE, bellows: false, station: "forge", forgeRange: [-1e9, -1e9],
+      ovenT: 200, torch: null, time: 0, airT: 20, anvilT: 40,
+    };
+  }
+  function setBellows(env, on) { env.bellows = !!on; }
+  const rhoC = (m) => (m.key === "bronze" ? 3.4e-3 : 3.9e-3);   // J/(mm³·K)
+  const kCond = (m) => (m.key === "bronze" ? 0.06 : 0.035);     // W/(mm·K)
+  const scaleRate = (m) => (m.key === "bronze" ? 0.2 : m.key === "wrought" ? 0.8 : 1);
+
+  function stepThermal(bar, env, dt) {
+    const m = METALS[bar.metal], { nx, ny } = bar, N = nx * ny;
+    if (env.bellows) env.fireT = Math.min(FIRE_MAX, env.fireT + 40 * dt);
+    else env.fireT = Math.max(FIRE_BASE, env.fireT - 15 * dt);
+    const pc = rhoC(m), k = kCond(m), alpha = k / pc;
+    let minDim = Infinity;
+    for (let c = 0; c < N; c++) minDim = Math.min(minDim, bar.lx[c], bar.ly[c]);
+    const n = Math.max(1, Math.ceil(dt / Math.min(0.1, (0.2 * minDim * minDim) / alpha)));
+    const h = dt / n;
+    const dE = new Float64Array(N);
+    const Ta = env.airT, TaK4 = Math.pow(Ta + 273.15, 4);
+    const TfK4 = Math.pow(env.fireT + 273.15, 4), ToK4 = Math.pow(env.ovenT + 273.15, 4);
+    const inForge = new Uint8Array(nx);
+    for (let i = 0; i < nx; i++) {
+      const sc = 0.5 * (bar.colArc[i] + bar.colArc[i + 1]);
+      inForge[i] = env.station === "forge" && sc >= env.forgeRange[0] && sc <= env.forgeRange[1] ? 1 : 0;
+    }
+    for (let step = 0; step < n; step++) {
+      dE.fill(0);
+      for (let c = 0; c < N; c++) {
+        const i = c % nx, T = bar.T[c], TK4 = Math.pow(T + 273.15, 4), A = bar.lx[c] * bar.ly[c] * 1e-6;
+        let q;
+        if (inForge[i]) q = 2 * A * (EPS * SIGMA * (TfK4 - TK4) + 60 * (env.fireT - T));
+        else if (env.station === "oven") q = 2 * A * (EPS * SIGMA * (ToK4 - TK4) + 40 * (env.ovenT - T));
+        else {
+          q = -2 * A * (EPS * SIGMA * (TK4 - TaK4) + 15 * (T - Ta));
+          if (env.station === "anvil") q -= A * 400 * (T - env.anvilT);
+        }
+        if (env.torch) {
+          const d = Math.abs(0.5 * (bar.colArc[i] + bar.colArc[i + 1]) - env.torch.s);
+          if (d < 30) q += A * 2e5 * 0.5 * (1 + Math.cos((Math.PI * d) / 30));
+        }
+        dE[c] += q * h;
+      }
+      // conduction between neighbours
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const c = j * nx + i, hc = bar.top[c] - bar.bot[c];
+        if (i + 1 < nx) {
+          const d = c + 1, hd = bar.top[d] - bar.bot[d];
+          const area = 0.5 * (bar.ly[c] * hc + bar.ly[d] * hd), dist = 0.5 * (bar.lx[c] + bar.lx[d]);
+          const f = (k * area * (bar.T[d] - bar.T[c]) * h) / dist;
+          dE[c] += f; dE[d] -= f;
+        }
+        if (j + 1 < ny) {
+          const d = c + nx, hd = bar.top[d] - bar.bot[d];
+          const area = 0.5 * (bar.lx[c] * hc + bar.lx[d] * hd), dist = 0.5 * (bar.ly[c] + bar.ly[d]);
+          const f = (k * area * (bar.T[d] - bar.T[c]) * h) / dist;
+          dE[c] += f; dE[d] -= f;
+        }
+      }
+      for (let c = 0; c < N; c++) {
+        const hc = bar.top[c] - bar.bot[c], V = bar.lx[c] * bar.ly[c] * hc;
+        const T = clamp(bar.T[c] + dE[c] / (pc * V), Ta, 1600);
+        bar.T[c] = T;
+        if (T > m.burn) { bar.overburn[c] += h; if (bar.overburn[c] > 2) bar.burnt[c] = 1; }
+        else bar.overburn[c] = Math.max(0, bar.overburn[c] - h);
+        if (T > 600 && hc > MIN_THICK) {
+          const ds = Math.min(hc - MIN_THICK, 0.002 * Math.exp((T - 1100) / 120) * scaleRate(m) * h);
+          bar.scale[c] += ds;
+          bar.top[c] -= ds / 2;
+          bar.bot[c] += ds / 2;
+        }
+        if (m.steel && T > 1050) bar.grain[c] = Math.min(4, bar.grain[c] + h * 0.004 * Math.exp((T - 1050) / 60));
+        if (T > bar.peak[c]) bar.peak[c] = T;
+        if (T > bar.tmax[c]) bar.tmax[c] = T;
+      }
+      if (Forge.updatePhases) Forge.updatePhases(bar, env, h);
+    }
+    env.time += dt;
+    // a normalising cycle completes when the whole bar is back below 500 °C
+    if (m.steel) {
+      let maxT = -Infinity, minPeak = Infinity, maxPeak = -Infinity;
+      for (let c = 0; c < N; c++) {
+        maxT = Math.max(maxT, bar.T[c]);
+        minPeak = Math.min(minPeak, bar.peak[c]);
+        maxPeak = Math.max(maxPeak, bar.peak[c]);
+      }
+      if (maxT < 500 && maxPeak > 500) {
+        for (let c = 0; c < N; c++) if (bar.peak[c] > m.ac3 && bar.peak[c] <= 900) bar.grain[c] = Math.max(1, bar.grain[c] * 0.7);
+        if (minPeak > m.ac3 && maxPeak <= 900) { bar.cycles++; bar.log.push("normalised"); }
+        for (let c = 0; c < N; c++) bar.peak[c] = bar.T[c];
+      }
+    }
+  }
+
+  Object.assign(Forge, { createEnv, setBellows, stepThermal, FIRE_BASE, FIRE_MAX });
 })();
 
 // ---------------------------------------------------------------- tests
@@ -799,6 +911,90 @@ const ForgeTests = (() => {
     }
     const m = minArea(b);
     assert(m > 0, `min signed area ${m}`);
+  });
+})();
+
+// ---------------------------------------------------------------- tests: heat
+(() => {
+  const { add, assert } = ForgeTests;
+  const F = Forge;
+  const plate = (thick, T, o = {}) => { const b = F.createBar({ metal: "c1084", length: 200, width: 40, thick, ...o }); b.T.fill(T); return b; };
+  const meanT = (b) => b.T.reduce((a, v) => a + v, 0) / b.T.length;
+  const timeTo = (b, env, pred, dt = 0.05, max = 1000) => { let t = 0; while (!pred(b) && t < max) { F.stepThermal(b, env, dt); t += dt; } return t; };
+  const air = () => { const e = F.createEnv(); e.station = "air"; return e; };
+
+  add("heat: 8 mm plate air-cools 1100→800 °C in 20–60 s", () => {
+    const t = timeTo(plate(8, 1100), air(), (b) => meanT(b) <= 800);
+    assert(t >= 20 && t <= 60, `took ${t}`);
+  });
+  add("heat: 2 mm plate cools ≥ 2.5× faster than 8 mm", () => {
+    const t8 = timeTo(plate(8, 1100), air(), (b) => meanT(b) <= 800);
+    const t2 = timeTo(plate(2, 1100), air(), (b) => meanT(b) <= 800);
+    assert(t8 / t2 >= 2.5, `8mm ${t8} 2mm ${t2}`);
+  });
+  add("heat: forge heats a 25×10 bar 20→1000 °C in 60–240 s, faster with bellows", () => {
+    const mk = () => F.createBar({ metal: "c1084", length: 200, width: 25, thick: 10 });
+    const e1 = F.createEnv(); e1.forgeRange = [0, 400];
+    const t1 = timeTo(mk(), e1, (b) => meanT(b) >= 1000, 0.1, 600);
+    const e2 = F.createEnv(); e2.forgeRange = [0, 400]; F.setBellows(e2, true);
+    const t2 = timeTo(mk(), e2, (b) => meanT(b) >= 1000, 0.1, 600);
+    assert(t1 >= 60 && t1 <= 240, `no bellows ${t1}`);
+    assert(t2 < t1 * 0.85, `bellows ${t2} vs ${t1}`);
+  });
+  add("heat: conduction carries heat out of the fire", () => {
+    const b = F.createBar({ metal: "c1084", length: 300, width: 25, thick: 10 });
+    const e = F.createEnv(); e.forgeRange = [0, 150];
+    for (let t = 0; t < 150; t += 0.1) F.stepThermal(b, e, 0.1);
+    const hot = b.T[(b.ny >> 1) * b.nx + 2], cold = b.T[(b.ny >> 1) * b.nx + b.nx - 1], mid = b.T[(b.ny >> 1) * b.nx + Math.round(b.nx * 0.6)];
+    assert(hot > 700, `hot end ${hot}`);
+    assert(cold < hot && mid > 25, `mid ${mid} cold ${cold}`);
+  });
+  add("heat: the anvil cools faster than air", () => {
+    const eA = F.createEnv(); eA.station = "anvil";
+    const ta = timeTo(plate(8, 1100), eA, (b) => meanT(b) <= 800);
+    const tb = timeTo(plate(8, 1100), air(), (b) => meanT(b) <= 800);
+    assert(ta < tb * 0.9, `anvil ${ta} air ${tb}`);
+  });
+  add("heat: stable over 600 s at dt 0.1", () => {
+    const b = F.createBar({ metal: "c1084", length: 300, width: 25, thick: 10 });
+    const e = F.createEnv(); e.forgeRange = [0, 120];
+    for (let t = 0; t < 600; t += 0.1) F.stepThermal(b, e, 0.1);
+    for (const v of b.T) assert(Number.isFinite(v) && v >= 19.9 && v <= e.fireT + 1e-6, `T ${v}`);
+  });
+  add("heat: soaking above the burn temperature burns the steel", () => {
+    const b = F.createBar({ metal: "c1084", length: 100, width: 25, thick: 6 });
+    const e = F.createEnv(); e.forgeRange = [0, 400]; F.setBellows(e, true);
+    for (let t = 0; t < 300; t += 0.1) F.stepThermal(b, e, 0.1);
+    assert(b.burnt.some((v) => v > 0));
+  });
+  add("scale: grows hot, eats a little metal, flakes on strike", () => {
+    const b = plate(10, 1150), e = F.createEnv(); e.forgeRange = [0, 400]; e.fireT = 1150;
+    const v0 = F.volume(b);
+    for (let t = 0; t < 60; t += 0.1) F.stepThermal(b, e, 0.1);
+    const sc = Math.max(...b.scale);
+    assert(sc > 0.05 && sc < 0.5, `scale ${sc}`);
+    assert(F.volume(b) < v0 && F.volume(b) > v0 * 0.97, "metal loss small");
+    const r = F.strike(b, { tool: "flat", x: 100, y: 0, energy: 1 });
+    assert(r.flaked > 0, "flakes");
+    const c = (b.ny >> 1) * b.nx + Math.round(b.nx / 2);
+    assert(b.scale[c] < sc * 0.1, "scale knocked off under the hammer");
+  });
+  add("grain: grows when soaked hot, three normalising cycles refine it", () => {
+    const b = F.createBar({ metal: "c1084", length: 100, width: 25, thick: 6 });
+    const e = F.createEnv(); e.forgeRange = [0, 400]; e.fireT = 1200;
+    for (let t = 0; t < 120; t += 0.1) { b.T.fill(1200); F.stepThermal(b, e, 0.1); }
+    const g0 = Math.max(...b.grain);
+    assert(g0 > 2, `grain ${g0}`);
+    for (let t = 0; t < 600 && Math.max(...b.T) > 450; t += 0.1) F.stepThermal(b, air(), 0.1);
+    assert(b.cycles === 0, "cooling from a 1200 °C soak is not a normalising cycle");
+    for (let k = 0; k < 3; k++) {
+      b.T.fill(830);
+      const a = air();
+      for (let t = 0; t < 400 && Math.max(...b.T) > 450; t += 0.1) F.stepThermal(b, a, 0.1);
+    }
+    const g = Math.max(...b.grain);
+    assert(g < 1.5, `grain after normalising ${g}`);
+    assert(b.cycles === 3, `cycles ${b.cycles}`);
   });
 })();
 </script>
