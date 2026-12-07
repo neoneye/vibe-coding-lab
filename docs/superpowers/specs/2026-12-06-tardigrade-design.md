@@ -21,6 +21,12 @@
   - On the microscope view: a focus slider in per cent of body height.
   - On the side and face views: weak.
   - In SEM: none, because an SEM has a large depth of field.
+- **Non-uniform fog** (owner request, 2026-12-07: "add non-uniform fog").
+  - Three.js fog chunks are replaced with a 6-step ray march through a layer of murky water 1.6 body lengths deep over the ground.
+  - Its density is 3D noise: patches about 0.6 L across, flattened into layers, thinning with height, drifting slowly in animation time.
+  - Under the microscope the ray crosses the whole layer, so patches of haze pass over the animal. In the side, face and free views the first half of the distance to the animal is clear, so the subject stays sharp and the far water fades into murk.
+  - View sliders: **Fog in the water** (default 0.5) and **Fog patchiness** (0 is an even haze). URL parameters: `fog`, `patch`.
+  - SEM has only the old even, faint falloff, because it works in a vacuum.
 - **Scale bar.** The bar and the field-of-view width are given in µm.
 - **Species.** Seven real ones:
   - *Hypsibius exemplaris*: the lab water bear, on agar with algae.

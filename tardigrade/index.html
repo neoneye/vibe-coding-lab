@@ -160,6 +160,8 @@
     <details open id="viewGroup"><summary>View</summary>
       <label class="chk"><input type="checkbox" id="dof" checked> Depth of field</label>
       <label class="sl" id="focusRow"><span>Focus <output id="focusOut"></output></span><input type="range" id="focus" min="0" max="1.2" step="0.01" value="0.5" aria-label="Focus height"></label>
+      <label class="sl"><span>Fog in the water <output id="fogOut"></output></span><input type="range" id="fog" min="0" max="1" step="0.01" value="0.5" aria-label="Fog in the water"></label>
+      <label class="sl"><span>Fog patchiness <output id="patchOut"></output></span><input type="range" id="patch" min="0" max="1" step="0.01" value="0.8" aria-label="Fog patchiness"></label>
       <label class="sl"><span>Magnification <output id="zoomOut"></output></span><input type="range" id="zoom" min="-1.5" max="2" step="0.05" value="0" aria-label="Magnification"></label>
       <label class="sl"><span>Time <output id="slowOut"></output></span><input type="range" id="slow" min="-4" max="0" step="1" value="0" aria-label="Slow motion"></label>
       <div class="row"><button type="button" id="pause">Pause</button><button type="button" id="save">Save image</button></div>
@@ -209,6 +211,7 @@
     <li><b>DIC</b> (differential interference contrast, or Nomarski): two copies of the image, shifted slightly, interfere. The picture shows how fast the optical thickness changes, so clear things look like reliefs lit from one side. Most videos of walking tardigrades are filmed this way.</li>
     <li><b>SEM</b> (scanning electron microscope): a beam of electrons scans the surface of a dried, coated specimen. It shows only the surface, in grey, with bright edges and a great depth of field. Real SEM samples are dead and dry; here the living pose is shown that way.</li>
   </ul>
+  <p><b>Fog in the water.</b> Water from moss or a pond is never quite clear: it carries bacteria, clay and bits of plant that scatter light, more of them near the bottom. The page models this as a layer of murky water over the ground whose density varies from place to place and drifts slowly. Under the microscope you look down through the whole layer, so patches of haze pass over the animal. From the side, the water close to the animal is clear and the far water fades into murk. <b>Fog in the water</b> sets how murky it is; <b>Fog patchiness</b> goes from an even haze to separate clouds. An SEM works in a vacuum, so there is no fog there.</p>
 
   <h2>How the model works</h2>
   <p>The body is a soft tube along a spine of 25 points. The head steers and each point follows the one in front, with a limit on how sharply the spine can bend. Each leg has a phase in the stepping cycle. A planted claw stays where it touched down (on glass it slides back as the leg sweeps), and a swinging foot arcs to a new foothold ahead. Speeds, the swing time and the step pattern follow Nirody et al. 2021. There are two clocks: animation time for walking, and a lab clock that runs as a time-lapse while water evaporates, tuns wait or a moult proceeds. A tun survives drying if it finished forming before the water was gone. The survival lab uses curves fitted to the published numbers, rolled once for each animal. It is a kinematic model, not a simulation of forces or of the chemistry inside the tun. Sizes are in real micrometres, and the scale bar shows the real size.</p>
@@ -967,7 +970,7 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 const C = TardigradeCore, V = C.v, NS = C.NS;
 const $ = id => document.getElementById(id);
 const Q = new URLSearchParams(location.search);
-const st = { P: null, speciesId: "hypsibius", scene: "agar", n: 1, mode: "walk", cam: "scope", look: "bright", paused: false, slow: 0, zoom: 1, focus: 0.5, dof: true, seed: 7, dry: 12 };
+const st = { P: null, speciesId: "hypsibius", scene: "agar", n: 1, mode: "walk", cam: "scope", look: "bright", paused: false, slow: 0, zoom: 1, focus: 0.5, dof: true, seed: 7, dry: 12, fog: 0.5, patch: 0.8 };
 let lab = null;
 const hero = () => lab.sims[0];
 const CARD_FACTS = {
@@ -992,6 +995,69 @@ scene.background = new THREE.Color(0xdedad2);
 let envTex; { const pm = new THREE.PMREMGenerator(renderer); envTex = pm.fromScene(new RoomEnvironment(), 0.04).texture; pm.dispose(); }
 const camera = new THREE.PerspectiveCamera(30, 1.6, 1, 100000);
 const controls = new OrbitControls(camera, cv); controls.enabled = false; controls.enableDamping = true;
+
+// Non-uniform fog: the water near the ground carries a drifting murk of fine particles. Three.js
+// fog is replaced with a short ray march through a layer of water above the ground whose density
+// is 3D noise (patches about 0.6 body lengths across, flattened into layers) that thins with height. Microscope views look
+// down through the whole layer; side views see the near water clear and the far water murky.
+const FOG = { n: { value: new THREE.Vector4(0, 1, 0, 0.8) }, l: { value: new THREE.Vector2(0, 1) }, time: 0 };
+THREE.ShaderChunk.fog_pars_vertex = "#ifdef USE_FOG\nvarying float vFogDepth;\nvarying vec3 vFogWorld;\n#endif";
+THREE.ShaderChunk.fog_vertex = `#ifdef USE_FOG
+  vFogDepth = - mvPosition.z;
+  { vec4 fw = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+    fw = instanceMatrix * fw;
+  #endif
+    vFogWorld = (modelMatrix * fw).xyz; }
+#endif`;
+THREE.ShaderChunk.fog_pars_fragment = `#ifdef USE_FOG
+  uniform vec3 fogColor;
+  varying float vFogDepth;
+  varying vec3 vFogWorld;
+  #ifdef FOG_EXP2
+    uniform float fogDensity;
+  #else
+    uniform float fogNear; uniform float fogFar;
+  #endif
+  uniform vec4 uFogN; // time, noise frequency (1/µm), clear distance before the murk starts, patchiness
+  uniform vec2 uFogL; // ground height, top of the murky layer
+  float fogHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+  float fogNoise(vec3 x) {
+    vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(fogHash(i), fogHash(i + vec3(1, 0, 0)), f.x), mix(fogHash(i + vec3(0, 1, 0)), fogHash(i + vec3(1, 1, 0)), f.x), f.y),
+               mix(mix(fogHash(i + vec3(0, 0, 1)), fogHash(i + vec3(1, 0, 1)), f.x), mix(fogHash(i + vec3(0, 1, 1)), fogHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+  }
+  float fogFbm(vec3 p) { return 0.5 * fogNoise(p) + 0.3 * fogNoise(p * 2.03 + 7.1) + 0.2 * fogNoise(p * 4.1 + 3.7); }
+#endif`;
+THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
+{
+  vec3 ro = cameraPosition, rd = vFogWorld - ro;
+  float len = length(rd); rd /= max(len, 1e-4);
+  float s0 = uFogN.z, s1 = len, top = uFogL.y;
+  if (abs(rd.y) > 1e-5) {
+    float sT = (top - ro.y) / rd.y;
+    if (ro.y > top) { if (rd.y < 0.0) s0 = max(s0, sT); else s1 = 0.0; }
+    else if (rd.y > 0.0) s1 = min(s1, sT);
+  } else if (ro.y > top) s1 = 0.0;
+  float tau = 0.0;
+  if (s1 > s0) {
+    float seg = s1 - s0, acc = 0.0;
+    vec3 drift = vec3(0.11, 0.015, 0.07) * uFogN.x;
+    for (int k = 0; k < 6; k++) {
+      vec3 p = ro + rd * (s0 + seg * (float(k) + 0.5) / 6.0);
+      float h = clamp((p.y - uFogL.x) / max(top - uFogL.x, 1e-3), 0.0, 1.0);
+      float n = fogFbm(p * vec3(1.0, 0.25, 1.0) * uFogN.y + drift);
+      acc += (1.0 - 0.75 * h) * mix(1.0, 3.0 * smoothstep(0.36, 0.66, n), uFogN.w);
+    }
+  #ifdef FOG_EXP2
+    tau = fogDensity * seg * acc / 6.0;
+  #endif
+  }
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, 1.0 - exp(-tau));
+}
+#endif`;
+const fogHook = sh => { sh.uniforms.uFogN = FOG.n; sh.uniforms.uFogL = FOG.l; };
+THREE.Material.prototype.onBeforeCompile = fogHook;
 
 // Microscope looks, applied after the 3D render: bright field (as rendered), DIC (relief from the
 // difference of two sheared copies, as Nomarski optics do), SEM (grey, edge-bright, grainy).
@@ -1106,6 +1172,7 @@ function fresnelMat(opts) {
   const m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, transparent, depthWrite: !transparent, side, emissive, map, bumpMap: bump, bumpScale, vertexColors: vAlpha && transparent });
   m.userData.u = { uAC: { value: aC }, uAE: { value: aE }, uPw: { value: pw }, uEdge: { value: edge } };
   m.onBeforeCompile = sh => {
+    fogHook(sh);
     Object.assign(sh.uniforms, m.userData.u);
     sh.fragmentShader = "uniform float uAC, uAE, uPw, uEdge;\n" + sh.fragmentShader.replace("#include <opaque_fragment>",
       `float fres = pow(1.0 - clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0), uPw);
@@ -1480,7 +1547,8 @@ function applyLook() {
   if (look === "sem") { hemi.color.set(0xffffff); hemi.groundColor.set(0x202020); hemi.intensity = 0.7; key.intensity = 2.6; key.castShadow = true; fill.intensity = 0.4; scene.background = col(0x161616); lookPass.uniforms.vig.value = 0.2; }
   else if (look === "natural") { hemi.color.set(0xdfe8ff); hemi.groundColor.set(0x4a4234); hemi.intensity = 0.8; key.intensity = 2.8; key.castShadow = true; fill.intensity = 0.5; scene.background = col(0xaab1a6); lookPass.uniforms.vig.value = 0.45; }
   else { hemi.color.set(0xffffff); hemi.groundColor.set(0xffffff); hemi.intensity = 2.3; key.intensity = 0.35; key.castShadow = false; fill.intensity = 0; scene.background = col(0xdedad2); lookPass.uniforms.vig.value = 0.35; }
-  scene.fog = look === "natural" ? new THREE.FogExp2(0x2a2c2a, 0.25 / lab.world.R) : look === "sem" ? new THREE.FogExp2(0x161616, 0.3 / lab.world.R) : null;
+  // murky water in every look but SEM, which is in a vacuum: there a faint even falloff only
+  scene.fog = new THREE.FogExp2(look === "sem" ? 0x161616 : look === "natural" ? 0xaab1a6 : 0xe9e6df, 0);
   buildWorld(); buildAnimals(); buildLeftovers();
 }
 function render() {
@@ -1492,8 +1560,18 @@ function render() {
     else { f = V.len(V.sub(cam.pos, sh.headTip)); bokeh.uniforms.aperture.value = (st.look === "sem" ? 0 : 0.004) * st.zoom / L; }
     bokeh.uniforms.focus.value = f; bokeh.uniforms.maxblur.value = 0.012; bokeh.enabled = bokeh.uniforms.aperture.value > 0;
   } else bokeh.enabled = false;
+  updateFog();
   lookPass.uniforms.seed.value = (performance.now() % 1000) / 1000;
   composer.render();
+}
+function updateFog() {
+  if (!scene.fog || !cam.pos) return;
+  const L = lab.A.L, g = lab.world.height(cam.tgt[0], cam.tgt[2]), sem = st.look === "sem";
+  const dist = V.len(V.sub(cam.pos, cam.tgt));
+  // SEM: an even falloff with distance, as before; water: patchy murk in a layer 1.6 body lengths deep
+  scene.fog.density = sem ? 0.09 / lab.world.R : st.fog * 0.6 / L;
+  FOG.n.value.set(FOG.time, 1 / (0.6 * L), sem ? 0 : st.cam === "scope" ? 0 : 0.5 * dist, sem ? 0 : st.patch);
+  FOG.l.value.set(g, sem ? 1e9 : g + 1.6 * L);
 }
 function updateScaleBar() {
   if (!cam.pos) return;
@@ -1650,7 +1728,7 @@ function setMode(m) {
   for (const b of modeBtns) { const on = b.dataset.mode === m; b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1; }
 }
 function setCam(v) { st.cam = v; $("cam").value = v; controls.enabled = v === "free"; stage.classList.toggle("free", v === "free"); if (v === "free") { camera.up.set(0, 1, 0); if (cam.tgt) { const L = lab.A.L; camera.position.set(cam.tgt[0] + 1.2 * L, cam.tgt[1] + 1.1 * L, cam.tgt[2] + 1.2 * L); controls.target.set(...cam.tgt); controls.update(); cam.pos = camera.position.toArray(); } } else updateCamera(0, true); $("focusRow").hidden = v !== "scope"; }
-function setLook(v) { st.look = v; $("look").value = v; applyLook(); }
+function setLook(v) { st.look = v; $("look").value = v; applyLook(); outs(); }
 function setWater(wet) { C.setWater(lab, wet); readout(); }
 
 // ---------- the survival lab ----------------------------------------------------------------------
@@ -1701,11 +1779,13 @@ for (const b of modeBtns) {
 $("water").addEventListener("click", () => setWater(!lab.wet));
 $("cam").addEventListener("change", e => setCam(e.target.value));
 $("look").addEventListener("change", e => setLook(e.target.value));
-const outs = () => { $("slowOut").textContent = st.slow === 0 ? "real time" : `1/${2 ** -st.slow} speed`; $("zoomOut").textContent = "×" + fmt(st.zoom, 2); $("zoom").value = Math.log2(st.zoom); $("focusOut").textContent = fmt(st.focus * 100, 0) + "% of body height"; $("focus").value = st.focus; $("dof").checked = st.dof; };
+const outs = () => { $("slowOut").textContent = st.slow === 0 ? "real time" : `1/${2 ** -st.slow} speed`; $("zoomOut").textContent = "×" + fmt(st.zoom, 2); $("zoom").value = Math.log2(st.zoom); $("focusOut").textContent = fmt(st.focus * 100, 0) + "% of body height"; $("focus").value = st.focus; $("dof").checked = st.dof; $("fogOut").textContent = st.look === "sem" ? "none in a vacuum (SEM)" : st.fog === 0 ? "clear water" : fmt(st.fog * 100, 0) + "%"; $("fog").value = st.fog; $("patchOut").textContent = st.patch === 0 ? "even" : fmt(st.patch * 100, 0) + "%"; $("patch").value = st.patch; };
 $("slow").addEventListener("input", e => { st.slow = +e.target.value; outs(); });
 $("zoom").addEventListener("input", e => { st.zoom = Math.pow(2, +e.target.value); outs(); });
 $("focus").addEventListener("input", e => { st.focus = +e.target.value; outs(); });
 $("dof").addEventListener("change", e => { st.dof = e.target.checked; });
+$("fog").addEventListener("input", e => { st.fog = +e.target.value; outs(); });
+$("patch").addEventListener("input", e => { st.patch = +e.target.value; outs(); });
 $("pause").addEventListener("click", () => { st.paused = !st.paused; $("pause").textContent = st.paused ? "Play" : "Pause"; });
 $("restart").addEventListener("click", () => rebuild(true));
 $("save").addEventListener("click", () => { updateMeshes(); render(); const a = document.createElement("a"); a.href = cv.toDataURL("image/png"); a.download = (st.speciesId || "my-water-bear") + "-" + st.look + ".png"; a.click(); });
@@ -1735,6 +1815,8 @@ if (["bright", "dic", "sem", "natural"].includes(Q.get("look"))) st.look = Q.get
 if (Q.get("zoom")) st.zoom = +Q.get("zoom") || 1;
 if (Q.get("focus")) st.focus = +Q.get("focus");
 if (Q.get("dof") === "0") st.dof = false;
+if (Q.has("fog")) st.fog = Math.min(1, Math.max(0, +Q.get("fog") || 0));
+if (Q.has("patch")) st.patch = Math.min(1, Math.max(0, +Q.get("patch") || 0));
 if (Q.get("seed")) st.seed = +Q.get("seed") || 7;
 syncPanel(); outs(); syncExposure();
 $("look").value = st.look;
@@ -1743,7 +1825,7 @@ applyLook();
 const qm = Q.get("mode"); if (["walk", "feed", "moult"].includes(qm)) setMode(qm); else setMode("walk");
 setCam(st.cam);
 let last = performance.now(), lastRead = 0;
-function tick(dt) { applyPending(); if (!st.paused) C.stepLab(lab, dt * Math.pow(2, st.slow)); updateMeshes(); updateCamera(dt); render(); }
+function tick(dt) { applyPending(); if (!st.paused) { C.stepLab(lab, dt * Math.pow(2, st.slow)); FOG.time += dt * Math.pow(2, st.slow); } updateMeshes(); updateCamera(dt); render(); }
 if (Q.get("t")) { const T = +Q.get("t"); for (let t = 0; t < T; t += 1 / 30) { C.stepLab(lab, 1 / 30); updateCamera(1 / 30); } updateCamera(0, true); }
 if (Q.get("dry") === "1") { setWater(false); for (let t = 0; t < 40; t += 1 / 30) C.stepLab(lab, 1 / 30); }
 function loop(now) { requestAnimationFrame(loop); const dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now; tick(dt); if (now - lastRead > 200) { lastRead = now; readout(); updateScaleBar(); } }
