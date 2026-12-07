@@ -134,6 +134,8 @@
     <details open id="viewGroup"><summary>View</summary>
       <label class="chk"><input type="checkbox" id="dof" checked> Macro depth of field</label>
       <label class="chk" title="Cubes and spheres of a round size scattered on the ground. They show the true proportions (the picture is not stretched; only the slight fish-eye bends the edges) and give a sense of scale."><input type="checkbox" id="props" checked> Cubes and spheres for scale</label>
+      <label class="sl"><span>Fog <output id="fogOut"></output></span><input type="range" id="fog" min="0" max="1" step="0.01" value="0.5" aria-label="Fog"></label>
+      <label class="sl"><span>Fog patchiness <output id="patchOut"></output></span><input type="range" id="patch" min="0" max="1" step="0.01" value="0.8" aria-label="Fog patchiness"></label>
       <label class="sl"><span>Fish-eye <output id="fishOut"></output></span><input type="range" id="fish" min="0" max="1" step="0.01" value="0.45" aria-label="Fish-eye strength"></label>
       <label class="sl"><span>Field of view <output id="fovOut"></output></span><input type="range" id="fov" min="25" max="100" step="1" value="55" aria-label="Field of view"></label>
       <label class="sl"><span>Camera distance <output id="distOut"></output></span><input type="range" id="dist" min="-1.5" max="2.5" step="0.05" value="0" aria-label="Camera distance"></label>
@@ -186,6 +188,8 @@
 
   <h2>How the model works</h2>
   <p>The body is a chain of 14 plates: the head, three thorax segments and ten abdominal segments. The head steers and each plate is dragged behind the one in front at a fixed spacing, never bending more than a set angle; a travelling wave along the abdomen adds the wriggle when running. Each leg has a phase in the stepping cycle; a planted foot stays where it touched down, a swinging foot arcs to a new foothold ahead, and the leg is solved as a thigh rising slightly from the hip plus two parts that reach the foot. Antennae, palps and tails are curves with a slow, wavering sweep that rests on the ground and never goes through it. A cover is a flat thing lying a small gap above the ground; an animal gets under it only if its tallest segment fits. Jumps are thrown with gravity only and aimed to land in the room. It is kinematic, not a physics simulation of forces. Sizes are in real millimetres; the scene is scaled to the animal, and the scale bar shows the real size. Preset speeds and some proportions are estimates; the body lengths come from the species descriptions.</p>
+  <p><b>Solid bodies.</b> Each body is a row of discs, one per plate, as wide as the plate. An animal steers away from the nearest other animal ahead of it; its head cannot push into another body (it slides along it, or stops); and animals that still overlap at the end of a step, say after a tail swung through a fast zigzag, are pushed apart. So a crowd under a bath mat lies side by side instead of in one heap, and a bristletail aims each jump at a clear place to land. A grid of cells half a body long finds the neighbours, so 200 animals cost about as much each as two.</p>
+  <p><b>Fog.</b> A low haze lies over the ground, thickest at floor level and thinning about a body length up, in patches that drift slowly. It is lit by the lamp and goes faint grey-blue when the light is off. <b>Fog</b> sets how thick it is, <b>Fog patchiness</b> how uneven, from an even haze to separate banks. The near part of the view to the followed animal is kept clear, so the animal stays sharp while the haze closes in behind it.</p>
 </section>
 </main>
 <script id="shared-code">
@@ -469,7 +473,7 @@ const SilverfishCore = (() => {
     const seed = opts.seed || 7;
     const sim = { P, A, world, mode: opts.mode || "explore", next: null, delay: 0, t: 0, psi: opts.psi ?? 0, v: 0, phase: 0, uPh: 0,
       state: "run", stateT: 0, turnTo: null, rnd: rng(seed), seed, panic: false, target: null, blocked: 0, hidden: false, jump: null, lastJump: null,
-      runFor: P.runTime, zigT: 0, chain: [], dirs: [], ys: [], legs: [], hero: !!opts.hero, avoid: 0, noise: rng(seed * 7 + 3)() * 100 };
+      runFor: P.runTime, zigT: 0, chain: [], dirs: [], ys: [], legs: [], hero: !!opts.hero, avoid: 0, crowded: 0, grid: null, noise: rng(seed * 7 + 3)() * 100 };
     const st = opts.start || [0, 0, 0];
     const h = [Math.cos(sim.psi), Math.sin(sim.psi)];
     for (let i = 0; i < NSEG; i++) {
@@ -546,7 +550,7 @@ const SilverfishCore = (() => {
           sim.turnTo = Math.atan2(dz, dx);
           vt = sim.panic ? P.escape : P.walk * 1.5;
           vt *= smooth(0, 0.8 * L, d) * 0.85 + 0.15;
-          if (d < 0.25 * L || (w.shelterAt(x, z, -0.9 * L) === sim.target.sh)) { sim.hidden = true; vt = 0; sim.turnTo = null; }
+          if (d < 0.25 * L || (w.shelterAt(x, z, -0.9 * L) === sim.target.sh) || (sim.crowded > 0.4 && w.shelterAt(x, z, -0.15 * L) === sim.target.sh)) { sim.hidden = true; vt = 0; sim.turnTo = null; }
         } else runPause(P.walk, 0);   // nowhere to fit: keeps wandering
       }
     } else if (mode === "jump") {
@@ -572,10 +576,9 @@ const SilverfishCore = (() => {
         const sh = w.shelterAt(ahead[0], ahead[1], 0.3 * L);
         if (sh && !w.shelterAt(hx, hz)) { const e = wrapA(Math.atan2(hz - sh.z, hx - sh.x) - sim.psi); turn += Math.sign(e || 1) * 5; }
       }
-      if (others && others.length > 1) {
-        let ax = 0, az = 0;
-        for (const o of others) { if (o === sim) continue; const dx = hx - o.chain[2][0], dz = hz - o.chain[2][1], dd = dx * dx + dz * dz; if (dd < 0.81 * L * L && dd > 1e-9) { const k = (0.9 * L - Math.sqrt(dd)) / (0.9 * L); ax += dx * k / Math.sqrt(dd); az += dz * k / Math.sqrt(dd); } }
-        if (ax || az) { const e = wrapA(Math.atan2(az, ax) - sim.psi); turn += clamp(e, -1.5, 1.5) * 3 * Math.min(1, Math.hypot(ax, az)); }
+      if (sim.grid) {   // other animals: turn away from the nearest body a little ahead
+        const ax = hx + Math.cos(sim.psi) * 0.35 * L, az = hz + Math.sin(sim.psi) * 0.35 * L, near = nearestBody(sim, ax, az, 0, 0.6 * L);
+        if (near) { const e = wrapA(Math.atan2(az - near.z, ax - near.x) - sim.psi); turn += Math.sign(e || 1) * Math.min(Math.abs(e), 1.2) * 5 * (1 - Math.max(0, near.gap) / (0.6 * L)); }
       }
     }
     // speed: silverfish start and stop almost instantly
@@ -585,7 +588,23 @@ const SilverfishCore = (() => {
     // move the head, unless a cover too low to get under is in the way
     const nx = hx + Math.cos(sim.psi) * ds, nz = hz + Math.sin(sim.psi) * ds;
     if (ds > 0 && blockedAt(sim, nx + Math.cos(sim.psi) * A.lens[0] * 0.5, nz + Math.sin(sim.psi) * A.lens[0] * 0.5)) { sim.blocked += dt; sim.v *= 0.5; if (mode === "hide") sim.target = null; sim.psi += 2.2 * dt * (sim.seed % 2 ? 1 : -1); }
-    else { sim.chain[0] = [nx, nz]; sim.blocked = Math.max(0, sim.blocked - dt); }
+    else {
+      let mv = [nx, nz];
+      if (sim.grid && ds > 0) {
+        // the head may not push into another animal: it slides along it, or stops
+        const r0 = 0.5 * A.widths[0], fx = Math.cos(sim.psi) * 0.3 * A.lens[0], fz = Math.sin(sim.psi) * 0.3 * A.lens[0];
+        const hit = nearestBody(sim, nx + fx, nz + fz, r0, 0);
+        if (hit && hit.gap < 0) {
+          const nnx = (nx + fx - hit.x) / (hit.d || 1), nnz = (nz + fz - hit.z) / (hit.d || 1), mx = nx - hx, mz = nz - hz, dn = mx * nnx + mz * nnz;
+          mv = dn < 0 ? [hx + mx - dn * nnx, hz + mz - dn * nnz] : mv;
+          const h2 = nearestBody(sim, mv[0] + fx, mv[1] + fz, r0, 0);
+          if (h2 && h2.gap < -0.02 * A.W) mv = null;
+          sim.crowded += dt;
+        } else sim.crowded = Math.max(0, sim.crowded - dt);
+      }
+      if (mv) sim.chain[0] = mv;
+      sim.blocked = Math.max(0, sim.blocked - dt);
+    }
     // gait clock (turning while slow also steps the legs)
     const turnTravel = Math.abs(turn) * 0.25 * A.avg * (sim.v < 0.2 * P.walk ? 1 : 0);
     if (A.stride > 0) sim.phase += (sim.v + turnTravel) / A.stride * dt;
@@ -673,7 +692,16 @@ const SilverfishCore = (() => {
     const [x, z] = sim.chain[3];
     // aim to land inside the arena: never farther than the way to the far side
     const room = Math.max(1.5 * A.L, 0.75 * w.R - Math.hypot(x, z) * Math.max(0, Math.cos(Math.atan2(z, x) - sim.psi)));
-    const vneed = Math.sqrt(room * G / Math.sin(2 * th)), v = Math.min(vmax, vneed);
+    const vneed = Math.sqrt(room * G / Math.sin(2 * th));
+    let v = Math.min(vmax, vneed);
+    // land on a clear spot: shorten the jump while the landing place is taken by another animal
+    if (sim.grid) for (let k = 0; k < 6; k++) {
+      const rg = v * v * Math.sin(2 * th) / G, lx = x + Math.cos(sim.psi) * rg, lz = z + Math.sin(sim.psi) * rg;
+      let taken = false;
+      for (let q = -0.55; q <= 0.4 && !taken; q += 0.19) { const hit = nearestBody(sim, lx + Math.cos(sim.psi) * q * A.L, lz + Math.sin(sim.psi) * q * A.L, 0.5 * A.W, 0.1 * A.L); if (hit) taken = true; }
+      if (!taken) break;
+      v *= k < 5 ? 0.85 : 1;
+    }
     const capRange = vmax * vmax * Math.sin(2 * th) / G, capHeight = Math.pow(vmax * Math.sin(th), 2) / (2 * G);
     const fh = [Math.cos(sim.psi), Math.sin(sim.psi)];
     const ref = sim.segs[3].c.slice();
@@ -792,15 +820,95 @@ const SilverfishCore = (() => {
     for (let i = 0; i < n; i++) {
       let start = [0, 0, 0], psi = 0.3;
       if (keep && keep[i]) { start = keep[i].start; psi = keep[i].psi; }
-      else if (i > 0) for (let k = 0; k < 40; k++) {
+      else if (i > 0) for (let k = 0; k < 80; k++) {
         const a = r() * TAU, d = Math.sqrt(r()) * 0.75 * world.R; start = [Math.cos(a) * d, 0, Math.sin(a) * d]; psi = r() * TAU;
-        if (!world.shelterAt(start[0], start[2], A.L * 1.2) && !world.propAt(start[0], start[2], A.L * 0.6) && Math.hypot(start[0], start[2]) > 1.5 * A.L) break;
+        // not on a cover or a prop, and not on another animal (each body lies behind its start point)
+        const mid = [start[0] - Math.cos(psi) * 0.45 * A.L, start[2] - Math.sin(psi) * 0.45 * A.L];
+        if (!world.shelterAt(start[0], start[2], A.L * 1.2) && !world.propAt(start[0], start[2], A.L * 0.6) && Math.hypot(start[0], start[2]) > 1.5 * A.L && sims.every(o => Math.hypot(o.mid[0] - mid[0], o.mid[1] - mid[1]) > 1.1 * A.L)) break;
       }
       sims.push(create(P, A, world, { start, psi, seed: seed * 1000 + i * 17 + 1, hero: i === 0 }));
+      sims[i].mid = [start[0] - Math.cos(psi) * 0.45 * A.L, start[2] - Math.sin(psi) * 0.45 * A.L];
     }
     return { P, A, world, sims, light: true, scene, seed, n };
   }
-  function stepSwarm(sw, dt) { for (const s of sw.sims) step(s, dt, sw.sims.length > 1 ? sw.sims : null); }
+  // ---- bodies are solid ---------------------------------------------------------------------------
+  // Each body is a row of discs, one per segment, as wide as the segment. A grid of cells half a body
+  // long finds the neighbours, so a crowd of 200 costs about as much per animal as a crowd of 2.
+  function buildGrid(sw) {
+    const cs = 0.5 * sw.A.L, cells = new Map(), rmax = 0.5 * Math.max(...sw.A.widths);
+    sw.sims.forEach((s, k) => {
+      if (s.jump) return;
+      for (let i = 0; i < NSEG; i++) {
+        const p = s.chain[i], key = Math.floor(p[0] / cs) * 100003 + Math.floor(p[1] / cs);
+        let a = cells.get(key); if (!a) cells.set(key, a = []); a.push(k * 64 + i);
+      }
+    });
+    return { cs, cells, rmax, sims: sw.sims };
+  }
+  // nearest segment disc of another animal to the circle (x, z, r) whose gap is under `range`
+  function nearestBody(sim, x, z, r, range) {
+    const G = sim.grid; if (!G) return null;
+    const reach = r + range + G.rmax + 0.25 * G.cs, i0 = Math.floor((x - reach) / G.cs), i1 = Math.floor((x + reach) / G.cs), j0 = Math.floor((z - reach) / G.cs), j1 = Math.floor((z + reach) / G.cs);
+    let best = null;
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+      const a = G.cells.get(i * 100003 + j); if (!a) continue;
+      for (const code of a) {
+        const o = G.sims[code >> 6]; if (o === sim || o.jump) continue;
+        const q = o.chain[code & 63], d = Math.hypot(q[0] - x, q[1] - z), gap = d - r - 0.5 * o.A.widths[code & 63];
+        if (gap < range && (!best || gap < best.gap)) best = { x: q[0], z: q[1], d, gap, o };
+      }
+    }
+    return best;
+  }
+  // push animals that still overlap apart, pair by pair, each moved whole (spine, segments and feet)
+  function separate(sw, G) {
+    const S = sw.sims, N = S.length, moved = new Set();
+    for (let it = 0; it < 4; it++) {
+      const pairs = new Map();
+      S.forEach((s, k) => {
+        if (s.jump) return;
+        for (let i = 0; i < NSEG; i++) {
+          const p = s.chain[i], r = 0.5 * s.A.widths[i], reach = r + G.rmax;
+          const i0 = Math.floor((p[0] - reach) / G.cs), i1 = Math.floor((p[0] + reach) / G.cs), j0 = Math.floor((p[1] - reach) / G.cs), j1 = Math.floor((p[1] + reach) / G.cs);
+          for (let a = i0; a <= i1; a++) for (let b = j0; b <= j1; b++) {
+            const cell = G.cells.get(a * 100003 + b); if (!cell) continue;
+            for (const code of cell) {
+              const k2 = code >> 6; if (k2 <= k || S[k2].jump) continue;
+              const o = S[k2], q = o.chain[code & 63], dx = p[0] - q[0], dz = p[1] - q[1], d = Math.hypot(dx, dz) || 1e-6, ov = r + 0.5 * o.A.widths[code & 63] - d;
+              if (ov <= 0) continue;
+              const key = k * N + k2; let e = pairs.get(key); if (!e) pairs.set(key, e = { k, k2, x: 0, z: 0, max: 0 });
+              e.x += dx / d * ov; e.z += dz / d * ov; e.max = Math.max(e.max, ov);
+            }
+          }
+        }
+      });
+      if (!pairs.size) break;
+      for (const e of pairs.values()) {
+        const A = S[e.k], B = S[e.k2];
+        let len = Math.hypot(e.x, e.z), ux = e.x, uz = e.z;
+        if (len < 0.1 * e.max) { ux = A.chain[6][0] - B.chain[6][0]; uz = A.chain[6][1] - B.chain[6][1]; len = Math.hypot(ux, uz) || 1; }
+        const m = 0.55 * Math.min(e.max, A.A.W);
+        shove(A, ux / len * m, uz / len * m); shove(B, -ux / len * m, -uz / len * m); moved.add(A); moved.add(B);
+      }
+    }
+    return moved;
+  }
+  function shove(sim, dx, dz) {
+    const w = sim.world;
+    for (const p of sim.chain) { p[0] += dx; p[1] += dz; }
+    if (sim.segs) for (const S of sim.segs) { S.c[0] += dx; S.c[2] += dz; }
+    for (const l of sim.legs) for (const key of ["foot", "lift", "cur", "neutral"]) { const q = l[key]; if (q && !(key === "cur" && q === l.foot)) { q[0] += dx; q[2] += dz; q[1] = w.height(q[0], q[2]); } }
+  }
+  function stepSwarm(sw, dt) {
+    if (sw.sims.length < 2) { sw.sims[0].grid = null; step(sw.sims[0], dt, null); return; }
+    const G = buildGrid(sw);
+    for (const s of sw.sims) s.grid = G;
+    for (const s of sw.sims) step(s, dt, sw.sims);
+    // then push apart whatever still overlaps (a fast zigzag can swing a tail into a neighbour) and
+    // pose the pushed animals again, so what is drawn never overlaps
+    const moved = separate(sw, buildGrid(sw));
+    for (const s of moved) finishPose(s);
+  }
   function setSwarmMode(sw, mode) { const r = rng(99); sw.sims.forEach((s, i) => { s.panic = false; setMode(s, mode, i ? 0.25 * r() : 0); }); }
   function setLight(sw, on) {
     sw.light = on; const r = rng(Math.floor(sw.sims[0].t * 1000) + 3);
@@ -917,6 +1025,18 @@ const SilverfishCore = (() => {
         setLight(sw, false); for (let i = 0; i < 300; i++) stepSwarm(sw, 1 / 30);
         const out = sw.sims.filter(s => !s.hidden).length; return out > 30 ? true : out + " came out";
       });
+      T("animals are solid: in a crowd no body passes through another", () => {
+        const worst = sw => { let m = 0; const S = sw.sims; for (let a = 0; a < S.length; a++) for (let b = a + 1; b < S.length; b++) { if (S[a].jump || S[b].jump) continue; for (let i = 0; i < NSEG; i++) for (let j = 0; j < NSEG; j++) { const p = S[a].chain[i], q = S[b].chain[j], r = 0.5 * (S[a].A.widths[i] + S[b].A.widths[j]); m = Math.max(m, (r - Math.hypot(p[0] - q[0], p[1] - q[1])) / (0.25 * (S[a].A.W + S[b].A.W))); } } return m; };
+        for (const [id, mode, n] of [["lepisma", "dart", 40], ["firebrat", "explore", 30], ["lepisma", "hide", 40], ["petrobius", "jump", 12]]) {
+          const sw = swarm(id, mode, n), moved = sw.sims.map(() => 0);
+          let m = 0;
+          for (let k = 0; k < 600; k++) { const h0 = sw.sims.map(s => s.chain[0].slice()); stepSwarm(sw, 1 / 30); sw.sims.forEach((s, i) => moved[i] += Math.hypot(s.chain[0][0] - h0[i][0], s.chain[0][1] - h0[i][1])); if (k % 10 === 9) m = Math.max(m, worst(sw)); }
+          if (m > 0.3) return `${id} ${mode}: bodies overlap by ${(m * 100).toFixed(0)}% of a body half-width`;
+          if (mode !== "hide" && Math.min(...moved) < 2 * sw.A.L) return `${id} ${mode}: an animal got stuck`;
+          if (mode === "hide" && sw.sims.filter(s => s.hidden).length < 0.75 * n) return `crowded covers: only ${sw.sims.filter(s => s.hidden).length} of ${n} hid`;
+        }
+        return true;
+      });
       T("bristletail jump follows ballistics and stays in the arena", () => {
         const sw = swarm("petrobius", "jump"), s = sw.sims[0];
         for (let i = 0; i < 1200 && !s.lastJump; i++) step(s, 1 / 120);
@@ -979,7 +1099,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 const C = SilverfishCore, V = C.v, NSEG = C.NSEG;
 const $ = id => document.getElementById(id);
 const Q = new URLSearchParams(location.search);
-const st = { P: null, speciesId: "lepisma", scene: "bathroom", n: 1, gap: 1.5, mode: "explore", cam: "face", paused: false, slow: 0, fish: 0.45, fov: 55, zoom: 1, dof: true, light: true, seed: 7, props: true };
+const st = { P: null, speciesId: "lepisma", scene: "bathroom", n: 1, gap: 1.5, mode: "explore", cam: "face", paused: false, slow: 0, fish: 0.45, fov: 55, zoom: 1, dof: true, light: true, seed: 7, props: true, fog: 0.5, patch: 0.8 };
 let sw = null;
 const hero = () => sw.sims[0];
 
@@ -996,6 +1116,72 @@ scene.background = new THREE.Color(0x101012); scene.fog = new THREE.FogExp2(0x10
 { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; pm.dispose(); }
 const camera = new THREE.PerspectiveCamera(st.fov, 1.6, 0.1, 1000);
 const controls = new OrbitControls(camera, cv); controls.enabled = false; controls.enableDamping = true;
+
+// Non-uniform fog: a low haze of dust and damp lies over the ground in patches that drift slowly,
+// thick near the floor and thinning upward, lit by the lamp. Three.js fog is replaced with a short
+// ray march through that layer, through 3D noise flattened into banks about a body length across;
+// the old even fade into the background with distance is kept on top. The first part of the way to
+// the followed animal is left clear, so it stays sharp and the haze lies behind and around it.
+const FOG = { n: { value: new THREE.Vector4(0, 1, 0, 0.8) }, l: { value: new THREE.Vector2(0, 1) }, m: { value: new THREE.Vector4(0.5, 0.5, 0.5, 0) }, time: 0 };
+THREE.ShaderChunk.fog_pars_vertex = "#ifdef USE_FOG\nvarying float vFogDepth;\nvarying vec3 vFogWorld;\n#endif";
+THREE.ShaderChunk.fog_vertex = `#ifdef USE_FOG
+  vFogDepth = - mvPosition.z;
+  { vec4 fw = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+    fw = instanceMatrix * fw;
+  #endif
+    vFogWorld = (modelMatrix * fw).xyz; }
+#endif`;
+THREE.ShaderChunk.fog_pars_fragment = `#ifdef USE_FOG
+  uniform vec3 fogColor;
+  varying float vFogDepth;
+  varying vec3 vFogWorld;
+  #ifdef FOG_EXP2
+    uniform float fogDensity;
+  #else
+    uniform float fogNear; uniform float fogFar;
+  #endif
+  uniform vec4 uFogN; // time, noise frequency (1/mm), clear distance before the haze starts, patchiness
+  uniform vec2 uFogL; // ground height, top of the hazy layer
+  uniform vec4 uFogM; // haze colour, haze density (1/mm)
+  float fogHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+  float fogNoise(vec3 x) {
+    vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(fogHash(i), fogHash(i + vec3(1, 0, 0)), f.x), mix(fogHash(i + vec3(0, 1, 0)), fogHash(i + vec3(1, 1, 0)), f.x), f.y),
+               mix(mix(fogHash(i + vec3(0, 0, 1)), fogHash(i + vec3(1, 0, 1)), f.x), mix(fogHash(i + vec3(0, 1, 1)), fogHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+  }
+  float fogFbm(vec3 p) { return 0.5 * fogNoise(p) + 0.3 * fogNoise(p * 2.03 + 7.1) + 0.2 * fogNoise(p * 4.1 + 3.7); }
+#endif`;
+THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
+{
+  vec3 ro = cameraPosition, rd = vFogWorld - ro;
+  float len = length(rd); rd /= max(len, 1e-4);
+  float s0 = uFogN.z, s1 = len, top = uFogL.y;
+  if (abs(rd.y) > 1e-5) {
+    float sT = (top - ro.y) / rd.y;
+    if (ro.y > top) { if (rd.y < 0.0) s0 = max(s0, sT); else s1 = 0.0; }
+    else if (rd.y > 0.0) s1 = min(s1, sT);
+  } else if (ro.y > top) s1 = 0.0;
+  if (s1 > s0 && uFogM.a > 0.0) {
+    float seg = s1 - s0, acc = 0.0;
+    vec3 drift = vec3(0.09, 0.012, 0.06) * uFogN.x;
+    for (int k = 0; k < 6; k++) {
+      vec3 p = ro + rd * (s0 + seg * (float(k) + 0.5) / 6.0);
+      float h = clamp((p.y - uFogL.x) / max(top - uFogL.x, 1e-3), 0.0, 1.0);
+      float n = fogFbm(p * vec3(1.0, 0.3, 1.0) * uFogN.y + drift);
+      acc += (1.0 - h) * (1.0 - h) * mix(1.0, 3.0 * smoothstep(0.36, 0.66, n), uFogN.w);
+    }
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogM.rgb, 1.0 - exp(-uFogM.a * seg * acc / 6.0));
+  }
+  #ifdef FOG_EXP2
+    float fogFactor = 1.0 - exp(- fogDensity * fogDensity * vFogDepth * vFogDepth);
+  #else
+    float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
+  #endif
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
+}
+#endif`;
+THREE.Material.prototype.onBeforeCompile = sh => { sh.uniforms.uFogN = FOG.n; sh.uniforms.uFogL = FOG.l; sh.uniforms.uFogM = FOG.m; };
 
 const FishShader = {
   uniforms: { tDiffuse: { value: null }, k: { value: 0.45 }, aspect: { value: 1.6 }, thm: { value: 0.9 }, vig: { value: 0.5 } },
@@ -1558,6 +1744,16 @@ function updateLights(dt) {
   renderer.toneMappingExposure = 0.95 + 0.35 * (1 - lightLevel);
   scene.background.set(BGC[kind]).multiplyScalar(0.2 + 0.8 * lightLevel); scene.fog.color.copy(scene.background);
   scene.fog.density = (st.cam === "room" ? 0.2 : 0.36) / sw.world.R;
+  // the low haze: lit by the lamp (a faint grey-blue under the moon), patches about a body length across
+  if (cam.tgt && cam.pos) {
+    const L = sw.A.L, g = sw.world.height(cam.tgt[0], cam.tgt[2]), d = V.len(V.sub(cam.pos, cam.focus || cam.tgt));
+    const hz = new THREE.Color(BGC[kind]).lerp(new THREE.Color(0xd8d4cc), 0.5).multiplyScalar(0.2 + 0.8 * lightLevel).lerp(new THREE.Color(0x30384a), 0.35 * (1 - lightLevel));
+    // seen from across the room the haze is the same air, but only its larger, taller banks show
+    const room = st.cam === "room";
+    FOG.m.value.set(hz.r, hz.g, hz.b, st.fog * (room ? 0.2 : 0.9) / L);
+    FOG.n.value.set(FOG.time, 1 / ((room ? 4 : 1.1) * L), (room ? 0.15 : 0.4) * d, st.patch);
+    FOG.l.value.set(g, g + (room ? 3 : 0.9) * L);
+  }
 }
 
 // ---------- readout -------------------------------------------------------------------------------
@@ -1724,12 +1920,14 @@ for (const b of modeBtns) {
 }
 $("light").addEventListener("click", () => setLight(!st.light));
 $("cam").addEventListener("change", e => setCam(e.target.value));
-const outs = () => { $("fishOut").textContent = st.fish === 0 ? "off" : fmt(st.fish * 100, 0) + "%"; $("fovOut").textContent = st.fov + "°"; $("slowOut").textContent = st.slow === 0 ? "real time" : `1/${2 ** -st.slow} speed`; $("distOut").textContent = "×" + fmt(st.zoom, 2); $("dist").value = Math.log2(st.zoom); $("fish").value = st.fish; $("fov").value = st.fov; $("dof").checked = st.dof; };
+const outs = () => { $("fishOut").textContent = st.fish === 0 ? "off" : fmt(st.fish * 100, 0) + "%"; $("fovOut").textContent = st.fov + "°"; $("slowOut").textContent = st.slow === 0 ? "real time" : `1/${2 ** -st.slow} speed`; $("distOut").textContent = "×" + fmt(st.zoom, 2); $("dist").value = Math.log2(st.zoom); $("fish").value = st.fish; $("fov").value = st.fov; $("dof").checked = st.dof; $("fogOut").textContent = st.fog === 0 ? "clear air" : fmt(st.fog * 100, 0) + "%"; $("fog").value = st.fog; $("patchOut").textContent = st.patch === 0 ? "even" : fmt(st.patch * 100, 0) + "%"; $("patch").value = st.patch; };
 $("fish").addEventListener("input", e => { st.fish = +e.target.value; outs(); });
 $("fov").addEventListener("input", e => { st.fov = +e.target.value; outs(); });
 $("slow").addEventListener("input", e => { st.slow = +e.target.value; outs(); });
 $("dist").addEventListener("input", e => { st.zoom = Math.pow(2, +e.target.value); outs(); });
 $("dof").addEventListener("change", e => { st.dof = e.target.checked; });
+$("fog").addEventListener("input", e => { st.fog = +e.target.value; outs(); });
+$("patch").addEventListener("input", e => { st.patch = +e.target.value; outs(); });
 $("props").addEventListener("change", e => { st.props = e.target.checked; rebuild(false); });
 $("pause").addEventListener("click", () => { st.paused = !st.paused; $("pause").textContent = st.paused ? "Play" : "Pause"; });
 $("moult").addEventListener("click", moult);
@@ -1756,6 +1954,8 @@ if (Q.get("cam")) st.cam = Q.get("cam");
 if (Q.get("fish")) st.fish = +Q.get("fish");
 if (Q.get("zoom")) st.zoom = +Q.get("zoom");
 if (Q.get("dof") === "0") st.dof = false;
+if (Q.has("fog")) st.fog = Math.min(1, Math.max(0, +Q.get("fog") || 0));
+if (Q.has("patch")) st.patch = Math.min(1, Math.max(0, +Q.get("patch") || 0));
 if (Q.get("props") === "0") { st.props = false; $("props").checked = false; }
 if (Q.get("seed")) st.seed = +Q.get("seed") || 7;
 syncPanel(); outs();
@@ -1764,7 +1964,7 @@ const qm = Q.get("mode"); if (["dart", "hide", "jump"].includes(qm)) setMode(qm)
 setCam(st.cam);
 if (Q.get("light") === "0") setLight(false);
 let last = performance.now(), lastRead = 0;
-function tick(dt) { applyPending(); if (!st.paused) C.stepSwarm(sw, dt * Math.pow(2, st.slow)); updateMeshes(); updateCamera(dt); updateLights(dt); render(); }
+function tick(dt) { applyPending(); if (!st.paused) { C.stepSwarm(sw, dt * Math.pow(2, st.slow)); FOG.time += dt * Math.pow(2, st.slow); } updateMeshes(); updateCamera(dt); updateLights(dt); render(); }
 if (Q.get("t")) { const T = +Q.get("t"); for (let t = 0; t < T; t += 1 / 30) { C.stepSwarm(sw, 1 / 30); updateCamera(1 / 30); } updateCamera(0, true); }
 function loop(now) { requestAnimationFrame(loop); const dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now; tick(dt); if (now - lastRead > 200) { lastRead = now; readout(); updateScaleBar(); } }
 requestAnimationFrame(loop);
