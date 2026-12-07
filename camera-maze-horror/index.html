@@ -163,12 +163,12 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
     <div class="btns"><button id="btnNew">New maze</button><button id="btnRestart">Back to start</button></div>
     <h2>Monster</h2>
     <label class="tog"><input type="checkbox" data-opt="monsters"><span>A monster that hunts you</span></label>
-    <div id="monsterRows"></div>
+    <div id="monsterRows"><div class="row wide"><span>Which</span><select id="optMonster" title="The stone centipede and the paper silverfish take turns, a new one with each new maze"><option value="turns">Taking turns</option><option value="centipede">Stone centipede</option><option value="silverfish">Paper silverfish</option></select></div></div>
     <label class="tog" id="dofRow"><input type="checkbox" data-opt="dof"><span>When it is near, what is far off blurs</span></label>
     <label class="tog" id="stirRow"><input type="checkbox" data-opt="stirFile"><span>The stirring before the ambush is monster2.mp3, not leaves</span></label>
     <label class="tog" id="heartRow"><input type="checkbox" data-opt="heartbeat"><span>Your heartbeat, faster as it comes near</span></label>
     <div class="btns" id="feetBtns"><button id="btnFeet" title="It walks past in front of you, from left to right">Hear it walk</button></div>
-    <div class="btns"><button id="btnNightmare" title="To check it: you hold the leg, the walls have changed and the centipede is out">Skip to the nightmare</button></div>
+    <div class="btns"><button id="btnNightmare" title="To check it: you hold the leg, the walls have changed and the monster is out">Skip to the nightmare</button></div>
     <label class="tog" id="photoRow"><input type="checkbox" data-opt="photos"><span>Photos of you at a scare, hung up by the vending machines (kept in this page only)</span></label>
     <div class="btns" id="photoBtns"><button id="btnPhotos" disabled title="Save the photos and their posters as one picture">Download the photos</button></div>
     <h2>Look</h2>
@@ -1001,7 +1001,7 @@ const stage = $('stage'), video = $('video');
 
 // ---- Settings ----
 const KEY = 'camera-maze-horror.v1';
-const BASE = { ...DEFAULTS, fov: 75, fisheye: true, feFov: 150, curve: 50, circle: false, smooth: 45, hud: true, video: true, hideCam: true, minimap: false, heatmap: true, monsters: true, photos: true, music: true, monSpeed: 100 * MON_SPEED, chaseAt: 100 * CHASE, heartbeat: false, stirFile: false, dof: true, comfort: true, sound: true, theme: 'hedge', size: 8 };
+const BASE = { ...DEFAULTS, fov: 75, fisheye: true, feFov: 150, curve: 50, circle: false, smooth: 45, hud: true, video: true, hideCam: true, minimap: false, heatmap: true, monsters: true, photos: true, music: true, monSpeed: 100 * MON_SPEED, chaseAt: 100 * CHASE, heartbeat: false, stirFile: false, dof: true, comfort: true, sound: true, theme: 'hedge', size: 8, monster: 'turns' };
 const opt = { ...BASE };
 try {
   const o = JSON.parse(localStorage.getItem(KEY) || '{}');
@@ -1011,6 +1011,7 @@ if (['hedge', 'stone', 'grid'].includes(params.get('theme'))) opt.theme = params
 for (const k of ['feFov', 'curve']) if (+params.get(k)) opt[k] = +params.get(k);
 if (params.has('lens')) opt.fisheye = params.get('lens') !== 'normal';
 if (params.has('monsters')) opt.monsters = params.get('monsters') !== '0';
+if (['turns', 'centipede', 'silverfish'].includes(params.get('monster'))) opt.monster = params.get('monster');
 if (params.has('circle')) opt.circle = params.get('circle') !== '0';
 if (['5', '8', '12', '18'].includes(params.get('size'))) opt.size = +params.get('size');
 const save = () => { try { const o = {}; for (const k in opt) if (opt[k] !== BASE[k]) o[k] = opt[k]; localStorage.setItem(KEY, JSON.stringify(o)); } catch {} };   // only what was changed, so a new default reaches those who played before
@@ -1053,7 +1054,7 @@ for (const el of document.querySelectorAll('[data-opt]')) {
   refreshers.push(() => { el.checked = opt[k]; });
   el.onchange = () => { opt[k] = el.checked; save(); apply(); if (k === 'monsters') newMaze(seed); };
 }
-refreshers.push(() => { $('optLens').value = opt.fisheye ? 'fisheye' : 'normal'; $('optTheme').value = opt.theme; $('optSize').value = String(opt.size); });
+refreshers.push(() => { $('optLens').value = opt.fisheye ? 'fisheye' : 'normal'; $('optTheme').value = opt.theme; $('optSize').value = String(opt.size); $('optMonster').value = opt.monster; });
 
 // ---- Renderer ----
 let W = 0, H = 0;   // stage size in CSS pixels
@@ -1668,9 +1669,11 @@ function pickRose() {
 }
 
 // ---- Monsters ----
-// A stone centipede, Lithobius forficatus, built and walked as in ../centipede/, grown 140 times and to twice its
-// length: 7.3 m long, half a metre wide, 31 pairs of legs, venom claws under the head. It runs low along the floor,
-// rears up when it is near, and strikes from above. Everything in metres, in the world frame.
+// Two of them, taking turns from one maze to the next. A stone centipede, Lithobius forficatus, built and walked as in
+// ../centipede/, grown 140 times and to twice its length: 7.3 m long, half a metre wide, 31 pairs of legs, venom claws
+// under the head. And the grey (paper) silverfish of ../silverfish/, Ctenolepisma longicaudatum, grown 220 times: a
+// 2.9 m body, 0.7 m wide (it still fits through the half-open walls), scaled, six legs on the thorax and antennae and three tails each about as long as the body.
+// Both run low along the floor, rear up when near, and strike from above. Everything in metres, in the world frame.
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 function merged(parts) {   // [geometry, matrix or null, colour or null]
   const out = { position: [], normal: [], uv: [], color: [] };
@@ -1694,9 +1697,16 @@ function woundGeometry(size) {   // torn flesh around a broken bone, opening tow
 }
 const GROW = 0.14;   // metres per millimetre of the real animal
 // The stone centipede preset of ../centipede/, lengths times GROW, and twice as many segments: twice as long.
-const CENTI = { segments: 32, length: 52 * GROW, width: 3.6 * GROW, flat: 0.42, legLen: 1.9, legGrow: 1.35, legThick: 0.05, ultimate: 1.25, antenna: 3.6, yawLim: 18, step: 0.55, duty: 0.5, wave: 5, undul: 0.35, taper: 0.25, bulge: 0.05, gap: 0.12, headLen: 1.3, margin: 0.1, gloss: 0.8, colBody: '#6a3417', colHead: '#5a2c13', colLeg: '#a8693a', colMargin: '#3d1d0c' };
+const CENTI = { kind: 'centipede', headW: 1.02, rear: [6, 4, 55, 27], lost: 6, bodyGap: 0.42, segments: 32, length: 52 * GROW, width: 3.6 * GROW, flat: 0.42, legLen: 1.9, legGrow: 1.35, legThick: 0.05, ultimate: 1.25, antenna: 3.6, yawLim: 18, step: 0.55, duty: 0.5, wave: 5, undul: 0.35, taper: 0.25, bulge: 0.05, gap: 0.12, headLen: 1.3, margin: 0.1, gloss: 0.8, colBody: '#6a3417', colHead: '#5a2c13', colLeg: '#a8693a', colMargin: '#3d1d0c' };
 const CENTI_V = 1.3;   // m/s: a run at this speed or more swings the body fully
-const Centipede = (() => {
+// The grey silverfish preset of ../silverfish/, lengths times SGROW. Head 12 % of the body, thorax 33 %, ten abdominal
+// plates narrowing to the tail; legs on the three thoracic plates, splayed forward, out and back; a tripod gait.
+const SGROW = 0.22, SF_LEN = 13 * SGROW;
+const SILVER = { kind: 'silverfish', segments: 13, length: SF_LEN, width: 0.24 * SF_LEN, flat: 0.38, headW: 0.74, thorax: 0.33, taperEx: 1.2,
+  legLen: 0.42 * SF_LEN, legRel: [0.76, 0.87, 1], fan: [52, 96, 142], legThick: 0.075, antLen: 1.05 * SF_LEN, cercLen: 1.0 * SF_LEN, median: 1.03, tailSpread: 70,
+  yawLim: 22, step: 0.55, duty: 0.55, undul: 0.35, gloss: 0.35, rear: [3, 2, 38, 22], lost: 1, faceBack: 0.22, bodyGap: 0.45,
+  colBody: '#77706a', colScale: '#8f8d89', colHead: '#7a756e', colLeg: '#9a948a', colMargin: '#4d4945' };
+const Crawler = (() => {
   const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
   const madd = (a, b, s) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], len = (a) => Math.hypot(a[0], a[1], a[2]);
@@ -1717,6 +1727,7 @@ const Centipede = (() => {
   // Segment 1 carries the venom claws (the first pair of legs turned into fangs), 2..16 a pair of legs each, the last pair
   // longer and trailing behind.
   function anatomy(P) {
+    if (P.kind === 'silverfish') return silverAnatomy(P);
     const N = P.segments, L = P.length / (N + P.headLen), seg = [null];
     for (let i = 1; i <= N; i++) { const t = (i - 1) / (N - 1), s = 1 - P.taper * (0.3 * (1 - sm(0, 0.22, t)) + 0.7 * sm(0.6, 1, t)); seg.push({ s, w: P.width * s, h: P.width * P.flat * s }); }
     const legs = []; let k = 0;
@@ -1725,19 +1736,71 @@ const Centipede = (() => {
     const walkPairs = N - 2;
     for (const l of legs) if (l.kind !== 'forc') l.len = P.legLen * P.width * (1 + (P.legGrow - 1) * Math.min(l.k, walkPairs - 1) / (walkPairs - 1)) * (l.kind === 'ult' ? P.ultimate : 1) * (0.55 + 0.45 * seg[l.seg].s);
     const walk = legs.filter((l) => l.kind === 'walk'), avg = walk.reduce((a, l) => a + l.len, 0) / walk.length, halfH = P.width * P.flat * 0.5;
-    const span = P.step * avg;
-    return { N, L, Lh: P.headLen * L, seg, legs, walkPairs, halfH, ride: halfH + Math.min(0.32 * walk[0].len, 0.55 * P.width + 0.12 * walk[0].len), span, stride: span / P.duty };
+    const span = P.step * avg, gap = [0], cum = [0]; for (let i = 1; i <= N; i++) { gap.push(L); cum.push(i * L); }
+    return { N, L, Lh: P.headLen * L, gap, cum, seg, legs, walkPairs, halfH, ride: halfH + Math.min(0.32 * walk[0].len, 0.55 * P.width + 0.12 * walk[0].len), span, stride: span / P.duty };
+  }
+  // The silverfish: plates of different lengths (gap[i] from joint i - 1 to joint i), three pairs of legs, aim the angle
+  // of the leg from straight out (forward is positive), off its place in the tripod gait.
+  function silverAnatomy(P) {
+    const Lb = P.length, W = P.width, Lh = 0.12 * Lb, th = P.thorax * Lb, ab = Lb - Lh - th, thW = [0.38, 0.33, 0.29], abW = Array.from({ length: 10 }, (_, k) => 1 - 0.05 * k), abS = abW.reduce((a, b) => a + b, 0);
+    const N = 13, gap = [0, ...thW.map((x) => x * th), ...abW.map((x) => x / abS * ab)], cum = [0], seg = [null];
+    for (let i = 1; i <= N; i++) { cum.push(cum[i - 1] + gap[i]); const s = i <= 3 ? [0.97, 1, 0.98][i - 1] : 0.95 - 0.74 * Math.pow((i - 3.5) / 10, P.taperEx); seg.push({ s, w: W * s, h: W * P.flat * s }); }
+    const legs = []; for (let k = 0; k < 3; k++) for (const side of [1, -1]) legs.push({ seg: k + 1, side, kind: 'walk', k, len: P.legLen * P.legRel[k], aim: (90 - P.fan[k]) * DEG, off: (k + (side < 0 ? 0 : 1)) % 2 * 0.5 });
+    const avg = legs.reduce((a, l) => a + l.len, 0) / legs.length, halfH = W * P.flat * 0.5, span = P.step * avg;
+    return { N, L: (Lb - Lh) / N, Lh, gap, cum, seg, legs, walkPairs: 3, halfH, ride: halfH + 0.1 * avg, span, stride: span / P.duty };
   }
   // ---- Geometry, as in ../centipede/ ----
   const smooth01 = (x) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
-  function tube(pos, colr, K, M, end) {   // rings of M points; closed at both ends
-    const idx = [];
-    for (let k = 0; k < K; k++) for (let j = 0; j < M; j++) { const a = k * M + j, b = k * M + (j + 1) % M, c = a + M, d = b + M; idx.push(a, b, c, b, d, c); }
+  function tube(pos, colr, K, M, end, uv = null) {   // rings of M points; closed at both ends. With uv the rings have a seam: M + 1 points
+    const idx = [], R = uv ? M + 1 : M, nx = (j) => uv ? j + 1 : (j + 1) % M;
+    for (let k = 0; k < K; k++) for (let j = 0; j < M; j++) { const a = k * R + j, b = k * R + nx(j), c = a + R, d = b + R; idx.push(a, b, c, b, d, c); }
     for (const [k, front] of [[0, false], [K, true]]) {
-      const ci = pos.length / 3, z = pos[(k * M) * 3 + 2]; pos.push(0, 0, z); colr.push(end.r, end.g, end.b);
-      for (let j = 0; j < M; j++) { const a = k * M + j, b = k * M + (j + 1) % M; if (front) idx.push(ci, a, b); else idx.push(ci, b, a); }
+      const ci = pos.length / 3, z = pos[(k * R) * 3 + 2]; pos.push(0, 0, z); colr.push(end.r, end.g, end.b); uv?.push(0.5, k / K);
+      for (let j = 0; j < M; j++) { const a = k * R + j, b = k * R + nx(j); if (front) idx.push(ci, a, b); else idx.push(ci, b, a); }
     }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3)); if (uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+    if (uv) {   // the seam: the same normal on both sides
+      const nm = g.attributes.normal; for (let k = 0; k <= K; k++) { const a = k * R, b = a + M, x = nm.getX(a) + nm.getX(b), y = nm.getY(a) + nm.getY(b), z = nm.getZ(a) + nm.getZ(b), l = Math.hypot(x, y, z) || 1; nm.setXYZ(a, x / l, y / l, z / l); nm.setXYZ(b, x / l, y / l, z / l); }
+    }
+    return g;
+  }
+  // A silverfish plate (tergite and the sternite under it): wide and flat, the free back edge thin, covered in scales
+  // (the texture: u across, v along). One unit wide at s = 1, A.L long; scaled to each plate's length.
+  function plateGeometry(P, A) {
+    const M = 44, K = 10, w = P.width, h = w * P.flat, L = A.L * 1.75, n = 2.7, bot = 0.45, pos = [], colr = [], uv = [];
+    const top = col(P.colScale), side = col(P.colScale).lerp(col(P.colBody), 0.5), belly = col(P.colBody).lerp(col(0xd8d0c0), 0.3), cm = col(P.colMargin);
+    const prof = (t) => (1 - 0.07 * smooth01((t - 0.6) / 0.4)) * (1 - 0.05 * smooth01(1 - t / 0.14));
+    for (let k = 0; k <= K; k++) {
+      const t = k / K, z = (t - 0.5) * L, m = prof(t), thin = 1 - 0.45 * smooth01(1 - t / 0.25);   // the back edge thins to a lip over the next plate
+      for (let j = 0; j <= M; j++) {
+        const th = j / M * Math.PI * 2 - Math.PI / 2, c = Math.cos(th), s = Math.sin(th), x = w / 2 * Math.sign(c) * Math.pow(Math.abs(c), 2 / n); let y = h / 2 * Math.sign(s) * Math.pow(Math.abs(s), 2 / (n * 0.7));
+        y = y < 0 ? y * bot : y * thin;
+        pos.push(x * m, y * m + 0.08 * h * (1 - t) * (1 - t), z);
+        const q = y < 0 ? belly.clone().lerp(side, Math.max(0, 1 + y / (h * 0.15))) : top.clone().lerp(side, Math.pow(1 - y / (h / 2), 2));
+        if (t < 0.12) q.lerp(cm, 0.55 * smooth01(1 - t / 0.12));
+        colr.push(q.r, q.g, q.b); uv.push(j / M * 7, t * 1.6);
+      }
+    }
+    return tube(pos, colr, K, M, belly, uv);
+  }
+  // Rows of overlapping scales, each ribbed along its length with a bright rounded free edge, toward v = 0 (the back).
+  function scaleTexture() {
+    const c = document.createElement('canvas'); c.width = c.height = 512; const g = c.getContext('2d'), w = 512, h = 512, r = rng(41), cols = 9, rows = 12, cw = w / cols, rh = h / rows;
+    g.fillStyle = '#b8b4a8'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 5000; i++) { const v = 160 + r() * 40 | 0; g.fillStyle = `rgba(${v},${v - 2},${v - 10},0.4)`; g.fillRect(r() * w, r() * h, 2, 2); }
+    for (let row = rows; row >= 0; row--) for (let cl = 0; cl < cols; cl++) {
+      const x0 = (cl + 0.5 + (row % 2) * 0.5) * cw + (r() - 0.5) * cw * 0.15, y0 = row * rh, sw = cw * 0.66, sh = rh * 1.45;
+      for (const dx of [-w, 0, w]) for (const dy of [-h, 0, h]) {
+        const xx = x0 + dx, yy = y0 + dy; if (xx < -sw * 2 || xx > w + sw * 2 || yy < -sh * 2 || yy > h + sh * 2) continue;
+        g.fillStyle = 'rgba(30,30,32,0.55)'; g.beginPath(); g.ellipse(xx, yy + sh * 0.55, sw * 1.02, sh * 0.42, 0, 0, Math.PI); g.fill();
+        const gr = g.createLinearGradient(xx, yy - sh * 0.2, xx, yy + sh); gr.addColorStop(0, '#d8d8d8'); gr.addColorStop(0.7, '#f4f4f2'); gr.addColorStop(1, '#ffffff');
+        g.fillStyle = gr; g.beginPath(); g.moveTo(xx - sw * 0.75, yy - sh * 0.3); g.lineTo(xx + sw * 0.75, yy - sh * 0.3); g.lineTo(xx + sw, yy + sh * 0.45); g.ellipse(xx, yy + sh * 0.45, sw, sh * 0.42, 0, 0, Math.PI); g.closePath(); g.fill();
+        g.strokeStyle = 'rgba(120,120,124,0.55)'; g.lineWidth = 1;
+        for (let k = -3; k <= 3; k++) { const xo = xx + k * sw * 0.24; g.beginPath(); g.moveTo(xo * 0.98 + xx * 0.02, yy - sh * 0.25); g.lineTo(xo, yy + sh * 0.7 - Math.abs(k) * sh * 0.05); g.stroke(); }
+        g.strokeStyle = 'rgba(255,255,255,0.9)'; g.lineWidth = 1.6; g.beginPath(); g.ellipse(xx, yy + sh * 0.45, sw * 0.97, sh * 0.4, 0, 0.15, Math.PI - 0.15); g.stroke();
+      }
+    }
+    return texture(c);
   }
   function segGeometry(P, A) {   // a flattened tergite that overlaps the next one backward
     const M = 36, K = 9, w = P.width, h = P.width * P.flat, L = A.L * (1.25 + 0.35 * Math.min(1, w / A.L / 5)), n = 2.8, bot = 0.55;
@@ -1758,7 +1821,7 @@ const Centipede = (() => {
     return tube(pos, colr, K, M, cb);
   }
   function headGeometry(P, A) {   // a flattened shield
-    const M = 36, K = 14, w = P.width * 1.02, h = P.width * P.flat * 0.85, L = A.Lh * 1.05, n = 2.6, bot = 0.55, ch = col(P.colHead), dark = ch.clone().multiplyScalar(0.45), pos = [], colr = [];
+    const M = 36, K = 14, w = P.width * P.headW, h = P.width * P.flat * 0.85, L = A.Lh * 1.05, n = 2.6, bot = 0.55, ch = col(P.colHead), dark = ch.clone().multiplyScalar(0.45), pos = [], colr = [];
     for (let k = 0; k <= K; k++) {
       const t = k / K, z = (t - 0.5) * L, front = t > 0.4 ? Math.sqrt(Math.max(0, 1 - Math.pow((t - 0.4) / 0.6, 2.6))) : 1, m = Math.max(0.04, front * (0.82 + 0.18 * Math.sin(Math.PI / 2 * Math.min(1, t / 0.4)))), mw = m * (1 - 0.12 * t);
       for (let j = 0; j < M; j++) {
@@ -1782,7 +1845,7 @@ const Centipede = (() => {
   const GONE = new THREE.Matrix4().makeScale(0, 0, 0);
   const legRad = (P, l) => P.legThick * Math.sqrt(l.len * P.width) * (l.kind === 'ult' ? 0.8 : 1);
   // The walls: the body slides along them as the player does, legs and antennae stop at them.
-  const BODY_GAP = 0.42, free = (p, r) => !maze || clearance(maze, p[0], p[2]) >= r;
+  let BODY_GAP = 0.42; const free = (p, r) => !maze || clearance(maze, p[0], p[2]) >= r;
   const pushOut = (p) => { if (!maze) return p; const q = moveCircle(maze, { x: p[0], z: p[2] }, 0, 0, BODY_GAP); return [q.x, p[1], q.z]; };
   const line = (a, b) => { for (let k = 1; k <= 6; k++) if (!free(mix(a, b, k / 6), 0.001)) return false; return true; };   // no wall on the way
   function stop(a, b, r) {   // b, or r short of the first wall on the way to it from a
@@ -1796,31 +1859,36 @@ const Centipede = (() => {
   }
 
   class View {
-    constructor(i) {
-      const P = CENTI, A = this.A = anatomy(P), wire = theme === 'grid', neon = [0xff9a2e, 0xff3b6b, 0x9dff5c][i % 3], G = this.group = new THREE.Group(); G.visible = false;
+    constructor(i, P = CENTI) {
+      const A = this.A = anatomy(P), wire = theme === 'grid', sf = P.kind === 'silverfish', neon = [0xff9a2e, 0xff3b6b, 0x9dff5c][i % 3], G = this.group = new THREE.Group(); G.visible = false;
       const net = new THREE.MeshBasicMaterial({ color: neon, wireframe: true, transparent: true, opacity: 0.55 }), g = P.gloss, lit = theme === 'stone' ? 1.6 : 1;
       const body = wire ? net : new THREE.MeshPhysicalMaterial({ vertexColors: true, color: new THREE.Color(lit, lit, lit), roughness: 0.8 - 0.42 * g, clearcoat: 0.65 * g, clearcoatRoughness: 0.4 - 0.25 * g });
+      const scaled = wire || !sf ? body : new THREE.MeshPhysicalMaterial({ vertexColors: true, color: new THREE.Color(lit, lit, lit), map: once('scales', scaleTexture), bumpMap: once('scales', scaleTexture), bumpScale: 1.2,
+        roughness: 0.62 - 0.34 * g, metalness: 0.32 * g, clearcoat: 0.25 + 0.4 * g, clearcoatRoughness: 0.35, iridescence: 0.85 * g, iridescenceIOR: 1.45, iridescenceThicknessRange: [180, 480] });
       const leg = wire ? net : new THREE.MeshPhysicalMaterial({ vertexColors: true, color: new THREE.Color(lit, lit, lit), roughness: 0.7 - 0.35 * g, clearcoat: 0.6 * g, clearcoatRoughness: 0.4 });
       const claw = wire ? new THREE.MeshBasicMaterial({ color: neon }) : new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.5, clearcoat: 0.4, clearcoatRoughness: 0.4 });
       const flesh = wire ? new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(neon).multiplyScalar(2.2) }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide });
       const mesh = (geo, mat, n = 0, parent = G) => { const o = n ? new THREE.InstancedMesh(geo, mat, n) : new THREE.Mesh(geo, mat); o.castShadow = !wire; o.receiveShadow = !wire && !n; o.frustumCulled = false; if (!n) o.matrixAutoUpdate = false; parent.add(o); return o; };
-      this.legs = A.legs.filter((l) => l.kind !== 'forc').map((l) => ({ ...l, foot: null, lift: null, swing: false, settled: true }));
+      this.P = P; this.legs = A.legs.filter((l) => l.kind !== 'forc').map((l) => ({ ...l, foot: null, lift: null, swing: false, settled: true }));
       this.forc = A.legs.filter((l) => l.kind === 'forc').map((l) => ({ ...l }));
-      this.seg = mesh(segGeometry(P, A), body, A.N);
+      this.seg = mesh(sf ? plateGeometry(P, A) : segGeometry(P, A), scaled, A.N);
       this.head = new THREE.Group(); this.head.matrixAutoUpdate = false; G.add(this.head);
       const hm = new THREE.Mesh(headGeometry(P, A), body); hm.castShadow = !wire; this.head.add(hm);
       const eye = new THREE.SphereGeometry(1, 16, 10), black = wire ? claw : new THREE.MeshPhysicalMaterial({ color: 0x050505, roughness: 0.15, clearcoat: 1 }), w = P.width, h = w * P.flat;
-      for (const [ex, ey, ez, er] of [[0.43, 0.12, 0.24, 0.055], [0.46, 0.05, 0.14, 0.05], [0.4, 0.2, 0.14, 0.05], [0.44, 0.13, 0.05, 0.045]]) for (const sd of [1, -1]) { const e = new THREE.Mesh(eye, black); e.scale.setScalar(er * w); e.position.set(sd * ex * w, ey * h, ez * A.Lh); this.head.add(e); }   // clusters of simple eyes
-      const tail = new THREE.SphereGeometry(1, 24, 14).scale(w * 0.42, h * 0.45, A.L * 0.55); this.tail = mesh(painted(tail, () => col(P.colBody)), body);
-      this.fem = mesh(boneGeometry(0.75, P.colLeg), leg, this.legs.length); this.tib = mesh(boneGeometry(0.3, P.colLeg), leg, this.legs.length);
-      this.claw = mesh(clawGeometry(P), claw, 4);
-      this.nA = Math.round(Math.min(18, Math.max(4, P.antenna * 2.2))); this.ant = mesh(boneGeometry(0.75, P.colLeg), leg, this.nA * 2);
-      // The leg it loses, the seventh on the right: a wound where it was, and the leg itself for the player to hold, in
+      const eyes = sf ? Array.from({ length: 12 }, (_, k) => [0.335 + 0.03 * (k % 3) - 0.012 * Math.floor(k / 3), 0.16 + 0.07 * (k % 3), 0.2 + 0.07 * Math.floor(k / 3), 0.034])   // a small compound eye on each side
+        : [[0.43, 0.12, 0.24, 0.055], [0.46, 0.05, 0.14, 0.05], [0.4, 0.2, 0.14, 0.05], [0.44, 0.13, 0.05, 0.045]];   // clusters of simple eyes
+      for (const [ex, ey, ez, er] of eyes) for (const sd of [1, -1]) { const e = new THREE.Mesh(eye, black); e.scale.setScalar(er * w); e.position.set(sd * ex * w, ey * h, ez * A.Lh); this.head.add(e); }
+      const tail = new THREE.SphereGeometry(1, 24, 14).scale(w * 0.42, h * 0.45, A.L * 0.55); this.tail = mesh(painted(tail, () => col(P.colBody)), body); this.tail.visible = !sf;
+      this.fem = mesh(boneGeometry(sf ? 0.62 : 0.75, P.colLeg), leg, this.legs.length); this.tib = mesh(boneGeometry(0.3, P.colLeg), leg, this.legs.length);
+      this.claw = mesh(sf ? boneGeometry(0.5, P.colLeg) : clawGeometry(P), sf ? leg : claw, 4);   // venom claws, or the silverfish's mouth palps
+      this.aLen = P.antLen ?? P.antenna * P.width; this.nA = sf ? 18 : Math.round(Math.min(18, Math.max(4, P.antenna * 2.2))); this.nT = sf ? 16 : 0;   // and its three tails
+      this.ant = mesh(boneGeometry(0.75, P.colLeg), leg, this.nA * 2 + this.nT * 3);
+      // The leg it loses, the seventh on the right (the silverfish: the middle one on the right): a wound where it was, and the leg itself for the player to hold, in
       // metres with the wound at the origin and the leg along +y, bent at the knee.
-      this.lost = this.legs.find((l) => l.k === 6 && l.side > 0); this.armless = false;
+      this.lost = this.legs.find((l) => l.k === P.lost && l.side > 0); this.armless = false;
       this.wound = mesh(woundGeometry(0.7), flesh); this.wound.matrixAutoUpdate = true; this.wound.visible = false;
       // Prefemur and femur up to the knee, then tibia, tarsus and the claw, each bent a little further.
-      const S = this.severed = new THREE.Group(), L = this.lost.len, rad = legRad(P, this.lost) * 1.4, pts = [[0, 0, 0]];
+      const S = this.severed = new THREE.Group(), L = this.lost.len, rad = legRad(P, this.lost) * (sf ? 0.9 : 1.4), pts = [[0, 0, 0]];
       for (const [f, ax, ay, az] of [[0.2, 0.05, 1, 0], [0.24, 0.02, 1, -0.06], [0.32, 0.55, 0.85, 0.1], [0.24, 0.95, 0.35, 0.15]]) pts.push(madd(pts[pts.length - 1], norm([ax, ay, az]), f * L));
       const part = (geo, mat) => { const o = new THREE.Mesh(geo, mat); o.matrixAutoUpdate = false; S.add(o); return o; }, knob = painted(new THREE.SphereGeometry(1, 12, 8), () => col(P.colLeg, 0.8));
       for (let k = 0; k < 4; k++) {
@@ -1834,9 +1902,9 @@ const Centipede = (() => {
       this.J = null; this.phase = 0; this.t = 0; this.v = 0; this.lift = 0; this.gape = 0.1; this.hd = null;
     }
     place(h, fw) {   // laid out behind the head on free floor, turning away from walls as far as its joints let it
-      const A = this.A, lim = CENTI.yawLim * DEG; let a = Math.atan2(-fw[0], -fw[2]); this.J = [h];
+      const A = this.A, lim = this.P.yawLim * DEG; let a = Math.atan2(-fw[0], -fw[2]); this.J = [h]; BODY_GAP = this.P.bodyGap;
       for (let i = 1; i <= A.N; i++) {
-        const at = (b) => [this.J[i - 1][0] + Math.sin(b) * A.L, A.ride, this.J[i - 1][2] + Math.cos(b) * A.L];
+        const at = (b) => [this.J[i - 1][0] + Math.sin(b) * A.gap[i], A.ride, this.J[i - 1][2] + Math.cos(b) * A.gap[i]];
         let best = a; for (let k = 0; k <= 10; k++) { const b = a + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * lim; if (free(at(b), BODY_GAP)) { best = b; break; } }
         a = best; this.J.push(at(a));
       }
@@ -1846,17 +1914,18 @@ const Centipede = (() => {
     // Follow the leader: the head leaves a trail where it went, which is free floor, and each joint lies on it, a segment
     // from the one before. So the body goes round corners the way the head did, and not through the hedge between.
     follow(h) {
-      const J = this.J, A = this.A, L = A.L, T = this.trail, d2 = (p, q) => Math.hypot(p[0] - q[0], p[2] - q[2]);
+      const J = this.J, A = this.A, T = this.trail, d2 = (p, q) => Math.hypot(p[0] - q[0], p[2] - q[2]);
       while (T.length > 2 && d2(h, T[2]) < d2(T[1], T[2])) T.splice(1, 1);   // backing up along its own trail
       T[0] = h.slice(); if (d2(T[0], T[1]) > 0.06) T.unshift(h.slice());
       let total = 0; for (let k = 1; k < T.length; k++) total += d2(T[k - 1], T[k]);
-      if (total < (A.N + 2) * L) {   // too short behind (backing up): straight on behind the tail
+      const need = A.cum[A.N] + 2 * A.L;
+      if (total < need) {   // too short behind (backing up): straight on behind the tail
         const e = T[T.length - 1], f = T[T.length - 2], u = flat(sub(e, f)), n = Math.hypot(u[0], u[2]) || 1;
-        T.push(pushOut(madd(e, [u[0] / n, 0, u[2] / n], (A.N + 2) * L - total + 0.1)));
+        T.push(pushOut(madd(e, [u[0] / n, 0, u[2] / n], need - total + 0.1)));
       }
       J[0] = h; let a = h, k = 1;
       for (let i = 1; i <= A.N; i++) {
-        const p = J[i - 1]; let q = null;
+        const p = J[i - 1], L = A.gap[i]; let q = null;
         while (k < T.length) {
           const b = T[k];
           if (d2(p, b) >= L) {   // where the trail from a to b is L from p
@@ -1875,20 +1944,21 @@ const Centipede = (() => {
     // head there, for a scare: the body rears up from the floor and comes down at the face. at.trail: floor points the
     // rest of the body lies along, from the one it rears up from (else it lies straight back from there).
     pose(a, t, dt, look, { near = 0, gape = 0.12, at = null } = {}) {
-      const P = CENTI, A = this.A, N = A.N, L = A.L; this.group.visible = true;
+      const P = this.P, A = this.A, N = A.N, L = A.L, sf = P.kind === 'silverfish'; this.group.visible = true; BODY_GAP = P.bodyGap;
       this.lift += (near - this.lift) * (1 - Math.exp(-dt / 0.25)); this.gape += (gape - this.gape) * (1 - Math.exp(-dt / 0.08)); this.t = t;
       const fw = [Math.sin(a.yaw), 0, Math.cos(a.yaw)], eye = look ? [look.x, look.y, look.z] : null;
       let J, hd, back, stretch = 1, rearN = 0;
       if (at) {
-        const p = [at.pos.x, at.pos.y, at.pos.z]; hd = norm(sub(eye, p));
+        const p0 = [at.pos.x, at.pos.y, at.pos.z]; hd = norm(sub(eye, p0)); const p = madd(p0, hd, -(P.faceBack || 0));   // a bigger head stays as far from the face
         const tr = at.trail, away = tr ? flat(sub([tr[0][0], 0, tr[0][2]], eye)) : flat(sub(p, eye)), pivot = tr ? [tr[0][0], A.ride, tr[0][2]] : [eye[0] + away[0] * 1.35, A.ride, eye[2] + away[2] * 1.35], j0 = madd(p, hd, -A.Lh * 0.5);
         const B = [pivot, madd(pivot, UPA, 1.3), madd(j0, hd, -0.8), j0], at3 = (s) => { const u = 1 - s; return add(add(mul(B[0], u * u * u), mul(B[1], 3 * u * u * s)), add(mul(B[2], 3 * u * s * s), mul(B[3], s * s * s))); };
         const pts = [], acc = [0]; for (let k = 0; k <= 48; k++) { pts.push(at3(k / 48)); if (k) acc.push(acc[k - 1] + len(sub(pts[k], pts[k - 1]))); }
-        const S = acc[48], n = clamp(Math.round(S / L), 6, N - 3), along = (s) => { let k = 1; while (k < 48 && acc[k] < s) k++; return mix(pts[k - 1], pts[k], clamp((s - acc[k - 1]) / (acc[k] - acc[k - 1] || 1), 0, 1)); };
-        J = []; for (let k = 0; k <= n; k++) { const q = along(S * (n - k) / n); J.push(tr && k >= 2 ? pushOut(q) : q); }   // eating, along its way: the arc does not lean into a wall either
-        for (let i = n + 1; i <= N; i++) { const q = tr?.[i - n]; if (q) { J.push([q[0], A.ride, q[2]]); continue; } if (!tr) { J.push(pushOut(madd(pivot, away, (i - n) * L))); continue; }
-          const d = flat(sub(J[i - 1], J[i - 2])), s = maze ? moveCircle(maze, { x: J[i - 1][0], z: J[i - 1][2] }, d[0] * L, d[2] * L, BODY_GAP) : { x: J[i - 1][0] + d[0] * L, z: J[i - 1][2] + d[2] * L }; J.push([s.x, A.ride, s.z]); }   // past its way's end: on, sliding along a wall, never through it
-        this.J = null; this.v = 0; stretch = S / (n * L); rearN = n; back = away;
+        const S = acc[48], along = (s) => { let k = 1; while (k < 48 && acc[k] < s) k++; return mix(pts[k - 1], pts[k], clamp((s - acc[k - 1]) / (acc[k] - acc[k - 1] || 1), 0, 1)); };
+        let n = 6; while (n < N - 3 && Math.abs(A.cum[n + 1] - S) < Math.abs(A.cum[n] - S)) n++;   // as many joints as fit on the arc
+        J = []; for (let k = 0; k <= n; k++) { const q = along(S * (1 - A.cum[k] / A.cum[n])); J.push(tr && k >= 2 ? pushOut(q) : q); }   // eating, along its way: the arc does not lean into a wall either
+        for (let i = n + 1; i <= N; i++) { const q = tr?.[i - n]; if (q) { J.push([q[0], A.ride, q[2]]); continue; } if (!tr) { J.push(pushOut(madd(pivot, away, A.cum[i] - A.cum[n]))); continue; }
+          const g = A.gap[i], d = flat(sub(J[i - 1], J[i - 2])), s = maze ? moveCircle(maze, { x: J[i - 1][0], z: J[i - 1][2] }, d[0] * g, d[2] * g, BODY_GAP) : { x: J[i - 1][0] + d[0] * g, z: J[i - 1][2] + d[2] * g }; J.push([s.x, A.ride, s.z]); }   // past its way's end: on, sliding along a wall, never through it
+        this.J = null; this.v = 0; stretch = S / A.cum[n]; rearN = n; back = away;
         const u = orthoUp(UPA, hd), r = norm(cross(hd, u)); this.hu = norm(add(mul(u, Math.cos(at.roll)), mul(r, Math.sin(at.roll))));
       } else {
         const h = [a.x, A.ride, a.z];
@@ -1898,8 +1968,8 @@ const Centipede = (() => {
         J = this.J.map((q) => q.slice());
         const Au = P.undul * 0.55 * P.width * clamp(this.v / CENTI_V, 0, 1), lam = Math.max(4, N * 0.6);   // a travelling side wave with the legs
         if (Au > 0) for (let i = 1; i <= N; i++) J[i] = madd(J[i], norm(cross(sub(this.J[i - 1], this.J[i]), UPA)), Au * sm(0, 0.35, i / N) * Math.sin(2 * Math.PI * (i / lam - this.phase * 0.5)));
-        const tall = clamp((this.lift - 0.3) / 0.7, 0, 1), rear = (clamp(this.lift / 0.3, 0, 1) * 55 + 27 * tall) * DEG, p = 6 + Math.round(4 * tall);   // near the player it rears up, from the seventh joint; threatening, higher and from further back
-        if (rear > 0.01) { for (let k = p - 1; k >= 0; k--) { const f = flat(sub(this.J[k], this.J[k + 1])), ph = rear * (p - k) / p; J[k] = madd(J[k + 1], add(mul(f, Math.cos(ph)), mul(UPA, Math.sin(ph))), L); } rearN = p; }
+        const [r0, r1, ra, rb] = P.rear, tall = clamp((this.lift - 0.3) / 0.7, 0, 1), rear = (clamp(this.lift / 0.3, 0, 1) * ra + rb * tall) * DEG, p = r0 + Math.round(r1 * tall);   // near the player it rears up (the centipede from the seventh joint); threatening, higher and from further back
+        if (rear > 0.01) { for (let k = p - 1; k >= 0; k--) { const f = flat(sub(this.J[k], this.J[k + 1])), ph = rear * (p - k) / p; J[k] = madd(J[k + 1], add(mul(f, Math.cos(ph)), mul(UPA, Math.sin(ph))), A.gap[k + 1]); } rearN = p; }
         for (let i = 1; i <= N; i++) J[i] = pushOut(J[i]);   // the side wave does not swing it into a wall
         back = flat(sub(J[N], J[0]));
         const body = norm(sub(J[0], J[1])), want = clampDir(body, orthoUp(UPA, body), eye ? norm(sub(eye, J[0])) : fw, 40 * DEG, -25 * DEG, 50 * DEG);
@@ -1910,19 +1980,19 @@ const Centipede = (() => {
       const F = [{ c: madd(J[0], hd, A.Lh * 0.5), f: hd, u: this.hu }];
       for (let i = 1; i <= N; i++) { const e = sub(J[i - 1], J[i]), f = len(e) > 1e-4 ? norm(e) : F[i - 1].f; F.push({ c: mix(J[i - 1], J[i], 0.5), f, u: orthoUp(mix(UPA, back, Math.abs(f[1])), f) }); }
       for (const fr of F) fr.r = norm(cross(fr.f, fr.u));
-      for (let i = 1; i <= N; i++) { const fr = F[i], s = A.seg[i].s; this.seg.setMatrixAt(i - 1, frameM(fr.c, fr.f, fr.u, fr.r, s, s, i <= rearN ? stretch : 1)); }
+      for (let i = 1; i <= N; i++) { const fr = F[i], s = A.seg[i].s; this.seg.setMatrixAt(i - 1, frameM(fr.c, fr.f, fr.u, fr.r, s, s, A.gap[i] / L * (i <= rearN ? stretch : 1))); }
       this.seg.instanceMatrix.needsUpdate = true;
       this.head.matrix.copy(frameM(F[0].c, F[0].f, F[0].u, F[0].r)); this.head.matrixWorldNeedsUpdate = true;
-      const fl = F[N], sl = A.seg[N].s; this.tail.matrix.copy(frameM(madd(fl.c, fl.f, -L * 0.5), fl.f, fl.u, fl.r, sl, sl, sl));
+      const fl = F[N], sl = A.seg[N].s; this.tail.matrix.copy(frameM(madd(fl.c, fl.f, -A.gap[N] * 0.5), fl.f, fl.u, fl.r, sl, sl, sl));
       // Legs: a wave runs from the head to the tail, left and right half a cycle apart. Off the floor they claw at the air.
-      const moving = this.v > 0.05, fan = (20 + 14 * (P.legGrow - 1)) * DEG, K = A.walkPairs; let n = 0;
+      const moving = this.v > 0.05, fan = (20 + 14 * ((P.legGrow ?? 1) - 1)) * DEG, K = A.walkPairs; let n = 0;
       for (const l of this.legs) {
         const fr = F[l.seg], sg = A.seg[l.seg], hip = madd(madd(fr.c, fr.r, l.side * sg.w * 0.42), fr.u, -sg.h * 0.22), a1 = l.len * 0.44, b1 = l.len * 0.56; let foot;
         if (l.kind === 'ult') foot = madd(madd(madd(hip, fr.f, -0.82 * l.len), fr.r, l.side * (0.36 + Math.sin(t * 2.1 + l.side) * 0.05) * l.len), fr.u, 0.05 * l.len);
         else {
-          const k = (0.5 - l.k / (K - 1)) * 2 * fan, hr = flat(fr.r), hf = flat(fr.f), reach = 0.74 * l.len;
+          const k = l.aim ?? (0.5 - l.k / (K - 1)) * 2 * fan, hr = flat(fr.r), hf = flat(fr.f), reach = (sf ? 0.66 : 0.74) * l.len;
           const nx = hip[0] + (l.side * hr[0] * Math.cos(k) + hf[0] * Math.sin(k)) * reach, nz = hip[2] + (l.side * hr[2] * Math.cos(k) + hf[2] * Math.sin(k)) * reach, neutral = [nx, 0, nz];
-          const ph = frac(this.phase - l.k / P.wave + (l.side < 0 ? 0.5 : 0)), stance = ph < P.duty;
+          const ph = frac(this.phase + (l.off ?? -l.k / P.wave + (l.side < 0 ? 0.5 : 0))), stance = ph < P.duty;
           if (!moving) { l.foot = l.foot ? mix(l.foot, neutral, dt > 0 ? 1 - Math.exp(-dt * 10) : 1) : neutral.slice(); l.foot[1] = 0; l.swing = false; l.settled = true; foot = l.foot; }
           else {
             if (l.settled) { l.settled = false; l.swing = !stance; if (!l.foot) l.foot = neutral.slice(); l.lift = l.foot.slice(); }
@@ -1946,9 +2016,16 @@ const Centipede = (() => {
         n++;
       }
       this.wound.visible = this.armless; this.fem.instanceMatrix.needsUpdate = this.tib.instanceMatrix.needsUpdate = true;
-      // The venom claws, under the head; they open with the mouth.
+      // The venom claws, under the head; they open with the mouth. The silverfish's maxillary palps reach forward under it
+      // and splay apart.
       const h0 = F[0], f1 = F[1], s1 = A.seg[1]; n = 0;
-      for (const l of this.forc) {
+      if (sf) for (const sd of [1, -1]) {
+        const g = clamp(this.gape, 0, 1.2), hw = P.width * P.headW, pl = 0.8 * A.Lh, hip = madd(madd(madd(h0.c, h0.f, A.Lh * 0.3), h0.u, -A.halfH * 0.55), h0.r, sd * hw * 0.16);
+        const tip = madd(madd(madd(hip, h0.f, pl * (0.8 + 0.1 * g)), h0.u, -pl * (0.35 - 0.25 * g + 0.08 * Math.sin(t * 9 + sd))), h0.r, sd * pl * (0.15 + 0.5 * g));
+        const q = ik(hip, tip, pl * 0.5, pl * 0.55, add(h0.u, mul(h0.r, sd * 0.5))), rad = P.width * 0.03;
+        this.claw.setMatrixAt(n++, boneM(hip, q.knee, rad)); this.claw.setMatrixAt(n++, boneM(q.knee, q.foot, rad * 0.75));
+      }
+      else for (const l of this.forc) {
         const hip = madd(madd(f1.c, f1.r, l.side * s1.w * 0.42), f1.u, -s1.h * 0.22), g = clamp(this.gape, 0, 1.2);
         const tip = madd(madd(madd(h0.c, h0.f, A.Lh * (0.62 + 0.15 * g)), h0.u, -A.halfH * 0.5), h0.r, l.side * P.width * (0.05 + 0.4 * g));
         const q = ik(hip, tip, l.len * 0.55, l.len * 0.6, add(mul(h0.r, l.side), mul(h0.u, -0.3))), rad = P.width * 0.085;
@@ -1956,16 +2033,29 @@ const Centipede = (() => {
       }
       this.claw.instanceMatrix.needsUpdate = true;
       // Antennae: they feel ahead, and whip about at a strike.
-      const w = P.width, h = w * P.flat, sl2 = P.antenna * w / this.nA, quick = at ? 4 : 1; let k = 0;
+      const w = P.width, h = w * P.flat, sl2 = this.aLen / this.nA, quick = at ? 4 : 1, hw = sf ? P.width * P.headW : w; let k = 0;
       for (const sd of [1, -1]) {
-        let p = madd(madd(madd(h0.c, h0.f, A.Lh * 0.42), h0.u, h * 0.12), h0.r, sd * w * 0.2); const wob = Math.sin(t * 2.3 * quick + sd * 1.7), wob2 = Math.sin(t * 1.7 * quick + sd);
+        let p = madd(madd(madd(h0.c, h0.f, A.Lh * 0.42), h0.u, h * 0.12), h0.r, sd * hw * 0.2); const wob = Math.sin(t * 2.3 * quick + sd * 1.7), wob2 = Math.sin(t * 1.7 * quick + sd);
         for (let s = 0; s < this.nA; s++) {
-          const q = s / this.nA, a2 = sd * (0.32 + 0.35 * q + 0.12 * wob * (0.3 + q)), b2 = 0.22 - 0.5 * q * q + 0.1 * wob2 * q;
+          const q = s / this.nA, a2 = sd * ((sf ? 0.2 : 0.32) + (sf ? 0.3 : 0.35) * q + 0.12 * wob * (0.3 + q)), b2 = (sf ? 0.3 : 0.22) - 0.5 * q * q + 0.1 * wob2 * q;
           const dir = (a3, b3) => norm(add(add(mul(h0.f, Math.cos(a3) * Math.cos(b3)), mul(h0.r, Math.sin(a3) * Math.cos(b3))), mul(h0.u, Math.sin(b3))));
           let d = dir(a2, b2), p2 = madd(p, d, sl2);
           for (let n = 1; n <= 8 && free(p, 0.02) && !free(p2, 0.02); n++) { d = dir(a2 - sd * 0.25 * n, b2 + 0.12 * n); p2 = madd(p, d, sl2); }   // bent aside by a wall
-          p2 = stop(p, p2, 0.01);
+          p2 = stop(p, p2, 0.01); p2[1] = Math.max(p2[1], 0.02);
           this.ant.setMatrixAt(k++, boneM(p, p2, Math.max(0.022 * w * (1 - 0.75 * q), 0.007 * w))); p = p2;
+        }
+      }
+      // The silverfish's three tails: two cerci splayed out and the median filament straight back, held just off the floor.
+      for (const [sd, yaw0, tl] of this.nT ? [[1, P.tailSpread / 2 * DEG, P.cercLen], [-1, P.tailSpread / 2 * DEG, P.cercLen], [0, 0, P.cercLen * P.median]] : []) {
+        const tf = mul(fl.f, -1), tr2 = fl.r, tu = fl.u, sl3 = tl / this.nT, wob = Math.sin(t * 1.3 * quick + sd * 2.1 + 0.5);
+        let p = madd(madd(fl.c, fl.f, -A.gap[N] * 0.55), fl.u, A.seg[N].h * 0.1);
+        for (let s = 0; s < this.nT; s++) {
+          const q = s / this.nT, a3 = (sd || 1) * (sd ? yaw0 * (1 - 0.25 * q) : 0) + 0.1 * wob * q, b3 = 0.1 - 0.18 * q;
+          const dir = (a4, b4) => norm(add(add(mul(tf, Math.cos(a4) * Math.cos(b4)), mul(tr2, Math.sin(a4) * Math.cos(b4))), mul(tu, Math.sin(b4))));
+          let d = dir(a3, b3), p2 = madd(p, d, sl3);
+          for (let n = 1; n <= 8 && free(p, 0.02) && !free(p2, 0.02); n++) { d = dir(a3 - (sd || (wob > 0 ? 1 : -1)) * 0.25 * n, b3); p2 = madd(p, d, sl3); }   // bent aside by a wall
+          p2 = stop(p, p2, 0.01); p2[1] = Math.max(p2[1], 0.025);
+          this.ant.setMatrixAt(k++, boneM(p, p2, Math.max(0.02 * w * (1 - 0.7 * q), 0.006 * w))); p = p2;
         }
       }
       this.ant.instanceMatrix.needsUpdate = true;
@@ -1973,6 +2063,10 @@ const Centipede = (() => {
   }
   return { View, anatomy };
 })();
+// Which of the two hunts in this maze: they take turns from one maze to the next (monTurn), unless one is chosen.
+let monTurn = Math.random() < 0.5 ? 1 : 0;
+const monKind = () => opt.monster !== 'turns' ? opt.monster : monTurn ? 'silverfish' : 'centipede';
+const monPreset = () => monKind() === 'silverfish' ? SILVER : CENTI;
 // ---- Vending machines ----
 // Local frame: back on z = 0, front at z = VEND.d, standing on y = 0.
 function drawn(w, h, fn) { const c = document.createElement('canvas'); c.width = w; c.height = h; fn(c.getContext('2d'), w, h); const t = texture(c); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return t; }
@@ -2032,8 +2126,8 @@ function vendingMachine(kind) {
 let views = [], ghost = null, warm = false, scareLight = null, shake = 0, darkness = 0, hadMonsters = false;
 function addMonsters() {
   views = []; ghost = null; scareLight = null; if (!opt.monsters) return;
-  for (let i = 0; i < 1; i++) { const v = new Centipede.View(i); views.push(v); scene.add(v.group, v.severed); }
-  ghost = new Centipede.View(0); scene.add(ghost.group);   // the one in the face at the first scare, with all its legs
+  for (let i = 0; i < 1; i++) { const v = new Crawler.View(i, monPreset()); views.push(v); scene.add(v.group, v.severed); }
+  ghost = new Crawler.View(0, monPreset()); scene.add(ghost.group);   // the one in the face at the first scare, with all its legs
   scareLight = new THREE.PointLight(0xffe2c0, 0, 3, 1.5); scene.add(scareLight);   // always there, so that no shader is built at the worst moment
 }
 const smooth01 = (t) => { const x = clamp(t, 0, 1); return x * x * (3 - 2 * x); };
@@ -2216,7 +2310,7 @@ function clearAhead() {   // free metres straight ahead, up to 2
   for (let d = 0.3; d < 2; d += 0.1) if (clearance(maze, rig.x - Math.sin(rig.yaw) * d, rig.z - Math.cos(rig.yaw) * d) < 0.12) return d;
   return 2;
 }
-// The centipede is solid. Its body on the floor (the joints, a chain of capsules) pushes the player out, and so along
+// The monster is solid. Its body on the floor (the joints, a chain of capsules) pushes the player out, and so along
 // when it comes on; never into a wall. Where a wall leaves no room to be pushed out, a step that does not get the player
 // out is taken back: there is no slipping past it between body and wall. A bump when it first touches.
 const SOLID_R = 0.45;   // the body and the reach of its legs
@@ -2616,6 +2710,7 @@ let seed = clamp(Math.round(+params.get('seed')) || 1 + Math.floor(Math.random()
 function newMaze(s, caught = false) {
   if (maze) endRun(false);   // the run so far, in the old maze
   walled = false; xfade = null; clearPhotos();
+  if (s !== seed) monTurn ^= 1;   // the other monster in a new maze
   seed = s; $('optSeed').value = s; maze = makeMaze(opt.size, opt.size, seed, opt.monsters ? LOOPS : undefined);
   if (caught && lastRun?.caught) { lastRun.shownIn = maze; trackMaze = maze; }
   build(); restart();
@@ -2777,7 +2872,7 @@ $('btnCamera').onclick = () => play('camera'); $('btnKeys').onclick = () => play
 for (const b of document.querySelectorAll('[data-mode]')) b.onclick = () => play(b.dataset.mode);
 $('btnCentre').onclick = startCentre; $('btnPause').onclick = togglePause; $('btnFull').onclick = fullScreen; $('btnPhotos').onclick = downloadPhotos; $('btnPanel').onclick = togglePanel;
 $('btnNew').onclick = () => newMaze(nextSeed());
-// As after the ambush, from where the player stands: the rose is the leg, the walls have changed, the centipede is out.
+// As after the ambush, from where the player stands: the rose is the leg, the walls have changed, the monster is out.
 $('btnNightmare').onclick = () => {
   if (!opt.monsters) { opt.monsters = true; save(); refresh(); newMaze(seed); }
   if (mode === 'none') setMode('keys', true);   // no full screen for a check
@@ -2790,6 +2885,7 @@ $('btnNightmare').onclick = () => {
 }; $('btnRestart').onclick = () => { resetHead(); restart(); startCentre(); };
 $('optSeed').onchange = () => newMaze(clamp(Math.round(+$('optSeed').value) || 1, 1, 999999));
 $('optTheme').onchange = () => { opt.theme = $('optTheme').value; save(); build(); };
+$('optMonster').onchange = () => { opt.monster = $('optMonster').value; save(); newMaze(seed); };
 $('optLens').onchange = () => setLens($('optLens').value === 'fisheye');
 $('btnFeet').onclick = hearFeet;
 $('optSize').onchange = () => { opt.size = +$('optSize').value; save(); newMaze(seed); };
@@ -3254,7 +3350,7 @@ function frame(now) {
   step(dt, now); messages(now); draw(dt, now); updateSounds(dt);
 }
 refresh(); apply(); newMaze(seed); menuMusic();
-window.__maze = { runs: () => runs, gallery: () => gallery, inGallery: () => inGallery, goThrough, doorOpen, keepPhoto, galleryPhotos: () => galleryPhotos, lastRun: () => lastRun, track: () => track, paintBoard, board: () => board, oob: () => oob, OOB, body: () => body, catchMe: () => { const h = hunt, a = h.monsters[0]; oob = null; catchTrail = views[a.id]?.J?.map((q) => q.slice()) || null; a.x = rig.x - Math.sin(rig.yaw) * 0.8; a.z = rig.z - Math.cos(rig.yaw) * 0.8; h.killer = a; h.to('caught', 0, 'caught'); attack = nextAttack(); }, footstep, walk: () => walk, setWalk: (w) => { walk = w; }, dof, DOF, samples, rustle, shriek, attack: (how) => (how ? (attack = how) : attack), audio: () => audio, hearFeet, preview: () => preview, walkers, steps: () => steps, stepsByElement: () => { quietFeet(); steps = { el: true, end: 9 }; }, MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, fade: () => xfade, tall: () => sets?.after[1].userData.tall, bridges: () => sets?.after[1].userData.bridges, carrying: () => carrying, rosePos: () => rosePos, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+window.__maze = { kind: monKind, setTurn: (k) => { monTurn = k; }, runs: () => runs, gallery: () => gallery, inGallery: () => inGallery, goThrough, doorOpen, keepPhoto, galleryPhotos: () => galleryPhotos, lastRun: () => lastRun, track: () => track, paintBoard, board: () => board, oob: () => oob, OOB, body: () => body, catchMe: () => { const h = hunt, a = h.monsters[0]; oob = null; catchTrail = views[a.id]?.J?.map((q) => q.slice()) || null; a.x = rig.x - Math.sin(rig.yaw) * 0.8; a.z = rig.z - Math.cos(rig.yaw) * 0.8; h.killer = a; h.to('caught', 0, 'caught'); attack = nextAttack(); }, footstep, walk: () => walk, setWalk: (w) => { walk = w; }, dof, DOF, samples, rustle, shriek, attack: (how) => (how ? (attack = how) : attack), audio: () => audio, hearFeet, preview: () => preview, walkers, steps: () => steps, stepsByElement: () => { quietFeet(); steps = { el: true, end: 9 }; }, MazeCore, rig, opt, head, step, draw, messages, frame, newMaze, build, setMode, apply, refresh, startCentre, maze: () => maze, hunt: () => hunt, views: () => views, scream, music, walled: () => walled, fade: () => xfade, tall: () => sets?.after[1].userData.tall, bridges: () => sets?.after[1].userData.bridges, carrying: () => carrying, rosePos: () => rosePos, photos: () => ({ n: shots.length, canvas: sheet?.canvas }), concrete: (on) => { walled = on; showWalls(); }, state: () => ({ mode, raw, neutral, target, headOn, paused, won, detectMs, face: !!face, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
 if (params.has('demo')) setMode('demo', true); else if (params.has('keys')) setMode('keys', true);
 for (let i = 0; i < (+params.get('pump') || 0) * 60; i++) step(1 / 60, performance.now());
 renderer.setAnimationLoop(frame);
