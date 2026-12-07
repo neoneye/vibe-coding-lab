@@ -42,6 +42,10 @@ a { color: var(--accent); }
 .badge { position: absolute; font: 12px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #fff; background: rgba(0,0,0,0.55); padding: 3px 7px; border-radius: 5px; pointer-events: none; }
 #insetLabel { display: none; }
 #lapse { left: 10px; bottom: 10px; display: none; }
+#turnHandle { position: absolute; left: 0; top: 0; width: 30px; height: 30px; margin: -15px 0 0 -15px; padding: 0; border: 2px solid #fff; border-radius: 50%; background: rgba(0,0,0,0.55); color: #fff; cursor: grab; touch-action: none; display: grid; place-items: center; box-shadow: 0 1px 4px rgba(0,0,0,0.5); }
+#turnHandle.drag { cursor: grabbing; background: rgba(15,124,120,0.9); }
+#turnHandle:focus-visible { outline: 3px solid #7fd6d2; outline-offset: 2px; }
+#turnHandle svg { width: 16px; height: 16px; pointer-events: none; }
 #drop { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(15,124,120,0.55); color: #fff; font: 600 20px/1.3 -apple-system, sans-serif; }
 .stage.dropping #drop { display: flex; }
 .hint { font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--muted); margin: 8px 2px 0; }
@@ -102,9 +106,10 @@ footer { margin-top: 3em; font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Seg
       <canvas id="gl" aria-label="An animal on the background; drag it to move it"></canvas>
       <div class="badge" id="insetLabel">Skin close-up</div>
       <div class="badge" id="lapse"></div>
+      <button id="turnHandle" type="button" aria-label="Turn the animal: drag, or use the left and right arrow keys" title="Drag to turn the animal"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7"/><path d="M13.2 1.8v3h-3"/></svg></button>
       <div id="drop">Drop the picture here</div>
     </div>
-    <p class="hint">Drag the animal to move it. It looks at the ground around it and changes its skin to match.</p>
+    <p class="hint">Drag the animal to move it, and drag the round handle in front of its head to turn it. It looks at the ground around it and changes its skin to match.</p>
   </div>
   <div class="panel">
     <div class="box">
@@ -946,6 +951,26 @@ canvas.addEventListener('pointermove', (e) => { if (!dragging) return; const r =
 const endDrag = () => { dragging = null; canvas.classList.remove('drag'); };
 canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
 
+// The turn handle sits in front of the animal's head; dragging it round the animal turns it.
+const turnHandle = $('turnHandle');
+function setTurn(deg) { deg = ((deg + 180) % 360 + 360) % 360 - 180; $('turn').value = Math.round(deg); }
+function placeHandle() {
+  const cw = canvas.clientWidth, ch = canvas.clientHeight; if (!cw) return;
+  const ang = +$('turn').value * Math.PI / 180, cx = pos.x * cw, cy = pos.y * ch, dx = Math.cos(ang), dy = Math.sin(ang), m = 20;
+  let r = +$('size').value * cw * 0.62;   // just past the head; pulled in where that would leave the picture
+  if (dx > 0) r = Math.min(r, (cw - m - cx) / dx); else if (dx < 0) r = Math.min(r, (m - cx) / dx);
+  if (dy > 0) r = Math.min(r, (ch - m - cy) / dy); else if (dy < 0) r = Math.min(r, (m - cy) / dy);
+  r = Math.max(r, 0);
+  turnHandle.style.transform = `translate(${cx + dx * r}px, ${cy + dy * r}px)`;
+}
+let turning = false;
+turnHandle.addEventListener('pointerdown', (e) => { turning = true; turnHandle.setPointerCapture(e.pointerId); turnHandle.classList.add('drag'); e.preventDefault(); });
+turnHandle.addEventListener('pointermove', (e) => { if (!turning) return; const r = canvas.getBoundingClientRect();
+  setTurn(Math.atan2(e.clientY - r.top - pos.y * r.height, e.clientX - r.left - pos.x * r.width) * 180 / Math.PI); });
+const endTurn = () => { turning = false; turnHandle.classList.remove('drag'); };
+turnHandle.addEventListener('pointerup', endTurn); turnHandle.addEventListener('pointercancel', endTurn);
+turnHandle.addEventListener('keydown', (e) => { const d = e.key === 'ArrowLeft' ? -5 : e.key === 'ArrowRight' ? 5 : 0; if (d) { setTurn(+$('turn').value + d); e.preventDefault(); } });
+
 function insetRect() { const s = Math.round(Math.min(W, H) * 0.36), m = Math.round(10 * dpr); return [W - s - m, m, W - m, m + s]; }
 function placeLabels() { const [x0, y0] = insetRect(); const l = $('insetLabel'); l.style.left = (x0 / dpr + 8) + 'px'; l.style.top = (y0 / dpr + 8) + 'px'; }
 
@@ -1002,6 +1027,7 @@ function frame(now) {
     skin.mood = follow(skin.mood ?? 0, t.mood, life, a.tau);
   }
   if (now - lastRead > 250) { readout(); lastRead = now; }
+  placeHandle();
   // uniforms
   gl.viewport(0, 0, W, H);
   const c = cover(pic.w, pic.h, W, H), L = +$('size').value * W, ang = +$('turn').value * Math.PI / 180;
