@@ -16,8 +16,9 @@ j = floor((floor(n²/2) − m²)/m) ∈ {0,1,2}</pre><p>The polynomial applies o
 <div class="symmetry-layout"><div><canvas id="symmetryCanvas" tabindex="0" aria-label="Pell reflection plot. Click or drag to select the nearest visible point; use left and right arrow keys to change its index." aria-describedby="symmetryHelp symmetryPairInfo"></canvas>
 <div class="legend"><span class="gold">● Prime output</span><span class="blue">● Other output</span><span class="green">— Mirror axis y = x</span><span class="pink">× Reflection of A</span></div>
 <p id="symmetryHelp" class="muted">Click or drag on the plot to select a nearby point. Arrow keys move one index. The selected A and its partner B stay highlighted even when filtered out. Both axes use the same scale; this section is independent of Maximum index above.</p></div>
-<div class="symmetry-panel"><label>Mirror scale q<select id="symmetryScale"><option value="0">12</option><option value="1">70</option><option value="2">408</option><option value="3">2,378</option><option value="4">13,860</option><option value="5" selected>80,782 · observed symmetry</option></select></label>
-<div class="controls symmetry-scale-buttons"><button id="symmetrySmaller" type="button">← Smaller scale</button><button id="symmetryLarger" type="button">Larger scale →</button></div><p class="muted">Choose q to rebuild the plot and pair counts. These Pell scales preserve p² − 2q² = 1; p is chosen automatically.</p>
+<div class="symmetry-panel"><label>Mirror scale q<select id="symmetryScale"><option value="0">12</option><option value="1">70</option><option value="2">408</option><option value="3">2,378</option><option value="4">13,860</option><option value="5" selected>80,782 · observed symmetry</option><option value="6">470,832</option><option value="custom">Custom q…</option></select></label>
+<label>Custom q<input id="symmetryCustomQ" type="number" min="3" max="1000000" step="1" value="1000"></label>
+<div class="controls symmetry-scale-buttons"><button id="symmetrySmaller" type="button">← Smaller scale</button><button id="symmetryLarger" type="button">Larger scale →</button></div><p class="muted">Choose q to rebuild the plot and pair counts; p = round(q√2) is chosen automatically. The listed Pell scales satisfy p² − 2q² = 1, which makes the pairing exact. Enter any other q (3 to 1,000,000) to watch the symmetry break.</p>
 <h3>Inspect a mirror pair</h3><div class="controls"><label>Selected index n<input id="symmetryIndex" type="number" min="2" max="80781" step="1" value="20140"></label><button id="symmetrySwap" type="button">Go to partner</button></div>
 <label>Scrub index<input id="symmetryScrub" type="range" min="2" max="80781" step="1" value="20140"></label>
 <div class="controls"><button id="symmetryNextPrime" type="button">Next prime</button><button id="symmetryBoundary" type="button">Boundary example</button></div>
@@ -54,37 +55,49 @@ function curve(){if(!selected.length)return;let L=selected.length,[A,B,C]=poly,f
 function lattice(){let [u,v]=pell[+$('pell').value||0],N=Math.min(maxN,Math.max(500,u*4)),c=chart('lattice',0,N,0,1,'Index n','a(n)/m');if($('links').checked){c.g.strokeStyle='#526e90';c.g.lineWidth=.6;for(let n=2;n+u<=N;n++){let a=data[n-2],b=data[n+u-2];if(Math.abs(a.a/a.m-b.a/b.m)<.15){c.g.beginPath();c.g.moveTo(c.X(n),c.Y(a.a/a.m));c.g.lineTo(c.X(n+u),c.Y(b.a/b.m));c.g.stroke()}}}for(let d of data){if(d.n>N)break;dot(c,d.n,d.a/d.m,d.prime,2)}c.g.restore();$('pellInfo').textContent=`u=${u}, v=${v}; u²−2v²=${u*u-2*v*v} (${Math.abs(u*u-2*v*v)===1?'ordinary Pell':'generalized Pell'}); rotation displacement u√2−2v=${(u*S-2*v).toFixed(9)}. Every eligible n is connected to n + u. Only pairs with |Δ(a/m)| < 0.15 are linked, omitting wraps and large jumps.`}
 function hist(){let bins=Array(20).fill(0);for(let d of data)bins[Math.min(19,Math.floor(20*d.a/d.m))]++;let c=chart('hist',0,1,0,Math.max(...bins)*1.1,'a(n)/m','Count');c.g.fillStyle='#7297d8';bins.forEach((b,i)=>c.g.fillRect(c.X(i/20)+1,c.Y(b),c.X((i+1)/20)-c.X(i/20)-2,c.Y(0)-c.Y(b)));c.g.strokeStyle='#ffda56';c.g.beginPath();c.g.moveTo(c.X(0),c.Y(data.length/20));c.g.lineTo(c.X(1),c.Y(data.length/20));c.g.stroke();c.g.restore()}function drawAll(){if(!data.length)return;landscape();curve();lattice();hist()}
 // Mirror experiments are independent of the landscape's maximum index.
-const symmetryScales=[[17,12],[99,70],[577,408],[3363,2378],[19601,13860],[114243,80782]];
+const symmetryScales=[[17,12],[99,70],[577,408],[3363,2378],[19601,13860],[114243,80782],[665857,470832]],symmetryMaxQ=1000000;
 let symmetryState=null,symmetryMeta=null,symmetryVisible=[],symmetrySelected=20140,symmetryDragging=false;
 const symmetryBackground=document.createElement('canvas');
 function mirrorIndex(n,p,q){return (p*n)%q}
 function makeSymmetryState(p,q){
   const primes=sieve(q),points=Array(q).fill(null),exceptions=[];
-  let primeTerms=0,primeMatches=0,equal=0,compared=0,outside=0,fixedPrime=0;
+  let primeTerms=0,primeMatches=0,equal=0,compared=0,outside=0,fixedPrime=0,involutive=0;
   for(let n=2;n<q;n++){const d=exact(n);points[n]={...d,prime:!!primes[d.a],partner:mirrorIndex(n,p,q)}}
   for(let n=2;n<q;n++){
     const a=points[n],b=points[a.partner];
     if(a.prime)primeTerms++;
+    if(mirrorIndex(a.partner,p,q)===n)involutive++;
     if(!b){outside++;continue}
     compared++;
     if(a.a===b.a){equal++;if(a.prime){primeMatches++;if(n===b.n)fixedPrime++}}
     else exceptions.push(n);
   }
-  return {p,q,points,exceptions,primeTerms,primeMatches,equal,compared,outside,fixedPrime};
+  return {p,q,points,exceptions,primeTerms,primeMatches,equal,compared,outside,fixedPrime,involutive};
 }
 function symmetryY(d){return $('symmetryMode').value==='ideal'?d.partner/symmetryState.q:d.a/d.m}
+// A preset Pell scale, or a custom q with p = round(q√2); null when the custom q is invalid.
+function symmetryScaleFromControls(){
+  const v=$('symmetryScale').value;
+  if(v!=='custom')return symmetryScales[+v];
+  const q=+$('symmetryCustomQ').value;
+  return Number.isInteger(q)&&q>=3&&q<=symmetryMaxQ?[Math.round(q*S),q]:null;
+}
 function rebuildSymmetry(){
-  const scaleIndex=+$('symmetryScale').value,[p,q]=symmetryScales[scaleIndex];
-  $('symmetrySmaller').disabled=scaleIndex===0;
-  $('symmetryLarger').disabled=scaleIndex===symmetryScales.length-1;
+  const scale=symmetryScaleFromControls();
+  if(!scale){$('symmetryInputError').textContent=`Enter a whole q from 3 to ${symmetryMaxQ.toLocaleString()}.`;return}
+  const [p,q]=scale,D=p*p-2*q*q;
+  $('symmetryCustomQ').value=String(q);
+  $('symmetrySmaller').disabled=!symmetryScales.some(s=>s[1]<q);
+  $('symmetryLarger').disabled=!symmetryScales.some(s=>s[1]>q);
+  if(symmetryState&&symmetryState.q!==q)symmetrySelected=Math.round(symmetrySelected*q/symmetryState.q);
   symmetryState=makeSymmetryState(p,q);
   symmetrySelected=Math.max(2,Math.min(q-1,symmetrySelected));
   for(const id of ['symmetryIndex','symmetryScrub'])$(id).max=String(q-1);
-  $('symmetryIdentity').textContent=`p = ${p.toLocaleString()}, q = ${q.toLocaleString()}; p² − 2q² = 1\nn′ = ${p}n mod ${q}; partner(partner(n)) = n\nMirror axis: y = x, with x = n/${q} (original coordinates: y = n/${q}).`;
+  $('symmetryIdentity').textContent=D===1?`p = ${p.toLocaleString()}, q = ${q.toLocaleString()}; p² − 2q² = 1\nn′ = ${p}n mod ${q}; partner(partner(n)) = n\nMirror axis: y = x, with x = n/${q} (original coordinates: y = n/${q}).`:`p = ${p.toLocaleString()} = round(q√2), q = ${q.toLocaleString()}; p² − 2q² = ${D<0?'−':''}${Math.abs(D).toLocaleString()} ≠ 1, not a Pell scale\nn′ = ${p}n mod ${q}; partner(partner(n)) = n for only ${symmetryState.involutive.toLocaleString()} of ${(q-2).toLocaleString()} indices\nMirror axis: y = x, with x = n/${q}. Expect the reflection to fail.`;
   $('symmetryPrimeCount').textContent=`${symmetryState.primeMatches.toLocaleString()} / ${symmetryState.primeTerms.toLocaleString()}`;
   $('symmetryEqualCount').textContent=`${symmetryState.equal.toLocaleString()} / ${symmetryState.compared.toLocaleString()}`;
   $('symmetryExceptionCount').textContent=symmetryState.exceptions.length.toLocaleString();
-  $('symmetryCountNote').textContent=`Computed over 2 ≤ n < ${q.toLocaleString()}, independent of display filters. Counts are terms, not distinct primes or unordered pairs; ${symmetryState.fixedPrime} prime term(s) pair with themselves. ${symmetryState.outside} term(s) map to index 1, outside the sequence, and are excluded from output comparisons.`;
+  $('symmetryCountNote').textContent=`Computed over 2 ≤ n < ${q.toLocaleString()}, independent of display filters. Counts are terms, not distinct primes or unordered pairs; ${symmetryState.fixedPrime} prime term(s) pair with themselves. ${symmetryState.outside} term(s) map to index ${D===1?'1':'0 or 1'}, outside the sequence, and are excluded from output comparisons.`;
   $('symmetryBoundary').disabled=!symmetryState.exceptions.length;
   selectSymmetryIndex(symmetrySelected,true);
 }
@@ -135,7 +148,7 @@ function selectSymmetryIndex(n,redraw=false){
   const {p,q,points}=symmetryState,a=points[n],b=points[a.partner];
   $('symmetrySwap').disabled=!b;
   const type=d=>d.prime?'prime':d.a===0?'zero':'not prime';
-  $('symmetryPairInfo').textContent=!b?`A maps to n′ = ${a.partner}, outside the sequence (which starts at 2).`:a.a!==b.a?`Boundary exception: a(${n}) = ${a.a}, while a(${b.n}) = ${b.a}. One remainder wraps to zero.`:`Same ${a.prime?'prime':'output'}: a(${n}) = a(${b.n}) = ${a.a}.${n===b.n?' This point pairs with itself.':''}`;
+  $('symmetryPairInfo').textContent=!b?`A maps to n′ = ${a.partner}, outside the sequence (which starts at 2).`:a.a!==b.a?(a.a===0||b.a===0?`Boundary exception: a(${n}) = ${a.a}, while a(${b.n}) = ${b.a}. One remainder wraps to zero.`:`Different outputs: a(${n}) = ${a.a}, while a(${b.n}) = ${b.a}. This q is not a Pell scale, so the pairing does not preserve the remainder.`):`Same ${a.prime?'prime':'output'}: a(${n}) = a(${b.n}) = ${a.a}.${n===b.n?' This point pairs with itself.':''}`;
   const rows=[['Index',n,a.partner],['a(n)',`${a.a} · ${type(a)}`,b?`${b.a} · ${type(b)}`:'outside domain'],['m',a.m,b?b.m:'—'],['x = n/q',(n/q).toFixed(7),(a.partner/q).toFixed(7)],['y',symmetryY(a).toFixed(7),b?symmetryY(b).toFixed(7):'—']];
   $('symmetryPairRows').innerHTML=rows.map(row=>`<tr>${row.map((v,i)=>`<${i?'td':'th'}>${v}</${i?'td':'th'}>`).join('')}</tr>`).join('');
   $('symmetryPairError').textContent=b?`Pairing twice: ${mirrorIndex(b.n,p,q)}\nReflection error (max |Δx|, |Δy|):\n${Math.max(Math.abs(b.n/q-symmetryY(a)),Math.abs(symmetryY(b)-n/q)).toExponential(4)}${$('symmetryMode').value==='ideal'?' · exact coordinate swap':''}`:'No sequence point exists at the reflected partner index.';
@@ -153,20 +166,22 @@ function pickSymmetryPoint(event){
   }
   if(best)selectSymmetryIndex(best.n);
 }
-function changeSymmetryScale(index){
-  if(!Number.isInteger(index)||index<0||index>=symmetryScales.length)return;
-  const oldQ=symmetryState.q,newQ=symmetryScales[index][1];
-  $('symmetryScale').value=String(index);symmetrySelected=Math.round(symmetrySelected*newQ/oldQ);rebuildSymmetry();
+// Step to the nearest Pell scale below or above the current q (works from a custom q too).
+function stepSymmetryScale(direction){
+  const q=symmetryState.q,i=direction<0?symmetryScales.findLastIndex(s=>s[1]<q):symmetryScales.findIndex(s=>s[1]>q);
+  if(i<0)return;
+  $('symmetryScale').value=String(i);rebuildSymmetry();
 }
-$('symmetryScale').onchange=()=>changeSymmetryScale(+$('symmetryScale').value);
-$('symmetrySmaller').onclick=()=>changeSymmetryScale(+$('symmetryScale').value-1);
-$('symmetryLarger').onclick=()=>changeSymmetryScale(+$('symmetryScale').value+1);
+$('symmetryScale').onchange=rebuildSymmetry;
+$('symmetryCustomQ').onchange=()=>{$('symmetryScale').value='custom';rebuildSymmetry()};
+$('symmetrySmaller').onclick=()=>stepSymmetryScale(-1);
+$('symmetryLarger').onclick=()=>stepSymmetryScale(1);
 for(const id of ['symmetryMode','symmetryFilter','symmetryZoom','symmetryMirror'])$(id).onchange=()=>selectSymmetryIndex(symmetrySelected,true);
 for(const id of ['symmetryIndex','symmetryScrub'])$(id).oninput=()=>selectSymmetryIndex(+$(id).value);
 $('symmetrySwap').onclick=()=>selectSymmetryIndex(symmetryState.points[symmetrySelected].partner);
 $('symmetryNextPrime').onclick=()=>{for(let offset=1;offset<symmetryState.q-1;offset++){const n=2+mod(symmetrySelected-2+offset,symmetryState.q-2);if(symmetryState.points[n].prime){selectSymmetryIndex(n);return}}};
 $('symmetryBoundary').onclick=()=>{const e=symmetryState.exceptions,i=e.indexOf(symmetrySelected);selectSymmetryIndex(i>=0?e[(i+1)%e.length]:e.find(n=>symmetryState.points[n].prime)??e[0])};
-$('symmetryReset').onclick=()=>{for(const [id,value] of [['symmetryScale','5'],['symmetryMode','exact'],['symmetryFilter','prime'],['symmetryZoom','full']])$(id).value=value;$('symmetryMirror').checked=false;symmetrySelected=20140;rebuildSymmetry()};
+$('symmetryReset').onclick=()=>{for(const [id,value] of [['symmetryScale','5'],['symmetryMode','exact'],['symmetryFilter','prime'],['symmetryZoom','full']])$(id).value=value;$('symmetryMirror').checked=false;symmetryState=null;symmetrySelected=20140;rebuildSymmetry()};
 $('symmetryCanvas').onpointerdown=e=>{if(e.button!==0)return;symmetryDragging=true;$('symmetryCanvas').setPointerCapture(e.pointerId);pickSymmetryPoint(e)};
 $('symmetryCanvas').onpointermove=e=>{if(symmetryDragging)pickSymmetryPoint(e)};
 $('symmetryCanvas').onpointerup=$('symmetryCanvas').onpointercancel=()=>{symmetryDragging=false};

@@ -81,13 +81,14 @@ console.log('Passed: all 14 displacement directions, annotated and parallel chai
 
 // Mirror symmetry: exact integer checks for every index at every supported scale.
 const symmetryScales = evaluate('symmetryScales');
+const exactFn = evaluate('exact');
 for(const [p,q] of symmetryScales){
   assert.equal(BigInt(p)**2n-2n*BigInt(q)**2n,1n);
   for(let n=2;n<q;n++){
     const k=Number(BigInt(p)*BigInt(n)%BigInt(q));
     assert.equal(Number(BigInt(p)*BigInt(k)%BigInt(q)),n);
     if(k<2)continue;
-    const a=evaluate(`exact(${n})`),b=evaluate(`exact(${k})`);
+    const a=exactFn(n),b=exactFn(k);
     if(a.a!==0&&b.a!==0)assert.equal(a.a,b.a);
     const h=Math.floor(p*n/q),hp=Math.floor(p*k/q);
     assert.equal(hp,2*q*n-p*h);
@@ -146,4 +147,31 @@ const pointer=evaluate('({clientX:symmetryMeta.X(21096/symmetryState.q),clientY:
 elements.get('symmetryCanvas').onpointerdown(pointer);
 elements.get('symmetryCanvas').onpointerup();
 assert.equal(elements.get('symmetryIndex').value,'21096');
-console.log('Passed: Pell mirror invariants, full-scale counts, paired values, ideal reflection, boundaries, out-of-domain partners, validation, scales, filters, zoom, keyboard, and pointer selection.');
+// Custom (non-Pell) q: p = round(q√2), pairing not an involution, symmetry visibly breaks.
+const scale=elements.get('symmetryScale'),custom=elements.get('symmetryCustomQ');
+custom.value='1000';custom.onchange();
+assert.equal(scale.value,'custom');
+assert.equal(evaluate('symmetryState.p'),1414);
+assert.match(elements.get('symmetryIdentity').textContent,/p² − 2q² = −604 ≠ 1/);
+assert.equal(Number(elements.get('symmetryIndex').max),999);
+assert.ok(evaluate('symmetryState.involutive')<998);
+elements.get('symmetrySmaller').onclick();
+assert.equal(evaluate('symmetryState.q'),408);
+custom.value='1000';custom.onchange();
+elements.get('symmetryLarger').onclick();
+assert.equal(evaluate('symmetryState.q'),2378);
+custom.value='80782';custom.onchange();
+assert.equal(evaluate('symmetryState.p'),114243);
+assert.equal(elements.get('symmetryEqualCount').textContent,'80,743 / 80,779');
+for(const bad of ['2','1000001','12.5','']){
+  custom.value=bad;custom.onchange();
+  assert.notEqual(elements.get('symmetryInputError').textContent,'');
+  assert.equal(evaluate('symmetryState.q'),80782);
+}
+scale.value='6';scale.onchange();
+assert.equal(elements.get('symmetryCustomQ').value,'470832');
+assert.equal(elements.get('symmetryLarger').disabled,true);
+elements.get('symmetryReset').onclick();
+assert.equal(elements.get('symmetryIndex').value,'20140');
+assert.equal(evaluate('symmetryState.q'),80782);
+console.log('Passed: Pell mirror invariants, full-scale counts, custom q, paired values, ideal reflection, boundaries, out-of-domain partners, validation, scales, filters, zoom, keyboard, and pointer selection.');
