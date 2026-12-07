@@ -1,0 +1,149 @@
+// Run the standalone page and verify the actual displacement connections it draws.
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+
+const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+const elements = new Map();
+const connections = [];
+let path = [];
+const context2d = new Proxy({
+  beginPath() { path = []; },
+  moveTo(x,y) { path.push([x,y]); },
+  lineTo(x,y) { path.push([x,y]); },
+  stroke() { if (this.strokeStyle === '#526e90') connections.push([...path]); }
+}, { get: (target, key) => target[key] ?? (() => {}), set: (target, key, value) => (target[key] = value, true) });
+for (const match of html.matchAll(/<(input|select|canvas|[a-z]+)\b([^>]*\bid="([^"]+)"[^>]*)>/g)) {
+  const [, tag, attrs, id] = match;
+  const attr = name => attrs.match(new RegExp(`\\b${name}="([^"]*)"`))?.[1] ?? '';
+  let value = attr('value');
+  if (tag === 'select') {
+    const body = html.slice(match.index + match[0].length).split('</select>')[0];
+    const options = [...body.matchAll(/<option([^>]*)>([^<]*)<\/option>/g)];
+    const chosen = options.find(m => /\bselected\b/.test(m[1])) ?? options[0];
+    if (chosen) value = chosen[1].match(/value="([^"]*)"/)?.[1] ?? chosen[2];
+  }
+  elements.set(id, { value, min: attr('min'), max: attr('max'), checked: /\bchecked\b/.test(attrs), textContent: '', innerHTML: '', add() {}, setPointerCapture() {}, getBoundingClientRect: () => ({width: 1000, height: 500, left:0, top:0}), getContext: () => context2d });
+}
+const sandbox = vm.createContext({document: {getElementById: id => elements.get(id), createElement: () => ({getContext: () => context2d})}, window: {addEventListener() {}}, devicePixelRatio: 1, Option: function() {}, console: {...console, assert: (condition, message) => assert.ok(condition, message)}});
+vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], sandbox);
+
+assert.ok(!html.includes('greenShow') && !html.includes('drawGreen'), 'Unrequested overlays removed');
+assert.match(elements.get('pellInfo').textContent, /u=24, v=17/);
+assert.match(elements.get('pellInfo').textContent, /generalized Pell/);
+const evaluate = code => vm.runInContext(code, sandbox);
+const directions = evaluate('pell.map(p => [...p])');
+assert.equal(directions.length, 14);
+assert.deepEqual(Array.from(directions.slice(0,7), p => Array.from(p)), [[7,5],[17,12],[41,29],[99,70],[239,169],[577,408],[1393,985]]);
+for (let i=0;i<directions.length;i++) {
+  const [u,v] = directions[i];
+  assert.ok([1,2].includes(Math.abs(u*u-2*v*v)));
+  connections.length = 0;
+  elements.get('pell').value = String(i);
+  elements.get('pell').onchange();
+  const N = Math.min(10000, Math.max(500, u*4));
+  const expected = [];
+  for (let n=2;n+u<=N;n++) {
+    const a=evaluate(`exact(${n})`), b=evaluate(`exact(${n+u})`);
+    if (Math.abs(a.a/a.m-b.a/b.m)<.15) expected.push([n,n+u,a.a/a.m,b.a/b.m]);
+  }
+  assert.equal(connections.length, expected.length, `Every eligible pair connected for u=${u}`);
+  connections.forEach((line,j) => {
+    const [n,next,y0,y1] = expected[j];
+    const target=[[62+n/N*922,457-y0*440],[62+next/N*922,457-y1*440]];
+    assert.equal(line.length,2);
+    line.forEach((point,k)=>point.forEach((value,axis)=>assert.ok(Math.abs(value-target[k][axis])<1e-8)));
+  });
+  if(u===24) {
+    // Both annotated paths plus many other parallel chains, with no chosen anchors.
+    for (const n0 of [84,118]) for(let t=0;t<12;t++)
+      assert.ok(expected.some(([n,next])=>n===n0+24*t&&next===n0+24*(t+1)));
+    assert.ok(new Set(expected.map(([n])=>n%24)).size>20);
+    assert.ok(expected.length>300);
+  }
+}
+connections.length=0;
+elements.get('links').checked=false;
+elements.get('links').onchange();
+assert.equal(connections.length,0,'Connection toggle disables all links');
+elements.get('links').checked=true;
+for(let i=0;i<3;i++) {
+  elements.get('preset').value=String(i);
+  elements.get('preset').onchange();
+  const count=[21,26,41][i];
+  assert.equal(elements.get('matches').textContent, `${count}/${count}`);
+}
+for(const limit of [1000,100000]) {
+  elements.get('limit').value=String(limit);
+  elements.get('limit').onchange();
+}
+console.log('Passed: all 14 displacement directions, annotated and parallel chains, wrap filtering, connection toggle, original polynomial examples, and range changes.');
+
+// Mirror symmetry: exact integer checks for every index at every supported scale.
+const symmetryScales = evaluate('symmetryScales');
+for(const [p,q] of symmetryScales){
+  assert.equal(BigInt(p)**2n-2n*BigInt(q)**2n,1n);
+  for(let n=2;n<q;n++){
+    const k=Number(BigInt(p)*BigInt(n)%BigInt(q));
+    assert.equal(Number(BigInt(p)*BigInt(k)%BigInt(q)),n);
+    if(k<2)continue;
+    const a=evaluate(`exact(${n})`),b=evaluate(`exact(${k})`);
+    if(a.a!==0&&b.a!==0)assert.equal(a.a,b.a);
+    const h=Math.floor(p*n/q),hp=Math.floor(p*k/q);
+    assert.equal(hp,2*q*n-p*h);
+    assert.equal(2*n*n-h*h,2*k*k-hp*hp);
+  }
+}
+assert.equal(elements.get('symmetryPrimeCount').textContent,'5,551 / 5,552');
+assert.equal(elements.get('symmetryEqualCount').textContent,'80,743 / 80,779');
+assert.equal(elements.get('symmetryExceptionCount').textContent,'36');
+assert.match(elements.get('symmetryPairInfo').textContent,/3719/);
+elements.get('symmetrySwap').onclick();
+assert.equal(elements.get('symmetryIndex').value,'21096');
+elements.get('symmetrySwap').onclick();
+assert.equal(elements.get('symmetryIndex').value,'20140');
+elements.get('symmetryMode').value='ideal';
+elements.get('symmetryMode').onchange();
+assert.match(elements.get('symmetryPairError').textContent,/0\.0000e\+0/);
+elements.get('symmetryBoundary').onclick();
+assert.equal(elements.get('symmetryIndex').value,'53062');
+assert.match(elements.get('symmetryPairInfo').textContent,/Boundary exception/);
+assert.match(elements.get('symmetryPairRows').innerHTML,/2 · prime/);
+assert.match(elements.get('symmetryPairRows').innerHTML,/0 · zero/);
+elements.get('symmetryIndex').value='33461';
+elements.get('symmetryIndex').oninput();
+assert.equal(elements.get('symmetrySwap').disabled,true);
+assert.match(elements.get('symmetryPairInfo').textContent,/outside the sequence/);
+for(const n of ['', '1','80782','2.5','Infinity']){
+  elements.get('symmetryIndex').value=n;
+  elements.get('symmetryIndex').oninput();
+  assert.notEqual(elements.get('symmetryInputError').textContent,'');
+  assert.equal(evaluate('symmetrySelected'),33461);
+}
+elements.get('symmetryReset').onclick();
+elements.get('symmetryNextPrime').onclick();
+assert.equal(evaluate('symmetryState.points[symmetrySelected].prime'),true);
+for(let i=0;i<symmetryScales.length;i++){
+  elements.get('symmetryScale').value=String(i);
+  elements.get('symmetryScale').onchange();
+  const q=symmetryScales[i][1];
+  assert.equal(Number(elements.get('symmetryIndex').max),q-1);
+  assert.ok(evaluate('symmetrySelected')>=2&&evaluate('symmetrySelected')<q);
+  for(const filter of ['all','exceptions','prime']){
+    elements.get('symmetryFilter').value=filter;elements.get('symmetryFilter').onchange();
+    assert.equal(evaluate('symmetryVisible.every(d => d.n >= 2 && d.n < symmetryState.q)'),true);
+  }
+}
+elements.get('symmetryReset').onclick();
+elements.get('symmetryZoom').value='pair';elements.get('symmetryZoom').onchange();
+assert.ok(evaluate('symmetryMeta.xmax-symmetryMeta.xmin')<.06);
+assert.equal(evaluate('symmetryMeta.xmin'),evaluate('symmetryMeta.ymin'));
+assert.equal(evaluate('symmetryMeta.rr-symmetryMeta.l'),evaluate('symmetryMeta.b-symmetryMeta.t'));
+elements.get('symmetryCanvas').onkeydown({key:'ArrowRight',preventDefault(){}});
+assert.equal(elements.get('symmetryIndex').value,'20141');
+elements.get('symmetryReset').onclick();
+const pointer=evaluate('({clientX:symmetryMeta.X(21096/symmetryState.q),clientY:symmetryMeta.Y(symmetryState.points[21096].a/symmetryState.points[21096].m),button:0,pointerId:1})');
+elements.get('symmetryCanvas').onpointerdown(pointer);
+elements.get('symmetryCanvas').onpointerup();
+assert.equal(elements.get('symmetryIndex').value,'21096');
+console.log('Passed: Pell mirror invariants, full-scale counts, paired values, ideal reflection, boundaries, out-of-domain partners, validation, scales, filters, zoom, keyboard, and pointer selection.');
