@@ -214,7 +214,7 @@
   <p><b>Fog in the water.</b> Water from moss or a pond is never quite clear: it carries bacteria, clay and bits of plant that scatter light, more of them near the bottom. The page models this as a layer of murky water over the ground whose density varies from place to place and drifts slowly. Under the microscope you look down through the whole layer, so patches of haze pass over the animal. From the side, the water close to the animal is clear and the far water fades into murk. <b>Fog in the water</b> sets how murky it is; <b>Fog patchiness</b> goes from an even haze to separate clouds. An SEM works in a vacuum, so there is no fog there.</p>
 
   <h2>How the model works</h2>
-  <p>The body is a soft tube along a spine of 25 points. The head steers and each point follows the one in front, with a limit on how sharply the spine can bend. Each leg has a phase in the stepping cycle. A planted claw stays where it touched down (on glass it slides back as the leg sweeps), and a swinging foot arcs to a new foothold ahead. Speeds, the swing time and the step pattern follow Nirody et al. 2021. There are two clocks: animation time for walking, and a lab clock that runs as a time-lapse while water evaporates, tuns wait or a moult proceeds. A tun survives drying if it finished forming before the water was gone. The survival lab uses curves fitted to the published numbers, rolled once for each animal. It is a kinematic model, not a simulation of forces or of the chemistry inside the tun. Sizes are in real micrometres, and the scale bar shows the real size.</p>
+  <p>The body is a soft tube along a spine of 25 points. The head steers and each point follows the one in front, with a limit on how sharply the spine can bend. Bodies are solid: each one is a row of discs as wide as the body, an animal steers away from others ahead of it, its head cannot push into another body (it slides along it or stops), and animals that still touch are nudged apart. So water bears in a crowd, and tuns in drying moss, bump and pile up side by side but never pass through each other. Each leg has a phase in the stepping cycle. A planted claw stays where it touched down (on glass it slides back as the leg sweeps), and a swinging foot arcs to a new foothold ahead. Speeds, the swing time and the step pattern follow Nirody et al. 2021. There are two clocks: animation time for walking, and a lab clock that runs as a time-lapse while water evaporates, tuns wait or a moult proceeds. A tun survives drying if it finished forming before the water was gone. The survival lab uses curves fitted to the published numbers, rolled once for each animal. It is a kinematic model, not a simulation of forces or of the chemistry inside the tun. Sizes are in real micrometres, and the scale bar shows the real size.</p>
 </section>
 </main>
 <script id="shared-code">
@@ -551,6 +551,59 @@ const TardigradeCore = (() => {
     for (const f of w.food) { if (f.left <= 0.02 || f.taken && f.taken !== sim) continue; const d = Math.hypot(f.x - h[0], f.z - h[1]); if (d < bd) { bd = d; best = f; } }
     return best;
   }
+  // ---- bodies of other animals are solid -------------------------------------------------------
+  // the body is a chain of discs, one per spine frame, as wide as the body there
+  function bodyR(sim, i) { const F = sim.F; return F ? 0.5 * F[Math.min(i, F.length - 1)].w : 0.5 * sim.A.W; }
+  // nearest disc of another animal whose edge is within `range` of the circle (x, z, r)
+  function nearestBody(sim, x, z, range, r = 0) {
+    let best = null;
+    for (const o of sim.others) {
+      if (o === sim || !o.F) continue;
+      const m = o.F[Math.floor(NS / 2)].c;
+      if (Math.hypot(m[0] - x, m[2] - z) > 0.7 * o.A.L + range + r) continue;
+      for (let j = 0; j < NS; j++) {
+        const c = o.F[j].c, d = Math.hypot(c[0] - x, c[2] - z), gap = d - r - 0.5 * o.F[j].w;
+        if (gap < range && (!best || gap < best.gap)) best = { x: c[0], z: c[2], d, gap, o };
+      }
+    }
+    return best;
+  }
+  // push overlapping animals apart, each moved whole (spine and planted feet) by half the overlap
+  function separate(lab) {
+    const S = lab.sims;
+    for (let it = 0; it < 3; it++) {
+      const push = S.map(() => [0, 0]);
+      let any = false;
+      for (let a = 0; a < S.length; a++) for (let b = a + 1; b < S.length; b++) {
+        const A = S[a], B = S[b];
+        if (!A.F || !B.F) continue;
+        const ma = A.F[Math.floor(NS / 2)].c, mb = B.F[Math.floor(NS / 2)].c;
+        if (Math.hypot(ma[0] - mb[0], ma[2] - mb[2]) > 0.6 * (A.A.L + B.A.L)) continue;
+        let px = 0, pz = 0, n = 0;
+        for (let i = 0; i < NS; i++) for (let j = 0; j < NS; j++) {
+          const ca = A.F[i].c, cb = B.F[j].c, dx = ca[0] - cb[0], dz = ca[2] - cb[2], d = Math.hypot(dx, dz) || 1e-6;
+          const ov = 0.5 * (A.F[i].w + B.F[j].w) - d;
+          if (ov > 0) { px += dx / d * ov; pz += dz / d * ov; n++; }
+        }
+        if (!n) continue;
+        any = true;
+        // the deepest pair sets the size, the sum of pairs the direction
+        const len = Math.hypot(px, pz) || 1, deep = Math.min(len / n * 1.5, 0.5 * A.A.W);
+        const ux = px / len * deep * 0.5, uz = pz / len * deep * 0.5;
+        push[a][0] += ux; push[a][1] += uz; push[b][0] -= ux; push[b][1] -= uz;
+      }
+      if (!any) break;
+      for (let k = 0; k < S.length; k++) shove(S[k], push[k][0], push[k][1]);
+    }
+  }
+  function shove(sim, dx, dz) {
+    if (!dx && !dz) return;
+    for (const p of sim.chain) { p[0] += dx; p[1] += dz; }
+    for (const f of sim.F) { f.c[0] += dx; f.c[2] += dz; }
+    const w = sim.world;
+    for (const leg of sim.legs) for (const q of [leg.foot, leg.from, leg.to]) if (q) { q[0] += dx; q[2] += dz; q[1] = w.height(q[0], q[2]); }
+  }
+
   function steer(sim, dt) {
     const { P, A, world: w } = sim, L = A.L, h = sim.chain[0], r = sim.r;
     // stop and go
@@ -580,7 +633,10 @@ const TardigradeCore = (() => {
     const ahead = [h[0] + Math.cos(sim.psi) * 0.5 * L, h[1] + Math.sin(sim.psi) * 0.5 * L], g = w.grainAt(ahead[0], ahead[1], 0.25 * L);
     if (g) { const e = wrapA(Math.atan2(h[1] - g.z, h[0] - g.x) - sim.psi); turn += Math.sign(e || 1) * 4; }
     // other animals
-    if (sim.others) for (const o of sim.others) { if (o === sim) continue; const dx = h[0] - o.chain[6][0], dz = h[1] - o.chain[6][1], d = Math.hypot(dx, dz); if (d < 0.9 * L && d > 1e-6) { const e = wrapA(Math.atan2(dz, dx) - sim.psi); turn += e * 1.5 * (1 - d / (0.9 * L)); } }
+    if (sim.others) {
+      const ax = h[0] + Math.cos(sim.psi) * 0.3 * L, az = h[1] + Math.sin(sim.psi) * 0.3 * L, near = nearestBody(sim, ax, az, 0.7 * L);
+      if (near) { const e = wrapA(Math.atan2(az - near.z, ax - near.x) - sim.psi); turn += Math.sign(e || 1) * Math.min(Math.abs(e), 1.2) * 3 * (1 - near.gap / (0.7 * L)); }
+    }
     if (sim.moult && sim.moult.stage === "simplex") want *= 0.35;
     if (sim.moult && sim.moult.stage === "ecdysis") { want = 0.25 * L; turn *= 0.15; }
     if (sim.state !== "active") want = 0;
@@ -603,7 +659,17 @@ const TardigradeCore = (() => {
     sim.stride = moving ? T : Infinity; sim.duty = moving ? 1 - P.swing / T : 1;
     const h = sim.chain[0];
     const nh = [h[0] + Math.cos(sim.psi) * vEff * dt, h[1] + Math.sin(sim.psi) * vEff * dt];
-    if (!w.grainAt(nh[0], nh[1], 0.05 * A.L)) { sim.chain[0] = nh; sim.odo += vEff * dt; }
+    let mv = nh;
+    if (sim.others) {
+      // the head may not push into another animal: it slides along it, or stops
+      const r0 = bodyR(sim, 1), hit = nearestBody(sim, nh[0], nh[1], 0, r0);
+      if (hit) {
+        const nx = (nh[0] - hit.x) / (hit.d || 1), nz = (nh[1] - hit.z) / (hit.d || 1), mx = nh[0] - h[0], mz = nh[1] - h[1], dn = mx * nx + mz * nz;
+        mv = dn < 0 ? [h[0] + mx - dn * nx, h[1] + mz - dn * nz] : nh;
+        if (nearestBody(sim, mv[0], mv[1], 0, r0)) mv = null;
+      }
+    }
+    if (mv && !w.grainAt(mv[0], mv[1], 0.05 * A.L)) { sim.odo += Math.hypot(mv[0] - h[0], mv[1] - h[1]); sim.chain[0] = mv; }
     // on glass the animal slews about as the claws fail to catch
     if (w.grip < 0.5 && moving) sim.psi += (sim.r() - 0.5) * 3 * dt;
     // follow the leader with a bend limit
@@ -726,6 +792,7 @@ const TardigradeCore = (() => {
     if (lab.wet) lab.water = Math.min(1, lab.water + dl / 60);
     else lab.water = Math.max(0, lab.water - dl / (lab.dryHours * 3600));
     for (const sim of lab.sims) sim.others = lab.sims;
+    if (lab.sims.length > 1) separate(lab);
     const hero = lab.sims[0];
     for (const sim of lab.sims) {
       physiology(sim, lab, dl);
@@ -928,6 +995,18 @@ const TardigradeCore = (() => {
           for (const s of L.sims) for (const f of s.F) { const g = L.world.height(f.c[0], f.c[2]); if (f.c[1] - f.h * 0.82 < g - 0.25 * L.A.Hh) return sc + " body in ground"; }
           for (const s of L.sims) for (const l of s.legs) if (l.draw[1] < L.world.height(l.draw[0], l.draw[2]) - 1e-6) return sc + " foot in ground";
         }
+        return true;
+      });
+      T("animals are solid: in a crowd no body passes through another", () => {
+        const worst = L => { let m = 0; const S = L.sims; for (let a = 0; a < S.length; a++) for (let b = a + 1; b < S.length; b++) for (let i = 0; i < NS; i++) for (let j = 0; j < NS; j++) { const ca = S[a].F[i].c, cb = S[b].F[j].c, r = 0.5 * (S[a].F[i].w + S[b].F[j].w); m = Math.max(m, (r - Math.hypot(ca[0] - cb[0], ca[2] - cb[2])) / (0.25 * (S[a].A.W + S[b].A.W))); } return m; };
+        for (const [id, sc, mode] of [["hypsibius", "agar", "walk"], ["milnesium", "moss", "feed"], ["echiniscus", "moss", "walk"], ["batillipes", "sand", "walk"]]) {
+          const L = lab(id, sc, 12, 5); for (const s of L.sims) { s.P = { ...s.P, pauses: 0, wander: 0.8 }; } setMode(L, mode);
+          let m = 0; for (let t = 0; t < 30; t += 0.25) { run(L, 0.25, 1 / 30); m = Math.max(m, worst(L)); }
+          if (m > 0.25) return `${id} ${mode}: bodies overlap by ${(m * 100).toFixed(0)}% of a body half-width`;
+          if (mode === "walk" && L.sims.some(s => s.odo < 2 * s.A.L)) return `${id}: an animal got stuck (walked ${(Math.min(...L.sims.map(s => s.odo)) / L.sims[0].A.L).toFixed(1)} body lengths in 30 s)`;
+        }
+        const D = lab("ramazzottius", "moss", 8, 3); run(D, 5, 1 / 30); setWater(D, false); run(D, 60, 1 / 10);
+        if (worst(D) > 0.25) return "tuns overlap";
         return true;
       });
       T("every species runs every mode on every scene without NaN", () => {

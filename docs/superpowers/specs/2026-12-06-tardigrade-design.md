@@ -49,6 +49,11 @@
     - eyespots and cirri
   - Inside: a gut that greens and swells with food, a gonad with oocytes, and storage cells that drift.
   - There are about 45 parameters in the panel.
+- **Solid bodies** (owner report, 2026-12-07: "the animals can go through each other.. they are not supposed to go through"). Each body is a row of discs, one per spine frame, as wide as the body there.
+  - Steering looks 0.3 L ahead and turns away from the nearest disc of another animal within 0.7 L.
+  - The head may not move into another body. It slides along the contact, or stops if sliding would also overlap.
+  - Each step, animals that still overlap are moved apart as a whole (spine, frames and planted feet), half each, for up to 3 passes. Tuns and dead animals are pushed too.
+  - Legs are not part of the collision, so a foot can still step on a neighbour.
 - **Walking.** The gait follows Nirody et al. 2021, *PNAS*:
   - It is tetrapod-like, with a back-to-front swing wave on each side.
   - Swing time is constant, so stance shortens as speed rises.
@@ -86,7 +91,7 @@
 
 ## Testing
 
-- `node tardigrade/test.mjs` runs 15 core tests:
+- `node tardigrade/test.mjs` runs 16 core tests:
   - presets and sizes
   - speed range and duty factor
   - the swing wave and planted claws
@@ -95,6 +100,7 @@
   - the survival numbers, lethal doses and doomed tuns
   - moult and eggs, and feeding
   - ground clearance, and no NaN
+  - crowds of 12 (four species, walk and feed) never overlap by more than a quarter of a body half-width and nobody gets stuck; drying tuns don't overlap
 - `?selftest[&report=URL]` presses every control and every look. It runs every species in walk, feed and moult, dries a crowd of six into tuns, skips years, irradiates, revives, runs every exposure kind and reruns the core tests. It passes in headless Chrome and Firefox.
 - **URL parameters for shots:** `species`, `scene`, `n`, `cam`, `look`, `zoom`, `focus`, `dof=0`, `seed`, `t`, `mode`, `dry=1`.
 - **Helpers:**
