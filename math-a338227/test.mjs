@@ -402,3 +402,26 @@ assert.match(E('landTip').innerHTML,/prev prev prime<\/span> 17 <span>· distanc
 E('filter').value='gapPrev';E('filter').oninput();assert.match(E('landLegendGapKeys').innerHTML,/● 2<.*● 4<.*● 6</);assert.doesNotMatch(E('landLegendGapKeys').innerHTML,/● 8</);
 E('colorBy').value='a';E('filter').value='all';E('filter').oninput();E('colorBy').oninput();E('overlay').checked=true;}
 console.log('Passed: prime-distance coloring in the Points picker.');
+
+// Section 06: the Archimedean prime spiral and its comparison table.
+{const E=id=>elements.get(id),html2=readFileSync(new URL('./index.html',import.meta.url),'utf8');
+E('archTip').style??={};E('archMark').style??={};
+const phi=u=>{let c=0;for(let i=0;i<u;i++){let a=i,b=u;while(b)[a,b]=[b,a%b];if(a===1)c++}return c};
+const signed=d=>(d<0?'−':'+')+Math.abs(d).toFixed(5);
+for(const [name,u,turn] of [['Archimedean',6,6/(2*Math.PI)],['Archimedean',44,44/(2*Math.PI)],['Archimedean',710,710/(2*Math.PI)],['A338227',12,12*Math.SQRT2],['A338227',29,29*Math.SQRT2],['A338227',70,70*Math.SQRT2],['A338227',408,408*Math.SQRT2]])
+  assert.ok(html2.includes(`<tr><td>${name}</td><td>${u}</td><td>${turn.toFixed(5)}</td><td>${signed(turn-Math.round(turn))}</td><td>${phi(u)} of ${u}</td></tr>`),`table row ${name} ${u}`);
+// Geometry: radius k, angle k radians; k and k + 710 lie almost on one ray.
+for(const [N,u,primes,arms] of [[600,6,109,2],[20000,44,2262,20],[600000,710,49098,280]]){
+  E('archN').value=String(N);E('archN').onchange();
+  assert.equal(evaluate('archMeta.u'),u);
+  assert.match(E('archCaption').textContent,new RegExp(`^${primes.toLocaleString()} primes up to ${N.toLocaleString()}.*occupy the ${arms} whose`));}
+const P=evaluate('({cx:archMeta.cx,cy:archMeta.cy,R:archMeta.R})'),[x1,y1]=evaluate('archXY(300000,archMeta)'),[x2,y2]=evaluate('archXY(300710,archMeta)');
+assert.ok(Math.abs(Math.hypot(x1-P.cx,y1-P.cy)-P.R/2)<1e-9,'radius is k');
+const ang=(x,y)=>Math.atan2(P.cy-y,x-P.cx);assert.ok(Math.abs(ang(x1,y1)-ang(x2,y2))<1e-4,'710 steps return to the same ray');
+assert.ok(Math.abs(ang(x1,y1)-Math.atan2(Math.sin(300000),Math.cos(300000)))<1e-9,'angle is k radians');
+// Hover names the prime and its arm.
+E('archN').value='20000';E('archN').onchange();
+const [hx,hy]=evaluate('archXY(10007,archMeta)');E('archCanvas').onpointermove({clientX:hx,clientY:hy});
+assert.match(E('archTip').innerHTML,/k =<\/span> 10,007 .*prime.*arm<\/span> 19 <span>\(k mod 44\)/);
+E('archCanvas').onpointerleave();assert.equal(E('archTip').hidden,true);}
+console.log('Passed: Archimedean prime spiral.');
