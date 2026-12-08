@@ -475,7 +475,7 @@ console.log('Passed: distance coloring on the spirals.');
 // Section 01: one grid holds the three spirals, followed by the comparison table.
 {const h=readFileSync(new URL('./index.html',import.meta.url),'utf8'),g=h.slice(h.indexOf('<div class="grid spiral-grid">'),h.indexOf('<h3>The five spirals compared</h3>'));
 assert.equal(h.split('<div class="grid spiral-grid">').length,2);for(const id of ['sacksCanvas','spiralCanvas','archCanvas','sunCanvas','silverCanvas'])assert.ok(g.includes(`id="${id}"`),id);
-assert.match(h,/<th><\/th><th>Sacks spiral<\/th><th>A338227 spiral<\/th><th>Archimedean prime spiral<\/th><th>Sunflower spiral<\/th><th>Silver spiral<\/th>/);assert.doesNotMatch(h,/main\{max-width/);}
+assert.match(h,/<th><\/th><th>A338227 spiral<\/th><th>Silver spiral<\/th><th>Sacks spiral<\/th><th>Archimedean prime spiral<\/th><th>Sunflower spiral<\/th>/);assert.deepEqual([...g.matchAll(/spiral-title">([^<]*)/g)].map(m=>m[1]),['A338227 spiral','Silver spiral','Sacks spiral','Archimedean prime spiral','Sunflower spiral']);assert.doesNotMatch(h,/main\{max-width/);}
 // Section 01: every spiral has a title and its own legend.
 {const E=id=>elements.get(id),h=readFileSync(new URL('./index.html',import.meta.url),'utf8');
 for(const t of ['Sacks spiral','A338227 spiral','Archimedean prime spiral','Sunflower spiral','Silver spiral'])assert.ok(h.includes(`<div class="spiral-title">${t}</div>`),t);
@@ -578,7 +578,7 @@ assert.ok(Math.abs(((1+Math.SQRT2)%1)-(Math.SQRT2%1))<1e-12);}
 console.log('Passed: new-kind-of-spiral note.');
 
 // Section 01: the silver spiral: radius √k, a turn of √2 per step, Pell arms.
-{const E=id=>elements.get(id);E('spiralN').value='3000';E('spiralN').onchange();E('silverTip').style??={};E('silverMark').style??={};
+{const E=id=>elements.get(id);E('silverRadius').value='sqrt';E('spiralN').value='3000';E('spiralN').onchange();E('silverTip').style??={};E('silverMark').style??={};
 const P=evaluate('({cx:silverMeta.cx,cy:silverMeta.cy,R:silverMeta.R})'),at=k=>{const [x,y]=evaluate(`silverXY(${k},silverMeta)`);return [Math.hypot(x-P.cx,y-P.cy),Math.atan2(P.cy-y,x-P.cx)/(2*Math.PI)]};
 const [r,a0]=at(750),[,a1]=at(751),[,a70]=at(820);assert.ok(Math.abs(r-P.R/2)<1e-9);
 let turn=a1-a0;turn-=Math.floor(turn);assert.ok(Math.abs(turn-(Math.SQRT2-1))<1e-9,'turn √2 − 1');assert.ok(Math.abs(360*(Math.SQRT2-1)-149.1)<0.05);
@@ -590,10 +590,11 @@ assert.match(E('silverTip').innerHTML,/k<\/span> 1,009 <b class="gold">prime/);E
 console.log('Passed: silver spiral.');
 
 // Section 01: silver spiral with a linear radius coincides with the A338227 spiral, up to integer rounding.
-{const E=id=>elements.get(id);E('spiralN').value='3000';E('spiralN').onchange();
+{const E=id=>elements.get(id),h=readFileSync(new URL('./index.html',import.meta.url),'utf8');assert.ok(h.includes('<option value="linear" selected>k (linear, as A338227)</option>'));
+E('silverRadius').value='sqrt';E('spiralN').value='3000';E('spiralN').onchange();
 assert.match(E('silverCaption').textContent,/^Each integer k sits at radius √k,.*Switch the radius to k/);
 E('silverRadius').value='linear';E('silverRadius').onchange();
-assert.match(E('silverCaption').textContent,/^Each integer k sits at radius k,.*A338227 spiral without its integer rounding/);
+assert.match(E('silverCaption').textContent,/^Each integer k sits at radius k,.*A338227 spiral to its left, without the integer rounding/);
 const R=evaluate('silverMeta.R');let worst=0;
 for(const n of [50,300,1000,2000,2999]){const [x,y]=evaluate(`silverXY(${n},silverMeta)`),[u,v]=evaluate(`spiralXY(spiralPts[${n}-2],spiralMeta)`);worst=Math.max(worst,Math.hypot(x-u,y-v)/R)}
 assert.ok(worst<0.006,`silver(linear) and A338227 coincide (${worst})`);
