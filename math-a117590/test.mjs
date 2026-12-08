@@ -131,6 +131,7 @@ quoted('c = 1.41142268846…'); quoted('1.41142268846460705752...');
     const ec = S.devIter(T.ceilIt, n, 2600), en = S.devIter(tNeg, n, 2600);
     ok(ec > -1 && ec < 0); eq(T.floorIt[n], fl[n]);
     ok(n % 2 ? en > -0.4 && en < 0.6 : en > -0.6 && en < 0.4);
+    { const two = en + (n % 2 ? 0.4 : 0.6); ok(two > 0 && two < 1, 'two-case difference in (0, 1)'); ok((T.neg[n] > 0n) === (n % 2 === 0)); }
   }
   eq(S.errExact(2n, 1, 1), 0.5); eq(S.errExact(3n, 1, 2), 0.75); eq(S.errExact(1n, 1, 0), 0);
 }
