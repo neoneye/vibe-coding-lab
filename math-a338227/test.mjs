@@ -425,3 +425,43 @@ const [hx,hy]=evaluate('archXY(10007,archMeta)');E('archCanvas').onpointermove({
 assert.match(E('archTip').innerHTML,/k =<\/span> 10,007 .*prime.*arm<\/span> 19 <span>\(k mod 44\)/);
 E('archCanvas').onpointerleave();assert.equal(E('archTip').hidden,true);}
 console.log('Passed: Archimedean prime spiral.');
+
+// Section 06: the distance color picker on the three spirals.
+{const E=id=>elements.get(id),isP=k=>{if(k<2)return false;for(let f=2;f*f<=k;f++)if(k%f===0)return false;return true};
+const nth=(w,s,c)=>{for(let k=w+s;k>=2&&k<w+3000;k+=s)if(isP(k)&&--c===0)return Math.abs(k-w);return 0};
+const dist={gapPrev:w=>nth(w,-1,1),gapNext:w=>nth(w,1,1),gapPrev2:w=>nth(w,-1,2),gapNext2:w=>nth(w,1,2)};
+const pal={2:'#ffda56',4:'#75ed91',6:'#ff5d5d'},pal2={...pal,8:'#ff9f43',10:'#c58af9',12:'#6fd3ff'};
+const colorOf=(f,w)=>(/2$/.test(f)?pal2:pal)[dist[f](w)]??'#000000';
+const tally=list=>{const t={};for(const c of list)t[c]=(t[c]??0)+1;return JSON.stringify(Object.entries(t).sort())};
+let fills=[];context2d.fillRect=function(x,y,w){if(w<4)fills.push(this.fillStyle)};
+const drawn=(id,ev='onchange')=>{fills=[];E(id)[ev]();return fills.filter(c=>c!=='#111925')};
+E('sacksN').value='1000';E('spiralN').value='1000';E('archN').value='600';E('sacksEuler').checked=false;E('spiralCurve').checked=false;E('archAll').checked=false;
+const primesTo=N=>Array.from({length:N-1},(_,i)=>i+2).filter(isP);
+for(const f of ['gapPrev','gapNext','gapPrev2','gapNext2']){
+  // Archimedean: primes k ≤ 600.
+  E('archGap').value=f;assert.equal(tally(drawn('archGap')),tally(primesTo(600).map(k=>colorOf(f,k))),`arch ${f}`);
+  assert.equal(E('archGapLegend').hidden,false);assert.match(E('archGapLegendTitle').textContent,/^Prime k, distance to /);
+  // Sacks + A338227 share one picker; A338227 follows its own "Color yellow when".
+  for(const by of ['a','n']){E('spiralColor').value=by;E('spiralGap').value=f;
+    const got=drawn('spiralGap'),vals=by==='n'?primesTo(1000):evaluate('spiralPts.filter(d=>d.prime).map(d=>d.a).join()').split(',').map(Number);
+    assert.equal(tally(got),tally([...primesTo(1000),...vals].map(k=>colorOf(f,k))),`sacks+a338 ${f} ${by}`);
+    assert.match(E('spiralGapLegendTitle').textContent,new RegExp(`A338227: prime ${by==='n'?'index n':'output a\\(n\\)'}, distance to `));}
+  assert.equal(/● 8</.test(E('spiralGapLegendKeys').innerHTML),/2$/.test(f));}
+// The next primes past the range are found: 997 → 1009 → 1013.
+assert.equal(evaluate('[sacksMeta.gaps.gapNext[997],sacksMeta.gaps.gapNext2[997],archMeta.gaps.gapNext[599]].join()'),'12,16,2');
+// Tooltips name the neighbouring prime.
+for(const id of ['spiralTip','sacksTip','spiralMark','sacksMark','archTip','archMark'])E(id).style??={};
+E('spiralGap').value='gapPrev';E('spiralGap').onchange();E('archGap').value='gapNext2';E('archGap').onchange();
+let [x,y]=evaluate('sacksXY(883,sacksMeta)');E('sacksCanvas').onpointermove({clientX:x,clientY:y});
+assert.match(E('sacksTip').innerHTML,/k<\/span> 883 .*previous prime<\/span> 881 <span>· distance<\/span> 2/);
+[x,y]=evaluate('archXY(503,archMeta)');E('archCanvas').onpointermove({clientX:x,clientY:y});
+assert.match(E('archTip').innerHTML,/next next prime<\/span> 521 <span>· distance<\/span> 18/);
+E('spiralColor').value='n';E('spiralColor').onchange();
+[x,y]=evaluate('spiralXY(spiralPts.find(d=>d.n===883),spiralMeta)');E('spiralCanvas').onpointermove({clientX:x,clientY:y});
+assert.match(E('spiralTip').innerHTML,/previous prime<\/span> 881 <span>· distance<\/span> 2/);
+// Back to plain yellow: legends hidden, blue non-primes return on the A338227 spiral.
+E('spiralColor').value='a';E('spiralGap').value='all';E('archGap').value='all';E('archGap').onchange();
+const plain=drawn('spiralGap');assert.ok(plain.includes('#5f7fb8')&&plain.includes('#ffda56')&&!plain.includes('#000000'));
+assert.equal(E('spiralGapLegend').hidden,true);assert.equal(E('archGapLegend').hidden,true);
+E('sacksEuler').checked=true;E('spiralCurve').checked=true;delete context2d.fillRect;}
+console.log('Passed: distance coloring on the spirals.');
