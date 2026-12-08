@@ -442,8 +442,8 @@ for(const f of ['gapPrev','gapNext','gapPrev2','gapNext2']){
   // All three spirals share one picker; A338227 follows its own "Color yellow when".
   for(const by of ['a','n']){E('spiralColor').value=by;E('spiralGap').value=f;
     const got=drawn('spiralGap'),vals=by==='n'?primesTo(1000):evaluate('spiralPts.filter(d=>d.prime).map(d=>d.a).join()').split(',').map(Number);
-    assert.equal(tally(got),tally([...primesTo(1000),...primesTo(1000),...primesTo(1000),...primesTo(1000),...vals].map(k=>colorOf(f,k))),`sacks+a338 ${f} ${by}`);
-    assert.match(E('spiralGapLegendTitle').textContent,new RegExp(`A338227: prime ${by==='n'?'index n':'output a\\(n\\)'}, distance to `));}
+    assert.equal(tally(got),tally([...primesTo(1000),...primesTo(1000),...primesTo(1000),...primesTo(1000),...vals,...(by==='n'?primesTo(1000):evaluate('goldPts.filter(d=>d.prime).map(d=>d.e).join()').split(',').map(Number))].map(k=>colorOf(f,k))),`sacks+a338 ${f} ${by}`);
+    assert.match(E('spiralGapLegendTitle').textContent,new RegExp(`A338227 and golden integer: prime ${by==='n'?'index n':'output'}, distance to `));}
   assert.equal(/● 8</.test(E('spiralGapLegendKeys').innerHTML),/2$/.test(f));}
 // The next primes past the range are found: 997 → 1009 → 1013.
 assert.equal(evaluate('[sacksMeta.gaps.gapNext[997],sacksMeta.gaps.gapNext2[997],archMeta.gaps.gapNext[599]].join()'),'12,16,2');assert.equal(evaluate('[sacksMeta.size,spiralMeta.size,archMeta.size,sacksMeta.N,spiralMeta.N,archMeta.N].join()'),'2.8,2.8,2.8,1000,1000,1000');assert.equal(evaluate('[sunMeta.size,sunMeta.N,sunMeta.gaps.gapNext[997]].join()'),'2.8,1000,12');
@@ -462,10 +462,10 @@ assert.match(E('spiralTip').innerHTML,/previous prime<\/span> 881 <span>· dista
 E('spiralColor').value='a';E('spiralGap').value='all';E('spiralN').value='3000';
 const plain=drawn('spiralGap');assert.ok(plain.includes('#5f7fb8')&&plain.includes('#ffda56')&&!plain.includes('#000000'));
 // One range and one toggle: with non-primes shown each spiral draws every integer (3000 + 2999 + 3 × 3000 dots); without, only primes.
-assert.equal(plain.length,14999);assert.equal(plain.filter(c=>c==='#ffda56').length,430+430+430+430+evaluate('spiralPts.filter(d=>d.prime).length'));
-E('spiralAll').checked=false;const only=drawn('spiralAll');assert.ok(!only.includes('#5f7fb8'));assert.equal(only.length,430+430+430+430+evaluate('spiralPts.filter(d=>d.prime).length'));
-for(const id of ['sacksLegendNo','spiralLegendNo','archLegendNo','sunLegendNo','silverLegendNo'])assert.equal(E(id).hidden,true,id);
-E('spiralAll').checked=true;E('spiralAll').onchange();for(const id of ['sacksLegendNo','spiralLegendNo','archLegendNo','sunLegendNo','silverLegendNo'])assert.equal(E(id).hidden,false,id);
+assert.equal(plain.length,17999);assert.equal(plain.filter(c=>c==='#ffda56').length,430+430+430+430+evaluate('spiralPts.filter(d=>d.prime).length+goldPts.filter(d=>d.prime).length'));
+E('spiralAll').checked=false;const only=drawn('spiralAll');assert.ok(!only.includes('#5f7fb8'));assert.equal(only.length,430+430+430+430+evaluate('spiralPts.filter(d=>d.prime).length+goldPts.filter(d=>d.prime).length'));
+for(const id of ['sacksLegendNo','spiralLegendNo','archLegendNo','sunLegendNo','silverLegendNo','goldLegendNo'])assert.equal(E(id).hidden,true,id);
+E('spiralAll').checked=true;E('spiralAll').onchange();for(const id of ['sacksLegendNo','spiralLegendNo','archLegendNo','sunLegendNo','silverLegendNo','goldLegendNo'])assert.equal(E(id).hidden,false,id);
 // Hover reports non-primes too.
 {const [x,y]=evaluate('sacksXY(1600,sacksMeta)');E('sacksCanvas').onpointermove({clientX:x,clientY:y});assert.match(E('sacksTip').innerHTML,/k<\/span> 1,600 <b class="blue">not prime/);}
 assert.equal(E('spiralGapLegend').hidden,true);
@@ -473,9 +473,9 @@ E('spiralCurve').value='euler';delete context2d.fillRect;}
 console.log('Passed: distance coloring on the spirals.');
 
 // Section 01: one grid holds the three spirals, followed by the comparison table.
-{const h=readFileSync(new URL('./index.html',import.meta.url),'utf8'),g=h.slice(h.indexOf('<div class="grid spiral-grid">'),h.indexOf('<h3>The five spirals compared</h3>'));
+{const h=readFileSync(new URL('./index.html',import.meta.url),'utf8'),g=h.slice(h.indexOf('<div class="grid spiral-grid">'),h.indexOf('<h3>The six spirals compared</h3>'));
 assert.equal(h.split('<div class="grid spiral-grid">').length,2);for(const id of ['sacksCanvas','spiralCanvas','archCanvas','sunCanvas','silverCanvas'])assert.ok(g.includes(`id="${id}"`),id);
-assert.match(h,/<th><\/th><th>A338227 spiral<\/th><th>Silver spiral<\/th><th>Sacks spiral<\/th><th>Archimedean prime spiral<\/th><th>Sunflower spiral<\/th>/);assert.deepEqual([...g.matchAll(/spiral-title">([^<]*)/g)].map(m=>m[1]),['A338227 spiral','Silver spiral','Sacks spiral','Archimedean prime spiral','Sunflower spiral']);assert.doesNotMatch(h,/main\{max-width/);}
+assert.match(h,/<th><\/th><th>A338227 spiral<\/th><th>Silver spiral<\/th><th>Sacks spiral<\/th><th>Archimedean prime spiral<\/th><th>Sunflower spiral<\/th><th>Golden integer spiral<\/th>/);assert.deepEqual([...g.matchAll(/spiral-title">([^<]*)/g)].map(m=>m[1]),['A338227 spiral','Silver spiral','Sacks spiral','Archimedean prime spiral','Sunflower spiral','Golden integer spiral']);assert.doesNotMatch(h,/main\{max-width/);}
 // Section 01: every spiral has a title and its own legend.
 {const E=id=>elements.get(id),h=readFileSync(new URL('./index.html',import.meta.url),'utf8');
 for(const t of ['Sacks spiral','A338227 spiral','Archimedean prime spiral','Sunflower spiral','Silver spiral'])assert.ok(h.includes(`<div class="spiral-title">${t}</div>`),t);
@@ -492,19 +492,19 @@ const draw=id=>{E('spiralCurve').value=id;arcs=[];E('spiralCurve').onchange();re
 E('spiralN').value='3000';E('spiralN').onchange();
 const count=(f,t0)=>{let c=0;for(let t=t0;f(t)<=3000;t++)c++;return c};
 for(const [id,f,t0,primesTo] of [['euler',t=>t*t-t+41,1,40],['legendre',t=>2*t*t+29,0,28],['k17',t=>t*t+t+17,0,15],['squares',t=>t*t,1,0],['pronic',t=>t*t+t,1,0],['triangular',t=>t*(t+1)/2,1,0]]){
-  const n=count(f,t0);assert.equal(draw(id),5*n-(f(t0)<2?1:0),`${id}: ${n} rings on each spiral`);
+  const n=count(f,t0);assert.equal(draw(id),6*n-(f(t0)<2?1:0),`${id}: ${n} rings on each spiral`);
   assert.equal(evaluate(`curveValues(3000).join()`),Array.from({length:n},(_,i)=>f(t0+i)).join());
   if(primesTo){for(let t=t0;t<=primesTo;t++)assert.ok(isP(f(t)),`${id} prime at ${t}`);assert.ok(!isP(f(primesTo+1)));assert.match(E('curveNote').textContent,new RegExp(`prime for k = ${t0} to ${primesTo}\\.`))}
-  for(const s of ['sacks','spiral','arch','sun','silver']){assert.equal(E(s+'LegendCurve').hidden,false);assert.match(E(s+'LegendCurve').textContent,/^○ /)}
+  for(const s of ['sacks','spiral','arch','sun','silver','gold']){assert.equal(E(s+'LegendCurve').hidden,false);assert.match(E(s+'LegendCurve').textContent,/^○ /)}
   assert.match(E('curveNote').textContent,new RegExp(`: ${n} values up to 3,000`));}
 // Rings sit on the plotted integer: Euler's 41 on each spiral.
 draw('euler');const e41=evaluate('[sacksXY(41,sacksMeta),spiralXY(spiralPts[39],spiralMeta),archXY(41,archMeta),sunXY(41,sunMeta),silverXY(41,silverMeta)].map(p=>p.join()).join(";")').split(';');
 for(const p of e41)assert.ok(arcs.some(a=>a.join()===p),'ring at 41');
 // Section 03's progression: its indices, ringed on all three.
-const sel=evaluate('selected.map(d=>d.n).filter(n=>n<=3000).length');assert.ok(sel>1);assert.equal(draw('sel'),5*sel);
+const sel=evaluate('selected.map(d=>d.n).filter(n=>n<=3000).length');assert.ok(sel>1);assert.equal(draw('sel'),6*sel);
 assert.equal(E('spiralLegendCurve').textContent,evaluate('`○ Progression n = ${selected[0].n} + ${selected[1].n-selected[0].n}t (section 03)`'));assert.match(E('spiralLegendCurve').textContent,/n = \d+ \+ \d+t/);
 // None: no rings, no legend entry, no note.
-assert.equal(draw('none'),0);for(const s of ['sacks','spiral','arch','sun','silver'])assert.equal(E(s+'LegendCurve').hidden,true);assert.equal(E('curveNote').hidden,true);
+assert.equal(draw('none'),0);for(const s of ['sacks','spiral','arch','sun','silver','gold'])assert.equal(E(s+'LegendCurve').hidden,true);assert.equal(E('curveNote').hidden,true);
 E('spiralCurve').value='euler';E('spiralCurve').onchange();delete context2d.arc;}
 console.log('Passed: curve dropdown on the three spirals.');
 
@@ -523,8 +523,9 @@ const stats=(pts,linear,lo=.5,hi=.9)=>{const cell=0.02,g=new Map(),key=(a,b)=>a*
 const polar=(r,t)=>[r*Math.cos(t),r*Math.sin(t)],ks=Array.from({length:N},(_,i)=>i+1),phi=(1+Math.sqrt(5))/2;
 const rad=(f,lin)=>lin?f:Math.sqrt(f),ex=ks.slice(1).map(n=>evaluate(`(()=>{const d=exact(${n});return [d.m,d.a]})()`));
 const fam={A338227:lin=>ex.map(d=>polar(rad(d[0]/(N/Math.SQRT2),lin),2*Math.PI*d[1]/d[0])),Silver:lin=>ks.map(k=>polar(rad(k/N,lin),2*Math.PI*((k*Math.SQRT2)%1))),
-  Sacks:lin=>ks.map(k=>polar(rad(k/N,lin),2*Math.PI*Math.sqrt(k))),Archimedean:lin=>ks.map(k=>polar(rad(k/N,lin),k)),Sunflower:lin=>ks.map(k=>polar(rad(k/N,lin),2*Math.PI*k/(phi*phi)))};
-const own={A338227:true,Silver:true,Sacks:false,Archimedean:true,Sunflower:false},cell=(v,bold)=>bold?`<td><b>${v}</b></td>`:`<td>${v}</td>`;
+  Sacks:lin=>ks.map(k=>polar(rad(k/N,lin),2*Math.PI*Math.sqrt(k))),Archimedean:lin=>ks.map(k=>polar(rad(k/N,lin),k)),Sunflower:lin=>ks.map(k=>polar(rad(k/N,lin),2*Math.PI*k/(phi*phi))),
+  'Golden integer':lin=>ks.map(n=>{const [s,e]=evaluate(`(()=>{const d=goldenExact(${n});return [d.s,d.e]})()`);return polar(rad(s/Math.floor(N*Math.sqrt(5)),lin),2*Math.PI*e/s)})};
+const own={A338227:true,Silver:true,Sacks:false,Archimedean:true,Sunflower:false,'Golden integer':true},cell=(v,bold)=>bold?`<td><b>${v}</b></td>`:`<td>${v}</td>`;
 for(const name of Object.keys(fam)){const [lm,lc]=stats(fam[name](true),true),[sm,sc]=stats(fam[name](false),false),o=own[name];
   assert.ok(h.includes(`${cell(lm,o)}${cell(lc,o)}${cell(sm,!o)}${cell(sc,!o)}</tr>`)&&new RegExp(`<tr><td>${name}</td><td>[^<]*</td>${(cell(lm,o)+cell(lc,o)+cell(sm,!o)+cell(sc,!o)).replace(/[/]/g,'\\/')}</tr>`).test(h),`${name}: ${lm} ${lc} ${sm} ${sc}`)}
 assert.ok(h.includes('0.91 and 0.92 linear, 0.85 and 0.87 with the square root'));
@@ -573,7 +574,7 @@ for(let i=20;i<ang.length;i++){let d=ang[i]-ang[i-1];d-=Math.round(d);assert.ok(
 // Clicking a point moves the arm through it: n = 53 + 70t carries 52 prime indices.
 const [cx,cy]=evaluate('spiralXY(spiralPts[9993-2],spiralMeta)');arcs=[];E('spiralCanvas').onclick({clientX:cx,clientY:cy});
 assert.equal(evaluate('armStart'),9993);assert.equal(E('spiralLegendCurve').textContent,'○ Arm n = 53 + 70t (Pell step 70)');
-assert.match(E('curveNote').textContent,/ 52 of the indices n are prime; 6 of the outputs/);assert.equal(arcs.length,5*143);
+assert.match(E('curveNote').textContent,/ 52 of the indices n are prime; 6 of the outputs/);assert.equal(arcs.length,6*143);
 // Other steps keep the clicked residue; a residue below 2 starts one step later.
 E('spiralCurve').value='arm12';E('spiralCurve').onchange();assert.equal(E('spiralLegendCurve').textContent,'○ Arm n = 9 + 12t (Pell step 12)');
 vm.runInContext('armStart=408',sandbox);E('spiralCurve').value='arm408';E('spiralCurve').onchange();assert.equal(evaluate('curveValues(10000)[0]'),408);
@@ -627,3 +628,27 @@ assert.equal(E('sacksRad').textContent,'√k');assert.match(E('archCaption').tex
 E('spiralRadius').value='own';E('spiralRadius').onchange();near(all(),[.5,.25,.5,.25,mf]);
 assert.equal(E('sunRad').textContent,'√k');assert.match(E('spiralRad').textContent,/^m = floor/);}
 console.log('Passed: radius switch for all spirals.');
+
+// Section 01: the golden integer spiral: e(n) = n² + nh − h² with h = floor(nφ), turning by φ.
+{const E=id=>elements.get(id),h=readFileSync(new URL('./index.html',import.meta.url),'utf8'),phi=(1+Math.sqrt(5))/2;
+const G=n=>evaluate(`(()=>{const d=goldenExact(${n});return [d.s,d.h,d.e]})()`);
+assert.equal(Array.from({length:16},(_,i)=>G(i+1)[2]).join(', '),'1, 1, 5, 4, 1, 9, 5, 16, 11, 4, 19, 11, 1, 20, 9, 31');assert.ok(h.includes('It starts 1, 1, 5, 4, 1, 9, 5, 16, 11, 4, 19, 11, 1, 20, 9, 31.'));
+// h is the lower Wythoff sequence; the angle e/s is within about 0.25/s of nφ turns.
+const seen=new Set();let worst=0;const disp=[0,0];
+for(let n=1;n<=300000;n++){const [s,hh,e]=G(n);if(n<=2000)assert.equal(hh,Math.floor(n*phi));seen.add(e);
+  if(n>=10){let d=Math.abs(e/s-(n*phi)%1);d=Math.min(d,1-d);worst=Math.max(worst,d*s)}
+  if(n>=2&&n<30){const t1=2*Math.PI*e/s,t2=2*Math.PI*((n*phi)%1),r=n*Math.sqrt(5);disp[0]+=Math.hypot(s*Math.cos(t1)-r*Math.cos(t2),s*Math.sin(t1)-r*Math.sin(t2))/Math.sqrt(2*Math.PI*r*Math.sqrt(5))/28}}
+assert.ok(worst<0.251,`angle error ${worst}`);assert.equal(disp[0].toFixed(2),'0.05');assert.ok(h.includes('the average displacement is 0.05 of the local spacing, where A338227 has 0.38'));
+// Primes below 2,000 that occur: exactly 5 and the primes ending in 1 or 9.
+const isP=k=>{if(k<2)return false;for(let f=2;f*f<=k;f++)if(k%f===0)return false;return true};
+for(let p=2;p<2000;p++)if(isP(p))assert.equal(seen.has(p),p===5||p%10===1||p%10===9,`prime ${p}`);
+// The plot: radius s, angle e/s, own radius linear; the hover names n and e(n).
+E('spiralRadius').value='own';E('spiralColor').value='n';E('spiralGap').value='all';E('spiralN').value='3000';E('spiralN').onchange();E('goldTip').style??={};E('goldMark').style??={};
+const P=evaluate('({cx:goldMeta.cx,cy:goldMeta.cy,R:goldMeta.R,sMax:goldMeta.sMax})'),[x,y]=evaluate('goldXY(goldPts[1009-1],goldMeta)'),[s,,e]=G(1009);
+assert.ok(Math.abs(Math.hypot(x-P.cx,y-P.cy)-s/P.sMax*P.R)<1e-9);let turn=Math.atan2(P.cy-y,x-P.cx)/(2*Math.PI)-e/s;assert.ok(Math.abs(turn-Math.round(turn))<1e-9);
+E('goldCanvas').onpointermove({clientX:x,clientY:y});assert.match(E('goldTip').innerHTML,/n =<\/span> 1,009 <b class="tip-verdict gold">prime/);assert.match(E('goldTip').innerHTML,/e\(n\) =<\/span>/);
+E('goldCanvas').onpointerleave();assert.equal(E('goldTip').hidden,true);assert.equal(E('goldLegendYes').textContent,'● Prime index n');
+E('spiralColor').value='a';E('spiralColor').onchange();assert.equal(E('goldLegendYes').textContent,'● Prime output e(n)');E('spiralColor').value='n';E('spiralColor').onchange();
+E('spiralRadius').value='sqrt';E('spiralRadius').onchange();{const [u,v]=evaluate('goldXY(goldPts[1009-1],goldMeta)');assert.ok(Math.abs(Math.hypot(u-P.cx,v-P.cy)-Math.sqrt(s/P.sMax)*P.R)<1e-9);assert.match(E('goldRad').textContent,/^√s/)}
+E('spiralRadius').value='own';E('spiralRadius').onchange();}
+console.log('Passed: golden integer spiral.');
