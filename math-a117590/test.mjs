@@ -143,6 +143,8 @@ quoted('c = 1.41142268846…'); quoted('1.41142268846460705752...');
     const g = (r, m) => { let x = 0; for (let k = 0; k < 200; k++) x += m(k) * (2 / 3) ** (k + 1); return x; };
     ok(Math.abs(g(0, () => -0.25) + 0.5) < 1e-12); ok(Math.abs(g(0, k => k % 2 ? -0.25 : 0.25) - 0.1) < 1e-12);
     const sum = Array.from(E[1].slice(1)).reduce((a, b) => a + b, 0); ok(Math.abs(sum - 1004.683) < 1e-3); ok(Math.sqrt(2000 / 12) > 12.9 && Math.sqrt(2000 / 12) < 13); }
+  for (const k of [0, 1, 2, 3]) { const E = S.errSeries(k, 100000), mid = k < 2 ? 0.5 : k === 2 ? -0.5 : 0; let t = 0, worst = 0; for (let n = 1; n <= 100000; n++) { t += E[n] - mid; if (n >= 60) worst = Math.max(worst, Math.abs(t) / Math.sqrt(n / 12)); } ok(worst < 3.2, 'centred total within 3.2·√(n/12)'); }
+  quoted('never exceeds 3.2 times');
   eq(S.errExact(2n, 1, 1), 0.5); eq(S.errExact(3n, 1, 2), 0.75); eq(S.errExact(1n, 1, 0), 0);
 }
 // --- 04: fractional parts of the curves behind the iterated roundings.
