@@ -318,6 +318,23 @@ window.SE = window.SE || {};
         return game.tanks[game.turnPtr];
     }
 
+    // While a turn is aimed the wind gusts around the turn's wind: every 1.5-4
+    // s it heads for a new value up to GUST_RANGE away and eases there. It
+    // holds still from the moment of firing, so a shot flies in the wind that
+    // was shown when it left (and the AI, which plans and fires at once,
+    // plans in the wind it gets).
+    var GUST_RANGE = 3;
+    function gustWind(dt) {
+        var g = game.gust;
+        if (!g) return;
+        g.timer -= dt;
+        if (g.timer <= 0) {
+            g.target = Math.max(-10, Math.min(10, g.base + (Math.random() * 2 - 1) * GUST_RANGE));
+            g.timer = 1.5 + Math.random() * 2.5;
+        }
+        game.wind += (g.target - game.wind) * Math.min(1, dt * 0.9);
+    }
+
     function beginTurn() {
         var n = game.tanks.length;
         for (var k = 1; k <= n; k++) {
@@ -326,6 +343,7 @@ window.SE = window.SE || {};
         }
         game.wind = Math.max(-10, Math.min(10,
             game.wind + (Math.random() * 2 - 1) * 3));
+        game.gust = { base: game.wind, target: game.wind, timer: 1 + Math.random() * 1.5 };
         game.shotExplosions = [];
         game.currentTarget = null;
         game.move = null;
@@ -963,6 +981,7 @@ window.SE = window.SE || {};
         }
         if (state !== 'playing' || !game) return;
         processAimKeys(dt);
+        if (game.phase === 'aim' || game.phase === 'aiThink') gustWind(dt);
 
         if (game.phase === 'aiThink') {
             game.aiTimer -= dt;
@@ -1252,10 +1271,12 @@ window.SE = window.SE || {};
     function drawWindsock() {
         if (!game) return;
         var el = document.getElementById('hudWind');
-        var w = game.wind;
+        // arrows and number both from the shown (rounded) wind, so a gusting
+        // wind does not flicker between two arrow counts at one number
+        var w = Math.round(game.wind);
         var mag = Math.min(4, Math.ceil(Math.abs(w) / 2.5));
-        var arrows = w < -0.5 ? '◀'.repeat(mag) : w > 0.5 ? '▶'.repeat(mag) : '·';
-        el.textContent = 'Wind ' + arrows + ' ' + Math.abs(Math.round(w));
+        var arrows = w < 0 ? '◀'.repeat(mag) : w > 0 ? '▶'.repeat(mag) : '·';
+        el.textContent = 'Wind ' + arrows + ' ' + Math.abs(w);
     }
 
     function updateHud() {
