@@ -285,3 +285,17 @@ for(const [mode,q,phi,lo] of [['shear12',12,4,1000],['shear70',70,24,3000],['she
 elements.get('mode').value='raw';elements.get('mode').oninput();
 assert.equal(elements.get('landNote').hidden,true);
 console.log('Passed: unskewed landscape modes.');
+
+// Unskewed note: mirror explanation and row groups.
+elements.get('mode').value='shear70';elements.get('mode').oninput();
+assert.match(elements.get('landNote').innerHTML,/groups of 2, 3, 2, 1, 4 \| 4, 1, 2, 3, 2\./);
+assert.match(elements.get('landNote').innerHTML,/odd multiples of 5 or 7/);
+assert.match(elements.get('landNote').innerHTML,/Row 35 = 5·7 lies on the line/);
+elements.get('mode').value='shear12';elements.get('mode').oninput();
+assert.match(elements.get('landNote').innerHTML,/groups of 1, 2, 1; the middle group \(k = 5, 7\) straddles/);
+assert.match(elements.get('landNote').innerHTML,/odd multiples of 3\./);
+elements.get('mode').value='shear408';elements.get('mode').oninput();
+assert.match(elements.get('landNote').innerHTML,/128 of 408/);
+assert.doesNotMatch(elements.get('landNote').innerHTML,/groups of/);
+elements.get('mode').value='raw';elements.get('mode').oninput();
+console.log('Passed: unskewed mirror note.');
