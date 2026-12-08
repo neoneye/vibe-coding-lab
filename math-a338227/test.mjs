@@ -435,7 +435,7 @@ const colorOf=(f,w)=>(/2$/.test(f)?pal2:pal)[dist[f](w)]??'#000000';
 const tally=list=>{const t={};for(const c of list)t[c]=(t[c]??0)+1;return JSON.stringify(Object.entries(t).sort())};
 let fills=[];context2d.fillRect=function(x,y,w){if(w<4)fills.push(this.fillStyle)};
 const drawn=(id,ev='onchange')=>{fills=[];E(id)[ev]();return fills.filter(c=>c!=='#111925')};
-E('spiralN').value='1000';E('sacksEuler').checked=false;E('spiralCurve').checked=false;E('spiralAll').checked=true;
+E('spiralN').value='1000';E('spiralCurve').value='none';E('spiralAll').checked=true;
 const primesTo=N=>Array.from({length:N-1},(_,i)=>i+2).filter(isP);
 for(const f of ['gapPrev','gapNext','gapPrev2','gapNext2']){
   // Archimedean: primes k ≤ 600.
@@ -469,7 +469,7 @@ E('spiralAll').checked=true;E('spiralAll').onchange();for(const id of ['sacksLeg
 // Hover reports non-primes too.
 {const [x,y]=evaluate('sacksXY(1600,sacksMeta)');E('sacksCanvas').onpointermove({clientX:x,clientY:y});assert.match(E('sacksTip').innerHTML,/k<\/span> 1,600 <b class="blue">not prime/);}
 assert.equal(E('spiralGapLegend').hidden,true);
-E('sacksEuler').checked=true;E('spiralCurve').checked=true;delete context2d.fillRect;}
+E('spiralCurve').value='euler';delete context2d.fillRect;}
 console.log('Passed: distance coloring on the spirals.');
 
 // Section 06: one grid holds the three spirals, followed by the comparison table.
@@ -484,3 +484,26 @@ E('spiralColor').value='a';E('spiralGap').value='gapPrev';E('spiralGap').onchang
 E('spiralGap').value='all';E('spiralGap').onchange();assert.equal(E('spiralLegendNo').hidden,false);
 assert.equal(h.split('<select id="spiralN"').length,2);assert.ok(!h.includes('id="sacksN"')&&!h.includes('id="archN"'));}
 console.log('Passed: spiral titles and legends.');
+
+// Section 06: one curve dropdown rings the same integers in all three spirals.
+{const E=id=>elements.get(id),isP=k=>{if(k<2)return false;for(let f=2;f*f<=k;f++)if(k%f===0)return false;return true};
+let arcs=[];context2d.arc=function(x,y){arcs.push([x,y])};
+const draw=id=>{E('spiralCurve').value=id;arcs=[];E('spiralCurve').onchange();return arcs.length};
+E('spiralN').value='3000';E('spiralN').onchange();
+const count=(f,t0)=>{let c=0;for(let t=t0;f(t)<=3000;t++)c++;return c};
+for(const [id,f,t0,primesTo] of [['euler',t=>t*t-t+41,1,40],['legendre',t=>2*t*t+29,0,28],['k17',t=>t*t+t+17,0,15],['squares',t=>t*t,1,0],['pronic',t=>t*t+t,1,0],['triangular',t=>t*(t+1)/2,1,0]]){
+  const n=count(f,t0);assert.equal(draw(id),3*n-(f(t0)<2?1:0),`${id}: ${n} rings on each spiral`);
+  assert.equal(evaluate(`curveValues(3000).join()`),Array.from({length:n},(_,i)=>f(t0+i)).join());
+  if(primesTo){for(let t=t0;t<=primesTo;t++)assert.ok(isP(f(t)),`${id} prime at ${t}`);assert.ok(!isP(f(primesTo+1)));assert.match(E('curveNote').textContent,new RegExp(`prime for k = ${t0} to ${primesTo}\\.`))}
+  for(const s of ['sacks','spiral','arch']){assert.equal(E(s+'LegendCurve').hidden,false);assert.match(E(s+'LegendCurve').textContent,/^○ /)}
+  assert.match(E('curveNote').textContent,new RegExp(`: ${n} values up to 3,000`));}
+// Rings sit on the plotted integer: Euler's 41 on each spiral.
+draw('euler');const e41=evaluate('[sacksXY(41,sacksMeta),spiralXY(spiralPts[39],spiralMeta),archXY(41,archMeta)].map(p=>p.join()).join(";")').split(';');
+for(const p of e41)assert.ok(arcs.some(a=>a.join()===p),'ring at 41');
+// Section 02's progression: its indices, ringed on all three.
+const sel=evaluate('selected.map(d=>d.n).filter(n=>n<=3000).length');assert.ok(sel>1);assert.equal(draw('sel'),3*sel);
+assert.equal(E('spiralLegendCurve').textContent,evaluate('`○ Progression n = ${selected[0].n} + ${selected[1].n-selected[0].n}t (section 02)`'));assert.match(E('spiralLegendCurve').textContent,/n = \d+ \+ \d+t/);
+// None: no rings, no legend entry, no note.
+assert.equal(draw('none'),0);for(const s of ['sacks','spiral','arch'])assert.equal(E(s+'LegendCurve').hidden,true);assert.equal(E('curveNote').hidden,true);
+E('spiralCurve').value='euler';E('spiralCurve').onchange();delete context2d.arc;}
+console.log('Passed: curve dropdown on the three spirals.');
