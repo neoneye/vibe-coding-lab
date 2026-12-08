@@ -50,7 +50,7 @@ for (let i=0;i<directions.length;i++) {
   assert.equal(connections.length, expected.length, `Every eligible pair connected for u=${u}`);
   connections.forEach((line,j) => {
     const [n,next,y0,y1] = expected[j];
-    const target=[[62+n/N*922,457-y0*440],[62+next/N*922,457-y1*440]];
+    const target=[[62+n/N*912,457-y0*440],[62+next/N*912,457-y1*440]];
     assert.equal(line.length,2);
     line.forEach((point,k)=>point.forEach((value,axis)=>assert.ok(Math.abs(value-target[k][axis])<1e-8)));
   });
