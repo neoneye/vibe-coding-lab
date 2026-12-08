@@ -28,6 +28,9 @@ The rest of this file is the original brief.
   maximum; the ratio must lie between 5^(1/4) = 1.4953 and √(11/4) = 1.6583. A117590(n) is prime for
   n = 1, 2, 3, 4, 5, 7, 12, 26, 42, 63, 66, 91, 102, 116, 166, 538, 705, 750, 1099, 1459 (n ≤ 1500), about
   what 1/ln predicts (17.5). That index list is not in the OEIS; A070759 is the same for A002379.
+- Sections 03 and 04 explain Mahler's 3/2 problem and the Waring condition in detail: a Z-number's
+  integer parts must follow `g → ceiling(3g/2)` (A061419's map) and may never reach 3 (mod 4); the page
+  has an orbit explorer and the record survivors (88528 lasts 56 steps for g ≤ 200,000).
 - Section 08 of the page has edits that could be proposed to the OEIS.
 
 ## Definition

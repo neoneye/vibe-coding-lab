@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
-vm.runInContext(shared + '\n;globalThis.S={isPrime,primeRun,A117590_LISTED,A333588_LISTED,fdiv,cdiv,tables,fracParts,uniformStats,ratio,devIter,devExact,limitDigits,floorLimit,waringExceptions};', sandbox);
+vm.runInContext(shared + '\n;globalThis.S={mahlerOrbit,mahlerLife,log10Big,isPrime,primeRun,A117590_LISTED,A333588_LISTED,fdiv,cdiv,tables,fracParts,uniformStats,ratio,devIter,devExact,limitDigits,floorLimit,waringExceptions};', sandbox);
 const S = sandbox.S;
 const text = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, '');
 const quoted = s => assert.ok(text.includes(s), `page quotes "${s}"`);
@@ -168,5 +168,46 @@ quoted('c = 1.41142268846…'); quoted('1.41142268846460705752...');
   eq(best, 5, 'no (xi, alpha) on the grid gives six primes'); ok(lo > 5 ** 0.25 && lo < 1.4956); ok(hi < Math.sqrt(11 / 4) && hi > 1.657); eq(Math.sqrt(11 / 4).toFixed(4), '1.6583'); quoted('1.6583');
   quoted('5/3 = 1.67'); quoted('7/5 = 1.4'); quoted('11/7 = 1.57'); quoted('13/11 = 1.18');
   eq((5 / 3).toFixed(2), '1.67'); eq((11 / 7).toFixed(2), '1.57'); eq((13 / 11).toFixed(2), '1.18');
+}
+// --- 03: Mahler's map and the 3 (mod 4) test.
+{
+  // The forced dynamics, in exact twelfths: xi(3/2)^n = g + r with 0 ≤ r < 1/2.
+  for (let g = 1; g <= 60; g++) for (let r12 = 0; r12 < 6; r12 += 0.25) {
+    const next = 1.5 * (g + r12 / 12), fl = Math.floor(next + 1e-12), fr = next - fl;
+    const allowed = g % 2 ? r12 >= 4 : r12 < 4;                 // r ≥ 1/3 for odd g, r < 1/3 for even g
+    eq(fr < 0.5 - 1e-9, allowed, 'remainder stays below 1/2 exactly in the allowed range');
+    if (allowed) { eq(fl, Math.ceil(1.5 * g)); if (g % 2) ok(fr < 0.25); }
+  }
+  for (let g = 1; g <= 400; g += 2) eq(((3 * g + 1) / 2) % 2 === 0, g % 4 === 1);
+  assert.deepEqual(Array.from(S.mahlerOrbit(1), Number), [1, 2, 3]);
+  for (let i = 0; i < 3; i++) eq(S.mahlerOrbit(1)[i], T.ceilIt[i + 1]);     // the orbit of 1 is A061419
+  const K3 = 1.5 * Number(K); eq(((K3 * 2.25) % 1).toFixed(3), '0.650'); quoted('0.650'); quoted('1.62227');
+  const X = 200000, hist = [], recs = []; let rec = -1;
+  for (let g = 1; g <= X; g++) { const l = S.mahlerLife(g); if (g % 97 === 0 || l > 30) eq(l, S.mahlerOrbit(g).length - 1); hist[l] = (hist[l] || 0) + 1; if (l > rec) { rec = l; recs.push([g, l]); } }
+  assert.deepEqual(recs, [[1, 2], [4, 10], [13, 21], [53, 23], [149, 27], [838, 33], [2725, 38], [4969, 41], [37421, 43], [51877, 47], [59341, 49], [88528, 56]]);
+  eq(hist[0], X / 4); eq(hist[1], X / 8); ok(html.includes('value="88528"'));
+  let alive = X; const ratios = []; for (let l = 0; l < 12; l++) { const before = alive; alive -= hist[l]; if (l >= 2) ratios.push(alive / before); }
+  ok(ratios.every(x => x > 0.74 && x < 0.86), 'the surviving share shrinks by roughly a fifth per step');
+  eq(S.mahlerLife(365837), 59);
+}
+
+// --- 04: Waring's g(k) and the room in the condition.
+{
+  const A002804 = [1, 4, 9, 19, 37, 73, 143, 279, 548, 1079, 2132, 4223, 8384, 16673, 33203, 66190];
+  A002804.forEach((v, i) => { const k = i + 1; eq(pow(2n, k) + T.F[k] - 2n, BigInt(v)); });
+  quoted('4, 9, 19, 37, 73');
+  // N = 2^k·q − 1 needs exactly 2^k + q − 2 k-th powers (dynamic programme over sums of k-th powers).
+  for (const k of [2, 3, 4, 5]) {
+    const q = Number(T.F[k]), Nn = 2 ** k * q - 1, best = new Array(Nn + 1).fill(Infinity); best[0] = 0;
+    for (let x = 1; x <= Nn; x++) for (let b = 1; b ** k <= x; b++) best[x] = Math.min(best[x], best[x - b ** k] + 1);
+    eq(best[Nn], 2 ** k + q - 2, `N for k = ${k}`); ok(Nn < 3 ** k);
+  }
+  eq(8 * 3 - 1, 23); quoted('nine cubes');
+  let best = 9, bestK = 0, p = 3n;
+  for (let k = 2; k <= 10000; k++) { p *= 3n; const m = 1n << BigInt(k), q = p >> BigInt(k), r = p & (m - 1n); ok(q + r <= m); const gap = S.log10Big(m - r) - S.log10Big(q); if (k >= 10 && gap < best) { best = gap; bestK = k; } }
+  console.log(`waring: tightest k in 10..10000 is ${bestK}, distance = ${(10 ** best).toFixed(2)} × threshold`);
+  ok(best > 0);
+  for (const x of [1n, 9n, 10n ** 30n, 3n ** 500n]) { const d = x.toString(), head = d.slice(0, 15); ok(Math.abs(S.log10Big(x) - (d.length - 1 + Math.log10(Number(head) / 10 ** (head.length - 1)))) < 1e-9); }
+  ok(0.5803 < 0.75);
 }
 console.log(`ok: ${checks} checks`);
