@@ -17,6 +17,19 @@ Status: done (2026-12-08). The page is [`index.html`](index.html); `node test.mj
 - An offline segmented sieve in C over every prime below 2^41 (80,316,571,436 primes; π(2^40), π(2^41) and
   π(10^k) for k ≤ 12 all match the OEIS) reproduces the 11 listed terms of A343496 and adds
   a(12) = 3,140,421,730 and a(13) = 21,338,685,489. A343496(14) > 80,316,571,436. The run was stopped at 2^41.
+- A second offline computation reaches past 2^41 without sieving everything: Dusart's bound keeps prime(n)/n
+  below k up to about 0.15 % short of the boundary, π there comes from the Lucy_Hedgehog recurrence, and the
+  window is sieved. It gives a(14) = 145,935,689,412, a(15) = 1,003,652,347,426 and
+  a(16) = 6,935,812,012,600, and A062742(28), (30), (32) without taking them from the OEIS. `test.mjs`
+  re-sieves the neighbourhood of each term. The helper program was a scratch file and is not in the repository.
+- A repeated term is a run of equal gaps with one wrap: along equal gaps g with the same k the terms change by
+  g·(1 − k) (proved). Every repeat a(n+1) = a(n) for 2 ≤ n < 5·10^7 is of that kind (computed, not proved), so
+  runs of r equal terms are r + 1 consecutive primes in arithmetic progression (first runs of 3, 4, 5 at the
+  primes 251, 9,843,019, 121,174,811).
+- The waits after A062742 are compared with a gap-model expectation (sum 724 against 348; m = 15 waits 326
+  because the quotient falls back below 30).
+- A347342 wraps the same gap by floor(p/n): a(n) = n·(g − k·m) − k·(p mod n), and a(n) = n times the A347342
+  step when g < m.
 - A340128 is the mirror: a + b = q + k·g when both wrap alike (a + b = q on the rays), k·g otherwise.
 - a(n)/prime(n) piles up on a comb at frac(g·n/p) that a Hardy–Littlewood gap model reproduces (total variation
   distance 0.019 against 0.266 for an exponential gap model, primes below 10^8).

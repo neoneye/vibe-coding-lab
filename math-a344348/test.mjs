@@ -25,7 +25,7 @@ const el=id=>els[id]||(els[id]={id,value:{limit:String(LIMIT),spN:'10000',spC:'7
 const ctx={performance,console,Math,URLSearchParams,setTimeout,clearTimeout,document:{getElementById:el},window:{devicePixelRatio:1,addEventListener(){}},location:{search:`?sync&limit=${LIMIT}`}};
 vm.createContext(ctx);
 const t0=Date.now();
-vm.runInContext(scripts.join('\n')+';globalThis.P={T,CONV,CF,E,DIG,rotationNN,reigns,convergents,OEIS};',ctx);
+vm.runInContext(scripts.join('\n')+';globalThis.P={T,CONV,CF,E,DIG,rotationNN,reigns,convergents,OEIS,E_ERR,floatErrorExpected,convergentsBig,extremes,fatouNeighbours,cfE};',ctx);
 const P=ctx.P,T=P.T,N=T.N;
 const txt=id=>(els[id].innerHTML||els[id].textContent).replace(/<[^>]+>/g,' ').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/\s+/g,' ').trim();
 const rows=id=>els[id].innerHTML.split('</tr>').filter(r=>r.includes('<td')).map(r=>[...r.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map(m=>m[1].replace(/<[^>]+>/g,'').trim()));
@@ -185,5 +185,66 @@ quoted('(q = 7, 1001, 398,959, …, one in every six)');
 quoted('a(n) = floor(e·n²) mod n = A293412(n) mod n');quoted('The b-file (1001 terms, Mathematica, exact) is right');
 quoted('The page computes e·1060 from the series');eq(P.DIG,60n,'60 digits');
 quoted('about ln(N/(v+1))');quoted('one in every six');
+
+// ---- the zeros and maxima, completely (section 06) ----
+// e to 1100 digits and exact convergents, independent of the page's doubles
+const D3=1100n,TEN3=10n**D3;let E3=0n;{let f3=TEN3;for(let k=1n;f3>0n;k++){E3+=f3;f3/=k}}
+const cf3=[2];for(let k=1;cf3.length<330;k++)cf3.push(1,2*k,1);
+const C3=[];{let p0=1n,q0=0n,p1=2n,q1=1n;C3.push({p:p1,q:q1});for(let i=1;i<320;i++){const a=BigInt(cf3[i]),p=a*p1+p0,q=a*q1+q0;C3.push({p,q});p0=p1;q0=q1;p1=p;q1=q}}
+const qdOf=(p,q)=>{let d=q*E3-p*TEN3;const sign=d<0n?-1:1;if(d<0n)d=-d;return {sign,v:Number(d*q*10n**20n/TEN3)/1e20}};
+C3.forEach((c,k)=>{Object.assign(c,qdOf(c.p,c.q));c.k=k;c.next=cf3[k+1]});
+check(C3.every(c=>c.sign===(c.k%2===0?1:-1)&&c.v<1),'convergents alternate about e and q·‖q·e‖ < 1');
+const listFor=(sign,max)=>{const set=new Set(sign===1?['2']:[]);for(const c of C3){if(c.q>max)break;if(c.sign!==sign)continue;for(let j=1n;;j++){const jj=Number(j);if(!(jj*jj*c.v<1)||c.q*j>max)break;set.add(String(c.q*j))}}set.delete('1');return [...set].map(BigInt).sort((a,b)=>a<b?-1:a>b?1:0)};
+{
+  const zeros=[],tops=[];for(let n=2;n<=N;n++){if(A[n]===0)zeros.push(n);else if(A[n]===n-1)tops.push(n)}
+  eq(listFor(1,BigInt(N)).join(),zeros.join(),'zeros from the continued fraction = zeros among the terms');
+  eq(listFor(-1,BigInt(N)).join(),tops.join(),'maxima from the continued fraction = maxima among the terms');
+  const Z=listFor(1,10n**15n),M=listFor(-1,10n**15n);
+  eq(P.extremes(1,10n**15n).join(),Z.join(),'page zeros to 10^15');eq(P.extremes(-1,10n**15n).join(),M.join(),'page maxima to 10^15');
+  const r=rows('extremeRows');eq(r[0][1].replace(/,/g,'').replace(/ /g,','),Z.join(),'zero row');eq(r[1][1].replace(/,/g,'').replace(/ /g,','),M.join(),'maxima row');
+  check(txt('extremeLine').includes(`there are ${Z.length} zeros and ${M.length} maxima`),'counts below 10^15');check(txt('extremeLine').includes('are exactly the zeros and maxima'),'lists agree on the page');
+  eq(Z.slice(0,10).join(', '),'2, 3, 7, 14, 39, 465, 1001, 2002, 3003, 9545','first zeros');quoted('n = 2, 3, 7, 14, 39, 465, 1001, 2002, 3003, 9545, 190435');
+  eq(M.slice(0,9).join(', '),'4, 32, 71, 142, 536, 8544, 18089, 36178, 54267','first maxima');quoted('n = 4, 32, 71, 142, 536, 8544, 18089, 36178, 54267');
+  // Fatou, by brute force: every reduced a/b with b ≤ 300,000 and b·‖b·e‖ < 1 is a convergent, or 5/2
+  const gcdB=(x,y)=>{while(y)[x,y]=[y,x%y];return x},qs=new Set(C3.map(c=>String(c.q)));let near1=0,others=[];
+  for(let b=1n;b<=300000n;b++){const x=b*E3,fl=x/TEN3,r0=x%TEN3,up=TEN3-r0,a=r0<up?fl:fl+1n,d=r0<up?r0:up;if(d*b<TEN3&&gcdB(a,b)===1n){near1++;if(!qs.has(String(b)))others.push(`${a}/${b}`)}}
+  eq(others.join(),'5/2','the only fraction within 1/b² of e that is not a convergent');check(near1>=12,'fractions found');
+  // the two neighbours, exactly, and the bounds of the proof
+  const F=P.fatouNeighbours(60);let lo=9;
+  for(let k=0;k<60;k++){const a=cf3[k+2],s=qdOf(C3[k].p+C3[k+1].p,C3[k].q+C3[k+1].q).v,d=qdOf(C3[k+2].p-C3[k+1].p,C3[k+2].q-C3[k+1].q).v;
+    if(F[k].a!==a||Math.abs(F[k].sum.v-s)>1e-9||Math.abs(F[k].diff.v-d)>1e-9){check(false,`Fatou neighbours at k = ${k}`);break}
+    if(a===1){if(!qs.has(String(C3[k].q+C3[k+1].q)))check(false,'a = 1: the sum is a convergent')}
+    else if(a>=4){lo=Math.min(lo,s,d);const rho=Number(C3[k].q)/Number(C3[k+1].q),b1=(1+rho)*(a-1)/(a+1+rho),b2=(a-1+rho)*(1/(a+1+rho)+1/(2*a+2*rho+1));
+      if(!(rho>0.5&&s>b1&&d>b2&&(a<6||(b1>=1&&b2>=1))))check(false,`bounds of the proof at a = ${a}: ${s} ${b1} ${d} ${b2}`)}}
+  ok++;
+  eq(qdOf(5n,2n).v.toFixed(2),'0.87','2·(2e − 5)');quoted('2·(2·e − 5) = 0.87');
+  eq(qdOf(30n,11n).v.toFixed(3),'1.088','b = 11');eq(qdOf(68n,25n).v.toFixed(3),'1.074','b = 25');quoted('1.088 (b = 11) and 1.074 (b = 25)');
+  check(txt('fatouLine').includes(`the smallest value of b·‖b·e‖ is ${lo.toFixed(3)}`),`fatouLine ${txt('fatouLine')}`);
+}
+// ---- the dips (section 04) ----
+{
+  const long=C3.filter(c=>c.next>=4&&c.next%2===0),R=rows('dipRows');
+  eq(R.map(r=>r[0]).join(),'4,6,8,10,12,14,20,32,50,100,200','dip rows');
+  for(const r of R){const c=long.find(c=>c.next===+r[0]);near(+r[2],c.v,6e-6,`q·‖q·e‖ before ${r[0]}`);near(+r[4],Math.sqrt(2*c.v),6e-5,`dip before ${r[0]}`);near(+r[3],1/(c.next+1),6e-6,'1/(a+1)');
+    if(c.q<10n**15n)eq(num(r[1]),Number(c.q),'q');
+    if(c.q<10n**6n)near(num(r[5]),Number(c.q)**2/(2*Math.PI*c.v),0.6,`radius of the dip before ${r[0]}`)}
+  // q·‖q·e‖ = 1/(α + q′/q), α a little above a + ½, q′/q a little above ½
+  for(const c of long.slice(0,40)){const prev=C3[c.k-1],rho=Number(prev.q*10n**18n/c.q)/1e18,alpha=1/c.v-rho;if(!(alpha>c.next+0.5&&alpha<c.next+0.55&&rho>0.5&&rho<0.58)){check(false,`α and q′/q at a = ${c.next}: ${alpha} ${rho}`);break}}
+  ok++;
+  const lg=x=>{const s=x.toString();return s.length-1+Math.log10(Number(s.slice(0,15))/1e14)},radius=c=>2*lg(c.q)-Math.log10(2*Math.PI*c.v);
+  const reach=v=>long.find(c=>Math.sqrt(2*c.v)<v),L=txt('dipLine');
+  for(const [v,a] of [[.25,32],[.2,50],[.1,200]]){const c=reach(v);eq(c.next,a,`first dip below ${v}`);check(L.includes(`at ${a}`)||L.includes(`quotient ${a}`),`dipLine names ${a}`);check(L.includes(`10 ${Math.round(radius(c))}`),`radius 10^${Math.round(radius(c))} for ${v}`)}
+  check(txt('shortSlow').includes(`10 ${Math.round(radius(reach(.25)))}`)&&txt('shortSlow').includes(`10 ${Math.round(radius(reach(.1)))}`),'short: radii');
+  quoted('√(2/(a + 1)) = √(2/(2m + 3))');
+}
+// ---- the floating-point error model (section 01) ----
+{
+  const eErr=Number(BigInt(Math.E*2**51)*TEN2/2n**51n-E2)/1e100;near(P.E_ERR/eErr,1,1e-9,'Math.E − e');check(eErr<0&&Math.abs(eErr+1.4456e-16)<1e-19,'Math.E is 1.45e-16 below e');
+  let s=0,one=0;for(let n=1;n<=N;n++){const x=Math.E*n;let u=1;while(u*2<=x)u*=2;const h=n*u*2**-52/2,c=Math.abs(n*n*eErr);s+=c>=h?c:(c*c+h*h)/(2*h);if(!one&&s>=1)one=n}
+  near(T.floatExpected/s,1,1e-9,'expected number of wrong terms');eq(T.floatExpectedOne,one,'where the expectation reaches 1');
+  if(N>=300000){check(Math.abs(one/T.firstFloatFail-1)<0.02,`the model expects the first wrong term at ${one}, it is at ${T.firstFloatFail}`);check(Math.abs(s/T.floatFails-1)<0.35,`expected ${s.toFixed(1)} wrong terms, counted ${T.floatFails}`)}
+  check(txt('floatWhy').includes(`reaches 1 at n = ${big(one)}`)&&txt('floatWhy').includes(`it is ${s.toFixed(1)} against ${big(T.floatFails)} counted`),'floatWhy text');
+  console.log(`float model: first expected at ${one}, first wrong at ${T.firstFloatFail}; expected ${s.toFixed(1)}, counted ${T.floatFails}`);
+}
 console.log(`${ok} checks passed, ${bad} failed (${((Date.now()-t0)/1000).toFixed(1)} s)`);
 process.exit(bad?1:0);

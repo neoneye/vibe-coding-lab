@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
-vm.runInContext(shared + '\n;globalThis.S={OEIS,GAP_2_64,VMAX,valuesCompleteFrom,mulmod,aDirect,branchOf,deficit,closedForm,makeSieve,makeCollector,compute,singular,gapModel,multiplicities};', sandbox);
+vm.runInContext(shared + '\n;globalThis.S={OEIS,GAP_2_64,VMAX,valuesCompleteFrom,mulmod,aDirect,branchOf,deficit,closedForm,makeSieve,makeCollector,compute,singular,gapModel,multiplicities,gapFromTerm};', sandbox);
 const S = sandbox.S, { OEIS } = S;
 const text = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 const quoted = s => { assert.ok(text.includes(s), `page quotes "${s}"`); checks++; };
@@ -153,4 +153,39 @@ for (let n = 2; n <= KEEP; n++) if (P[n + 1] - P[n] > 2 && def(n) < Math.sqrt(P[
 checks++;
 
 function same(a, b, m) { assert.equal(JSON.stringify(Array.from(a)), JSON.stringify(Array.from(b)), m); checks++; }
+// --- Residues modulo 3, 6 and 12, and the gap read back, on the reference primes with the definition in BigInt.
+{
+  const isqrt = x => { let r = BigInt(Math.floor(Math.sqrt(Number(x)))); while (r * r > x) r--; while ((r + 1n) * (r + 1n) <= x) r++; return r; };
+  let two = 0, g6 = 0; const top12 = new Set(), mid12 = new Set(), r5 = new Set(), r7 = new Set();
+  for (let n = 2; n <= KEEP; n++) {
+    const p = P[n], g = P[n + 1] - p, k = g / 2, v = def(n), br = S.branchOf(g);
+    if (v % 3 === 1) assert.fail(`a(${n}) ≡ 1 (mod 3)`);
+    if (v % 6 !== 0 && v % 6 !== 2) assert.fail('mod 6');
+    if (g % 6 === 0) g6++;
+    if (v % 3 === 2) { two++; if (g % 6) assert.fail(`≡ 2 (mod 3) at a gap not divisible by 6, n = ${n}`); }
+    if (p > 3 && g % 6 === 0 && (v % 3 === 2) !== (br === 2 ? p % 3 === 2 : p % 3 === 1)) assert.fail(`the table of cases at n = ${n}`);
+    if (p > 3 && g % 6 !== 0 && k % 3 !== (3 - p % 3) % 3) assert.fail('k ≡ −p when 3 does not divide g');
+    if (br === 2) top12.add(v % 12); if (br === 1) mid12.add(v % 12);
+    r5.add(v % 5); r7.add(v % 7);
+    // the branch from the size of the term, and the gap from the two formulas
+    if (br === 2 && !(v >= p + 2)) assert.fail('top branch ≥ p + 2'); if (br === 1 && !(v <= p - 1)) assert.fail('middle branch ≤ p − 1');
+    const back = v === 0 ? 2 : v > p + 1 ? 2 + 2 * Number(isqrt(BigInt(2 * p + 2 - v))) : 1 + Number(isqrt(BigInt(4 * p + 5 - 4 * v)));
+    if (back !== g || S.gapFromTerm(p, v) !== g) assert.fail(`gap read back at n = ${n}`);
+  }
+  checks += 6;
+  eq([...top12].sort((a, b) => a - b).join(), '0,8'); eq([...mid12].sort((a, b) => a - b).join(), '0,2,6,8'); eq(r5.size, 5); eq(r7.size, 7);
+  ok(Math.abs(two / g6 - 0.5) < 0.01, `half of the gaps divisible by 6 give ≡ 2: ${two / g6}`);
+  eq([def(1), def(2), def(3)].join(', '), '2, 0, 0'); quoted('The first terms, 2, 0, 0, fit as well.');
+  quoted('every term is ≡ 0 or 2 (mod 6)'); quoted('on the top branch ≡ 0 or 8 (mod 12), on the middle branch ≡ 0, 2, 6 or 8 (mod 12)'); quoted('Modulo 5 and 7 nothing is excluded');
+  quoted('g = 2 + 2·√(2p + 2 − a(n))'); quoted('g = 1 + √(4p + 5 − 4·a(n))');
+  eq(C.failInverse, 0); eq(C.mod3[1], 0); eq(C.twoOff6, 0); eq(C.bad12, 0); ok(Math.abs(C.mod3[2] / C.gap6 - 0.5) < 0.002);
+  // the allowed values: v ≡ 0 or 2 (mod 6); none of the others is hit
+  if (C.valuesComplete()) {
+    let hit = 0, allowed = 0; for (let i = 1; i < S.VMAX / 2; i++) { const v = 2 * i; if (v % 6 !== 4) allowed++; if (C.mult[i]) { hit++; if (v % 6 === 4) assert.fail(`value ${v} occurs`); } }
+    eq(allowed, Math.floor((S.VMAX - 2) / 6) + Math.floor((S.VMAX - 4) / 6) + 1); eq(allowed, 333333);
+    console.log(`values below 10^6: ${hit} of ${allowed} allowed (${(100 * hit / allowed).toFixed(1)} %)`);
+  }
+  // what the entry has (fetched December 2026): the cross-references A212769 and A029707, no relation and no formula
+  quoted('It also lists A212769 and A029707'); quoted('(A212769 and A029707 are there already)');
+}
 console.log(`all ${checks} checks passed`);

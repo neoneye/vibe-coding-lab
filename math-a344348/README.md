@@ -33,6 +33,16 @@ Status: done (2026-12-08). The page is [`index.html`](index.html); `node test.mj
 - Section 08 of the page lists the A338227 comparison and proposed lines for A344348 and A342730.
 - Checked in Chromium and in Firefox (headless), and at phone width.
 
+## Added 2026-12-08 (second pass)
+
+- The zeros and the maxima are completely classified (proved, with Fatou's theorem): for n ≥ 2, a(n) = 0 exactly
+  at n = 2 and n = j·q with p/q a convergent below e and j²·q·(q·e − p) < 1; a(n) = n − 1 exactly at the same
+  multiples for the convergents above e. Both lists can be written down from the continued fraction (29 zeros
+  and 27 maxima below 10^15). Neither list is in the OEIS.
+- The dips of the evenness follow √(2/(a + 1)): below 0.25 only near radius 10^44, below 0.1 near 10^435.
+- An error model for the floating-point formula expects the first wrong term at n = 264,558 (it is at 265,534)
+  and 54 wrong terms up to 10^6 (there are 51); the count grows like N³.
+
 ## Definition
 
 `a(n) = floor(frac(e·n) · n)`, where `frac(x) = x − floor(x)` and e = 2.71828…

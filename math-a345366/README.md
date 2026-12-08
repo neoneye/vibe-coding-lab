@@ -25,6 +25,16 @@ Status: done (2026-12-08). The page is [`index.html`](index.html); `node test.mj
 - Section 07 of the page lists proposed FORMULA/COMMENT/CROSSREF lines for A345366 and one for A212769.
 - Checked in Chromium and in Firefox (headless).
 
+## Added 2026-12-08 (second pass)
+
+- No term is ≡ 1 (mod 3): a(n) is divisible by 3 unless 6 divides the gap, and then it is ≡ 0 or 2 depending
+  on the branch and on p mod 3. So every term is ≡ 0 or 2 (mod 6) (top branch: 0 or 8 mod 12), and a third of
+  the even numbers can never occur. Proved for primes below 2^64. The value grid has 102 columns so that the
+  excluded class shows as empty columns.
+- The gap can be read back from p and a(n) (0 → 2; above p + 1 → top branch; else middle branch).
+- Correction: the OEIS entry does cross-reference A212769 and A029707; what it lacks is the relation and the
+  closed form.
+
 ## Definition
 
 `a(n) = (p·q + 1) mod (p + q)`, where `p = prime(n)` and `q = prime(n+1)`.

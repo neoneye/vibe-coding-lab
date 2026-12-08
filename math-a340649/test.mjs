@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
-vm.runInContext(shared + '\n;globalThis.S={OEIS,OFFLINE,gcdInv,mulmod,makeSieve,makeCollector,compute,singular,gapWeights,decadeModel,cipolla,HBINS,KMAX};', sandbox);
+vm.runInContext(shared + '\n;globalThis.S={OEIS,OFFLINE,WINDOWS,gcdInv,mulmod,makeSieve,makeCollector,compute,singular,gapWeights,decadeModel,cipolla,HBINS,KMAX};', sandbox);
 const S = sandbox.S, { OEIS, OFFLINE } = S;
 const text = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 let checks = 0; const ok = (c, m) => { assert.ok(c, m); checks++; };
@@ -29,6 +29,8 @@ const a = n => Number(B(n) * B(P[n + 1]) % B(P[n]));
 const b = n => Number(B(n) * B(P[n]) % B(P[n + 1]));
 const inv = (x, m) => { let [r0, r1, s0, s1] = [B(m), B(x), 0n, 1n]; while (r1) { const q = r0 / r1; [r0, r1] = [r1, r0 - q * r1]; [s0, s1] = [s1, s0 - q * s1]; } return Number(mod(s0, B(m))); };
 
+// The OEIS values the window computation is compared with (fetched December 2026): A038626(k), and the b-file of A062742.
+const OEIS_A038626 = { 28: 145935689357, 30: 1003652347080, 32: 6935812012540 }, BFILE_A062742 = { 30: 1003652347100, 32: 6935812012543 };
 const t0 = Date.now();
 const C = S.compute(LIMIT, KEEP);
 console.log(`sieved ${(C.n + 1).toLocaleString('en-US')} primes below ${LIMIT.toExponential()} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
@@ -90,11 +92,11 @@ for (const [e, v] of Object.entries(OFFLINE.pi)) if (KNOWN_PI[10 ** e] !== undef
 const newTerms = OFFLINE.terms.filter(t => t.m > OEIS.A343496.length).map(t => t.m);
 console.log('new terms for m =', newTerms.join(', '), OFFLINE.complete ? '(offline search complete below 2^41)' : '(OFFLINE RUN NOT COMPLETE)');
 if (OFFLINE.complete) {
-  quoted(`The terms for m = ${newTerms.slice(0, -1).join(', ')} and ${newTerms[newTerms.length - 1]} are new`);
+  eq(newTerms.join(), '12,13', 'the sieve to 2^41 gives m = 12 and 13'); quoted('It gives m = 12 and 13.');
   const maxE = Math.max(...Object.keys(OFFLINE.pi).map(Number)); quoted(`π(10k) for k ≤ ${maxE}`);
   ok(OFFLINE.limit === 2 ** 41); quoted('below 241 ≈ 2.2·1012, all 80,316,571,436 of them');
   eq(OFFLINE.primesBelowLimit, 80316571436, 'π(2^41) (A007053)');
-  ok(!OFFLINE.terms.some(t => t.m === 14), 'no term for m = 14 below 2^41'); quoted('so A343496(14) > 80,316,571,436');
+  ok(!OFFLINE.terms.some(t => t.m === 14), 'no term for m = 14 below 2^41');
   ok(Math.max(...Object.keys(OFFLINE.quot).map(Number)) === 27, 'A062742 known to k = 27 below 2^41');
 }
 // not the first occurrence of the gap (A000230): that comes far earlier
@@ -123,5 +125,77 @@ for (let n = 2; n <= KEEP; n++) {
   if (k === 0 && s !== q) assert.fail('mirror on the rays');
 }
 checks += 4; ok(less > 0, 'k′ = k − 1 occurs');
+
+// --- 03: steps along a line, repeats and flat runs, independently on the reference primes.
+{
+  const N = P.length - 3, k = n => Math.floor(n * (P[n + 1] - P[n]) / P[n]), g = n => P[n + 1] - P[n];
+  let rep = 0, flat = 0, eqSteps = 0; const other = [], runs = []; let run = 1;
+  for (let n = 1; n < N; n++) {
+    if (g(n) === g(n + 1) && k(n) === k(n + 1)) { eqSteps++; if (a(n + 1) - a(n) !== g(n) * (1 - k(n))) assert.fail(`step rule at ${n}`); }
+    if (a(n) === a(n + 1)) { rep++; if (g(n) === g(n + 1) && k(n) === 1 && k(n + 1) === 1) flat++; else other.push(n); run++; }
+    else { if (run > 1 && n + 1 - run > 1) { const R = runs[run] || (runs[run] = { count: 0, firstN: n + 1 - run }); R.count++; } run = 1; }
+  }
+  eq(other.join(), '1', 'the only repeat that is not a flat run is n = 1'); ok(rep - flat === 1);
+  eq(runs[2].firstN, 15); eq(P[15], 47); eq(a(15), 43); eq(a(16), 43); quoted('43, 43 at n = 15 (the primes 47, 53, 59)');
+  eq(runs[3].firstN, 54); eq(P[54], 251); eq([a(54), a(55), a(56)].join(), '73,73,73'); quoted('73, 73, 73 at n = 54 (251, 257, 263, 269)');
+  // the page's collector on the same range gives the same counts
+  const c = S.compute(P[N], 10); eq(c.n, N - 1); eq(c.rep.total, rep - (a(N - 1) === a(N) ? 1 : 0)); eq(c.failStep, 0);
+  for (const r of [2, 3]) ok(Math.abs(c.runs[r].count - runs[r].count) <= 1 && c.runs[r].firstN === runs[r].firstN, `runs of ${r}`);
+  // the first repeats, the list compared with A219096, and where the gap of 6 stops wrapping
+  const first = []; for (let n = 2; first.length < 7; n++) if (a(n) === a(n + 1)) first.push(n);
+  eq(first.join(', '), '2, 15, 36, 39, 54, 55, 73'); quoted('begin 15, 36, 39, 54, 55, 73, 102');
+  let last6 = 0, firstOther = 0; for (let n = 3; n < N; n++) if (a(n) === a(n + 1)) { if (g(n) === 6) last6 = n; else if (!firstOther) firstOther = n; }
+  ok(last6 < 189 && firstOther > 189, `gap-6 repeats end at ${last6}, others begin at ${firstOther}`);
+  let lastBelow6 = 0; for (let n = 1; n < N; n++) if (P[n] < 6 * n) lastBelow6 = n; eq(lastBelow6, 189); quoted('(after n = 189)');
+  // seven primes in progression: the gap is a multiple of 210, so p/n > 105 and p is beyond e^106
+  eq(2 * 3 * 5 * 7, 210); ok(Math.abs(106 / Math.LN10 - 46) < 0.1); quoted('p beyond about 1046');
+}
+eq(C.failStep, 0); eq(C.failSibling, 0); eq(C.rep.other.join(), '1'); eq(C.rep.flat, C.rep.total - 1);
+if (LIMIT >= 1e8) { eq(C.runs[4].firstN, 654926); eq(C.runs[4].firstP, 9843019); eq(C.runs[4].gap, 30); eq(C.runs[3].firstP, 251); }
+if (LIMIT >= 1e9) { eq(C.runs[5].firstP, 121174811); eq(C.runs[5].gap, 30); ok(C.n > 5e7, 'no other repeats for n < 5·10^7'); }
+quoted('251 starts the first four consecutive primes in progression, 9,843,019 the first five and 121,174,811 the first six');
+console.log('repeats:', C.rep.total, 'runs:', C.runs.map((R, r) => R ? `${r}×${R.count}` : '').filter(Boolean).join(' '));
+
+// --- 06: the sibling identity with A347342, in BigInt.
+{
+  let below = 0;
+  for (let n = 2; n <= KEEP; n++) {
+    const p = P[n], g = P[n + 1] - p, m = Math.floor(p / n), w = Math.floor(n * g / p);
+    if (B(a(n)) !== B(n) * B(g - w * m) - B(w) * B(p % n)) assert.fail(`sibling identity at ${n}`);
+    const m2 = Math.floor(P[n + 1] / (n + 1));
+    if (g < m && m2 === m) { below++; if (a(n) !== n * (((P[n + 1] % m) - (p % m) + m) % m)) assert.fail(`A347342 step at ${n}`); }
+  }
+  ok(below > KEEP / 3); checks += 2;
+}
+
+// --- 04: the windows beyond 2^41. The index of one prime is taken from the offline run; everything near it is re-sieved here.
+{
+  const dusart = n => { const l = Math.log(n), ll = Math.log(l); return l + ll - 1 + (ll - 2) / l; };
+  const top = Math.max(...S.WINDOWS.map(w => w.ray.p)) + 1e6, sq = Math.ceil(Math.sqrt(top)), sm = new Uint8Array(sq + 1), bp = [];
+  for (let i = 2; i <= sq; i++) if (!sm[i]) { bp.push(i); for (let j = i * i; j <= sq; j += i) sm[j] = 1; }
+  const primesIn = (lo, hi) => { const seg = new Uint8Array(hi - lo + 1), out = []; for (const p of bp) { if (p * p > hi) break; for (let x = Math.max(p * p, Math.ceil(lo / p) * p); x <= hi; x += p) seg[x - lo] = 1; } for (let x = lo; x <= hi; x++) if (!seg[x - lo]) out.push(x); return out; };
+  const waits = [];
+  for (const w of S.WINDOWS) {
+    const k = w.k; ok(k % 2 === 0 && w.from >= 688383 && dusart(w.from) < k && dusart(w.first) > k - 0.01, `Dusart below ${k} up to the window`);
+    ok(w.piFrom >= w.from && k * w.from < 2 ** 53 && w.ray.p < 2 ** 53);
+    const Q = primesIn(k * w.smallest - 20000, w.ray.p + 2000), i0 = Q.indexOf(w.firstPrime); ok(i0 > 0, 'firstPrime is prime');
+    const idx = i => w.first + (i - i0);                       // index of Q[i], given that of firstPrime
+    ok(w.firstPrime >= k * w.first, 'the quotient reaches k at first');
+    for (let i = 1; i < i0; i++) if (Q[i] >= k * idx(i)) assert.fail(`quotient reaches ${k} before first`);
+    let smallest = 0; for (let i = 1; i < Q.length - 1 && !smallest; i++) if (Q[i] <= k * idx(i) && k * idx(i) < Q[i + 1]) smallest = idx(i);
+    eq(smallest, w.smallest, `smallest solution for ${k}`); eq(w.smallest, OEIS_A038626[k], `A038626(${k})`);
+    let ray = 0; for (let i = i0; i < Q.length - 1 && !ray; i++) if (Q[i + 1] - Q[i] === k && k * idx(i) < Q[i]) ray = i;
+    eq(idx(ray), w.ray.n, `A343496(${k / 2})`); eq(Q[ray], w.ray.p);
+    if (OEIS.A062742[k - 1] !== undefined) eq(w.first, OEIS.A062742[k - 1], `A062742(${k})`); else eq(w.first, BFILE_A062742[k], `b-file A062742(${k})`);
+    waits.push(w.ray.n - w.first);
+  }
+  eq(S.WINDOWS.map(w => w.k).join(), '28,30,32'); eq(waits.join(), '51,326,57');
+  console.log('window terms:', S.WINDOWS.map(w => `a(${w.k / 2}) = ${w.ray.n}`).join(', '));
+  quoted('about 0.15 % short of the boundary'); for (const w of S.WINDOWS) ok((w.first - w.from) / w.first < 0.0017 && (w.first - w.from) / w.first > 0.0012);
+  // the expected waits of the gap model
+  const all = [...OEIS.A343496.map((n, i) => [i + 1, n]), ...OFFLINE.terms.filter(t => t.m > 11).map(t => [t.m, t.n]), ...S.WINDOWS.map(w => [w.k / 2, w.ray.n])];
+  let sw = 0, se = 0; for (const [m, n] of all) { const q2 = OEIS.A062742[2 * m - 1] ?? S.WINDOWS.find(w => w.k === 2 * m).first; sw += n - q2; se += 1 / S.gapWeights(2 * m + 1 + 1 / Math.log(q2 + 2))[m - 1] - 1; }
+  console.log('waits:', sw, 'expected:', se.toFixed(0)); ok(sw > se / 3 && sw < 3 * se, 'waits of the size the model expects');
+}
 
 console.log(`all ${checks} checks passed`);

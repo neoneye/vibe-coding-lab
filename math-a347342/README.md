@@ -30,6 +30,11 @@ Status: done (2026-12-08). The page is [`index.html`](index.html); `node test.mj
   1,932,223,276 and 5,038,580,340 (106 more, 106 fewer); first and last index agree with the OEIS. The
   listed pair counts the 106 indices where the quotient falls back below 24 as modulus 24. Not reported to
   the OEIS yet.
+- Added in a second pass: the 1.65 is 1/(e − 1) + 1 + 1/ln n (within 0.006 from modulus 12 on); the step is
+  the same wrapped gap as A340649, which equals n times the step when the gap is below the modulus; and the
+  first indices for moduli 28 to 32 were recomputed in windows (Dusart's bound, π by the Lucy_Hedgehog
+  recurrence, a sieve). The b-file of A062742 has 2,636,913,002,890 at k = 31, which is A038626(31); the
+  first index found is 2,636,913,002,908. Not reported to the OEIS yet.
 - A350493 is a sawtooth: `s² − q·n` with `s = floor(√prime(n))`, falling by q (= m(n) or m(n) − 1) per step
   and jumping when prime(n) passes a square; run lengths are A014085. A paragraph on the page, no page of
   its own.

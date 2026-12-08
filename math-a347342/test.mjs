@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
-vm.runInContext(shared + '\n;globalThis.S={OEIS,OFFLINE,gcd,units,phi,makeSieve,makeCollector,compute,piTable,classStats,singular,gapModel,a350493};', sandbox);
+vm.runInContext(shared + '\n;globalThis.S={OEIS,OFFLINE,WINDOWS,BFILE_A062742,gcd,units,phi,makeSieve,makeCollector,compute,piTable,classStats,singular,gapModel,a350493};', sandbox);
 const S = sandbox.S, { OEIS, OFFLINE } = S;
 const text = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 const quoted = s => assert.ok(text.includes(s), `page quotes "${s}"`);
@@ -199,6 +199,47 @@ for (let n = 1; n < KEEP; n++) {
   if (sq(n + 1) !== s2 && Math.sqrt(sq(n + 1)) - Math.sqrt(s2) !== 1) assert.fail('s increases by more than 1');
 }
 ok(4 * P[12] > 144, '2√prime(12) > 12'); checks += 4;
+
+// --- 05: where the 1.65 comes from, and the sibling A340649.
+{
+  eq((1 / (Math.E - 1)).toFixed(3), '0.582'); quoted('k + 1/(e − 1) = k + 0.582'); eq((1 + 1 / (Math.E - 1)).toFixed(3), '1.582'); quoted('falls slowly towards 1.582');
+  let worst = 0;
+  for (let k = 12; k <= OFFLINE.complete; k++) { const O = OFFLINE.rows[k], lam = ((k + 1) * O.last - k * O.first) / (O.count - 1), pred = 1 / (Math.E - 1) + 1 + 1 / Math.log(Math.sqrt(O.first * O.last)); worst = Math.max(worst, Math.abs(lam - k - pred)); ok(lam - k > 1.6 && lam - k < 1.7, `mean gap − k near 1.65 at ${k}`); }
+  ok(worst < 0.006, `mean gap − k against 1/(e − 1) + 1 + 1/ln n: ${worst}`); console.log('mean gap offset, worst difference from modulus 12 on:', worst.toFixed(4));
+  const B = BigInt; let below = 0;
+  for (let n = 2; n <= KEEP; n++) {
+    const p = P[n], g = P[n + 1] - p, mm = m(n), w = Math.floor(n * g / p), A = Number(B(n) * B(P[n + 1]) % B(p));
+    if (B(A) !== B(n) * B(g - w * mm) - B(w) * B(p % n)) assert.fail(`sibling identity at ${n}`);
+    if (g < mm && m(n + 1) === mm) { below++; if (A !== n * ((a(n + 1) - a(n) + mm) % mm)) assert.fail(`A340649 = n·step at ${n}`); }
+  }
+  ok(below > KEEP / 3, 'the gap is below the modulus at more than a third of the n'); checks++;
+}
+// --- 02: the boundaries beyond 10^12. One index per window is taken from the offline run; the primes near it are re-sieved here.
+{
+  const dusart = n => { const l = Math.log(n), ll = Math.log(l); return l + ll - 1 + (ll - 2) / l; };
+  const W = S.WINDOWS, top = Math.max(...W.map(w => w.firstPrime)) + 1e6, sq = Math.ceil(Math.sqrt(top)), sm = new Uint8Array(sq + 1), bp = [];
+  for (let i = 2; i <= sq; i++) if (!sm[i]) { bp.push(i); for (let j = i * i; j <= sq; j += i) sm[j] = 1; }
+  const primesIn = (lo, hi) => { const seg = new Uint8Array(hi - lo + 1), out = []; for (const p of bp) { if (p * p > hi) break; for (let x = Math.max(p * p, Math.ceil(lo / p) * p); x <= hi; x += p) seg[x - lo] = 1; } for (let x = lo; x <= hi; x++) if (!seg[x - lo]) out.push(x); return out; };
+  eq(W.map(w => w.k).join(), '28,29,30,31,32');
+  let prev = OEIS.A062742[26];
+  for (const w of W) {
+    const k = w.k; ok(w.from >= 688383 && dusart(w.from) < k && w.piFrom >= w.from && w.firstPrime < 2 ** 53, `Dusart keeps the quotient below ${k} before the window`);
+    ok((w.first - w.from) / w.first > 0.0012 && (w.first - w.from) / w.first < 0.0017, 'about 0.15 % short');
+    const Q = primesIn(k * w.smallest - 20000, w.firstPrime + 2000), i0 = Q.indexOf(w.firstPrime); ok(i0 > 0, 'firstPrime is prime');
+    const idx = i => w.first + (i - i0);
+    ok(w.firstPrime >= k * w.first); for (let i = 1; i < i0; i++) if (Q[i] >= k * idx(i)) assert.fail(`quotient reaches ${k} before first`);
+    let smallest = 0; for (let i = 1; i < i0 && !smallest; i++) if (Q[i] <= k * idx(i) && k * idx(i) < Q[i + 1]) smallest = idx(i);
+    eq(smallest, w.smallest, `smallest solution for ${k}`); eq(w.smallest, OEIS.A038626[k - 2], `A038626(${k})`);
+    if (OEIS.A062742[k - 1] !== undefined) eq(w.first, OEIS.A062742[k - 1], `A062742(${k})`);
+    else if (k !== 31) eq(w.first, S.BFILE_A062742[k], `b-file A062742(${k})`);
+    const r = w.first / prev; ok(r > 2.61 && r < 2.64, `ratio ${r}`); prev = w.first;
+  }
+  const w31 = W.find(w => w.k === 31);
+  eq(S.BFILE_A062742[31], OEIS.A038626[29], 'the b-file term for 31 is A038626(31)'); eq(w31.first - S.BFILE_A062742[31], 18); eq(w31.first, 2636913002908); eq(w31.firstPrime - 31 * w31.first, 45);
+  quoted('the first index found here is 2,636,913,002,908'); ok(html.includes('first reaches 31 eighteen indices later')); quoted('a(31) should be 2636913002908 (it has 2636913002890 = A038626(31))');
+  eq((W[4].first / W[3].first).toFixed(2), '2.63'); quoted('by k = 32 it is 2.63');
+  console.log('first indices beyond 10^12:', W.map(w => `${w.k}: ${w.first}`).join(', '));
+}
 
 for (const s of ['A062742', 'A102281', 'A072916', 'A038626', 'A038627', 'A004648', 'A038605', 'A038606', 'A038607', 'A038624', 'A062743', 'A014085', 'A001223', 'A065730']) quoted(s);
 console.log(`ok: ${checks.toLocaleString('en-US')} checks, ${liveMax} stretches recounted here, offline table to modulus ${OFFLINE.complete}`);
