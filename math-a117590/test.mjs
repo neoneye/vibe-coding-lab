@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
-vm.runInContext(shared + '\n;globalThis.S={mahlerOrbit,mahlerLife,log10Big,isPrime,primeRun,A117590_LISTED,A333588_LISTED,fdiv,cdiv,tables,fracParts,uniformStats,ratio,devIter,devExact,limitDigits,floorLimit,waringExceptions};', sandbox);
+vm.runInContext(shared + '\n;globalThis.S={mahlerOrbit,mahlerLife,log10Big,isPrime,primeRun,A117590_LISTED,A333588_LISTED,fdiv,cdiv,tables,fracParts,uniformStats,ratio,devIter,devExact,errExact,limitDigits,floorLimit,waringExceptions};', sandbox);
 const S = sandbox.S;
 const text = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, '');
 const quoted = s => assert.ok(text.includes(s), `page quotes "${s}"`);
@@ -120,6 +120,19 @@ quoted('c = 1.41142268846…'); quoted('1.41142268846460705752...');
   eq(floorNeg(1n), -2n); eq(floorNeg(-1n), 1n);
   for (let x = -5n; x <= 5n; x++) ok(floorNeg(x) !== -1n, 'no integer maps to −1');
   eq((1 + 2 / 3 - 4 / 9) / 3, 11 / 27); quoted('11/27');
+}
+// --- 02: the rounding-error picker.
+{
+  const fl = T.ceilIt.map((v, n) => n ? v + 1n : 0n);
+  for (let n = 1; n <= N; n++) {
+    const e1 = S.errExact(T.named[n], 1, n - 1), e2 = S.errExact(T.a[n], 2, n - 1), ef = S.errExact(T.F[n - 1], 1, n - 1), er = S.errExact(T.R[n - 1], 1, n - 1);
+    ok(e1 >= 0 && e1 < 1 && e2 >= 0 && e2 < 1 && ef > -1 && ef <= 0 && er >= -0.5 && er <= 0.5, 'error ranges');
+    if (n >= 2) { ok(Math.abs(e1 - ef - 1) < 1e-12, 'ceiling error = 1 + floor error'); ok(n === 2 ? er === 0.5 : Math.abs(er) < 0.5); }
+    const ec = S.devIter(T.ceilIt, n, 2600), en = S.devIter(tNeg, n, 2600);
+    ok(ec > -1 && ec < 0); eq(T.floorIt[n], fl[n]);
+    ok(n % 2 ? en > -0.4 && en < 0.6 : en > -0.6 && en < 0.4);
+  }
+  eq(S.errExact(2n, 1, 1), 0.5); eq(S.errExact(3n, 1, 2), 0.75); eq(S.errExact(1n, 1, 0), 0);
 }
 // --- 05: the difference d(n) = |A333588(n)| − A117590(n).
 {
