@@ -175,3 +175,25 @@ elements.get('symmetryReset').onclick();
 assert.equal(elements.get('symmetryIndex').value,'20140');
 assert.equal(evaluate('symmetryState.q'),80782);
 console.log('Passed: Pell mirror invariants, full-scale counts, custom q, paired values, ideal reflection, boundaries, out-of-domain partners, validation, scales, filters, zoom, keyboard, and pointer selection.');
+
+// Section 07: closed form via A087056, wrapped zeros, and unit orbits.
+elements.get('limit').value='100000';elements.get('limit').onchange();
+assert.equal(elements.get('closedCount').textContent,'99,999 / 99,999');
+assert.equal(elements.get('wrapCount').textContent,'19');
+assert.match(elements.get('wrapList').textContent,/2, 4, 7, 12, 24, 41, 70, 140, 239, 408, 816, 1,393, 2,378, 4,756, 8,119, 13,860, 27,720, 47,321, 80,782/);
+for(let n=2;n<=3000;n++){
+  const c=evaluate(`closedForm(${n})`),d=exactFn(n);
+  assert.equal(c.a,d.a,`closed form n=${n}`);
+}
+const orbitCells=()=>[...elements.get('orbitRows').innerHTML.matchAll(/<tr>(.*?)<\/tr>/g)].map(r=>[...r[1].matchAll(/<td>([^<]*)<\/td>/g)].map(m=>m[1]));
+let rows=orbitCells();
+assert.equal(rows.length,7);
+assert.ok(rows.every(r=>r[4]==='3,719'),'a(n) repeats along the orbit of 20140');
+assert.ok(rows.every(r=>r[3]===rows[0][3]),'D is invariant along the orbit');
+elements.get('orbitWrap').onclick();
+rows=orbitCells();
+assert.deepEqual(rows.slice(0,3).map(r=>r[1]),['4','22','128']);
+assert.deepEqual(rows.map(r=>r[4]),['0','2','2','2','2','2','2']);
+elements.get('orbitN').value='1';elements.get('orbitN').oninput();
+assert.notEqual(elements.get('orbitError').textContent,'');
+console.log('Passed: closed form via A087056, wrapped zeros, unit-orbit repeats and validation.');
