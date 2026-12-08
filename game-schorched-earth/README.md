@@ -95,7 +95,8 @@ Ammo replenishes every round. Storm, Quake, Twister, Black Hole, Frost, Flood,
 Volcano, Sunbeam, fire and the Powder Keg do not spare the tank that fired them. The AI tries every weapon it has on a copy
 of the battlefield and takes the one that is worth most.
 
-Wind changes each turn and bends every shot. Terrain is fully destructible;
+Wind changes each turn and bends every shot. The clouds in the sky drift with
+it: the faster they move, the stronger the wind, and they turn when it does. Terrain is fully destructible;
 tanks undermined by a blast fall and take fall damage.
 
 ## Music

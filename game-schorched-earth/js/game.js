@@ -954,6 +954,7 @@ window.SE = window.SE || {};
     // ---------------------------------------------------------------- update
 
     function update(dt) {
+        updateClouds(dt);
         // also behind the score table, so a last fire burns out
         if (game) {
             SE.fireGl.update(dt, game.hm, game.fires, game.wind, H);
@@ -1060,6 +1061,105 @@ window.SE = window.SE || {};
         });
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, W, H);
+    }
+
+    // ---------------------------------------------------------------- clouds
+    // Dusk clouds drifting with the wind, so the wind can be seen and not
+    // only read: three depth layers, the far ones smaller, fainter and
+    // slower (parallax). The drift eases towards the wind of the turn, so a
+    // change of wind shows as the clouds speeding up, slowing or turning.
+
+    var CLOUD_LAYERS = [
+        { count: 4, depth: 0.45, scale: 0.55, alpha: 0.34, yMin: 50,  yMax: 120 },
+        { count: 3, depth: 0.7,  scale: 0.8,  alpha: 0.48, yMin: 70,  yMax: 170 },
+        { count: 3, depth: 1.0,  scale: 1.1,  alpha: 0.6,  yMin: 100, yMax: 220 }
+    ];
+    var CLOUD_PX_PER_WIND = 7;   // px/s of the nearest layer per unit of wind
+    var MENU_WIND = 1.5;         // a breeze behind the title and setup screens
+    var clouds = [];
+    var cloudDrift = MENU_WIND;  // the wind the clouds move with now (eased)
+
+    // One soft cloud as an offscreen sprite (drawn at 2x, so it stays smooth
+    // on a retina screen): overlapping round puffs, a flattened bottom, blue
+    // grey on top and lit warm from below by the low sun.
+    function makeCloudSprite(rand) {
+        var S = 2, w = 240, h = 100;
+        var c = document.createElement('canvas');
+        c.width = w * S; c.height = h * S;
+        var g = c.getContext('2d');
+        g.scale(S, S);
+        var puffs = 6 + Math.floor(rand() * 5);
+        for (var i = 0; i < puffs; i++) {
+            var t = (i + 0.5) / puffs;
+            var px = 30 + t * (w - 60) + (rand() - 0.5) * 14;
+            var r = 16 + Math.sin(t * Math.PI) * 22 + rand() * 12;
+            var py = h * 0.62 - Math.sin(t * Math.PI) * 16 - rand() * 10;
+            var rg = g.createRadialGradient(px, py, 0, px, py, r);
+            rg.addColorStop(0, 'rgba(255,255,255,1)');
+            rg.addColorStop(0.6, 'rgba(255,255,255,0.85)');
+            rg.addColorStop(1, 'rgba(255,255,255,0)');
+            g.fillStyle = rg;
+            g.beginPath();
+            g.arc(px, py, r, 0, Math.PI * 2);
+            g.fill();
+        }
+        // flat, soft underside
+        g.globalCompositeOperation = 'destination-in';
+        var cut = g.createLinearGradient(0, 0, 0, h);
+        cut.addColorStop(0, 'rgba(0,0,0,1)');
+        cut.addColorStop(0.66, 'rgba(0,0,0,1)');
+        cut.addColorStop(0.8, 'rgba(0,0,0,0)');
+        g.fillStyle = cut;
+        g.fillRect(0, 0, w, h);
+        // colour: cool on top, warm where the sunset lights it from below
+        g.globalCompositeOperation = 'source-in';
+        var col = g.createLinearGradient(0, h * 0.2, 0, h * 0.75);
+        col.addColorStop(0, 'rgb(128,124,168)');
+        col.addColorStop(0.6, 'rgb(170,128,150)');
+        col.addColorStop(1, 'rgb(226,140,112)');
+        g.fillStyle = col;
+        g.fillRect(0, 0, w, h);
+        return { img: c, w: w, h: h };
+    }
+
+    function initClouds() {
+        var rand = Math.random;
+        clouds = [];
+        CLOUD_LAYERS.forEach(function (L) {
+            for (var i = 0; i < L.count; i++) {
+                var spr = makeCloudSprite(rand);
+                var w = spr.w * L.scale * (0.8 + rand() * 0.4);
+                clouds.push({
+                    sprite: spr,
+                    layer: L,
+                    w: w,
+                    h: spr.h * w / spr.w,
+                    // spread along the layer, with some jitter, so they do not bunch
+                    x: (i + rand() * 0.8) / L.count * (W + w) - w,
+                    y: L.yMin + rand() * (L.yMax - L.yMin)
+                });
+            }
+        });
+    }
+
+    function updateClouds(dt) {
+        var wind = (game && (state === 'playing' || state === 'roundEnd')) ? game.wind : MENU_WIND;
+        // ease over ~1.5 s, so a new turn's wind shows as a change of speed
+        cloudDrift += (wind - cloudDrift) * Math.min(1, dt * 2);
+        clouds.forEach(function (c) {
+            c.x += cloudDrift * CLOUD_PX_PER_WIND * c.layer.depth * dt;
+            // wrap around, with the cloud wholly off screen first
+            if (c.x > W) c.x -= W + c.w;
+            else if (c.x < -c.w) c.x += W + c.w;
+        });
+    }
+
+    function drawClouds() {
+        clouds.forEach(function (c) {
+            ctx.globalAlpha = c.layer.alpha;
+            ctx.drawImage(c.sprite.img, c.x, c.y, c.w, c.h);
+        });
+        ctx.globalAlpha = 1;
     }
 
     function skyLuminanceAt(frac) {
@@ -1194,6 +1294,7 @@ window.SE = window.SE || {};
         // (viewport-fitted, dpr-aware) canvas backing store
         ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
         drawSky();
+        drawClouds();
         if (state === 'playing' || state === 'roundEnd') {
             var shake = SE.fx.shakeOffset();
             ctx.translate(shake.x, shake.y);
@@ -1370,6 +1471,7 @@ window.SE = window.SE || {};
         menuTerrain = SE.terrain.generate(W, H, Math.random);
         fitToViewport();
         window.addEventListener('resize', fitToViewport);
+        initClouds();
         // (guarded: a cached older audio.js has no setMuted)
         if (loadSettings().soundOff === true && SE.audio.setMuted) SE.audio.setMuted(true);
         buildSlots();
