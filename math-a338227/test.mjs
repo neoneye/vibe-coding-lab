@@ -507,3 +507,7 @@ assert.equal(E('spiralLegendCurve').textContent,evaluate('`○ Progression n = $
 assert.equal(draw('none'),0);for(const s of ['sacks','spiral','arch'])assert.equal(E(s+'LegendCurve').hidden,true);assert.equal(E('curveNote').hidden,true);
 E('spiralCurve').value='euler';E('spiralCurve').onchange();delete context2d.arc;}
 console.log('Passed: curve dropdown on the three spirals.');
+
+// Section 01: the A338227 spiral colors by prime index n by default, so all three spirals highlight the same primes.
+assert.ok(readFileSync(new URL('./index.html',import.meta.url),'utf8').includes('<select id="spiralColor"><option value="n" selected>n is prime</option>'));
+console.log('Passed: spiral default coloring.');
