@@ -789,39 +789,6 @@ window.SE = window.SE || {};
             b.addEventListener('click', function () { applyPreset(b.dataset.preset); });
         });
 
-        // HUD buttons: hold-to-repeat for angle/power
-        var holdRepeat = function (id, action) {
-            var el = document.getElementById(id);
-            var iv = null;
-            var start = function (e) {
-                e.preventDefault();
-                if (!isHumanAiming()) return;
-                action();
-                iv = setInterval(function () {
-                    if (isHumanAiming()) action(); else stop();
-                }, 70);
-            };
-            var stop = function () { if (iv) { clearInterval(iv); iv = null; } };
-            el.addEventListener('mousedown', start);
-            el.addEventListener('touchstart', start);
-            ['mouseup', 'mouseleave', 'touchend'].forEach(function (ev) {
-                el.addEventListener(ev, stop);
-            });
-        };
-        holdRepeat('btnAngleUp', function () {
-            if (game.move) { shiftMove(4); return; }
-            currentTank().angle = Math.min(180, currentTank().angle - 1);
-        });
-        holdRepeat('btnAngleDown', function () {
-            if (game.move) { shiftMove(-4); return; }
-            currentTank().angle = Math.max(0, currentTank().angle + 1);
-        });
-        holdRepeat('btnPowerUp', function () {
-            currentTank().power = Math.min(100, currentTank().power + 1);
-        });
-        holdRepeat('btnPowerDown', function () {
-            currentTank().power = Math.max(5, currentTank().power - 1);
-        });
         // the power bar: tap or drag along it to set the power (5..100)
         var powerTrack = document.getElementById('powerTrack');
         var powerFromPointer = function (e) {
@@ -1093,11 +1060,6 @@ window.SE = window.SE || {};
         document.getElementById('hudHp').textContent = 'HP ' + Math.max(0, tank.hp);
         var moving = !!game.move;
         var aiming = isHumanAiming();
-        document.getElementById('hudAngleLabel').textContent = moving ? 'Drive' : 'Angle';
-        document.getElementById('hudAngleUnit').textContent = moving ? '' : '°';
-        document.getElementById('hudAngle').textContent = moving
-            ? Math.abs(Math.round(game.move.offset)) : Math.round(tank.angle);
-        document.getElementById('hudPower').textContent = Math.round(tank.power);
         document.getElementById('powerFill').style.width = tank.power + '%';
         document.getElementById('powerBar').classList.toggle('usable', aiming && !moving);
         var weapon = tank.weapon();
@@ -1106,7 +1068,7 @@ window.SE = window.SE || {};
             weapon.name + (ammo === Infinity ? '' : ' ×' + ammo);
         document.getElementById('hudRound').textContent =
             'Round ' + match.round + '/' + match.totalRounds;
-        ['btnPowerDown', 'btnPowerUp', 'btnWeaponPrev', 'btnWeaponNext'].forEach(function (id) {
+        ['btnWeaponPrev', 'btnWeaponNext'].forEach(function (id) {
             document.getElementById(id).disabled = moving;
         });
         document.getElementById('btnFire').textContent = moving ? 'DRIVE' : 'FIRE';
