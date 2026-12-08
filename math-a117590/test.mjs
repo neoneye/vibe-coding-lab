@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
-vm.runInContext(shared + '\n;globalThis.S={mahlerOrbit,mahlerLife,log10Big,isPrime,primeRun,A117590_LISTED,A333588_LISTED,fdiv,cdiv,tables,fracParts,fracIter,uniformStats,ratio,devIter,devExact,errExact,limitDigits,floorLimit,waringExceptions};', sandbox);
+vm.runInContext(shared + '\n;globalThis.S={mahlerOrbit,mahlerLife,log10Big,isPrime,primeRun,A117590_LISTED,A333588_LISTED,fdiv,cdiv,tables,fracParts,fracIter,errSeries,uniformStats,ratio,devIter,devExact,errExact,limitDigits,floorLimit,waringExceptions};', sandbox);
 const S = sandbox.S;
 const text = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, '');
 const quoted = s => assert.ok(text.includes(s), `page quotes "${s}"`);
@@ -133,6 +133,16 @@ quoted('c = 1.41142268846…'); quoted('1.41142268846460705752...');
     ok(n % 2 ? en > -0.4 && en < 0.6 : en > -0.6 && en < 0.4);
     { const two = en + (n % 2 ? 0.4 : 0.6); ok(two > 0 && two < 1, 'two-case difference in (0, 1)'); ok((T.neg[n] > 0n) === (n % 2 === 0)); }
   }
+  { const E = [0, 1, 2, 3, 4, 5, 6, 7].map(k => S.errSeries(k, N));
+    for (let n = 1; n <= N; n++) {
+      const dc = S.devIter(T.ceilIt, n, 2600), dn = S.devIter(tNeg, n, 2600);
+      const want = [S.errExact(T.named[n], 1, n - 1), S.errExact(T.a[n], 2, n - 1), S.errExact(T.F[n - 1], 1, n - 1), S.errExact(T.R[n - 1], 1, n - 1), dc, dc + 1, dn, dn + (n % 2 ? 0.4 : 0.6)];
+      want.forEach((w, k) => ok(Math.abs(E[k][n] - w) < 1e-9, 'errSeries ' + k));
+    }
+    // heuristic means quoted on the page: coin-flip roundings give −1/2 for A061419 and ±1/10 for |A333588|
+    const g = (r, m) => { let x = 0; for (let k = 0; k < 200; k++) x += m(k) * (2 / 3) ** (k + 1); return x; };
+    ok(Math.abs(g(0, () => -0.25) + 0.5) < 1e-12); ok(Math.abs(g(0, k => k % 2 ? -0.25 : 0.25) - 0.1) < 1e-12);
+    const sum = Array.from(E[1].slice(1)).reduce((a, b) => a + b, 0); ok(Math.abs(sum - 1004.683) < 1e-3); ok(Math.sqrt(2000 / 12) > 12.9 && Math.sqrt(2000 / 12) < 13); }
   eq(S.errExact(2n, 1, 1), 0.5); eq(S.errExact(3n, 1, 2), 0.75); eq(S.errExact(1n, 1, 0), 0);
 }
 // --- 04: fractional parts of the curves behind the iterated roundings.
