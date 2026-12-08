@@ -465,3 +465,12 @@ const plain=drawn('spiralGap');assert.ok(plain.includes('#5f7fb8')&&plain.includ
 assert.equal(E('spiralGapLegend').hidden,true);assert.equal(E('archGapLegend').hidden,true);
 E('sacksEuler').checked=true;E('spiralCurve').checked=true;delete context2d.fillRect;}
 console.log('Passed: distance coloring on the spirals.');
+
+// Section 06: every spiral has a title and its own legend.
+{const E=id=>elements.get(id),h=readFileSync(new URL('./index.html',import.meta.url),'utf8');
+for(const t of ['Sacks spiral','A338227 spiral','Archimedean prime spiral'])assert.ok(h.includes(`<div class="spiral-title">${t}</div>`),t);
+E('spiralColor').value='n';E('spiralColor').onchange();assert.equal(E('spiralLegendYes').textContent,'● Prime index n');assert.equal(E('spiralLegendNo').textContent,'● Non-prime index n');
+E('spiralColor').value='a';E('spiralGap').value='gapPrev';E('spiralGap').onchange();assert.equal(E('spiralLegendYes').textContent,'● Prime output a(n)');assert.equal(E('spiralLegendNo').hidden,true);
+E('spiralGap').value='all';E('spiralGap').onchange();assert.equal(E('spiralLegendNo').hidden,false);
+E('archAll').checked=true;E('archAll').onchange();assert.equal(E('archLegendNo').hidden,false);E('archAll').checked=false;E('archAll').onchange();assert.equal(E('archLegendNo').hidden,true);}
+console.log('Passed: spiral titles and legends.');
