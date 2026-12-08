@@ -105,3 +105,5 @@ The stretch table, the residue counts per stretch against the prediction, the li
 prime(n)" sequences, and a plain verdict on how much structure is the sequence's own.
 
 The page opens with four pictures: the terms coloured by modulus, a dial with one ring of residues per modulus, a heat map of the step from one term to the next for a chosen modulus, and a mosaic of the terms in order.
+
+Section 07 also draws A350493 wrapped around a circle: n at angle a(n)/n of a turn, which joins the teeth of the plot into one spiral, one turn for each value of q (radius ln n, √n or n).
