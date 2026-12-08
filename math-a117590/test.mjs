@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
-vm.runInContext(shared + '\n;globalThis.S={mahlerOrbit,mahlerLife,log10Big,isPrime,primeRun,A117590_LISTED,A333588_LISTED,fdiv,cdiv,tables,fracParts,fracIter,errSeries,uniformStats,ratio,devIter,devExact,errExact,limitDigits,floorLimit,waringExceptions};', sandbox);
+vm.runInContext(shared + '\n;globalThis.S={mahlerOrbit,mahlerLife,log10Big,isPrime,primeRun,A117590_LISTED,A333588_LISTED,fdiv,cdiv,tables,fracParts,fracIter,errSeries,lagCorr,uniformStats,ratio,devIter,devExact,errExact,limitDigits,floorLimit,waringExceptions};', sandbox);
 const S = sandbox.S;
 const text = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, '');
 const quoted = s => assert.ok(text.includes(s), `page quotes "${s}"`);
@@ -145,6 +145,10 @@ quoted('c = 1.41142268846…'); quoted('1.41142268846460705752...');
     const sum = Array.from(E[1].slice(1)).reduce((a, b) => a + b, 0); ok(Math.abs(sum - 1004.683) < 1e-3); ok(Math.sqrt(2000 / 12) > 12.9 && Math.sqrt(2000 / 12) < 13); }
   for (const k of [0, 1, 2, 3]) { const E = S.errSeries(k, 100000), mid = k < 2 ? 0.5 : k === 2 ? -0.5 : 0; let t = 0, worst = 0; for (let n = 1; n <= 100000; n++) { t += E[n] - mid; if (n >= 60) worst = Math.max(worst, Math.abs(t) / Math.sqrt(n / 12)); } ok(worst < 3.2, 'centred total within 3.2·√(n/12)'); }
   quoted('never exceeds 3.2 times');
+  { const M = 100000, c = (k, j) => S.lagCorr(S.errSeries(k, M), M, j).toFixed(3);
+    eq([1, 2, 3].map(j => c(4, j)).join(), '0.663,0.440,0.291'); eq([1, 2, 3].map(j => c(7, j)).join(), '0.668,0.446,0.297');
+    eq([1, 2].map(j => c(0, j)).join(), '0.168,0.030'); eq([1, 2, 3, 4].map(j => c(6, j)).join(), '0.390,0.538,0.081,0.332');
+    quoted('0.663, 0.440, 0.291'); quoted('0.668, 0.446, 0.297'); quoted('0.390, 0.538, 0.081, 0.332'); ok(Math.abs((2 / 3) ** 3 - 0.296) < 5e-4); }
   eq(S.errExact(2n, 1, 1), 0.5); eq(S.errExact(3n, 1, 2), 0.75); eq(S.errExact(1n, 1, 0), 0);
 }
 // --- 04: fractional parts of the curves behind the iterated roundings.
