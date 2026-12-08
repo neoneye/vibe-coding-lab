@@ -213,8 +213,9 @@ const tipAt=n=>{const d=evaluate(`data[${n}-2]`);const pt=evaluate(`({x:landMeta
   elements.get('land').onpointermove({clientX:pt.x,clientY:pt.y});return d};
 let d=tipAt(997);
 assert.equal(elements.get('landTip').hidden,false);
-assert.match(elements.get('landTip').innerHTML,new RegExp(`n</span> 997<br><span>a\\(n\\)</span> ${d.a}<br>`));
-assert.match(elements.get('landTip').innerHTML,d.prime?/>prime</:/>not prime</);
+// Two lines, each with its verdict: "n = 997 prime" and "a(n) = … prime / not prime".
+assert.match(elements.get('landTip').innerHTML,new RegExp(`^<span>n =</span> 997 <b class="tip-verdict gold">prime</b><br><span>a\\(n\\) =</span> ${d.a} <b class="tip-verdict ${d.prime?'gold">prime':'blue">not prime'}</b><br><span>x</span>`));
+assert.doesNotMatch(elements.get('landTip').innerHTML,/ is</);
 // The hovered point is ringed: the marker sits exactly on its plotted position.
 {const pt=evaluate('({x:landMeta.X(997),y:landMeta.Y(val(data[995],"raw"))})');
 assert.equal(elements.get('landMark').hidden,false);
@@ -279,7 +280,7 @@ elements.get('spiralColor').value='a';elements.get('spiralColor').onchange();
 for(const id of ['spiralTip','sacksTip','spiralMark','sacksMark'])elements.get(id).style??={};
 elements.get('spiralCanvas').onpointermove({clientX:ax,clientY:ay});
 assert.equal(elements.get('spiralTip').hidden,false);
-assert.match(elements.get('spiralTip').innerHTML,/n<\/span> 2,000<br>/);
+assert.match(elements.get('spiralTip').innerHTML,/^<span>n =<\/span> 2,000 <b class="tip-verdict blue">not prime<\/b><br><span>a\(n\) =<\/span> /);
 assert.equal(elements.get('spiralMark').hidden,false);assert.equal(elements.get('spiralMark').style.left,ax+'px');
 elements.get('sacksCanvas').onpointermove({clientX:evaluate('sacksXY(1601,sacksMeta)')[0],clientY:evaluate('sacksXY(1601,sacksMeta)')[1]});
 assert.match(elements.get('sacksTip').innerHTML,/k<\/span> 1,601 /);
