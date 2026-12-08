@@ -1,0 +1,67 @@
+# A340649: (n·prime(n+1)) mod prime(n)
+
+OEIS: https://oeis.org/A340649
+
+Status: not started. This file is the brief for the investigation.
+
+## Definition
+
+`a(n) = (n · prime(n+1)) mod prime(n)`.
+
+Related entries by the same author: A343496 ("First point of the straight lines in A340649", with Jamie Morken)
+and A340128, `(n · prime(n)) mod prime(n+1)`.
+
+## Background
+
+Simon Strandgaard submitted this sequence to the OEIS in 2020–2021 as an experiment, without knowing what
+structure it had. The goal is to find out what the sequence actually is, and to say so plainly.
+
+A finished example of this kind of investigation is [`math-a338227/`](../math-a338227/). That page showed that
+A338227, `floor(n²/2) mod floor(√x)`, is a rotation by √2 rounded to integers, with a closed form through the
+norm form `2n² − h²`. Read its "In short" paragraph and section 07 before starting; reuse its approach, not its
+conclusions.
+
+## How to work
+
+- Fetch the OEIS entry first: `https://oeis.org/search?q=id:A340649&fmt=json` gives the name, data, comments,
+  formulas and cross-references. Check your own implementation against the listed terms before anything else.
+- Search the OEIS for the derived sequences you find (differences, quotients, the positions of special values).
+  For A338227 the "new" golden counterpart turned out to be an existing bare entry, A005752.
+- Label every statement as proved, computed (say up to which n) or heuristic. Do not write a positive sales
+  pitch: if the sequence is a known object in disguise, say that first.
+- When there is something worth showing, build one self-contained `index.html` in this folder with a `test.mjs`
+  that recomputes every number quoted on the page. Follow the repository's `CLAUDE.md` (meta description,
+  `screenshot1.*`, `gallery-tags.yaml` with the `math` tag, README line, `python3 build_gallery.py`, browser
+  check before committing).
+- Numbers above 2^53 need BigInt.
+
+## Why it looks interesting
+
+`prime(n+1) = prime(n) + g(n)` with g the prime gap, so `a(n) = (n · g(n)) mod prime(n)`. The average gap is
+about `prime(n)/n`, so `n · g(n)` is of the same size as the modulus. The plot has the OEIS "look" keyword and
+breaks into straight lines.
+
+## Hypotheses (not checked)
+
+1. Each visible line is one pair (g, k): `a(n) = n·g − k·prime(n)` with a fixed gap g and a fixed number of
+   wraps k. Locally prime(n) is close to linear in n, which is why the pieces look straight.
+2. The sequence is therefore the prime gaps in disguise: given n and a(n), the gap can be recovered, at least
+   when few (g, k) pairs are possible.
+3. A340128 is the mirror image: `n·prime(n) ≡ −n·g(n) (mod prime(n+1))`.
+4. A343496 lists where each line starts, so it should be expressible through the first occurrence of each gap
+   size and the points where `n·g` crosses a multiple of prime(n).
+
+## Questions to answer
+
+- Confirm or correct hypothesis 1, and give the exact rule for which (g, k) lines exist in a given range of n.
+- Can g(n) always be recovered from (n, a(n))? If not, when is it ambiguous?
+- What is the distribution of `a(n)/prime(n)`? It is `frac(n·g(n)/prime(n))`; compare it with what the known
+  distribution of normalised prime gaps predicts.
+- Does A343496 follow from known sequences (first occurrences of prime gaps, maximal gaps)? Search the OEIS.
+- Is there anything here that is not a restatement of prime-gap statistics? Say so plainly if there is not.
+
+## Done when
+
+A statement of the line structure with its rule, a plot coloured by gap size that makes the rule visible, the
+relation to A340128 and A343496 written out, and an honest verdict on whether the sequence carries information
+beyond the gaps.
