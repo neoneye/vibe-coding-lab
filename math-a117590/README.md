@@ -16,6 +16,13 @@ The rest of this file is the original brief.
   for even n and `+ 3/5` for odd n, with c = 1.41142268846460705752... defined by the sequence. It is the
   orbit of −1 under `x → floor(−3x/2)`. Not in the OEIS in another form (absolute values and differences
   searched).
+- The difference `d(n) = |A333588(n)| − A117590(n)` is 0, 0, 0, 0, 0, 0, 1, 1, 2, 4, 6, 10, 15, 22, 34, ...
+  It equals `(c − 4/3)·(3/2)^n + r(n)` with −8/5 < r(n) < 3/5. For 8 ≤ n ≤ 26 it is within 1 of
+  A117590(n−7), which is a coincidence ((c − 4/3)·(3/2)^7 = 1.33423 ≈ 4/3), not a law. Not in the OEIS.
+- [`lean/A117590.lean`](lean/A117590.lean) proves the identities, the parity statement, the step
+  correction, the alternating recurrence of A333588 and a finite form of its bounds, in core Lean
+  (`lean A117590.lean`, no Mathlib).
+- Checked in Chromium and in Firefox (headless).
 - Section 07 of the page has edits that could be proposed to the OEIS.
 
 ## Definition

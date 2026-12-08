@@ -121,4 +121,24 @@ quoted('c = 1.41142268846…'); quoted('1.41142268846460705752...');
   for (let x = -5n; x <= 5n; x++) ok(floorNeg(x) !== -1n, 'no integer maps to −1');
   eq((1 + 2 / 3 - 4 / 9) / 3, 11 / 27); quoted('11/27');
 }
+// --- 05: the difference d(n) = |A333588(n)| − A117590(n).
+{
+  const d = tNeg.map((t, n) => n ? t - T.a[n] : 0n);
+  assert.deepEqual(Array.from(d.slice(1, 21), Number), [0, 0, 0, 0, 0, 0, 1, 1, 2, 4, 6, 10, 15, 22, 34, 51, 77, 115, 173, 259]);
+  quoted('0, 0, 0, 0, 0, 0, 1, 1, 2, 4, 6, 10, 15, 22, 34');
+  eq(3 * 16 / 2, 24); eq(Math.ceil(2 * 1.5 ** 6), 23); quoted('22.78');
+  for (let n = 1; n <= N; n++) {
+    eq(T.neg[n] + (n % 2 ? T.a[n] : -T.a[n]), n % 2 ? -d[n] : d[n], 'signed forms');
+    if (n >= 3) { const r = S.devIter(d, n, 2600); ok(r > -1.6 && r < 0.6, 'remainder bound'); }
+    if (n < N) ok(d[n + 1] >= d[n], 'd never decreases');
+  }
+  const dc = S.limitDigits(d[2600], 2600, 20);
+  eq(dc, '0.07808935513127372419'); ok(html.includes("0.0781·(3/2)"));
+  ok(Math.abs(Number(dc) - (Number(c60) - 4 / 3)) < 1e-15);
+  ok(Math.abs(Number(dc) / (4 / 3) - 0.0586) < 5e-4 && Math.abs(Number(dc) / Number(c60) - 0.0553) < 5e-4); // "about 5.9 %" of A117590
+  eq((Number(dc) * 1.5 ** 7).toFixed(5), '1.33423');
+  const near = []; for (let n = 8; n <= 60; n++) { const g = d[n] - T.a[n - 7]; if (n <= 25) ok(g === 0n || g === -1n); if (g === 0n) near.push(n); }
+  assert.deepEqual(near, [17, 19, 22, 23, 24, 25]); eq(d[26] - T.a[19], 1n); eq(d[27] - T.a[20], 2n);
+  console.log(`difference: d(40) − A117590(33) = ${d[40] - T.a[33]}, d(60) − A117590(53) = ${d[60] - T.a[53]}`);
+}
 console.log(`ok: ${checks} checks`);
