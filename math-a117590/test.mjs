@@ -129,9 +129,10 @@ quoted('c = 1.41142268846…'); quoted('1.41142268846460705752...');
   eq(3 * 16 / 2, 24); eq(Math.ceil(2 * 1.5 ** 6), 23); quoted('22.78');
   for (let n = 1; n <= N; n++) {
     eq(T.neg[n] + (n % 2 ? T.a[n] : -T.a[n]), n % 2 ? -d[n] : d[n], 'signed forms');
-    if (n >= 3) { const r = S.devIter(d, n, 2600); ok(r > -1.6 && r < 0.6, 'remainder bound'); }
+    if (n >= 3) { const r = S.devIter(d, n, 2600); ok(r > -1.6 && r < 0.6, 'remainder bound'); ok(n % 2 ? r > -1.4 && r < 0.6 : r > -1.6 && r < 0.4, 'remainder bound by parity'); }
     if (n < N) ok(d[n + 1] >= d[n], 'd never decreases');
   }
+  quoted('(−7/5, 3/5)'); quoted('(−8/5, 2/5)'); ok(html.includes('the band centres are −0.4 and −0.6'));
   const dc = S.limitDigits(d[2600], 2600, 20);
   eq(dc, '0.07808935513127372419'); ok(html.includes("0.0781·(3/2)"));
   ok(Math.abs(Number(dc) - (Number(c60) - 4 / 3)) < 1e-15);
