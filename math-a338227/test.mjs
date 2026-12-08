@@ -242,8 +242,14 @@ vm.runInContext('__dots.length=0',sandbox);
 elements.get('filter').value='prime';elements.get('mode').oninput();
 dots=evaluate('__dots.map(d=>[d[0],d[1]])');
 assert.equal(dots.length,53,'53 primes from 2 to 250');
+// The counters follow the coloring: 53 prime indices among the 249 terms n = 2..250.
+assert.equal(elements.get('countTag').textContent,'Prime indices n');
+assert.equal(elements.get('count').textContent,'53 / 249');
+assert.equal(elements.get('density').textContent,(100*53/249).toFixed(2)+'%');
 elements.get('colorBy').value='a';elements.get('filter').value='all';elements.get('colorBy').oninput();
 assert.equal(elements.get('landLegendYes').textContent,'● Prime output a(n)');
+assert.equal(elements.get('countTag').textContent,'Prime-valued terms');
+assert.equal(elements.get('count').textContent,evaluate('data.filter(d=>d.prime).length')+' / 249');
 elements.get('overlay').checked=true;
 console.log('Passed: color by prime index n.');
 
@@ -305,3 +311,13 @@ assert.match(elements.get('landNote').innerHTML,/128 of 408/);
 assert.doesNotMatch(elements.get('landNote').innerHTML,/groups of/);
 elements.get('mode').value='raw';elements.get('mode').oninput();
 console.log('Passed: unskewed mirror note.');
+
+// Section 07: the exact parity-branch deviation a(n)/m − {n√2} = (r² + 2(h mod 2)r + (h mod 2) − 2(n mod 2))/(4m).
+{const worst=evaluate(`(()=>{let w=0;for(const d of data){if(d.a===0)continue;const h=Math.floor(d.n*S),r=d.n*S-h;
+  const rhs=(r*r+2*(h%2)*r+(h%2)-2*(d.n%2))/(4*d.m);w=Math.max(w,Math.abs(d.a/d.m-r-rhs)*d.m)}return w})()`);
+assert.ok(worst<1e-6,`parity-branch formula (${worst})`);
+const html=readFileSync(new URL('./index.html',import.meta.url),'utf8');
+assert.match(html,/What the unskewed view and the spirals add/);
+// q = 12 rows hold n ≡ 5k (mod 12), since 17·5 ≡ 1.
+for(let k=0;k<12;k++)assert.equal((17*((5*k)%12))%12,k);}
+console.log('Passed: parity-branch deviation formula.');
