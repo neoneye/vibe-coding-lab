@@ -257,6 +257,7 @@ window.SE = window.SE || {};
         match.round++;
         var hm = SE.terrain.generate(W, H, Math.random);
         var strata = SE.terrain.strata(hm, H, Math.random);
+        hm.strata = strata; // what digs, digs through the layers
         var n = match.slots.length;
         var tanks = match.slots.map(function (slot, i) {
             var margin = 90;
@@ -338,6 +339,26 @@ window.SE = window.SE || {};
         game.wind += (g.target - game.wind) * Math.min(1, dt * 0.9);
     }
 
+    var MAGMA_BURN = 15; // hit points a turn in the magma costs
+
+    // The drive out of the magma, the shorter way; null when there is none
+    // (stuck by a wall, a tank or the fuel).
+    function magmaEscape(tank) {
+        var best = null;
+        [-1, 1].forEach(function (dir) {
+            var p = SE.drive.plan(tank, dir, game.hm, game.tanks);
+            for (var i = 0; i < p.steps.length; i++) {
+                if (!SE.terrain.inMagma(game.hm, p.steps[i].x)) {
+                    // a little further, so the whole tank is out
+                    var n = Math.min(p.steps.length, i + 1 + 8);
+                    if (!best || n < best.n) best = { plan: p, n: n };
+                    break;
+                }
+            }
+        });
+        return best && SE.drive.take(best.plan, best.n);
+    }
+
     function beginTurn() {
         var n = game.tanks.length;
         for (var k = 1; k <= n; k++) {
@@ -351,6 +372,21 @@ window.SE = window.SE || {};
         game.currentTarget = null;
         game.move = null;
         var tank = currentTank();
+        // magma burns a tank sitting in it, at the start of each of its turns,
+        // which gives it the turn to drive out
+        if (SE.terrain.inMagma(game.hm, tank.x)) {
+            tank.hp = Math.max(0, tank.hp - MAGMA_BURN);
+            addFloat(tank, MAGMA_BURN, 'magma');
+            SE.fx.sparks(tank.x, tank.y + 6, 14, 120);
+            SE.audio.playPop();
+            if (tank.hp === 0) {
+                tank.alive = false;
+                announceDeaths();
+                game.phase = 'post';
+                game.postTimer = 1.2;
+                return;
+            }
+        }
         if (tank.frozen > 0) {
             tank.frozen--;
             tank.thawed = true;
@@ -367,7 +403,8 @@ window.SE = window.SE || {};
             banner(tank.name + ' (AI) thinking…', 1000);
         } else {
             game.phase = 'aim';
-            banner(tank.name + ' — your turn', 1400);
+            banner(tank.name + (SE.terrain.inMagma(game.hm, tank.x)
+                ? ' — in the magma! Drive out (MOVE)' : ' — your turn'), 1800);
         }
     }
 
@@ -378,6 +415,15 @@ window.SE = window.SE || {};
         var target = enemies.reduce(function (a, b) {
             return Math.abs(a.x - me.x) < Math.abs(b.x - me.x) ? a : b;
         });
+        // out of the magma first, if it can
+        if (SE.terrain.inMagma(game.hm, me.x)) {
+            var escape = magmaEscape(me);
+            if (escape) {
+                banner(me.name + ' climbs out of the magma', 1300);
+                driveAlong(escape);
+                return;
+            }
+        }
         var lastMiss = (me.lastMiss && me.lastMiss.targetName === target.name)
             ? me.lastMiss : null;
         var plan = SE.ai.planShot(
@@ -1537,7 +1583,7 @@ window.SE = window.SE || {};
         canvas = document.getElementById('canvas');
         ctx = canvas.getContext('2d');
         menuTerrain = SE.terrain.generate(W, H, Math.random);
-        menuStrata = SE.terrain.strata(menuTerrain, H, Math.random);
+        menuStrata = menuTerrain.strata = SE.terrain.strata(menuTerrain, H, Math.random);
         fitToViewport();
         window.addEventListener('resize', fitToViewport);
         initClouds();
@@ -1549,7 +1595,9 @@ window.SE = window.SE || {};
         requestAnimationFrame(frame);
     }
 
-    SE.game = { init: init, barrelColorAt: barrelColorAt };
+    // state() hands the running round to the console and to test scripts
+    // (screenshots of situations that are rare in play, such as a pool of magma)
+    SE.game = { init: init, barrelColorAt: barrelColorAt, state: function () { return game; } };
 
     if (typeof document !== 'undefined') {
         if (document.readyState === 'loading') {

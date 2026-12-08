@@ -45,6 +45,7 @@ window.SE = window.SE || {};
     // tank would lose, and as .frozen which ones would miss a turn.
     function trial(tanks, me, angle, power, weapon, wind, hm, W, H) {
         var w = { hm: Float64Array.from(hm), tanks: tanks.map(copyTank), wind: wind, W: W, H: H };
+        w.hm.strata = hm.strata; // the copy digs through the same layers
         var shooter = w.tanks[me];
         shooter.angle = angle;
         shooter.power = power;

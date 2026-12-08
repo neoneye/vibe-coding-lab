@@ -72,6 +72,32 @@ check('dirt raises surface', afterCarve - hm[400] > 35);
     }
     check('strata: top soil, then the middle layer, then magma, under every column', ok);
 }
+{
+    // flat ground at 300, the middle layer from 320, magma from 450
+    const layered = () => {
+        const g = new Float64Array(200).fill(300);
+        g.strata = { mid: new Float64Array(200).fill(320), deep: new Float64Array(200).fill(450) };
+        return g;
+    };
+    const plain = new Float64Array(200).fill(300);
+    SE.terrain.carve(plain, 100, 300, 40, 600);
+    const hard = layered();
+    SE.terrain.carve(hard, 100, 300, 40, 600);
+    // 40 px of digging: 20 of soil at full rate, 20 of the middle layer at half
+    check('soil digs fully: a plain crater is 40 deep', Math.abs(plain[100] - 340) < 1e-9);
+    check('the middle layer digs at half rate (crater 30 deep, not 40)', Math.abs(hard[100] - 330) < 1e-9);
+    const deep = layered();
+    SE.terrain.carve(deep, 100, 500, 200, 600);
+    check('magma does not dig: a crater stops on it', deep[100] === 450 && SE.terrain.inMagma(deep, 100));
+    check('soil above the magma is not in it', !SE.terrain.inMagma(layered(), 100));
+    const tw = layered();
+    for (let i = 0; i < 1000; i++) SE.terrain.dig(tw, 50, 5, 600);
+    check('a digger (twister, black hole, sunbeam) stops on the magma too', tw[50] === 450);
+    const sunk = layered();
+    sunk[60] = 480; // already deeper than the magma: it stays
+    SE.terrain.dig(sunk, 60, 5, 600);
+    check('a column already deeper than the floor is not raised', sunk[60] === 480);
+}
 
 // --- physics ---
 const flat = new Float64Array(960).fill(550);

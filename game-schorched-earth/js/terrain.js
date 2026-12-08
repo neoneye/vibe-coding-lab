@@ -63,11 +63,42 @@ window.SE = window.SE || {};
             var top = cy - half;
             var bottom = cy + half;
             var removed = bottom - Math.max(top, hm[x]);
-            if (removed > 0) {
-                hm[x] = hm[x] + removed;
-                if (floorY !== undefined) hm[x] = Math.min(hm[x], floorY);
-            }
+            if (removed > 0) dig(hm, x, removed, floorY === undefined ? Infinity : floorY);
         }
+    }
+
+    // The layers under the ground (see strata) ride along on the heightmap as
+    // hm.strata, so whatever digs sees them; without them it is all soil.
+    var MIDDLE_HARDNESS = 0.5; // the middle layer digs at this rate of soil
+
+    // How deep column x can be dug: floorY, or the magma, which is liquid
+    // and does not dig.
+    function floorAt(hm, x, floorY) {
+        var st = hm.strata;
+        return st ? Math.min(floorY, st.deep[x]) : floorY;
+    }
+
+    // Lower column x by `amount` of soil's worth of digging: the top soil
+    // goes at full rate, the middle layer at MIDDLE_HARDNESS, and nothing
+    // digs below floorAt (a column already deeper stays where it is).
+    function dig(hm, x, amount, floorY) {
+        var y = hm[x], st = hm.strata;
+        if (st) {
+            var soil = Math.max(0, Math.min(amount, st.mid[x] - y));
+            y += soil + (amount - soil) * MIDDLE_HARDNESS;
+        } else {
+            y += amount;
+        }
+        var floor = floorAt(hm, x, floorY);
+        if (hm[x] < floor) hm[x] = Math.min(y, floor);
+    }
+
+    // Is the ground under column x the magma?
+    function inMagma(hm, x) {
+        var st = hm.strata;
+        if (!st) return false;
+        var c = Math.max(0, Math.min(hm.length - 1, Math.round(x)));
+        return hm[c] >= st.deep[c] - 0.5;
     }
 
     // Pile a half-disc mound of dirt centered on column cx.
@@ -129,5 +160,8 @@ window.SE = window.SE || {};
         return { mid: mid, deep: deep };
     }
 
-    SE.terrain = { generate: generate, carve: carve, addDirt: addDirt, strata: strata };
+    SE.terrain = {
+        generate: generate, carve: carve, addDirt: addDirt, strata: strata,
+        dig: dig, floorAt: floorAt, inMagma: inMagma, MIDDLE_HARDNESS: MIDDLE_HARDNESS
+    };
 })(window.SE);

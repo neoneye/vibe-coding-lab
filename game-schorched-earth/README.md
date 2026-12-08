@@ -102,9 +102,14 @@ drift with it: the faster they move, the stronger the wind, and they turn when
 it does.
 
 Terrain is fully destructible; tanks undermined by a blast fall and take fall
-damage. The ground has three layers: the top soil, a darker layer under it that
-follows the hills, and glowing magma near the bottom. A deep crater shows the
-layer it reached; all three dig alike.
+damage. The ground has three layers:
+
+- **Top soil**: digs as it always has.
+- **The darker middle layer**, which follows the hills, is harder: blasts and
+  diggers (twister, black hole, sunbeam) take it at half the rate.
+- **Magma** near the bottom is liquid and does not dig: a crater that reaches
+  it ends in a glowing pool. A tank sitting in magma loses 15 HP at the start
+  of each of its turns, so drive out (the AI does, when the slope lets it).
 
 ## Music
 

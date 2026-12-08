@@ -347,7 +347,7 @@ window.SE = window.SE || {};
         if (hz.strength > 0) {
             for (var c = col(w, hz.x - BEAM.width * 2); c <= col(w, hz.x + BEAM.width * 2); c++) {
                 var g = Math.exp(-Math.pow((c - hz.x) / BEAM.width, 2));
-                w.hm[c] = Math.min(w.H - 4, w.hm[c] + BEAM.cut * g * hz.strength * dt);
+                SE.terrain.dig(w.hm, c, BEAM.cut * g * hz.strength * dt, w.H - 4);
             }
             w.tanks.forEach(function (t) {
                 if (!t.alive) return;

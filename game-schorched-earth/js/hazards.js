@@ -228,7 +228,7 @@ window.SE = window.SE || {};
         var last = QUAKE.reach / QUAKE.speed + QUAKE.shake;
         var end = hz.t >= last;
         for (var x = 0; x < w.hm.length; x++) {
-            w.hm[x] = Math.min(w.H, end ? hz.after[x] : quakeGround(hz, x, hz.t));
+            w.hm[x] = Math.min(SE.terrain.floorAt(w.hm, x, w.H), end ? hz.after[x] : quakeGround(hz, x, hz.t));
         }
         ride(w);
         w.tanks.forEach(function (t) {
@@ -278,7 +278,7 @@ window.SE = window.SE || {};
             if (hz.x < 0 || hz.x > w.W - 1) { hz.x = clamp(hz.x, 0, w.W - 1); hz.t = Math.max(hz.t, life); }
             for (var c = col(w, hz.x - 24); c <= col(w, hz.x + 24); c++) {
                 var g = 1 - Math.pow((c - hz.x) / 24, 2);
-                if (g > 0) w.hm[c] = Math.min(w.H, w.hm[c] + TWISTER.dig * g * hz.strength * dt);
+                if (g > 0) SE.terrain.dig(w.hm, c, TWISTER.dig * g * hz.strength * dt, w.H);
             }
             ride(w);
             w.tanks.forEach(function (t) {
@@ -333,7 +333,7 @@ window.SE = window.SE || {};
         var s = hz.strength;
         for (var c = col(w, hz.x - HOLE.dig); c <= col(w, hz.x + HOLE.dig); c++) {
             var g = 1 - Math.pow((c - hz.x) / HOLE.dig, 2);
-            if (g > 0) w.hm[c] = Math.min(w.H - 4, w.hm[c] + HOLE.digRate * g * g * s * dt);
+            if (g > 0) SE.terrain.dig(w.hm, c, HOLE.digRate * g * g * s * dt, w.H - 4);
         }
         var want = Math.min(hz.y0, w.hm[col(w, hz.x)] - HOLE.hover);
         hz.y = Math.max(hz.y, Math.max(want, w.hm[col(w, hz.x)] - HOLE.hover)); // sinks along with the ground
