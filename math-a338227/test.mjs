@@ -511,3 +511,17 @@ console.log('Passed: curve dropdown on the three spirals.');
 // Section 01: the A338227 spiral colors by prime index n by default, so all three spirals highlight the same primes.
 assert.ok(readFileSync(new URL('./index.html',import.meta.url),'utf8').includes('<select id="spiralColor"><option value="n" selected>n is prime</option>'));
 console.log('Passed: spiral default coloring.');
+
+// Section 01: nearest-neighbour evenness figures quoted in "How evenly the points are spread".
+{const N=10000,h=readFileSync(new URL('./index.html',import.meta.url),'utf8');
+const stats=(pts,linear)=>{const cell=0.02,g=new Map(),key=(a,b)=>a*100000+b;
+  pts.forEach(([x,y],i)=>{const k=key(Math.floor(x/cell),Math.floor(y/cell));(g.get(k)??g.set(k,[]).get(k)).push(i)});
+  const v=[];pts.forEach(([x,y],i)=>{const r=Math.hypot(x,y);if(!(r>.5&&r<.9))return;let best=9;const cx=Math.floor(x/cell),cy=Math.floor(y/cell);
+    for(let a=cx-2;a<=cx+2;a++)for(let b=cy-2;b<=cy+2;b++)for(const j of g.get(key(a,b))??[])if(j!==i)best=Math.min(best,Math.hypot(pts[j][0]-x,pts[j][1]-y));
+    v.push(best/Math.sqrt(linear?2*Math.PI*r/N:Math.PI/N))});
+  const m=v.reduce((a,b)=>a+b)/v.length,sd=Math.sqrt(v.reduce((a,b)=>a+(b-m)**2,0)/v.length);return [m.toFixed(2),Math.round(100*sd/m)+'%']};
+const polar=(r,t)=>[r*Math.cos(t),r*Math.sin(t)],ks=Array.from({length:N},(_,i)=>i+1),phi=(1+Math.sqrt(5))/2;
+const a338=ks.slice(1).map(n=>{const d=evaluate(`(()=>{const d=exact(${n});return [d.m,d.a]})()`);return polar(d[0]/(N/Math.SQRT2),2*Math.PI*d[1]/d[0])});
+for(const [name,pts,linear] of [['A338227',a338,true],['Sacks',ks.map(k=>polar(Math.sqrt(k/N),2*Math.PI*Math.sqrt(k))),false],['Archimedean',ks.map(k=>polar(k/N,k)),true],['Golden-ratio turn, for reference (not drawn)',ks.map(k=>polar(k/N,2*Math.PI*k*phi)),true]]){
+  const [m,cv]=stats(pts,linear);assert.match(h,new RegExp(`<tr><td>${name.replace(/[()]/g,'\\$&')}</td><td>[^<]*</td><td>${m}</td><td>${cv}</td></tr>`),`${name}: ${m}, ${cv}`)}}
+console.log('Passed: evenness of the three spirals.');
