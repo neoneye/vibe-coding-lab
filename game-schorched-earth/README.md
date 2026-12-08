@@ -32,7 +32,9 @@ Open `index.html` in any modern browser. That's it.
 | F | Fullscreen |
 | Esc | Leave fullscreen, else quit to menu |
 
-The HUD buttons mirror everything for mouse play.
+The HUD buttons mirror everything for mouse play. The bar at the bottom shows
+the power from weak to strong, for players who don't read numbers yet; tap or
+drag along it to set the power.
 
 ## Moving
 

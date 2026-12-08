@@ -822,6 +822,22 @@ window.SE = window.SE || {};
         holdRepeat('btnPowerDown', function () {
             currentTank().power = Math.max(5, currentTank().power - 1);
         });
+        // the power bar: tap or drag along it to set the power (5..100)
+        var powerTrack = document.getElementById('powerTrack');
+        var powerFromPointer = function (e) {
+            if (!isHumanAiming() || game.move) return false;
+            var r = powerTrack.getBoundingClientRect();
+            var f = (e.clientX - r.left) / r.width;
+            currentTank().power = Math.min(100, Math.max(5, Math.round(f * 100)));
+            return true;
+        };
+        powerTrack.addEventListener('pointerdown', function (e) {
+            e.preventDefault();
+            if (powerFromPointer(e)) powerTrack.setPointerCapture(e.pointerId);
+        });
+        powerTrack.addEventListener('pointermove', function (e) {
+            if (powerTrack.hasPointerCapture(e.pointerId)) powerFromPointer(e);
+        });
         document.getElementById('btnWeaponPrev').addEventListener('click', function () {
             if (isHumanAiming()) currentTank().cycleWeapon(-1);
         });
@@ -1043,6 +1059,8 @@ window.SE = window.SE || {};
         document.getElementById('hudAngle').textContent = moving
             ? Math.abs(Math.round(game.move.offset)) : Math.round(tank.angle);
         document.getElementById('hudPower').textContent = Math.round(tank.power);
+        document.getElementById('powerFill').style.width = tank.power + '%';
+        document.getElementById('powerBar').classList.toggle('usable', aiming && !moving);
         var weapon = tank.weapon();
         var ammo = tank.ammo[weapon.id];
         document.getElementById('hudWeapon').textContent =
