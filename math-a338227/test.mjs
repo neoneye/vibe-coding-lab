@@ -26,7 +26,8 @@ for (const match of html.matchAll(/<(input|select|canvas|[a-z]+)\b([^>]*\bid="([
   elements.set(id, { value, min: attr('min'), max: attr('max'), checked: /\bchecked\b/.test(attrs), textContent: '', innerHTML: '', add() {}, setPointerCapture() {}, getBoundingClientRect: () => ({width: 1000, height: 500, left:0, top:0}), getContext: () => context2d });
 }
 const sandbox = vm.createContext({document: {getElementById: id => elements.get(id), createElement: () => ({getContext: () => context2d})}, window: {addEventListener() {}}, devicePixelRatio: 1, Option: function() {}, console: {...console, assert: (condition, message) => assert.ok(condition, message)}});
-vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], sandbox);
+// The page's own script is the longest one; build_gallery.py adds a one-line folder-address script to the head.
+vm.runInContext([...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).sort((a, b) => b.length - a.length)[0], sandbox);
 
 assert.ok(!html.includes('greenShow') && !html.includes('drawGreen'), 'Unrequested overlays removed');
 assert.match(elements.get('pellInfo').textContent, /u=24, v=17/);
