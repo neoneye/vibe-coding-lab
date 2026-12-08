@@ -654,3 +654,15 @@ E('spiralColor').value='a';E('spiralColor').onchange();assert.equal(E('goldLegen
 E('spiralRadius').value='sqrt';E('spiralRadius').onchange();{const [u,v]=evaluate('goldXY(goldPts[1009-1],goldMeta)');assert.ok(Math.abs(Math.hypot(u-P.cx,v-P.cy)-Math.sqrt(s/P.sMax)*P.R)<1e-9);assert.match(E('goldRad').textContent,/^√s/)}
 E('spiralRadius').value='own';E('spiralRadius').onchange();}
 console.log('Passed: golden integer spiral.');
+
+// Section 06: the histogram has its own number-of-terms picker.
+{const E=id=>elements.get(id);let bars=[];context2d.fillRect=function(x,y,w,h){bars.push(h)};
+for(const N of [1000,100000]){E('histN').value=String(N);bars=[];E('histN').onchange();
+  const bins=Array(20).fill(0);for(let n=2;n<=N;n++){const [m,a]=evaluate(`(()=>{const d=exact(${n});return [d.m,d.a]})()`);bins[Math.min(19,Math.floor(20*a/m))]++}
+  assert.equal(bins.reduce((a,b)=>a+b),N-1);
+  assert.equal(E('histNote').textContent,`${(N-1).toLocaleString()} terms, n = 2 to ${N.toLocaleString()}, in 20 bins. Yellow line: an equal share per bin, ${((N-1)/20).toLocaleString()}. Fullest bin ${Math.max(...bins).toLocaleString()}, emptiest ${Math.min(...bins).toLocaleString()}.`);
+  assert.ok(bars.length>=20);}
+// Independent of section 02's Maximum index.
+E('limit').value='250';E('limit').onchange();assert.match(E('histNote').textContent,/^99,999 terms/);
+E('histN').value='10000';E('histN').onchange();E('limit').value='10000';E('limit').onchange();delete context2d.fillRect;}
+console.log('Passed: histogram term picker.');
