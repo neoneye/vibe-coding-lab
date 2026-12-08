@@ -439,33 +439,36 @@ E('sacksN').value='1000';E('spiralN').value='1000';E('archN').value='600';E('sac
 const primesTo=N=>Array.from({length:N-1},(_,i)=>i+2).filter(isP);
 for(const f of ['gapPrev','gapNext','gapPrev2','gapNext2']){
   // Archimedean: primes k ≤ 600.
-  E('archGap').value=f;assert.equal(tally(drawn('archGap')),tally(primesTo(600).map(k=>colorOf(f,k))),`arch ${f}`);
-  assert.equal(E('archGapLegend').hidden,false);assert.match(E('archGapLegendTitle').textContent,/^Prime k, distance to /);
-  // Sacks + A338227 share one picker; A338227 follows its own "Color yellow when".
+  // All three spirals share one picker; A338227 follows its own "Color yellow when".
   for(const by of ['a','n']){E('spiralColor').value=by;E('spiralGap').value=f;
     const got=drawn('spiralGap'),vals=by==='n'?primesTo(1000):evaluate('spiralPts.filter(d=>d.prime).map(d=>d.a).join()').split(',').map(Number);
-    assert.equal(tally(got),tally([...primesTo(1000),...vals].map(k=>colorOf(f,k))),`sacks+a338 ${f} ${by}`);
+    assert.equal(tally(got),tally([...primesTo(600),...primesTo(1000),...vals].map(k=>colorOf(f,k))),`sacks+a338 ${f} ${by}`);
     assert.match(E('spiralGapLegendTitle').textContent,new RegExp(`A338227: prime ${by==='n'?'index n':'output a\\(n\\)'}, distance to `));}
   assert.equal(/● 8</.test(E('spiralGapLegendKeys').innerHTML),/2$/.test(f));}
 // The next primes past the range are found: 997 → 1009 → 1013.
 assert.equal(evaluate('[sacksMeta.gaps.gapNext[997],sacksMeta.gaps.gapNext2[997],archMeta.gaps.gapNext[599]].join()'),'12,16,2');
 // Tooltips name the neighbouring prime.
 for(const id of ['spiralTip','sacksTip','spiralMark','sacksMark','archTip','archMark'])E(id).style??={};
-E('spiralGap').value='gapPrev';E('spiralGap').onchange();E('archGap').value='gapNext2';E('archGap').onchange();
-let [x,y]=evaluate('sacksXY(883,sacksMeta)');E('sacksCanvas').onpointermove({clientX:x,clientY:y});
-assert.match(E('sacksTip').innerHTML,/k<\/span> 883 .*previous prime<\/span> 881 <span>· distance<\/span> 2/);
-[x,y]=evaluate('archXY(503,archMeta)');E('archCanvas').onpointermove({clientX:x,clientY:y});
+E('spiralGap').value='gapNext2';E('spiralGap').onchange();
+let [x,y]=evaluate('archXY(503,archMeta)');E('archCanvas').onpointermove({clientX:x,clientY:y});
 assert.match(E('archTip').innerHTML,/next next prime<\/span> 521 <span>· distance<\/span> 18/);
+E('spiralGap').value='gapPrev';E('spiralGap').onchange();
+[x,y]=evaluate('sacksXY(883,sacksMeta)');E('sacksCanvas').onpointermove({clientX:x,clientY:y});
+assert.match(E('sacksTip').innerHTML,/k<\/span> 883 .*previous prime<\/span> 881 <span>· distance<\/span> 2/);
 E('spiralColor').value='n';E('spiralColor').onchange();
 [x,y]=evaluate('spiralXY(spiralPts.find(d=>d.n===883),spiralMeta)');E('spiralCanvas').onpointermove({clientX:x,clientY:y});
 assert.match(E('spiralTip').innerHTML,/previous prime<\/span> 881 <span>· distance<\/span> 2/);
 // Back to plain yellow: legends hidden, blue non-primes return on the A338227 spiral.
-E('spiralColor').value='a';E('spiralGap').value='all';E('archGap').value='all';E('archGap').onchange();
+E('spiralColor').value='a';E('spiralGap').value='all';
 const plain=drawn('spiralGap');assert.ok(plain.includes('#5f7fb8')&&plain.includes('#ffda56')&&!plain.includes('#000000'));
-assert.equal(E('spiralGapLegend').hidden,true);assert.equal(E('archGapLegend').hidden,true);
+assert.equal(E('spiralGapLegend').hidden,true);
 E('sacksEuler').checked=true;E('spiralCurve').checked=true;delete context2d.fillRect;}
 console.log('Passed: distance coloring on the spirals.');
 
+// Section 06: one grid holds the three spirals, followed by the comparison table.
+{const h=readFileSync(new URL('./index.html',import.meta.url),'utf8'),g=h.slice(h.indexOf('<div class="grid spiral-grid">'),h.indexOf('<h3>The three spirals compared</h3>'));
+assert.equal(h.split('<div class="grid spiral-grid">').length,2);for(const id of ['sacksCanvas','spiralCanvas','archCanvas'])assert.ok(g.includes(`id="${id}"`),id);
+assert.match(h,/<th><\/th><th>Sacks spiral<\/th><th>A338227 spiral<\/th><th>Archimedean prime spiral<\/th>/);assert.doesNotMatch(h,/main\{max-width/);}
 // Section 06: every spiral has a title and its own legend.
 {const E=id=>elements.get(id),h=readFileSync(new URL('./index.html',import.meta.url),'utf8');
 for(const t of ['Sacks spiral','A338227 spiral','Archimedean prime spiral'])assert.ok(h.includes(`<div class="spiral-title">${t}</div>`),t);
