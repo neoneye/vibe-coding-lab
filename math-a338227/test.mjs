@@ -559,3 +559,8 @@ vm.runInContext('armStart=408',sandbox);E('spiralCurve').value='arm408';E('spira
 E('spiralCurve').value='euler';E('spiralCurve').onchange();E('spiralCanvas').onclick({clientX:cx,clientY:cy});assert.equal(evaluate('armStart'),408);
 vm.runInContext('armStart=24',sandbox);E('spiralN').value='3000';E('spiralN').onchange();delete context2d.arc;}
 console.log('Passed: A338227 arms as curves.');
+
+// Section 01: the "new kind of spiral?" note, and the fact it rests on: √2 and the silver ratio turn alike.
+{const h=readFileSync(new URL('./index.html',import.meta.url),'utf8');assert.ok(h.includes('<h3>Is this a new kind of spiral?</h3>'));
+assert.ok(Math.abs(((1+Math.SQRT2)%1)-(Math.SQRT2%1))<1e-12);}
+console.log('Passed: new-kind-of-spiral note.');
