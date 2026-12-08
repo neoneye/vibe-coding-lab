@@ -3,7 +3,7 @@
 
 A338227: x(n) = ⌊n²/2⌋, a(n) = x(n) mod ⌊√x(n)⌋ for n ≥ 2.
 
-The page `math-a338227/index.html` (section 04) pairs each index n with
+The page `math-a338227/index.html` (section 05) pairs each index n with
 n′ = p·n mod q, where (p, q) is a Pell scale: p² − 2q² = 1. The mirror scales
 q are OEIS A001542 (0, 2, 12, 70, 408, 2378, 13860, 80782, 470832, …) and the
 matching p are OEIS A001541 (1, 3, 17, 99, 577, 3363, 19601, 114243, …).

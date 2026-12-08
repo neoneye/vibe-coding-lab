@@ -205,7 +205,7 @@ assert.equal(114243*71770%80782,8674);
 assert.equal(evaluate('prime(5449)'),true);
 console.log('Passed: mirror example a(71770) = a(8674) = 5449.');
 
-// Section 01 hover tooltip: nearest visible point, its values and primality.
+// Section 02 hover tooltip: nearest visible point, its values and primality.
 elements.get('limit').value='1000';elements.get('limit').onchange();
 const tipAt=n=>{const d=evaluate(`data[${n}-2]`);const pt=evaluate(`({x:landMeta.X(${n}),y:landMeta.Y(val(data[${n}-2],$('mode').value))})`);
   for(const id of ['landTip','landMark'])elements.get(id).style??={};elements.get('landTip').offsetWidth=150;elements.get('landTip').offsetHeight=100;
@@ -229,7 +229,7 @@ assert.equal(elements.get('landMark').hidden,true);
 elements.get('mode').value='raw';
 console.log('Passed: landscape hover tooltip.');
 
-// Section 01 "Color yellow when n is prime": colors and the Yellow-only filter follow the index.
+// Section 02 "Color yellow when n is prime": colors and the Yellow-only filter follow the index.
 elements.get('limit').value='250';elements.get('limit').onchange();
 // Record the dots drawn on the landscape chart.
 vm.runInContext('var __dots=[];var __dot=dot;dot=function(c,x,y,p,r){if(c===landMeta)__dots.push([x,p]);return __dot(c,x,y,p,r)}',sandbox);
@@ -254,14 +254,14 @@ assert.equal(elements.get('count').textContent,evaluate('data.filter(d=>d.prime)
 elements.get('overlay').checked=true;
 console.log('Passed: color by prime index n.');
 
-// Section 06: a(n)/m is the doubled Sacks angle of x(n) = floor(n²/2), within 1/m (circularly).
+// Section 01: a(n)/m is the doubled Sacks angle of x(n) = floor(n²/2), within 1/m (circularly).
 for(let n=4;n<=20000;n++){
   const d=exactFn(n),sacks=(2*(Math.sqrt(d.x)-d.m))%1,diff=Math.abs(((d.a/d.m-sacks)%1+1.5)%1-0.5);
   assert.ok(diff*d.m<=1+1e-6,`Sacks angle n=${n}`);
 }
 console.log('Passed: a(n)/m is the doubled Sacks angle of floor(n²/2).');
 
-// Section 06 spirals: geometry, coloring, overlays and hover.
+// Section 01 spirals: geometry, coloring, overlays and hover.
 evaluate('drawSpirals()');
 // Sacks: squares sit on the ray to the right, half-integers of sqrt on the ray to the left.
 let P=evaluate('sacksMeta');
@@ -286,7 +286,7 @@ elements.get('sacksCanvas').onpointermove({clientX:evaluate('sacksXY(1601,sacksM
 assert.match(elements.get('sacksTip').innerHTML,/k<\/span> 1,601 /);
 console.log('Passed: Sacks spiral and A338227 spiral geometry, coloring and hover.');
 
-// Section 01 unskewed modes: rows at {n·p/q}; prime n use phi(q) rows.
+// Section 02 unskewed modes: rows at {n·p/q}; prime n use phi(q) rows.
 elements.get('limit').value='10000';elements.get('limit').onchange();
 for(const [mode,q,phi,lo] of [['shear12',12,4,1000],['shear70',70,24,3000],['shear408',408,128,3000]]){
   elements.get('mode').value=mode;elements.get('mode').oninput();
@@ -357,7 +357,7 @@ let P=1;const L=1000000,sv=new Uint8Array(L).fill(1);for(let i=3;i<L;i+=2)if(sv[
 assert.ok(Math.abs(P-0.498)<0.001,`local ratio product ${P}`);}
 console.log('Passed: value criterion, wrapped-zero list, parity lemma, mod 8 prime rule.');
 
-// Section 01 Points picker: color primes by distance to the previous / next prime.
+// Section 02 Points picker: color primes by distance to the previous / next prime.
 {const E=id=>elements.get(id);
 E('limit').value='250';E('limit').onchange();E('overlay').checked=false;E('mode').value='raw';
 const want={2:'#ffda56',4:'#75ed91',6:'#ff5d5d'},isP=k=>{if(k<2)return false;for(let f=2;f*f<=k;f++)if(k%f===0)return false;return true};
@@ -403,7 +403,7 @@ E('filter').value='gapPrev';E('filter').oninput();assert.match(E('landLegendGapK
 E('colorBy').value='a';E('filter').value='all';E('filter').oninput();E('colorBy').oninput();E('overlay').checked=true;}
 console.log('Passed: prime-distance coloring in the Points picker.');
 
-// Section 06: the Archimedean prime spiral and its comparison table.
+// Section 01: the Archimedean prime spiral and its comparison table.
 {const E=id=>elements.get(id),html2=readFileSync(new URL('./index.html',import.meta.url),'utf8');
 E('archTip').style??={};E('archMark').style??={};
 const phi=u=>{let c=0;for(let i=0;i<u;i++){let a=i,b=u;while(b)[a,b]=[b,a%b];if(a===1)c++}return c};
@@ -426,7 +426,7 @@ assert.match(E('archTip').innerHTML,/k<\/span> 10,007 .*prime.*arm<\/span> 19 <s
 E('archCanvas').onpointerleave();assert.equal(E('archTip').hidden,true);}
 console.log('Passed: Archimedean prime spiral.');
 
-// Section 06: the distance color picker on the three spirals.
+// Section 01: the distance color picker on the three spirals.
 {const E=id=>elements.get(id),isP=k=>{if(k<2)return false;for(let f=2;f*f<=k;f++)if(k%f===0)return false;return true};
 const nth=(w,s,c)=>{for(let k=w+s;k>=2&&k<w+3000;k+=s)if(isP(k)&&--c===0)return Math.abs(k-w);return 0};
 const dist={gapPrev:w=>nth(w,-1,1),gapNext:w=>nth(w,1,1),gapPrev2:w=>nth(w,-1,2),gapNext2:w=>nth(w,1,2)};
@@ -472,11 +472,11 @@ assert.equal(E('spiralGapLegend').hidden,true);
 E('spiralCurve').value='euler';delete context2d.fillRect;}
 console.log('Passed: distance coloring on the spirals.');
 
-// Section 06: one grid holds the three spirals, followed by the comparison table.
+// Section 01: one grid holds the three spirals, followed by the comparison table.
 {const h=readFileSync(new URL('./index.html',import.meta.url),'utf8'),g=h.slice(h.indexOf('<div class="grid spiral-grid">'),h.indexOf('<h3>The three spirals compared</h3>'));
 assert.equal(h.split('<div class="grid spiral-grid">').length,2);for(const id of ['sacksCanvas','spiralCanvas','archCanvas'])assert.ok(g.includes(`id="${id}"`),id);
 assert.match(h,/<th><\/th><th>Sacks spiral<\/th><th>A338227 spiral<\/th><th>Archimedean prime spiral<\/th>/);assert.doesNotMatch(h,/main\{max-width/);}
-// Section 06: every spiral has a title and its own legend.
+// Section 01: every spiral has a title and its own legend.
 {const E=id=>elements.get(id),h=readFileSync(new URL('./index.html',import.meta.url),'utf8');
 for(const t of ['Sacks spiral','A338227 spiral','Archimedean prime spiral'])assert.ok(h.includes(`<div class="spiral-title">${t}</div>`),t);
 E('spiralColor').value='n';E('spiralColor').onchange();assert.equal(E('spiralLegendYes').textContent,'● Prime index n');assert.equal(E('spiralLegendNo').textContent,'● Non-prime index n');
@@ -485,7 +485,7 @@ E('spiralGap').value='all';E('spiralGap').onchange();assert.equal(E('spiralLegen
 assert.equal(h.split('<select id="spiralN"').length,2);assert.ok(!h.includes('id="sacksN"')&&!h.includes('id="archN"'));}
 console.log('Passed: spiral titles and legends.');
 
-// Section 06: one curve dropdown rings the same integers in all three spirals.
+// Section 01: one curve dropdown rings the same integers in all three spirals.
 {const E=id=>elements.get(id),isP=k=>{if(k<2)return false;for(let f=2;f*f<=k;f++)if(k%f===0)return false;return true};
 let arcs=[];context2d.arc=function(x,y){arcs.push([x,y])};
 const draw=id=>{E('spiralCurve').value=id;arcs=[];E('spiralCurve').onchange();return arcs.length};
@@ -500,9 +500,9 @@ for(const [id,f,t0,primesTo] of [['euler',t=>t*t-t+41,1,40],['legendre',t=>2*t*t
 // Rings sit on the plotted integer: Euler's 41 on each spiral.
 draw('euler');const e41=evaluate('[sacksXY(41,sacksMeta),spiralXY(spiralPts[39],spiralMeta),archXY(41,archMeta)].map(p=>p.join()).join(";")').split(';');
 for(const p of e41)assert.ok(arcs.some(a=>a.join()===p),'ring at 41');
-// Section 02's progression: its indices, ringed on all three.
+// Section 03's progression: its indices, ringed on all three.
 const sel=evaluate('selected.map(d=>d.n).filter(n=>n<=3000).length');assert.ok(sel>1);assert.equal(draw('sel'),3*sel);
-assert.equal(E('spiralLegendCurve').textContent,evaluate('`○ Progression n = ${selected[0].n} + ${selected[1].n-selected[0].n}t (section 02)`'));assert.match(E('spiralLegendCurve').textContent,/n = \d+ \+ \d+t/);
+assert.equal(E('spiralLegendCurve').textContent,evaluate('`○ Progression n = ${selected[0].n} + ${selected[1].n-selected[0].n}t (section 03)`'));assert.match(E('spiralLegendCurve').textContent,/n = \d+ \+ \d+t/);
 // None: no rings, no legend entry, no note.
 assert.equal(draw('none'),0);for(const s of ['sacks','spiral','arch'])assert.equal(E(s+'LegendCurve').hidden,true);assert.equal(E('curveNote').hidden,true);
 E('spiralCurve').value='euler';E('spiralCurve').onchange();delete context2d.arc;}
