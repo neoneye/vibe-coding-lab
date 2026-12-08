@@ -2,7 +2,36 @@
 
 OEIS: https://oeis.org/A344348
 
-Status: not started. This file is the brief for the investigation.
+Status: done (2026-12-08). The page is [`index.html`](index.html); `node test.mjs` recomputes its numbers
+(terms to 10^6 in about six seconds; `--limit=3000000` goes further). The rest of this file is the original brief.
+
+## Findings
+
+- a(n) = floor(e·n²) mod n = A293412(n) mod n, and a(n)/n = {e·n} − {e·n²}/n: the rotation by e, each point moved
+  back by less than one step. Proved. It has the same shape as A338227 but no norm form behind it.
+- Terms are computed exactly (e to 60 digits, BigInt). Floating point, including the Ruby program on the entry,
+  first fails at n = 265,534. The b-file (1001 terms) is right.
+- Hypothesis 2: the nearest neighbour of every point of the rotation is n ± q for a convergent denominator q of
+  e. Proved: d(q)² = q² + 2n(n+q)(1 − cos 2π‖qe‖) is monotone in q and ‖qe‖. But the denominators do not
+  take over in turn with ever longer reigns. Only those before a large partial quotient last: 7 (radius 6–213,
+  factor 36), 71 (718–43,451, factor 60), 1001 (143,880–14.4 million, factor 100), 18,089 (from 46.8 million).
+  32, 39, 465, 536, 8544 and 9545 each pass within a factor of about 2. The measured nearest-neighbour shares on
+  the actual terms match (100 % at the middle of the 7, 71 and 1001 reigns).
+- Evenness, as nearest-neighbour distance over √(2πR): the rotation dips to 0.65, 0.53, 0.47 and 0.43 at the
+  7, 71, 1001 and 18,089 arms, each at R = q/(2π‖qe‖). Each dip is below √(2.1/a), with a the next partial quotient
+  (proved), so there is no positive floor. √2 stays above 0.84, the golden ratio above 0.94; π falls to 0.08 at
+  113. The measured terms follow the formula within 0.01 from radius 1000 on.
+- Rounding displacement: an arc of 2π{e·n²}, mean π (Weyl), against a spacing of √(2πR). It changes the
+  nearest-neighbour offset only near the centre and at reign changes.
+- Values: a(q) = 0 at the convergents below e, q − 1 above; a(jq) = floor(j²qδ) while jδ < 1. Every value occurs
+  infinitely often (proved through the convergents 7, 1001, 398959, … before the large partial quotients). Zeros
+  to 10^6: 1, 2, 3, 7, 14, 39, 465, 1001, 2002, 3003, 9545, 190435, 398959, 797918; all but n = 2 are j·q with
+  j²qδ < 1 (computed). Neither the zeros nor the n with a(n) = n − 1 are in the OEIS. Prime values fall evenly
+  into the four odd classes mod 8. Nothing from A338227's norm form carries over.
+- A342730(n) = prime(n+1) + floor({e·n}·prime(n+1)): the same rotation, radius prime(n+1), jittered by the prime
+  gaps. It adds nothing.
+- Section 08 of the page lists the A338227 comparison and proposed lines for A344348 and A342730.
+- Checked in Chromium and in Firefox (headless), and at phone width.
 
 ## Definition
 
