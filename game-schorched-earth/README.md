@@ -34,7 +34,8 @@ Open `index.html` in any modern browser. That's it.
 
 The HUD buttons mirror everything for mouse play. The bar at the bottom shows
 the power from weak to strong, for players who don't read numbers yet; tap or
-drag along it to set the power.
+drag along it to set the power. A dashed line from the active tank's cannon
+shows which way the shot leaves.
 
 ## Moving
 

@@ -1010,6 +1010,45 @@ window.SE = window.SE || {};
         return skyLuminanceAt((y - 16) / H) < 0.3 ? '#cfd8e4' : '#000000';
     }
 
+    // A dashed line out of the muzzle along the aim, the way the shot leaves
+    // (shots launch from tank.muzzle() at tank.angle); it fades out and stops
+    // at the ground, so young players can see where the cannon points.
+    function drawAimLine(tank) {
+        if (!tank || !tank.alive) return;
+        var LEN = 120;
+        var m = tank.muzzle();
+        var a = tank.angle * Math.PI / 180;
+        var dx = Math.cos(a), dy = -Math.sin(a);
+        var len = LEN;
+        for (var d = 0; d < LEN; d += 2) {
+            var px = Math.round(m.x + dx * d);
+            if (px < 0 || px >= W) { len = d; break; }
+            if (m.y + dy * d >= game.hm[px]) { len = d; break; }
+        }
+        if (len < 6) return;
+        var ex = m.x + dx * len, ey = m.y + dy * len;
+        var fade = function (rgb, alpha) {
+            var g = ctx.createLinearGradient(m.x, m.y, ex, ey);
+            g.addColorStop(0, 'rgba(' + rgb + ',' + alpha + ')');
+            g.addColorStop(len < LEN ? 0.8 : 0.5, 'rgba(' + rgb + ',' + alpha + ')');
+            g.addColorStop(1, 'rgba(' + rgb + ',0)');
+            return g;
+        };
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.setLineDash([6, 5]);
+        ctx.beginPath();
+        ctx.moveTo(m.x, m.y);
+        ctx.lineTo(ex, ey);
+        ctx.strokeStyle = fade('0,0,0', 0.55);   // dark edge, for a pale sky
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        ctx.strokeStyle = fade('255,238,102', 0.95);
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+    }
+
     function drawTerrain(hm, scorch) {
         ctx.fillStyle = '#5a3e1e';
         ctx.beginPath();
@@ -1098,6 +1137,8 @@ window.SE = window.SE || {};
                     (game.phase === 'aim' || game.phase === 'aiThink'),
                     barrelColorAt(t.y));
             });
+            if (state === 'playing' && !game.move &&
+                (game.phase === 'aim' || game.phase === 'aiThink')) drawAimLine(active);
             if (state === 'playing' && game.move) drawMove();
             game.projectiles.forEach(function (p) { p.draw(ctx); });
             SE.fx.drawFront(ctx, game);
