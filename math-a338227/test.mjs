@@ -632,7 +632,9 @@ console.log('Passed: radius switch for all spirals.');
 // Section 01: the golden integer spiral: e(n) = n² + nh − h² with h = floor(nφ), turning by φ.
 {const E=id=>elements.get(id),h=readFileSync(new URL('./index.html',import.meta.url),'utf8'),phi=(1+Math.sqrt(5))/2;
 const G=n=>evaluate(`(()=>{const d=goldenExact(${n});return [d.s,d.h,d.e]})()`);
-assert.equal(Array.from({length:16},(_,i)=>G(i+1)[2]).join(', '),'1, 1, 5, 4, 1, 9, 5, 16, 11, 4, 19, 11, 1, 20, 9, 31');assert.ok(h.includes('It starts 1, 1, 5, 4, 1, 9, 5, 16, 11, 4, 19, 11, 1, 20, 9, 31.'));
+assert.equal(Array.from({length:16},(_,i)=>G(i+1)[2]).join(', '),'1, 1, 5, 4, 1, 9, 5, 16, 11, 4, 19, 11, 1, 20, 9, 31');assert.ok(h.includes('It starts 1, 1, 5, 4, 1, 9, 5, 16, 11, 4, 19, 11, 1, 20, 9, 31, which is OEIS A005752.'));
+// The first terms of A005752 from n = 1, as listed in the OEIS.
+assert.equal(Array.from({length:40},(_,i)=>G(i+1)[2]).join(),'1,1,5,4,1,9,5,16,11,4,19,11,1,20,9,31,19,5,31,16,45,29,11,44,25,4,41,19,59,36,11,55,29,1,49,20,71,41,9,64');
 // h is the lower Wythoff sequence; the angle e/s is within about 0.25/s of nφ turns.
 const seen=new Set();let worst=0;const disp=[0,0];
 for(let n=1;n<=300000;n++){const [s,hh,e]=G(n);if(n<=2000)assert.equal(hh,Math.floor(n*phi));seen.add(e);
