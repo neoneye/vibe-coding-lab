@@ -514,16 +514,21 @@ console.log('Passed: spiral default coloring.');
 
 // Section 01: nearest-neighbour evenness figures quoted in "How evenly the points are spread".
 {const N=10000,h=readFileSync(new URL('./index.html',import.meta.url),'utf8');
-const stats=(pts,linear)=>{const cell=0.02,g=new Map(),key=(a,b)=>a*100000+b;
+const stats=(pts,linear,lo=.5,hi=.9)=>{const cell=0.02,g=new Map(),key=(a,b)=>a*100000+b;
   pts.forEach(([x,y],i)=>{const k=key(Math.floor(x/cell),Math.floor(y/cell));(g.get(k)??g.set(k,[]).get(k)).push(i)});
-  const v=[];pts.forEach(([x,y],i)=>{const r=Math.hypot(x,y);if(!(r>.5&&r<.9))return;let best=9;const cx=Math.floor(x/cell),cy=Math.floor(y/cell);
+  const v=[];pts.forEach(([x,y],i)=>{const r=Math.hypot(x,y);if(!(r>lo&&r<hi))return;let best=9;const cx=Math.floor(x/cell),cy=Math.floor(y/cell);
     for(let a=cx-2;a<=cx+2;a++)for(let b=cy-2;b<=cy+2;b++)for(const j of g.get(key(a,b))??[])if(j!==i)best=Math.min(best,Math.hypot(pts[j][0]-x,pts[j][1]-y));
     v.push(best/Math.sqrt(linear?2*Math.PI*r/N:Math.PI/N))});
   const m=v.reduce((a,b)=>a+b)/v.length,sd=Math.sqrt(v.reduce((a,b)=>a+(b-m)**2,0)/v.length);return [m.toFixed(2),Math.round(100*sd/m)+'%']};
 const polar=(r,t)=>[r*Math.cos(t),r*Math.sin(t)],ks=Array.from({length:N},(_,i)=>i+1),phi=(1+Math.sqrt(5))/2;
 const a338=ks.slice(1).map(n=>{const d=evaluate(`(()=>{const d=exact(${n});return [d.m,d.a]})()`);return polar(d[0]/(N/Math.SQRT2),2*Math.PI*d[1]/d[0])});
 for(const [name,pts,linear] of [['A338227',a338,true],['Sacks',ks.map(k=>polar(Math.sqrt(k/N),2*Math.PI*Math.sqrt(k))),false],['Archimedean',ks.map(k=>polar(k/N,k)),true],['Sunflower',ks.map(k=>polar(Math.sqrt(k/N),2*Math.PI*k/(phi*phi))),false],['Silver',ks.map(k=>polar(Math.sqrt(k/N),2*Math.PI*((k*Math.SQRT2)%1))),false],['Golden turn with a linear radius (not drawn)',ks.map(k=>polar(k/N,2*Math.PI*k/(phi*phi))),true]]){
-  const [m,cv]=stats(pts,linear);assert.match(h,new RegExp(`<tr><td>${name.replace(/[()]/g,'\\$&')}</td><td>[^<]*</td><td>${m}</td><td>${cv}</td></tr>`),`${name}: ${m}, ${cv}`)}}
+  const [m,cv]=stats(pts,linear);assert.match(h,new RegExp(`<tr><td>${name.replace(/[()]/g,'\\$&')}</td><td>[^<]*</td><td>${m}</td><td>${cv}</td></tr>`),`${name}: ${m}, ${cv}`)}
+// Over almost the whole disc A338227 and the silver spiral tie; 29.3% of indices repeat their radius.
+const silver=ks.map(k=>polar(Math.sqrt(k/N),2*Math.PI*((k*Math.SQRT2)%1)));
+assert.equal(stats(a338,true,.02,.98)[0],'0.88');assert.equal(stats(silver,false,.02,.98)[0],'0.87');assert.ok(h.includes('the two tie at 0.87 and 0.88'));
+let same=0;for(let n=2;n<100000;n++)if(evaluate(`exact(${n}).m===exact(${n+1}).m`))same++;assert.equal((100*same/99998).toFixed(1),'29.3');assert.ok(h.includes('for 29.3% of the indices (1 − 1/√2)'));
+assert.ok(h.includes('<h3>Limits of the spiral view</h3>'));}
 console.log('Passed: evenness of the three spirals.');
 
 // Section 01: the sunflower spiral: radius √k, golden-angle turn, hover.
