@@ -272,3 +272,16 @@ assert.match(elements.get('spiralTip').innerHTML,/n<\/span> 2,000<br>/);
 elements.get('sacksCanvas').onpointermove({clientX:evaluate('sacksXY(1601,sacksMeta)')[0],clientY:evaluate('sacksXY(1601,sacksMeta)')[1]});
 assert.match(elements.get('sacksTip').innerHTML,/k<\/span> 1,601 /);
 console.log('Passed: Sacks spiral and A338227 spiral geometry, coloring and hover.');
+
+// Section 01 unskewed modes: rows at {n·p/q}; prime n use phi(q) rows.
+elements.get('limit').value='10000';elements.get('limit').onchange();
+for(const [mode,q,phi,lo] of [['shear12',12,4,1000],['shear70',70,24,3000],['shear408',408,128,3000]]){
+  elements.get('mode').value=mode;elements.get('mode').oninput();
+  const r=evaluate(`(()=>{let worst=0;const rows=new Set();for(const d of data){if(d.n<${lo})continue;const y=val(d,'${mode}'),k=Math.round(y*${q})%${q};worst=Math.max(worst,Math.abs(((y-k/${q})+.5)%1-.5)*${q});if(d.nprime)rows.add(k)}return {worst,rows:rows.size}})()`);
+  assert.ok(r.worst<0.2,`${mode}: points sit on rows (${r.worst})`);
+  assert.equal(r.rows,phi,`${mode}: prime n fill phi(q) rows`);
+  assert.equal(elements.get('landNote').hidden,false);
+}
+elements.get('mode').value='raw';elements.get('mode').oninput();
+assert.equal(elements.get('landNote').hidden,true);
+console.log('Passed: unskewed landscape modes.');
