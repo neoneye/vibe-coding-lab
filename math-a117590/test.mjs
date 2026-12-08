@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
-vm.runInContext(shared + '\n;globalThis.S={A117590_LISTED,A333588_LISTED,fdiv,cdiv,tables,fracParts,uniformStats,ratio,devIter,devExact,limitDigits,floorLimit,waringExceptions};', sandbox);
+vm.runInContext(shared + '\n;globalThis.S={isPrime,primeRun,A117590_LISTED,A333588_LISTED,fdiv,cdiv,tables,fracParts,uniformStats,ratio,devIter,devExact,limitDigits,floorLimit,waringExceptions};', sandbox);
 const S = sandbox.S;
 const text = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, '');
 const quoted = s => assert.ok(text.includes(s), `page quotes "${s}"`);
@@ -140,5 +140,33 @@ quoted('c = 1.41142268846…'); quoted('1.41142268846460705752...');
   const near = []; for (let n = 8; n <= 60; n++) { const g = d[n] - T.a[n - 7]; if (n <= 25) ok(g === 0n || g === -1n); if (g === 0n) near.push(n); }
   assert.deepEqual(near, [17, 19, 22, 23, 24, 25]); eq(d[26] - T.a[19], 1n); eq(d[27] - T.a[20], 2n);
   console.log(`difference: d(40) − A117590(33) = ${d[40] - T.a[33]}, d(60) − A117590(53) = ${d[60] - T.a[53]}`);
+}
+// --- 06: the primes at the start.
+{
+  // isPrime against a sieve, and against OEIS A070759 (k with floor((3/2)^k) prime).
+  const sieve = new Uint8Array(20000).fill(1); sieve[0] = sieve[1] = 0;
+  for (let i = 2; i * i < 20000; i++) if (sieve[i]) for (let j = i * i; j < 20000; j += i) sieve[j] = 0;
+  for (let i = 0; i < 20000; i++) eq(S.isPrime(BigInt(i)), !!sieve[i]);
+  for (const c of [561n, 3215031751n, 3825123056546413051n, 318665857834031151167461n]) ok(!S.isPrime(c), 'strong pseudoprime rejected');
+  const idx = arr => { const out = []; for (let n = 1; n <= 1500; n++) if (S.isPrime(arr[n])) out.push(n); return out; };
+  assert.deepEqual(idx(T.F), [2, 3, 4, 5, 6, 7, 21, 22, 98, 106, 164, 189, 219, 364, 443, 670, 775]);
+  const pa = idx(T.a);
+  assert.deepEqual(pa, [1, 2, 3, 4, 5, 7, 12, 26, 42, 63, 66, 91, 102, 116, 166, 538, 705, 750, 1099, 1459]);
+  assert.deepEqual(idx(tNeg), [1, 2, 3, 4, 5, 38, 55, 130, 133, 172, 175, 225, 390, 695, 811, 1320, 1369]);
+  assert.deepEqual(idx(T.ceilIt), [2, 3, 4, 9, 51, 82, 137, 146, 293, 497, 647, 686]);
+  let heur = 0; for (let n = 1; n <= 1500; n++) heur += 1 / (Math.log(4 / 3) + n * Math.log(1.5));
+  console.log(`primes: ${pa.length} prime terms of A117590 for n ≤ 1500, heuristic ${heur.toFixed(1)}`);
+  ok(Math.abs(pa.length - heur) < 5); eq((1 / Math.log(1.5)).toFixed(2), '2.47'); quoted('2.47');
+  assert.deepEqual([2, 3, 4, 5, 6, 7].map(k => Number(T.F[k])), [2, 3, 5, 7, 11, 17]);
+  // Six primes are impossible: the three inequalities quoted on the page.
+  ok(10 * 10 / 7 > 13); ok(11 * 11 / 8 >= 14); ok(10.5 * 10.5 / 7.5 >= 13.5);
+  eq(Math.floor(10000 / 7) / 100, 14.28); quoted('14.28'); eq((11 * 11 / 8).toFixed(1), '15.1'); eq((10.5 * 10.5 / 7.5).toFixed(1), '14.7');
+  eq((5 ** 0.25).toFixed(4), '1.4953'); quoted('1.4953');
+  eq(S.primeRun(2, 1.5), 5);
+  let best = 0, lo = 9, hi = 0;
+  for (let al = 1.3; al < 1.9; al += 1e-4) for (let xi = 1.0005; xi <= 2.00001; xi += 5e-4) { const k = S.primeRun(xi, al); best = Math.max(best, k); if (k >= 5) { lo = Math.min(lo, al); hi = Math.max(hi, al); } }
+  eq(best, 5, 'no (xi, alpha) on the grid gives six primes'); ok(lo > 5 ** 0.25 && lo < 1.4956); ok(hi < Math.sqrt(11 / 4) && hi > 1.657); eq(Math.sqrt(11 / 4).toFixed(4), '1.6583'); quoted('1.6583');
+  quoted('5/3 = 1.67'); quoted('7/5 = 1.4'); quoted('11/7 = 1.57'); quoted('13/11 = 1.18');
+  eq((5 / 3).toFixed(2), '1.67'); eq((11 / 7).toFixed(2), '1.57'); eq((13 / 11).toFixed(2), '1.18');
 }
 console.log(`ok: ${checks} checks`);

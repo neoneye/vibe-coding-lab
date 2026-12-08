@@ -23,7 +23,12 @@ The rest of this file is the original brief.
   correction, the alternating recurrence of A333588 and a finite form of its bounds, in core Lean
   (`lean A117590.lean`, no Mathlib).
 - Checked in Chromium and in Firefox (headless).
-- Section 07 of the page has edits that could be proposed to the OEIS.
+- The start 2, 3, 5, 7, 11 equals the first five primes because early primes grow by factors near 3/2.
+  No sequence `ceiling(ξ·α^(n−1))` (nor floor, nor round) gives the first six primes, so five is the
+  maximum; the ratio must lie between 5^(1/4) = 1.4953 and √(11/4) = 1.6583. A117590(n) is prime for
+  n = 1, 2, 3, 4, 5, 7, 12, 26, 42, 63, 66, 91, 102, 116, 166, 538, 705, 750, 1099, 1459 (n ≤ 1500), about
+  what 1/ln predicts (17.5). That index list is not in the OEIS; A070759 is the same for A002379.
+- Section 08 of the page has edits that could be proposed to the OEIS.
 
 ## Definition
 
