@@ -588,3 +588,17 @@ const dn=evaluate('(()=>{const d=spiralPts[2000-2];return d.a/d.m})()');let da=a
 const [hx,hy]=evaluate('silverXY(1009,silverMeta)');E('silverCanvas').onpointermove({clientX:hx,clientY:hy});
 assert.match(E('silverTip').innerHTML,/k<\/span> 1,009 <b class="gold">prime/);E('silverCanvas').onpointerleave();assert.equal(E('silverTip').hidden,true);}
 console.log('Passed: silver spiral.');
+
+// Section 01: silver spiral with a linear radius coincides with the A338227 spiral, up to integer rounding.
+{const E=id=>elements.get(id);E('spiralN').value='3000';E('spiralN').onchange();
+assert.match(E('silverCaption').textContent,/^Each integer k sits at radius √k,.*Switch the radius to k/);
+E('silverRadius').value='linear';E('silverRadius').onchange();
+assert.match(E('silverCaption').textContent,/^Each integer k sits at radius k,.*A338227 spiral without its integer rounding/);
+const R=evaluate('silverMeta.R');let worst=0;
+for(const n of [50,300,1000,2000,2999]){const [x,y]=evaluate(`silverXY(${n},silverMeta)`),[u,v]=evaluate(`spiralXY(spiralPts[${n}-2],spiralMeta)`);worst=Math.max(worst,Math.hypot(x-u,y-v)/R)}
+assert.ok(worst<0.006,`silver(linear) and A338227 coincide (${worst})`);
+// Radius k: the point at half the range sits at half the radius.
+const [hx,hy]=evaluate('silverXY(1500,silverMeta)'),c=evaluate('[silverMeta.cx,silverMeta.cy]');assert.ok(Math.abs(Math.hypot(hx-c[0],hy-c[1])-R/2)<1e-9);
+E('silverTip').style??={};E('silverMark').style??={};E('silverCanvas').onpointermove({clientX:hx,clientY:hy});assert.match(E('silverTip').innerHTML,/<span>k<\/span> 1,500 <span>\(radius\)/);
+E('silverRadius').value='sqrt';E('silverRadius').onchange();const [sx,sy]=evaluate('silverXY(750,silverMeta)');assert.ok(Math.abs(Math.hypot(sx-c[0],sy-c[1])-R/2)<1e-9);}
+console.log('Passed: silver spiral radius switch.');
