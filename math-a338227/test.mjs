@@ -163,13 +163,13 @@ assert.equal(evaluate('symmetryState.q'),2378);
 custom.value='80782';custom.onchange();
 assert.equal(evaluate('symmetryState.p'),114243);
 assert.equal(elements.get('symmetryEqualCount').textContent,'80,743 / 80,779');
-for(const bad of ['2','1000001','12.5','']){
+for(const bad of ['2','3000001','12.5','']){
   custom.value=bad;custom.onchange();
   assert.notEqual(elements.get('symmetryInputError').textContent,'');
   assert.equal(evaluate('symmetryState.q'),80782);
 }
-scale.value='6';scale.onchange();
-assert.equal(elements.get('symmetryCustomQ').value,'470832');
+scale.value='7';scale.onchange();
+assert.equal(elements.get('symmetryCustomQ').value,'2744210');
 assert.equal(elements.get('symmetryLarger').disabled,true);
 elements.get('symmetryReset').onclick();
 assert.equal(elements.get('symmetryIndex').value,'20140');
