@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
-vm.runInContext(shared + '\n;globalThis.S={mahlerOrbit,mahlerLife,log10Big,isPrime,primeRun,A117590_LISTED,A333588_LISTED,fdiv,cdiv,tables,fracParts,uniformStats,ratio,devIter,devExact,errExact,limitDigits,floorLimit,waringExceptions};', sandbox);
+vm.runInContext(shared + '\n;globalThis.S={mahlerOrbit,mahlerLife,log10Big,isPrime,primeRun,A117590_LISTED,A333588_LISTED,fdiv,cdiv,tables,fracParts,fracIter,uniformStats,ratio,devIter,devExact,errExact,limitDigits,floorLimit,waringExceptions};', sandbox);
 const S = sandbox.S;
 const text = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, '');
 const quoted = s => assert.ok(text.includes(s), `page quotes "${s}"`);
@@ -133,6 +133,18 @@ quoted('c = 1.41142268846…'); quoted('1.41142268846460705752...');
     ok(n % 2 ? en > -0.4 && en < 0.6 : en > -0.6 && en < 0.4);
   }
   eq(S.errExact(2n, 1, 1), 0.5); eq(S.errExact(3n, 1, 2), 0.75); eq(S.errExact(1n, 1, 0), 0);
+}
+// --- 04: fractional parts of the curves behind the iterated roundings.
+{
+  const fc = S.fracIter('c', 2000), fk = S.fracIter('K', 2000);
+  for (let n = 1; n <= 2000; n++) {
+    const dc = S.devIter(tNeg, n, 2600), dk = S.devIter(T.ceilIt, n, 2600);
+    ok(Math.abs(fc.f[n] - (dc > 0 ? 1 - dc : -dc)) < 1e-9, 'frac(c·(3/2)^n)'); ok(Math.abs(fk.f[n] + dk) < 1e-9, 'frac(K·(3/2)^n)');
+    eq(fc.g[n], Number((tNeg[n] - (dc > 0 ? 1n : 0n)) & 1n)); eq(fk.g[n], Number(T.ceilIt[n] & 1n));
+  }
+  { const c = S.uniformStats(S.fracIter('c', 10000).f, 10000, 10).counts, K = S.uniformStats(S.fracIter('K', 10000).f, 10000, 10).counts;
+    eq(c[4] + c[5], 1048); eq(c[0] + c[9], 2819); eq(K[4] + K[5], 3110); eq(K[0] + K[9], 605); quoted('visibly not uniform'); }
+  for (const k of ['c', 'K']) { const st = S.uniformStats(S.fracIter(k, 10000).f, 10000, 10); console.log(`frac ${k}: below 1/2 ${st.below}, chi2 ${st.chi2.toFixed(2)}, D ${st.D.toFixed(5)}`); }
 }
 // --- 05: the difference d(n) = |A333588(n)| − A117590(n).
 {
