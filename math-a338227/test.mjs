@@ -528,7 +528,14 @@ for(const [name,pts,linear] of [['A338227',a338,true],['Sacks',ks.map(k=>polar(M
 const silver=ks.map(k=>polar(Math.sqrt(k/N),2*Math.PI*((k*Math.SQRT2)%1)));
 assert.equal(stats(a338,true,.02,.98)[0],'0.88');assert.equal(stats(silver,false,.02,.98)[0],'0.87');assert.ok(h.includes('the two tie at 0.87 and 0.88'));
 let same=0;for(let n=2;n<100000;n++)if(evaluate(`exact(${n}).m===exact(${n+1}).m`))same++;assert.equal((100*same/99998).toFixed(1),'29.3');assert.ok(h.includes('for 29.3% of the indices (1 − 1/√2)'));
-assert.ok(h.includes('<h3>Limits of the spiral view</h3>'));}
+assert.ok(h.includes('<h3>Limits of the spiral view</h3>'));
+// Raw nearest-neighbour distance by ring: it grows like √r on A338227 and stays level on the silver spiral.
+const nnMean=(pts,lo,hi)=>{const cell=0.02,g=new Map(),key=(a,b)=>a*100000+b;pts.forEach(([x,y],i)=>{const k=key(Math.floor(x/cell),Math.floor(y/cell));(g.get(k)??g.set(k,[]).get(k)).push(i)});
+  let sum=0,c=0;pts.forEach(([x,y],i)=>{const r=Math.hypot(x,y);if(!(r>lo&&r<hi))return;let best=9;const cx=Math.floor(x/cell),cy=Math.floor(y/cell);
+    for(let a=cx-3;a<=cx+3;a++)for(let b=cy-3;b<=cy+3;b++)for(const j of g.get(key(a,b))??[])if(j!==i)best=Math.min(best,Math.hypot(pts[j][0]-x,pts[j][1]-y));sum+=best;c++});return (1000*sum/c).toFixed(1)};
+const rings=[[.2,.3],[.45,.55],[.7,.8],[.9,1]];
+for(const [name,pts] of [['A338227 (linear radius)',a338],['Silver (radius √k)',silver]])assert.ok(h.includes(`<tr><td>${name}</td>${rings.map(([lo,hi])=>`<td>${nnMean(pts,lo,hi)}</td>`).join('')}</tr>`),`${name}: ${rings.map(([lo,hi])=>nnMean(pts,lo,hi))}`);
+assert.ok(Math.abs(nnMean(a338,.9,1)/nnMean(a338,.2,.3)-Math.sqrt(.95/.25))<0.15);}
 console.log('Passed: evenness of the three spirals.');
 
 // Section 01: the sunflower spiral: radius √k, golden-angle turn, hover.
