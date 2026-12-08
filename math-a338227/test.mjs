@@ -540,6 +540,14 @@ for(const [name,pts] of [['A338227 (linear radius)',a338],['Silver (radius √k)
 assert.ok(Math.abs(nnMean(a338,.9,1)/nnMean(a338,.2,.3)-Math.sqrt(.95/.25))<0.15);}
 console.log('Passed: evenness of the three spirals.');
 
+// Section 01: A338227 is the silver spiral rounded; displacement over local spacing by range of n.
+{const h=readFileSync(new URL('./index.html',import.meta.url),'utf8'),S=Math.SQRT2,row=[];let total=0,max=0;
+const off=n=>{const [m,a]=evaluate(`(()=>{const d=exact(${n});return [d.m,d.a]})()`),t1=2*Math.PI*a/m,t2=2*Math.PI*((n*S)%1),r=n/S;return Math.hypot(m*Math.cos(t1)-r*Math.cos(t2),m*Math.sin(t1)-r*Math.sin(t2))};
+for(const [lo,hi] of [[2,30],[30,100],[100,300],[300,1000],[1000,3000],[3000,10000]]){let s=0;for(let n=lo;n<hi;n++){const d=off(n);s+=d/Math.sqrt(2*Math.PI*n/2);total+=d;max=Math.max(max,d)}row.push((s/(hi-lo)).toFixed(2))}
+assert.ok(h.includes(`<tr><td>Displacement / spacing</td>${row.map(v=>`<td>${v}</td>`).join('')}</tr>`),row.join(' '));
+assert.equal(Math.round(total/9998),2);assert.ok(max<2*Math.PI+0.2&&max>6);assert.ok(h.includes('<h3>The silver spiral, rounded to integers</h3>'));}
+console.log('Passed: silver spiral rounded to integers.');
+
 // Section 01: the sunflower spiral: radius √k, golden-angle turn, hover.
 {const E=id=>elements.get(id);E('spiralN').value='3000';E('spiralN').onchange();
 const P=evaluate('({cx:sunMeta.cx,cy:sunMeta.cy,R:sunMeta.R})'),[x,y]=evaluate('sunXY(750,sunMeta)'),[x2,y2]=evaluate('sunXY(751,sunMeta)');
