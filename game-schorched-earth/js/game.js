@@ -789,6 +789,35 @@ window.SE = window.SE || {};
             b.addEventListener('click', function () { applyPreset(b.dataset.preset); });
         });
 
+        // drag on the map to aim: the cannon points from the tank at the
+        // pointer (0..180, below the barrel clamps to flat); in move mode the
+        // drag picks the spot to drive to instead
+        var dragAim = function (e) {
+            if (!isHumanAiming()) return false;
+            var r = canvas.getBoundingClientRect();
+            var px = (e.clientX - r.left) / r.width * W;
+            var py = (e.clientY - r.top) / r.height * H;
+            var tank = currentTank();
+            if (game.move) {
+                shiftMove(Math.round(px - tank.x) - game.move.offset);
+                return true;
+            }
+            var a = Math.atan2(tank.y - 4 - py, px - tank.x) * 180 / Math.PI;
+            if (a < 0) a = a < -90 ? 180 : 0;
+            tank.angle = Math.round(a);
+            return true;
+        };
+        canvas.addEventListener('pointerdown', function (e) {
+            if (e.button !== 0) return;
+            closePicker();
+            if (dragAim(e)) {
+                e.preventDefault();
+                canvas.setPointerCapture(e.pointerId);
+            }
+        });
+        canvas.addEventListener('pointermove', function (e) {
+            if (canvas.hasPointerCapture(e.pointerId)) dragAim(e);
+        });
         // the power bar: tap or drag along it to set the power (5..100)
         var powerTrack = document.getElementById('powerTrack');
         var powerFromPointer = function (e) {
@@ -1062,6 +1091,7 @@ window.SE = window.SE || {};
         var aiming = isHumanAiming();
         document.getElementById('powerFill').style.width = tank.power + '%';
         document.getElementById('powerBar').classList.toggle('usable', aiming && !moving);
+        canvas.classList.toggle('aimable', aiming);
         var weapon = tank.weapon();
         var ammo = tank.ammo[weapon.id];
         document.getElementById('hudWeapon').textContent =

@@ -32,16 +32,16 @@ Open `index.html` in any modern browser. That's it.
 | F | Fullscreen |
 | Esc | Leave fullscreen, else quit to menu |
 
-The HUD buttons cover weapons, FIRE and MOVE for mouse play; the angle is set
-with ← / →. The bar at the bottom shows the power from weak to strong, for
+The HUD buttons cover weapons, FIRE and MOVE for mouse play. To aim with a
+mouse or finger, drag on the map: the cannon points at the pointer. The bar at the bottom shows the power from weak to strong, for
 players who don't read numbers yet; tap or drag along it to set the power. A dashed line from the active tank's cannon
 shows which way the shot leaves.
 
 ## Moving
 
 A tank can spend the turn on driving sideways instead of firing. A or D (or
-the MOVE button) shows how far the tank gets both ways; pick a spot with A/D or
-← / → and drive there with Space. V or CANCEL goes back to aiming, and the turn
+the MOVE button) shows how far the tank gets both ways; pick a spot with A/D,
+← / → or by dragging on the map, and drive there with Space (or DRIVE). V or CANCEL goes back to aiming, and the turn
 is not spent until the tank drives off.
 
 Each move has the same fuel, and climbing uses more of it. The tank cannot climb
