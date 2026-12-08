@@ -667,3 +667,17 @@ for(const N of [1000,100000]){E('histN').value=String(N);bars=[];E('histN').onch
 E('limit').value='250';E('limit').onchange();assert.match(E('histNote').textContent,/^99,999 terms/);
 E('histN').value='10000';E('histN').onchange();E('limit').value='10000';E('limit').onchange();delete context2d.fillRect;}
 console.log('Passed: histogram term picker.');
+
+// Points taken from an external review, each recomputed here.
+{const h=readFileSync(new URL('./index.html',import.meta.url),'utf8');
+// Zeros of a(n) up to 3,000.
+const zeros=[];for(let n=2;n<=3000;n++)if(evaluate(`exact(${n}).a`)===0)zeros.push(n);assert.equal(zeros.length,21);assert.equal(zeros.slice(0,7).join(),'2,3,4,5,7,12,17');assert.ok(h.includes('There are 21 of them up to n = 3,000, and 2, 3, 4, 5, 7, 12 and 17'));
+// Golden integer: 1 ≤ e < s, radii never shared, and e − f·s is f² or f(f − 1).
+let ps=0;for(let n=1;n<=2000000;n++){const x=5*n*n;let s=Math.floor(Math.sqrt(x));while((s+1)*(s+1)<=x)s++;while(s*s>x)s--;const hh=Math.floor((n+s)/2),e=n*n+n*hh-hh*hh;assert.ok(e>=1&&e<s&&s-ps>=2,`n=${n}`);ps=s;
+  if(n<=2000){const phi=(1+Math.sqrt(5))/2,f=n*phi-Math.floor(n*phi),d=e-f*s;assert.ok(Math.abs(d-(f<.5?f*f:f*(f-1)))<1e-6,`n=${n}`)}}
+// The local-ratio product is L(1, χ8) times a fast-converging product.
+const N=10000000,sv=new Uint8Array(N+1);let P=1,Q=1;for(let i=2;i<=N;i++){if(sv[i])continue;for(let j=i*i;j<=N;j+=i)sv[j]=1;if(i===2)continue;const chi=i%8===1||i%8===7?1:-1,ratio=chi<0?(i*i-i-1)/(i*i-1):(i*i-i+1)/((i-1)*(i-1));
+  if(i<1000)assert.ok(Math.abs(ratio-(1/(1-chi/i))*(1+chi/(i*(i-1))))<1e-12);P*=ratio;Q*=1+chi/(i*(i-1))}
+const L=Math.log(1+Math.SQRT2)/Math.SQRT2;assert.equal(L.toFixed(5),'0.62323');assert.equal(Q.toFixed(5),'0.79930');assert.equal((L*Q).toFixed(5),'0.49814');assert.ok(Math.abs(P-L*Q)<5e-5);
+assert.ok(h.includes('L(1, χ₈) = ln(1 + √2)/√2 = 0.62323. The second multiply to 0.79930. Together they give 0.49814.'));}
+console.log('Passed: review points recomputed.');
