@@ -2,7 +2,26 @@
 
 OEIS: https://oeis.org/A340649
 
-Status: not started. This file is the brief for the investigation.
+Status: done (2026-12-08). The page is [`index.html`](index.html); `node test.mjs` recomputes its numbers
+(primes below 10^8, about 20 seconds; `--full` goes to 10^9). The rest of this file is the original brief.
+
+## Findings
+
+- a(n) = (n·g) mod p with p = prime(n) and g the gap after it, i.e. A141042(n) mod prime(n). Since n < p, the
+  gap is always recoverable: g = a(n)·n⁻¹ mod p. Proved.
+- With k = floor(n·g/p) wraps, a(n) = n·g − k·p. The straight lines are the rays a = g·n (k = 0), 59.7 % of the
+  terms below 10^7 and 58.7 % below 10^8; wrapped pieces bend. The rule g/(k + 1) < p/n < g/k fixes k. Proved.
+- A343496(m) is the first n with gap 2m and 2m·n < prime(n), so it is never before A062742(2m) (proved). The
+  waits after A062742 are 4, 0, 13, 9, 1, 7, 14, 31, 4, 89, 22, 14 for m = 1..12. It is not the first occurrence
+  of the gap (A000230).
+- An offline segmented sieve in C over every prime below 2^41 (80,316,571,436 primes; π(2^40), π(2^41) and
+  π(10^k) for k ≤ 12 all match the OEIS) reproduces the 11 listed terms of A343496 and adds
+  a(12) = 3,140,421,730 and a(13) = 21,338,685,489. A343496(14) > 80,316,571,436. The run was stopped at 2^41.
+- A340128 is the mirror: a + b = q + k·g when both wrap alike (a + b = q on the rays), k·g otherwise.
+- a(n)/prime(n) piles up on a comb at frac(g·n/p) that a Hardy–Littlewood gap model reproduces (total variation
+  distance 0.019 against 0.266 for an exponential gap model, primes below 10^8).
+- Section 07 of the page lists proposed lines for A340649, A343496 and A340128.
+- Checked in Chromium and in Firefox (headless).
 
 ## Definition
 
