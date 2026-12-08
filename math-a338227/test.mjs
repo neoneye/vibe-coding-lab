@@ -73,7 +73,7 @@ for(let i=0;i<3;i++) {
   const count=[21,26,41][i];
   assert.equal(elements.get('matches').textContent, `${count}/${count}`);
 }
-for(const limit of [1000,100000]) {
+for(const limit of [250,1000,100000]) {
   elements.get('limit').value=String(limit);
   elements.get('limit').onchange();
 }
