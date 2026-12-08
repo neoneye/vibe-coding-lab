@@ -71,6 +71,12 @@ A333588:            a(n) = floor(−(3/2)·a(n−1)),  a(1) = −2</pre>
 <div class="legend"><span class="blue">● low error</span><span class="muted">● middle</span><span class="gold">● high error</span></div>
 <p id="spNote" class="muted"></p>
 <p>What to look for: on the Sacks and Ulam spirals neighbouring n sit next to each other along the path, so the correlation between neighbouring errors shows as short streaks of one colour along the turns. The streaks are long for the sequences that round at every step and barely visible for the exact roundings. On the sunflower, where neighbours along the arms are 5, 8, 13, … steps apart, the colours look scattered. No arms or rings beyond those streaks are visible; that is an impression from the picture, not a test.</p>
+<p><strong>Previous error against next error.</strong> The range of the error is cut into equal bins on both axes. Each pair (error(n), error(n + j)) adds one to the cell it falls in, and the cell is coloured by its count. If the next error had nothing to do with the previous one, and the errors were uniform, every cell would hold about the same number. The rounding and the number of terms are the ones chosen above.</p>
+<div class="controls"><label>Bins per axis<select id="hmBins"><option>10</option><option>15</option><option>20</option><option>40</option></select></label><label>Next error is<select id="hmLag"><option value="1">1 step later</option><option value="2">2 steps later</option><option value="3">3 steps later</option><option value="4">4 steps later</option></select></label></div>
+<canvas id="heat" aria-label="Heat map of each error against the next one" style="aspect-ratio:1;height:auto;max-width:640px;display:block;margin:14px auto"></canvas>
+<div class="legend"><span class="muted">● empty or few</span><span class="blue">● about the even share</span><span class="gold">● many</span></div>
+<p id="hmStats"></p>
+<p>What to look for: the cells are far from even. The next error is almost fixed by the previous one, because one step multiplies by 3/2 and then only the rounding can shift the result, by 0 or 1/2. So the pairs fall on a few bands of slope 3/2 and the cells between the bands stay empty: two bands for the sequences that round at every step, and four pieces for the exact roundings, where the bands wrap around the range. Two or more steps later the bands multiply and the picture fills in. <span class="st computed">computed</span></p>
 <p><strong>Why the plain sum is about n/2.</strong> A ceiling error lies between 0 and 1. If the errors are spread evenly over that range their average is 1/2, so n of them add up to about n/2: about 1,000 for 2,000 terms. The same holds, with the sign changed, for the floor, and the nearest-integer errors average 0. What is left after taking n/2 away is the centred running total, and for independent uniform errors it would typically be of size √(n/12), about 13 at n = 2,000. For the four exact roundings the centred total never exceeds 3.2 times that size for 60 ≤ n ≤ 100,000. <span class="st computed">computed</span></p>
 <p>None of this is proved. That the sum of the ceiling errors stays near n/2 is the statement that the fractional parts of (3/2)<sup>n</sup> average 1/2. It would follow from the conjectured uniform distribution of <a href="#fractional">section 04</a>, but it is not even known that the average settles to a limit. <span class="st open">open</span></p>
 <p>For the sequences that round at every step the errors are not uniform, yet the same middle values come out. If each rounding went up or down like a fair coin, the average error would be exactly −1/2 for A061419, +1/2 for A061418, 0 for |A333588| (+1/10 on odd n and −1/10 on even n), and 1/2 for the two-case difference, because its offsets 3/5 and 2/5 centre the two bands. <span class="st conj">heuristic</span> The “Even vs odd indexes” modes show the split for |A333588|: the odd-index sum climbs and the even-index sum falls, each by about n/20, while for the exact roundings the two halves stay together. <span class="st computed">computed</span></p>
@@ -394,7 +400,7 @@ const pow10=l=>{const e=Math.floor(l);return `${(10**(l-e)).toFixed(2)}·10<sup>
 function hideTip(){$('tip').hidden=true;$('tipMark').hidden=true}
 function hover(id,pts,mode){HOV[id]={pts,mode};const c=$(id);if(!c.onpointermove){c.onpointermove=e=>showTip(id,e);c.onpointerleave=hideTip}}
 function showTip(id,e){
-  const h=HOV[id],r=$(id).getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top;let best=null,bd=h.mode==='x'?1e9:20*20;
+  const h=HOV[id],r=$(id).getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top;let best=null,bd=h.mode?1e9:20*20;
   for(const p of h.pts){const dx=p[0]-mx,dy=p[1]-my,d=h.mode==='x'?dx*dx:dx*dx+dy*dy;if(d<bd){bd=d;best=p}}
   if(!best)return hideTip();
   const tip=$('tip'),mark=$('tipMark');tip.innerHTML=best[2]();tip.hidden=false;mark.hidden=false;
@@ -413,6 +419,25 @@ const ERR=[
   ['A333588 with its signs: two-case difference, never negative','',' ',0,1,n=>devIter(tNeg,n,FAR)+(n%2?.4:.6),n=>T.neg[n],'a(n) = A333588(n) with its sign,  X(n) = c·(−3/2)ⁿ\na(n) > 0 (even n):  diff(n) = a(n) − X(n) + 3/5\na(n) < 0 (odd n):   diff(n) = X(n) − a(n) + 2/5\n0 < diff(n) < 1 in both cases']
 ];
 let ERRC={};
+function binPairs(E,N,y0,y1,bins,lag){
+  const cnt=new Int32Array(bins*bins),b=v=>Math.max(0,Math.min(bins-1,Math.floor((v-y0)/(y1-y0)*bins)));let pairs=0;
+  for(let n=1;n+lag<=N;n++){cnt[b(E[n+lag])*bins+b(E[n])]++;pairs++}
+  return {cnt,pairs};
+}
+function drawHeat(){
+  const k=+$('errKind').value,[,,,y0,y1,,,full]=ERR[k],N=+$('errN').value,E=(ERRC.key===k+':'+N?ERRC:ERRC={key:k+':'+N,E:errSeries(k,N)}).E,bins=+$('hmBins').value,lag=+$('hmLag').value;
+  const {cnt,pairs}=binPairs(E,N,y0,y1,bins,lag),even=pairs/bins/bins,nm=full?'diff':'error';let max=0,empty=0,maxAt=0;cnt.forEach((v,i)=>{if(v>max){max=v;maxAt=i}if(!v)empty++});
+  const c=chart('heat',y0,y1,y0,y1,`${nm}(n)`,`${nm}(n + ${lag})`,{nx:4,ny:4}),g=c.g,pts=[],w=(c.rr-c.l)/bins,h=(c.b-c.t)/bins,st=(y1-y0)/bins;
+  const mix=(a,b,t)=>a.map((v,i)=>Math.round(v+(b[i]-v)*t)),Z=[17,25,37],M=[80,120,220],H=[255,218,86],top=Math.max(max,2*even);
+  for(let j=0;j<bins;j++)for(let i=0;i<bins;i++){
+    const v=cnt[j*bins+i],x=c.l+i*w,y=c.b-(j+1)*h,col=v<=even?mix(Z,M,v/even):mix(M,H,(v-even)/(top-even));
+    g.fillStyle=`rgb(${col})`;g.fillRect(x+.5,y+.5,w-1,h-1);
+    if(w>=34){g.fillStyle=v>even*1.5?'#10151e':'#dfe7f3';g.font='11px system-ui';g.textAlign='center';g.fillText(v,x+w/2,y+h/2+4)}
+    pts.push([x+w/2,y+h/2,()=>`${nm}(n) in ${sg(y0+i*st,3)} … ${sg(y0+(i+1)*st,3)}<br>${nm}(n + ${lag}) in ${sg(y0+j*st,3)} … ${sg(y0+(j+1)*st,3)}<br>pairs: ${big(v)} (even share ${sg(even,1)})`]);
+  }
+  hover('heat',pts,'any');
+  $('hmStats').innerHTML=`${big(pairs)} pairs in ${bins} × ${bins} = ${big(bins*bins)} cells; an even share would be ${sg(even,1)} per cell. ${big(empty)} cells are empty, and the fullest holds ${big(max)} (previous ${sg(y0+(maxAt%bins)*st,3)} … ${sg(y0+(maxAt%bins+1)*st,3)}, next ${sg(y0+Math.floor(maxAt/bins)*st,3)} … ${sg(y0+(Math.floor(maxAt/bins)+1)*st,3)}). <span class="st computed">computed</span>`;
+}
 function drawSpiral(){
   const k=+$('errKind').value,[,,,y0,y1]=ERR[k],N=+$('errN').value,E=(ERRC.key===k+':'+N?ERRC:ERRC={key:k+':'+N,E:errSeries(k,N)}).E,kind=$('spKind').value,show=$('spShow').value;
   const c=$('spiral'),w=c.getBoundingClientRect().width,dpr=window.devicePixelRatio||1;c.width=c.height=Math.round(w*dpr);const g=c.getContext('2d');g.scale(dpr,dpr);
@@ -581,8 +606,8 @@ function drawDiff(){
   const pts=[];for(let n=3;n<=N;n++){const r=devIter(dDiff,n,FAR);g.fillStyle=n%2?'#ffda56':'#7297d8';g.fillRect(c.X(n)-s/2,c.Y(r)-s/2,s,s);pts.push([c.X(n),c.Y(r),()=>`n = ${big(n)} (${n%2?'odd':'even'})<br>d(n) = ${bigStr(dDiff[n])}<br>r(n) = ${sg(r,6)}`])}
   hover('diffPlot',pts);
 }
-function drawAll(){drawDev();drawFrac();drawWaring();drawDiff();drawErr();drawSpiral()}
-$('devN').onchange=drawDev;$('errKind').innerHTML=ERR.map((e,i)=>`<option value="${i}">${e[0]}</option>`).join('');$('errKind').onchange=$('errN').onchange=()=>{drawErr();drawSpiral()};$('errAcc').onchange=drawErr;$('spKind').onchange=$('spShow').onchange=drawSpiral;$('diffN').onchange=drawDiff;$('warN').onchange=drawWaring;for(const id of ['fracN','fracXi','fracBins'])$(id).onchange=drawFrac;
+function drawAll(){drawDev();drawFrac();drawWaring();drawDiff();drawErr();drawSpiral();drawHeat()}
+$('devN').onchange=drawDev;$('errKind').innerHTML=ERR.map((e,i)=>`<option value="${i}">${e[0]}</option>`).join('');$('errKind').onchange=$('errN').onchange=()=>{drawErr();drawSpiral();drawHeat()};$('hmBins').onchange=$('hmLag').onchange=drawHeat;$('errAcc').onchange=drawErr;$('spKind').onchange=$('spShow').onchange=drawSpiral;$('diffN').onchange=drawDiff;$('warN').onchange=drawWaring;for(const id of ['fracN','fracXi','fracBins'])$(id).onchange=drawFrac;
 let resizeTimer;window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(drawAll,120)});
 drawAll();
 </script></body></html>
