@@ -197,3 +197,9 @@ assert.deepEqual(rows.map(r=>r[4]),['0','2','2','2','2','2','2']);
 elements.get('orbitN').value='1';elements.get('orbitN').oninput();
 assert.notEqual(elements.get('orbitError').textContent,'');
 console.log('Passed: closed form via A087056, wrapped zeros, unit-orbit repeats and validation.');
+
+// Section 07 example: one prime value at both mirror indices.
+assert.equal(exactFn(71770).a,5449);assert.equal(exactFn(8674).a,5449);
+assert.equal(114243*71770%80782,8674);
+assert.equal(evaluate('prime(5449)'),true);
+console.log('Passed: mirror example a(71770) = a(8674) = 5449.');
