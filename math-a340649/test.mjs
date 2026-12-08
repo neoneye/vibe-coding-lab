@@ -30,7 +30,7 @@ const b = n => Number(B(n) * B(P[n]) % B(P[n + 1]));
 const inv = (x, m) => { let [r0, r1, s0, s1] = [B(m), B(x), 0n, 1n]; while (r1) { const q = r0 / r1; [r0, r1] = [r1, r0 - q * r1]; [s0, s1] = [s1, s0 - q * s1]; } return Number(mod(s0, B(m))); };
 
 // The OEIS values the window computation is compared with (fetched December 2026): A038626(k), and the b-file of A062742.
-const OEIS_A038626 = { 28: 145935689357, 30: 1003652347080, 32: 6935812012540 }, BFILE_A062742 = { 30: 1003652347100, 32: 6935812012543 };
+const OEIS_A038626 = { 28: 145935689357, 30: 1003652347080, 32: 6935812012540, 34: 48133044020749 }, BFILE_A062742 = { 30: 1003652347100, 32: 6935812012543, 34: 48133044020752 };
 const t0 = Date.now();
 const C = S.compute(LIMIT, KEEP);
 console.log(`sieved ${(C.n + 1).toLocaleString('en-US')} primes below ${LIMIT.toExponential()} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
@@ -189,9 +189,9 @@ console.log('repeats:', C.rep.total, 'runs:', C.runs.map((R, r) => R ? `${r}×${
     if (OEIS.A062742[k - 1] !== undefined) eq(w.first, OEIS.A062742[k - 1], `A062742(${k})`); else eq(w.first, BFILE_A062742[k], `b-file A062742(${k})`);
     waits.push(w.ray.n - w.first);
   }
-  eq(S.WINDOWS.map(w => w.k).join(), '28,30,32'); eq(waits.join(), '51,326,57');
+  eq(S.WINDOWS.map(w => w.k).join(), '28,30,32,34'); eq(waits.join(), '51,326,57,110');
   console.log('window terms:', S.WINDOWS.map(w => `a(${w.k / 2}) = ${w.ray.n}`).join(', '));
-  quoted('about 0.15 % short of the boundary'); for (const w of S.WINDOWS) ok((w.first - w.from) / w.first < 0.0017 && (w.first - w.from) / w.first > 0.0012);
+  quoted('between 0.11 and 0.16 % short of the boundary'); for (const w of S.WINDOWS) ok((w.first - w.from) / w.first < 0.0016 + 5e-5 && (w.first - w.from) / w.first > 0.0011);
   // the expected waits of the gap model
   const all = [...OEIS.A343496.map((n, i) => [i + 1, n]), ...OFFLINE.terms.filter(t => t.m > 11).map(t => [t.m, t.n]), ...S.WINDOWS.map(w => [w.k / 2, w.ray.n])];
   let sw = 0, se = 0; for (const [m, n] of all) { const q2 = OEIS.A062742[2 * m - 1] ?? S.WINDOWS.find(w => w.k === 2 * m).first; sw += n - q2; se += 1 / S.gapWeights(2 * m + 1 + 1 / Math.log(q2 + 2))[m - 1] - 1; }

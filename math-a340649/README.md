@@ -18,9 +18,9 @@ Status: done (2026-12-08). The page is [`index.html`](index.html); `node test.mj
   π(10^k) for k ≤ 12 all match the OEIS) reproduces the 11 listed terms of A343496 and adds
   a(12) = 3,140,421,730 and a(13) = 21,338,685,489. A343496(14) > 80,316,571,436. The run was stopped at 2^41.
 - A second offline computation reaches past 2^41 without sieving everything: Dusart's bound keeps prime(n)/n
-  below k up to about 0.15 % short of the boundary, π there comes from the Lucy_Hedgehog recurrence, and the
-  window is sieved. It gives a(14) = 145,935,689,412, a(15) = 1,003,652,347,426 and
-  a(16) = 6,935,812,012,600, and A062742(28), (30), (32) without taking them from the OEIS. `test.mjs`
+  below k up to 0.11 to 0.16 % short of the boundary, π there comes from the Lucy_Hedgehog recurrence, and the
+  window is sieved. It gives a(14) = 145,935,689,412, a(15) = 1,003,652,347,426,
+  a(16) = 6,935,812,012,600 and a(17) = 48,133,044,020,862, and A062742(28), (30), (32), (34) without taking them from the OEIS. `test.mjs`
   re-sieves the neighbourhood of each term. The helper program was a scratch file and is not in the repository.
 - A repeated term is a run of equal gaps with one wrap: along equal gaps g with the same k the terms change by
   g·(1 − k) (proved). Every repeat a(n+1) = a(n) for 2 ≤ n < 5·10^7 is of that kind (computed, not proved), so
