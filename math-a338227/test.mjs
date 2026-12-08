@@ -578,7 +578,7 @@ assert.ok(Math.abs(((1+Math.SQRT2)%1)-(Math.SQRT2%1))<1e-12);}
 console.log('Passed: new-kind-of-spiral note.');
 
 // Section 01: the silver spiral: radius √k, a turn of √2 per step, Pell arms.
-{const E=id=>elements.get(id);E('silverRadius').value='sqrt';E('spiralN').value='3000';E('spiralN').onchange();E('silverTip').style??={};E('silverMark').style??={};
+{const E=id=>elements.get(id);E('spiralRadius').value='sqrt';E('spiralN').value='3000';E('spiralN').onchange();E('silverTip').style??={};E('silverMark').style??={};
 const P=evaluate('({cx:silverMeta.cx,cy:silverMeta.cy,R:silverMeta.R})'),at=k=>{const [x,y]=evaluate(`silverXY(${k},silverMeta)`);return [Math.hypot(x-P.cx,y-P.cy),Math.atan2(P.cy-y,x-P.cx)/(2*Math.PI)]};
 const [r,a0]=at(750),[,a1]=at(751),[,a70]=at(820);assert.ok(Math.abs(r-P.R/2)<1e-9);
 let turn=a1-a0;turn-=Math.floor(turn);assert.ok(Math.abs(turn-(Math.SQRT2-1))<1e-9,'turn √2 − 1');assert.ok(Math.abs(360*(Math.SQRT2-1)-149.1)<0.05);
@@ -590,10 +590,10 @@ assert.match(E('silverTip').innerHTML,/k<\/span> 1,009 <b class="gold">prime/);E
 console.log('Passed: silver spiral.');
 
 // Section 01: silver spiral with a linear radius coincides with the A338227 spiral, up to integer rounding.
-{const E=id=>elements.get(id),h=readFileSync(new URL('./index.html',import.meta.url),'utf8');assert.ok(h.includes('<option value="linear" selected>k (linear, as A338227)</option>'));
-E('silverRadius').value='sqrt';E('spiralN').value='3000';E('spiralN').onchange();
-assert.match(E('silverCaption').textContent,/^Each integer k sits at radius √k,.*Switch the radius to k/);
-E('silverRadius').value='linear';E('silverRadius').onchange();
+{const E=id=>elements.get(id),h=readFileSync(new URL('./index.html',import.meta.url),'utf8');assert.ok(h.includes('<option value="own" selected>Each spiral’s own</option>'));
+E('spiralRadius').value='sqrt';E('spiralN').value='3000';E('spiralN').onchange();
+assert.match(E('silverCaption').textContent,/^Each integer k sits at radius √k,.*A338227 spiral to its left.*spacing stays level/);
+E('spiralRadius').value='linear';E('spiralRadius').onchange();
 assert.match(E('silverCaption').textContent,/^Each integer k sits at radius k,.*A338227 spiral to its left, without the integer rounding/);
 const R=evaluate('silverMeta.R');let worst=0;
 for(const n of [50,300,1000,2000,2999]){const [x,y]=evaluate(`silverXY(${n},silverMeta)`),[u,v]=evaluate(`spiralXY(spiralPts[${n}-2],spiralMeta)`);worst=Math.max(worst,Math.hypot(x-u,y-v)/R)}
@@ -601,5 +601,19 @@ assert.ok(worst<0.006,`silver(linear) and A338227 coincide (${worst})`);
 // Radius k: the point at half the range sits at half the radius.
 const [hx,hy]=evaluate('silverXY(1500,silverMeta)'),c=evaluate('[silverMeta.cx,silverMeta.cy]');assert.ok(Math.abs(Math.hypot(hx-c[0],hy-c[1])-R/2)<1e-9);
 E('silverTip').style??={};E('silverMark').style??={};E('silverCanvas').onpointermove({clientX:hx,clientY:hy});assert.match(E('silverTip').innerHTML,/<span>k<\/span> 1,500 <span>\(radius\)/);
-E('silverRadius').value='sqrt';E('silverRadius').onchange();const [sx,sy]=evaluate('silverXY(750,silverMeta)');assert.ok(Math.abs(Math.hypot(sx-c[0],sy-c[1])-R/2)<1e-9);}
+E('spiralRadius').value='sqrt';E('spiralRadius').onchange();const [sx,sy]=evaluate('silverXY(750,silverMeta)');assert.ok(Math.abs(Math.hypot(sx-c[0],sy-c[1])-R/2)<1e-9);}
 console.log('Passed: silver spiral radius switch.');
+
+// Section 01: the radius switch applies to all five spirals.
+{const E=id=>elements.get(id);E('spiralN').value='3000';
+const radius=(fn,meta)=>{const [x,y]=evaluate(fn),c=evaluate(`[${meta}.cx,${meta}.cy,${meta}.R]`);return Math.hypot(x-c[0],y-c[1])/c[2]};
+const all=()=>[radius('sacksXY(750,sacksMeta)','sacksMeta'),radius('archXY(750,archMeta)','archMeta'),radius('sunXY(750,sunMeta)','sunMeta'),radius('silverXY(750,silverMeta)','silverMeta'),radius('spiralXY(spiralPts[750-2],spiralMeta)','spiralMeta')];
+const near=(got,want)=>got.forEach((v,i)=>assert.ok(Math.abs(v-want[i])<1e-9,`spiral ${i}: ${v} vs ${want[i]}`));
+const mf=evaluate('spiralPts[750-2].m/spiralMeta.mMax');
+E('spiralRadius').value='linear';E('spiralRadius').onchange();near(all(),[.25,.25,.25,.25,mf]);
+assert.equal(E('sacksRad').textContent,'k');assert.equal(E('sunRad').textContent,'k');assert.match(E('archCaption').textContent,/each at radius p and/);
+E('spiralRadius').value='sqrt';E('spiralRadius').onchange();near(all(),[.5,.5,.5,.5,Math.sqrt(mf)]);
+assert.equal(E('sacksRad').textContent,'√k');assert.match(E('archCaption').textContent,/each at radius √p and/);assert.match(E('spiralRad').textContent,/^√m/);
+E('spiralRadius').value='own';E('spiralRadius').onchange();near(all(),[.5,.25,.5,.25,mf]);
+assert.equal(E('sunRad').textContent,'√k');assert.match(E('spiralRad').textContent,/^m = floor/);}
+console.log('Passed: radius switch for all spirals.');
