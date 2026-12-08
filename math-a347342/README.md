@@ -2,7 +2,41 @@
 
 OEIS: https://oeis.org/A347342
 
-Status: not started. This file is the brief for the investigation.
+Status: done (2026-12-08). The page is [`index.html`](index.html); `node test.mjs` recomputes its numbers
+(primes below 10^9, about 15 seconds; `--full` goes to 10^10). The rest of this file is the original brief.
+
+## Findings
+
+- A347342 is the primes read modulo `m(n) = floor(prime(n)/n)` = A038605(n), a modulus that grows like
+  `ln n + ln ln n − 1` and has reached 26 at the primes below 10^12. Also
+  `a(n) = A004648(n) mod A038605(n)`. Proved.
+- The stretches of constant modulus are already in the OEIS: first index A062742 (= A038606, A038624), last
+  index A102281, length A072916. The modulus moves by ±1 (proved, with Dusart's gap bound), takes every
+  value, and does step back down (first at n = 70 after n = 2). Each step up to k at index n gives Golomb's
+  solution `j = n − 1` of `j = π(k·j)`; the other solutions (A038627 counts them) are near misses.
+  Hypothesis 3 of the brief was wrong as stated: n never divides prime(n) for n > 1.
+- `a(n) ≥ 1` for n ≥ 5 and `gcd(a(n), m(n)) = 1` for n ≥ 2. Proved. Residues sharing a factor with the modulus
+  are absent, not rare.
+- Inside a stretch the φ(k) allowed classes are equally common, with χ² far below its degrees of freedom
+  (computed for every stretch up to modulus 24). That is the known sub-Poisson variance of primes in
+  progressions, not a property of this sequence. Chebyshev's bias is present with about the predicted size.
+- The sequence's own feature: while the modulus stays k, `a(n+1) − a(n) ≡ prime gap (mod k)`, and the mean
+  gap in stretch k is about k + 1.65. So repeats `a(n+1) = a(n)` need a gap divisible by k and occur at a
+  quarter to a third of the rate of equal classes for odd k, a half to two thirds for even k. A
+  Hardy–Littlewood gap model with no fitted parameter reproduces the shares. Heuristically this does not fade.
+- Each value has density zero (Brun–Titchmarsh). The first n with a(n) = v, 5, 13, 31, 75, 190, 445, 1063,
+  2701, 6480, 15929, ..., is not in the OEIS.
+- A072916(23) and A072916(24): the OEIS lists 1,932,223,170 and 5,038,580,446. The counts here are
+  1,932,223,276 and 5,038,580,340 (106 more, 106 fewer); first and last index agree with the OEIS. The
+  listed pair counts the 106 indices where the quotient falls back below 24 as modulus 24. Not reported to
+  the OEIS yet.
+- A350493 is a sawtooth: `s² − q·n` with `s = floor(√prime(n))`, falling by q (= m(n) or m(n) − 1) per step
+  and jumping when prime(n) passes a square; run lengths are A014085. A paragraph on the page, no page of
+  its own.
+- The offline table on the page (rows marked †) comes from a C sieve over all primes below 10^12, checked
+  against π(10^k), against the OEIS and against the page's own JavaScript in the range they share.
+- Checked in Chromium and in Firefox (headless).
+- Section 08 of the page has edits that could be proposed to the OEIS.
 
 ## Definition
 
