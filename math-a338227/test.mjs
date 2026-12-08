@@ -241,3 +241,10 @@ elements.get('colorBy').value='a';elements.get('filter').value='all';elements.ge
 assert.equal(elements.get('landLegendYes').textContent,'● Prime output a(n)');
 elements.get('overlay').checked=true;
 console.log('Passed: color by prime index n.');
+
+// Section 06: a(n)/m is the doubled Sacks angle of x(n) = floor(n²/2), within 1/m (circularly).
+for(let n=4;n<=20000;n++){
+  const d=exactFn(n),sacks=(2*(Math.sqrt(d.x)-d.m))%1,diff=Math.abs(((d.a/d.m-sacks)%1+1.5)%1-0.5);
+  assert.ok(diff*d.m<=1+1e-6,`Sacks angle n=${n}`);
+}
+console.log('Passed: a(n)/m is the doubled Sacks angle of floor(n²/2).');
