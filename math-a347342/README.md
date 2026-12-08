@@ -32,7 +32,7 @@ Status: done (2026-12-08). The page is [`index.html`](index.html); `node test.mj
   the OEIS yet.
 - Added in a second pass: the 1.65 is 1/(e − 1) + 1 + 1/ln n (within 0.006 from modulus 12 on); the step is
   the same wrapped gap as A340649, which equals n times the step when the gap is below the modulus; and the
-  first indices for moduli 28 to 32 were recomputed in windows (Dusart's bound, π by the Lucy_Hedgehog
+  first indices for moduli 28 to 34 were recomputed in windows (Dusart's bound, π by the Lucy_Hedgehog
   recurrence, a sieve). The b-file of A062742 has 2,636,913,002,890 at k = 31, which is A038626(31); the
   first index found is 2,636,913,002,908. Not reported to the OEIS yet.
 - A350493 is a sawtooth: `s² − q·n` with `s = floor(√prime(n))`, falling by q (= m(n) or m(n) − 1) per step

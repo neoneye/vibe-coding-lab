@@ -220,11 +220,11 @@ ok(4 * P[12] > 144, '2√prime(12) > 12'); checks += 4;
   const W = S.WINDOWS, top = Math.max(...W.map(w => w.firstPrime)) + 1e6, sq = Math.ceil(Math.sqrt(top)), sm = new Uint8Array(sq + 1), bp = [];
   for (let i = 2; i <= sq; i++) if (!sm[i]) { bp.push(i); for (let j = i * i; j <= sq; j += i) sm[j] = 1; }
   const primesIn = (lo, hi) => { const seg = new Uint8Array(hi - lo + 1), out = []; for (const p of bp) { if (p * p > hi) break; for (let x = Math.max(p * p, Math.ceil(lo / p) * p); x <= hi; x += p) seg[x - lo] = 1; } for (let x = lo; x <= hi; x++) if (!seg[x - lo]) out.push(x); return out; };
-  eq(W.map(w => w.k).join(), '28,29,30,31,32');
+  eq(W.map(w => w.k).join(), '28,29,30,31,32,33,34');
   let prev = OEIS.A062742[26];
   for (const w of W) {
     const k = w.k; ok(w.from >= 688383 && dusart(w.from) < k && w.piFrom >= w.from && w.firstPrime < 2 ** 53, `Dusart keeps the quotient below ${k} before the window`);
-    ok((w.first - w.from) / w.first > 0.0012 && (w.first - w.from) / w.first < 0.0017, 'about 0.15 % short');
+    ok((w.first - w.from) / w.first > 0.0011 && (w.first - w.from) / w.first < 0.00165, '0.11 to 0.16 % short');
     const Q = primesIn(k * w.smallest - 20000, w.firstPrime + 2000), i0 = Q.indexOf(w.firstPrime); ok(i0 > 0, 'firstPrime is prime');
     const idx = i => w.first + (i - i0);
     ok(w.firstPrime >= k * w.first); for (let i = 1; i < i0; i++) if (Q[i] >= k * idx(i)) assert.fail(`quotient reaches ${k} before first`);
@@ -237,7 +237,7 @@ ok(4 * P[12] > 144, '2√prime(12) > 12'); checks += 4;
   const w31 = W.find(w => w.k === 31);
   eq(S.BFILE_A062742[31], OEIS.A038626[29], 'the b-file term for 31 is A038626(31)'); eq(w31.first - S.BFILE_A062742[31], 18); eq(w31.first, 2636913002908); eq(w31.firstPrime - 31 * w31.first, 45);
   quoted('the first index found here is 2,636,913,002,908'); ok(html.includes('first reaches 31 eighteen indices later')); quoted('a(31) should be 2636913002908 (it has 2636913002890 = A038626(31))');
-  eq((W[4].first / W[3].first).toFixed(2), '2.63'); quoted('by k = 32 it is 2.63');
+  eq((W[6].first / W[5].first).toFixed(2), '2.64'); quoted('by k = 34 it is 2.64'); quoted('between 0.11 and 0.16 % short of the boundary');
   console.log('first indices beyond 10^12:', W.map(w => `${w.k}: ${w.first}`).join(', '));
 }
 
