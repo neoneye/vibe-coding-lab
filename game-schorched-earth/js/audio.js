@@ -21,7 +21,7 @@ window.SE = window.SE || {};
         if (!AC) return false;
         ctx = new AC();
         master = ctx.createGain();
-        master.gain.value = 0.35;
+        master.gain.value = muted ? 0 : 0.35;
         master.connect(ctx.destination);
         return true;
     }
@@ -53,12 +53,16 @@ window.SE = window.SE || {};
         if (ctx.state === 'suspended') ctx.resume();
     }
 
-    function toggleMute() {
-        muted = !muted;
+    function setMuted(m) {
+        muted = !!m;
         if (master) master.gain.value = muted ? 0 : 0.35;
         if (muted && music) music.pause();
         else playMusic();
         return muted;
+    }
+
+    function toggleMute() {
+        return setMuted(!muted);
     }
 
     function ready() {
@@ -247,6 +251,7 @@ window.SE = window.SE || {};
     SE.audio = {
         unlock: unlock,
         toggleMute: toggleMute,
+        setMuted: setMuted,
         music: function () { return music; },
         playFire: playFire,
         playExplosion: playExplosion,

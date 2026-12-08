@@ -16,6 +16,9 @@ Open `index.html` in any modern browser. That's it.
 - Pick a **country** per tank (Iran, Ukraine, Russia, USA, …) — the flag is
   painted on the hull. Cosmetic only; everyone fights fair.
 - Matches run 1, 3, or 5 rounds; last tank alive wins the round.
+- Give each player a **name** (up to 12 letters); an empty box plays under the
+  country's name. The setup (names, players, countries, difficulty, rounds)
+  and sound on/off are kept in the browser's local storage for next time.
 
 ## Controls
 

@@ -26,7 +26,63 @@ window.SE = window.SE || {};
         { control: 'off', country: 'russia' }
     ];
 
+    var NAME_MAX = 12; // fits the label over a tank
+    var CONTROLS = ['off', 'human', 'ai'];
+    var DIFFICULTIES = ['easy', 'normal', 'hard'];
+    var ROUNDS = [1, 3, 5];
+
+    // Settings (the battle setup and sound on/off) kept between visits.
+    // localStorage may be missing or refuse (a page opened from disk in some
+    // browsers, private mode), so both helpers fail quietly.
+    var STORE_KEY = 'scorched-earth-settings';
+    function loadSettings() {
+        try {
+            var s = JSON.parse(window.localStorage.getItem(STORE_KEY));
+            return s && typeof s === 'object' ? s : {};
+        } catch (e) { return {}; }
+    }
+    function saveSettings(patch) {
+        try {
+            var s = loadSettings();
+            Object.keys(patch).forEach(function (k) { s[k] = patch[k]; });
+            window.localStorage.setItem(STORE_KEY, JSON.stringify(s));
+        } catch (e) { /* not stored, still playable */ }
+    }
+
+    // a saved slot, or the default when it is missing or does not fit
+    function savedSlot(saved, i) {
+        var d = SLOT_DEFAULTS[i], s = saved && saved[i];
+        if (!s || typeof s !== 'object') s = {};
+        var known = SE.COUNTRIES.some(function (c) { return c.id === s.country; });
+        return {
+            control: CONTROLS.indexOf(s.control) >= 0 ? s.control : d.control,
+            country: known ? s.country : d.country,
+            difficulty: DIFFICULTIES.indexOf(s.difficulty) >= 0 ? s.difficulty : 'normal',
+            name: typeof s.name === 'string' ? s.name.slice(0, NAME_MAX) : ''
+        };
+    }
+
+    function saveSetup() {
+        var slots = [];
+        document.querySelectorAll('#slots .slot').forEach(function (row) {
+            slots.push({
+                control: row.querySelector('.selControl').value,
+                country: row.querySelector('.selCountry').value,
+                difficulty: row.querySelector('.selDifficulty').value,
+                name: row.querySelector('.inpName').value
+            });
+        });
+        saveSettings({
+            slots: slots,
+            rounds: parseInt(document.getElementById('selRounds').value, 10)
+        });
+    }
+
     function buildSlots() {
+        var settings = loadSettings();
+        if (ROUNDS.indexOf(settings.rounds) >= 0) {
+            document.getElementById('selRounds').value = String(settings.rounds);
+        }
         var host = document.getElementById('slots');
         host.innerHTML = '';
         for (var s = 0; s < 4; s++) {
@@ -39,6 +95,8 @@ window.SE = window.SE || {};
                     '<option value="human">Human</option>' +
                     '<option value="ai">AI</option>' +
                 '</select>' +
+                '<input class="inpName" type="text" maxlength="' + NAME_MAX + '"' +
+                    ' spellcheck="false" autocomplete="off" aria-label="Name of player ' + (s + 1) + '">' +
                 '<span class="flagchip"></span>' +
                 '<select class="selCountry">' +
                     SE.COUNTRIES.map(function (c) {
@@ -51,12 +109,15 @@ window.SE = window.SE || {};
                     '<option value="hard">Hard</option>' +
                 '</select>';
             host.appendChild(row);
-            var d = SLOT_DEFAULTS[s];
+            var d = savedSlot(settings.slots, s);
             row.querySelector('.selControl').value = d.control;
             row.querySelector('.selCountry').value = d.country;
+            row.querySelector('.selDifficulty').value = d.difficulty;
+            row.querySelector('.inpName').value = d.name;
             row.querySelectorAll('select').forEach(function (sel) {
-                sel.addEventListener('change', refreshSlots);
+                sel.addEventListener('change', function () { refreshSlots(); saveSetup(); });
             });
+            row.querySelector('.inpName').addEventListener('input', saveSetup);
         }
         refreshSlots();
     }
@@ -69,6 +130,8 @@ window.SE = window.SE || {};
                 control === 'ai' ? 'visible' : 'hidden';
             var country = countryById(row.querySelector('.selCountry').value);
             paintFlagChip(row.querySelector('.flagchip'), country);
+            // an empty name box plays under the country's name
+            row.querySelector('.inpName').placeholder = country.name;
         });
     }
 
@@ -114,6 +177,7 @@ window.SE = window.SE || {};
             set(2, 'ai', 'russia'); set(3, 'ai', 'usa');
         }
         refreshSlots();
+        saveSetup();
     }
 
     function readConfig() {
@@ -123,9 +187,12 @@ window.SE = window.SE || {};
             var control = row.querySelector('.selControl').value;
             if (control === 'off') return;
             var country = countryById(row.querySelector('.selCountry').value);
-            var name = country.name;
-            if (usedNames[name]) name += ' ' + (++usedNames[country.name]);
-            else usedNames[name] = 1;
+            // names tell the tanks apart (the AI remembers its misses by
+            // name), so a repeated one gets a number
+            var base = row.querySelector('.inpName').value.trim().replace(/\s+/g, ' ') || country.name;
+            var name = base;
+            while (usedNames[name]) name = base + ' ' + (++usedNames[base]);
+            usedNames[name] = usedNames[name] || 1;
             slots.push({
                 control: control,
                 country: country,
@@ -600,13 +667,19 @@ window.SE = window.SE || {};
         }).sort(function (a, b) { return b.score - a.score; });
     }
 
+    function escapeHtml(s) {
+        return String(s).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+
     function fillTable(tableId) {
         var rows = scoreRows();
         var html = '<tr><th></th><th>Tank</th><th>Player</th><th>Score</th></tr>';
         rows.forEach(function (r) {
             html += '<tr class="' + (r.alive ? '' : 'dead') + '">' +
                 '<td><span class="flagchip">' + flagChipInner(r.country) + '</span></td>' +
-                '<td>' + r.name + '</td>' +
+                '<td>' + escapeHtml(r.name) + '</td>' +
                 '<td>' + r.control + '</td>' +
                 '<td class="score">' + r.score + '</td></tr>';
         });
@@ -785,6 +858,7 @@ window.SE = window.SE || {};
             state = 'setup';
             showScreen('setup');
         });
+        document.getElementById('selRounds').addEventListener('change', saveSetup);
         document.querySelectorAll('.presets button').forEach(function (b) {
             b.addEventListener('click', function () { applyPreset(b.dataset.preset); });
         });
@@ -858,8 +932,12 @@ window.SE = window.SE || {};
         window.addEventListener('mousedown', SE.audio.unlock);
         window.addEventListener('keydown', function (e) {
             SE.audio.unlock();
+            // letters typed into a name box are not shortcuts
+            if (e.target && e.target.tagName === 'INPUT') return;
             if (e.key === 'm' || e.key === 'M') {
-                banner(SE.audio.toggleMute() ? 'Sound off' : 'Sound on', 900);
+                var off = SE.audio.toggleMute();
+                saveSettings({ soundOff: off });
+                banner(off ? 'Sound off' : 'Sound on', 900);
             }
             // F toggles fullscreen on every screen; Escape (or the browser's
             // native handling) leaves. fitToViewport refits on resize.
@@ -1292,6 +1370,8 @@ window.SE = window.SE || {};
         menuTerrain = SE.terrain.generate(W, H, Math.random);
         fitToViewport();
         window.addEventListener('resize', fitToViewport);
+        // (guarded: a cached older audio.js has no setMuted)
+        if (loadSettings().soundOff === true && SE.audio.setMuted) SE.audio.setMuted(true);
         buildSlots();
         bindUi();
         showScreen('title');
