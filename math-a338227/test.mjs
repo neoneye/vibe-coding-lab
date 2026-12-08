@@ -371,9 +371,9 @@ for(const [by,filter,gap] of [['n','gapPrev',prevGap],['n','gapNext',nextGap],['
   assert.equal(E('landLegendGap').hidden,false);assert.equal(E('landLegendYes').hidden,true);
   assert.match(E('landLegendGapTitle').textContent,new RegExp(`${by==='n'?'index n':'output a\\(n\\)'}, distance to ${filter==='gapPrev'?'previous':'next'} prime`));}
 // 13 → previous 11 (yellow), next 17 (green); 29 → next 31 (yellow); 2 has no previous prime (black).
-assert.equal(evaluate("gapColor(gapPrevT[13])+gapColor(gapNextT[13])+gapColor(gapNextT[29])+gapColor(gapPrevT[2])+gapColor(gapNextT[23])"),'#ffda56#75ed91#ffda56#000000#ff5d5d');
+assert.equal(evaluate("gapColor(gapT.gapPrev[13])+gapColor(gapT.gapNext[13])+gapColor(gapT.gapNext[29])+gapColor(gapT.gapPrev[2])+gapColor(gapT.gapNext[23])"),'#ffda56#75ed91#ffda56#000000#ff5d5d');
 // The next prime after the largest index is found beyond the maximum index: 250 → 251.
-assert.equal(evaluate('gapNextT[250]'),1);
+assert.equal(evaluate('gapT.gapNext[250]'),1);assert.equal(evaluate('gapT.gapNext2[250]'),7);
 // Tooltip names the neighbouring prime.
 E('colorBy').value='n';E('filter').value='gapNext';E('filter').oninput();
 const [px,py]=evaluate("(()=>{const d=data.find(d=>d.n===23);return [landMeta.X(23),landMeta.Y(val(d,'raw'))]})()");
@@ -381,4 +381,24 @@ E('land').onpointermove({clientX:px,clientY:py});
 assert.match(E('landTip').innerHTML,/next prime<\/span> 29 <span>· distance<\/span> 6/);
 E('colorBy').value='a';E('filter').value='all';E('filter').oninput();E('colorBy').oninput();E('overlay').checked=true;
 assert.equal(E('landLegendGap').hidden,true);assert.equal(E('landLegendYes').hidden,false);}
+// "prev prev" / "next next": the second prime before / after.
+{const E=id=>elements.get(id),isP=k=>{if(k<2)return false;for(let f=2;f*f<=k;f++)if(k%f===0)return false;return true};
+const second=(w,s)=>{let c=0;for(let k=w+s;k>=2&&k<w+1000;k+=s)if(isP(k)&&++c===2)return Math.abs(k-w);return 0};
+const want={2:'#ffda56',4:'#75ed91',6:'#ff5d5d',8:'#ff9f43',10:'#c58af9',12:'#6fd3ff'};
+E('limit').value='250';E('limit').onchange();E('overlay').checked=false;E('mode').value='raw';
+for(const [by,filter,s] of [['n','gapPrev2',-1],['n','gapNext2',1],['a','gapPrev2',-1],['a','gapNext2',1]]){
+  E('colorBy').value=by;E('filter').value=filter;E('colorBy').oninput();vm.runInContext('__dots.length=0',sandbox);E('filter').oninput();
+  const dots=evaluate('__dots.map(d=>[d[0],d[1]])'),vals=by==='n'?null:evaluate('Object.fromEntries(data.map(d=>[d.n,d.a]))');
+  assert.equal(dots.length,evaluate(`data.filter(d=>${by==='n'?'d.nprime':'d.prime'}).length`));
+  for(const [n,col] of dots){const w=by==='n'?n:vals[n];assert.equal(col,want[second(w,s)]??'#000000',`${by}/${filter} at n=${n}`)}
+  assert.match(E('landLegendGapTitle').textContent,new RegExp(`distance to ${s<0?'prev prev':'next next'} prime`));
+  assert.match(E('landLegendGapKeys').innerHTML,/● 6<.*● 8<.*● 10<.*● 12</);assert.doesNotMatch(E('landLegendGapKeys').innerHTML,/● 2</);}
+// 11 → prev prev 5 (6, red); 2 and 3 have no second previous prime; 13 → next next 19 (6).
+assert.equal(evaluate('[gapT.gapPrev2[11],gapT.gapPrev2[2],gapT.gapPrev2[3],gapT.gapPrev2[5],gapT.gapNext2[13],gapT.gapNext2[23]].join()'),'6,0,0,3,6,8');
+E('colorBy').value='n';E('filter').value='gapPrev2';E('filter').oninput();
+const [px,py]=evaluate("(()=>{const d=data.find(d=>d.n===23);return [landMeta.X(23),landMeta.Y(val(d,'raw'))]})()");
+E('land').onpointermove({clientX:px,clientY:py});
+assert.match(E('landTip').innerHTML,/prev prev prime<\/span> 17 <span>· distance<\/span> 6/);
+E('filter').value='gapPrev';E('filter').oninput();assert.match(E('landLegendGapKeys').innerHTML,/● 2<.*● 4<.*● 6</);assert.doesNotMatch(E('landLegendGapKeys').innerHTML,/● 8</);
+E('colorBy').value='a';E('filter').value='all';E('filter').oninput();E('colorBy').oninput();E('overlay').checked=true;}
 console.log('Passed: prime-distance coloring in the Points picker.');
