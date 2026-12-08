@@ -356,3 +356,29 @@ assert.match(elements.get('mod8Note').textContent,/h odd, 2 ≤ n ≤ [\d,]+: 0\
 let P=1;const L=1000000,sv=new Uint8Array(L).fill(1);for(let i=3;i<L;i+=2)if(sv[i]){for(let j=i*i;j<L;j+=2*i)sv[j]=0;P*=(i%8===3||i%8===5)?(i*i-i-1)/(i*i-1):(i*i-i+1)/((i-1)*(i-1))}
 assert.ok(Math.abs(P-0.498)<0.001,`local ratio product ${P}`);}
 console.log('Passed: value criterion, wrapped-zero list, parity lemma, mod 8 prime rule.');
+
+// Section 01 Points picker: color primes by distance to the previous / next prime.
+{const E=id=>elements.get(id);
+E('limit').value='250';E('limit').onchange();E('overlay').checked=false;E('mode').value='raw';
+const want={2:'#ffda56',4:'#75ed91',6:'#ff5d5d'},isP=k=>{if(k<2)return false;for(let f=2;f*f<=k;f++)if(k%f===0)return false;return true};
+const prevGap=w=>{for(let k=w-1;k>=2;k--)if(isP(k))return w-k;return 0},nextGap=w=>{for(let k=w+1;;k++)if(isP(k))return k-w};
+for(const [by,filter,gap] of [['n','gapPrev',prevGap],['n','gapNext',nextGap],['a','gapPrev',prevGap],['a','gapNext',nextGap]]){
+  E('colorBy').value=by;E('filter').value=filter;E('colorBy').oninput();vm.runInContext('__dots.length=0',sandbox);E('filter').oninput();
+  const dots=evaluate('__dots.map(d=>[d[0],d[1]])'),vals=by==='n'?null:evaluate('Object.fromEntries(data.map(d=>[d.n,d.a]))');
+  const primes=evaluate(`data.filter(d=>${by==='n'?'d.nprime':'d.prime'}).length`);
+  assert.equal(dots.length,primes,`${by}/${filter}: only primes are drawn`);
+  for(const [n,col] of dots){const w=by==='n'?n:vals[n];assert.ok(isP(w));assert.equal(col,want[gap(w)]??'#000000',`${by}/${filter} at n=${n}`)}
+  assert.equal(E('landLegendGap').hidden,false);assert.equal(E('landLegendYes').hidden,true);
+  assert.match(E('landLegendGapTitle').textContent,new RegExp(`${by==='n'?'index n':'output a\\(n\\)'}, distance to ${filter==='gapPrev'?'previous':'next'} prime`));}
+// 13 → previous 11 (yellow), next 17 (green); 29 → next 31 (yellow); 2 has no previous prime (black).
+assert.equal(evaluate("gapColor(gapPrevT[13])+gapColor(gapNextT[13])+gapColor(gapNextT[29])+gapColor(gapPrevT[2])+gapColor(gapNextT[23])"),'#ffda56#75ed91#ffda56#000000#ff5d5d');
+// The next prime after the largest index is found beyond the maximum index: 250 → 251.
+assert.equal(evaluate('gapNextT[250]'),1);
+// Tooltip names the neighbouring prime.
+E('colorBy').value='n';E('filter').value='gapNext';E('filter').oninput();
+const [px,py]=evaluate("(()=>{const d=data.find(d=>d.n===23);return [landMeta.X(23),landMeta.Y(val(d,'raw'))]})()");
+E('land').onpointermove({clientX:px,clientY:py});
+assert.match(E('landTip').innerHTML,/next prime<\/span> 29 <span>· distance<\/span> 6/);
+E('colorBy').value='a';E('filter').value='all';E('filter').oninput();E('colorBy').oninput();E('overlay').checked=true;
+assert.equal(E('landLegendGap').hidden,true);assert.equal(E('landLegendYes').hidden,false);}
+console.log('Passed: prime-distance coloring in the Points picker.');
