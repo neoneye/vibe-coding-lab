@@ -97,3 +97,5 @@ breaks into straight lines.
 A statement of the line structure with its rule, a plot coloured by gap size that makes the rule visible, the
 relation to A340128 and A343496 written out, and an honest verdict on whether the sequence carries information
 beyond the gaps.
+
+The page opens with four pictures of the same terms: the OEIS plot, a(n)/n (the rays become level rows at the gap sizes), n·gap before the fold with the curves prime(n), 2·prime(n), 3·prime(n), and a spiral with angle a(n)/prime(n).

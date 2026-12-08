@@ -103,3 +103,5 @@ It has the same shape as A338227: a number reduced modulo a slowly growing floor
 
 The stretch table, the residue counts per stretch against the prediction, the link to the known "n divides
 prime(n)" sequences, and a plain verdict on how much structure is the sequence's own.
+
+The page opens with four pictures: the terms coloured by modulus, a dial with one ring of residues per modulus, a heat map of the step from one term to the next for a chosen modulus, and a mosaic of the terms in order.

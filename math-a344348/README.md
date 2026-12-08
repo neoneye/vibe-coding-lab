@@ -103,3 +103,5 @@ up to an error below `1/n`. So it should be a rotation by e, rounded to integers
 
 A short statement of what the sequence is, the arm table with measured turn and drift per step, the evenness
 figures, and a clear list of which A338227 results do and do not carry over.
+
+The page opens with four spirals of floor({α·n}·n) for α = e, √2, the golden ratio and π, with selectors for the number of points, the radius (n or √n) and the colouring.
