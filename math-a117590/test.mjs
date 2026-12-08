@@ -1,0 +1,124 @@
+// Recompute every number quoted on the page, independently of the page's own helpers where practical.
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+
+const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
+const sandbox = vm.createContext({ console });
+vm.runInContext(shared + '\n;globalThis.S={A117590_LISTED,A333588_LISTED,fdiv,cdiv,tables,fracParts,uniformStats,ratio,devIter,devExact,limitDigits,floorLimit,waringExceptions};', sandbox);
+const S = sandbox.S;
+const text = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, '');
+const quoted = s => assert.ok(text.includes(s), `page quotes "${s}"`);
+let checks = 0; const ok = (c, m) => { assert.ok(c, m); checks++; };
+const eq = (a, b, m) => { assert.equal(a, b, m); checks++; };
+
+// Independent reference implementations (rationals as BigInt pairs).
+const ceilQ = (p, q) => (p + q - 1n) / q;          // p, q > 0
+const floorNeg = (a) => { const x = -3n * a; return x >= 0n ? x / 2n : -((-x + 1n) / 2n); };
+const pow = (b, e) => b ** BigInt(e);
+
+// --- 01: the OEIS data, the name and the formula line.
+const listed = S.A117590_LISTED;
+eq(listed.length, 40);
+quoted('all 40 listed terms');
+let nameOk = 0;
+listed.forEach((v, i) => {
+  const n = i + 1;
+  eq(ceilQ(2n * pow(3n, n - 1), pow(2n, n - 1)), v, `A117590(${n}) = ceiling(2·(3/2)^(n-1))`);
+  eq(ceilQ(pow(3n, n - 1), pow(2n, Math.max(n - 2, 0))) * (n === 1 ? 2n : 1n), v, 'ceiling(3^(n-1)/2^(n-2))');
+  if (ceilQ(pow(3n, n - 1), pow(2n, n - 1)) === v) nameOk++;
+  // the formula line ceiling(A008776(n)/A000079(n)) = ceiling(2·3^n/2^n) is a(n+1)
+  if (n <= 39) eq(ceilQ(2n * pow(3n, n), pow(2n, n)), listed[n], 'formula line is one index ahead');
+});
+eq(nameOk, 0, 'no listed term equals the name’s formula'); quoted('No term agrees.'); quoted('n ≤ 39');
+assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map(n => Number(ceilQ(pow(3n, n - 1), pow(2n, n - 1)))), [1, 2, 3, 4, 6, 8, 12]);
+quoted('1, 2, 3, 4, 6, 8, 12'); quoted('2, 3, 5, 7, 11, 16, 23');
+
+// --- 02: relations to the neighbours, n ≤ 2000, against OEIS data prefixes.
+const N = 2000, T = S.tables(N + 600);
+const prefix = (arr, from, data) => data.forEach((v, i) => eq(arr[from + i], BigInt(v)));
+prefix(T.F2, 0, [2, 3, 4, 6, 10, 15, 22, 34, 51, 76, 115, 172, 259, 389, 583, 875, 1313, 1970]);            // A147788
+prefix(T.F, 0, [1, 1, 2, 3, 5, 7, 11, 17, 25, 38, 57, 86, 129, 194, 291, 437, 656, 985, 1477, 2216]);      // A002379
+prefix(T.C, 3, [4, 6, 8, 12, 18, 26, 39, 58, 87, 130, 195, 292, 438, 657, 986, 1478]);                      // A034082 from n = 3
+prefix(T.R, 0, [1, 2, 2, 3, 5, 8, 11, 17, 26, 38, 58, 86, 130, 195, 292, 438, 657, 985]);                   // A179523 from n = 0
+prefix(T.ceilIt, 1, [1, 2, 3, 5, 8, 12, 18, 27, 41, 62, 93, 140, 210, 315, 473, 710, 1065, 1598]);          // A061419
+prefix(T.floorIt, 1, [2, 3, 4, 6, 9, 13, 19, 28, 42, 63, 94, 141, 211, 316, 474, 711]);                     // A061418
+prefix(T.neg, 1, S.A333588_LISTED); eq(S.A333588_LISTED.length, 42);
+const A073941 = [1, 1, 1, 2, 3, 4, 6, 9, 14, 21, 31, 47, 70, 105, 158];
+for (let n = 2; n < A073941.length; n++) eq(T.ceilIt[n] - T.ceilIt[n - 1], BigInt(A073941[n - 1]), 'A073941 = differences of A061419');
+const A002380 = [0, 1, 1, 3, 1, 19, 25, 11, 161, 227, 681, 1019, 3057, 5075, 15225, 29291, 55105, 34243];
+let e1 = 0;
+for (let n = 1; n <= N; n++) {
+  eq(T.a[n], ceilQ(2n * pow(3n, n - 1), pow(2n, n - 1)));
+  if (n < 3) { eq(T.a[n], T.F2[n - 1]); continue; }
+  const k = n - 1, r = pow(3n, k) % pow(2n, k), h = 2n * r >= pow(2n, k) ? 1n : 0n;
+  if (k < A002380.length) eq(r, BigInt(A002380[k]));
+  eq(BigInt(T.h[k]), h);
+  eq(T.a[n], T.F2[k] + 1n, 'A147788 + 1');
+  eq(T.a[n], 2n * T.F[k] + 1n + h, '2·A002379 + 1 + h');
+  eq(T.a[n], T.F[k] + T.R[k] + 1n, 'A002379 + A179523 + 1');
+  if (n >= 4) { eq(T.C[k], T.F[k] + 1n); eq(T.a[n], 2n * T.C[k] - 1n + h); eq(T.C[k], ceilQ(pow(3n, k), pow(2n, k))); }
+  eq(T.a[n] % 2n === 1n, 2n * r < pow(2n, k), 'odd exactly when frac < 1/2');
+  eq(T.floorIt[n], T.ceilIt[n] + 1n);
+}
+for (let n = 1; n < N; n++) { const e = ceilQ(3n * T.a[n], 2n) - T.a[n + 1]; ok(e === 0n || e === 1n); if (e === 1n) e1++; }
+eq(e1, 990, 'corrections e(n) = 1 for n < 2000');
+// A061419(n+1) agrees with A117590(n) for n ≤ 3 only; A333588 agrees in absolute value for n ≤ 6 only.
+const firstDiff = f => { for (let n = 1; ; n++) if (!f(n)) return n; };
+eq(firstDiff(n => T.ceilIt[n + 1] === T.a[n]), 4);
+eq(firstDiff(n => (T.neg[n] < 0n ? -T.neg[n] : T.neg[n]) === T.a[n]), 7);
+quoted('2, 3, 5, 7, 11, 16, equal those of A117590');
+
+// Constants. K = (2/3)·K(3), K(3) = 1.62227050288476731595695… (A083286).
+const K = S.limitDigits(T.ceilIt[600], 600, 20);
+eq(K, '1.08151366858984487730');
+ok(Math.abs(1.5 * Number(K) - 1.6222705028847673) < 1e-14); quoted('1.62227050288'); ok(html.includes('K = 1.0815…'));
+const tNeg = T.neg.map(x => x < 0n ? -x : x);
+const c60 = S.limitDigits(tNeg[600], 600, 60);
+eq(c60, '1.411422688464607057527967912474446707708082161201114789787341');
+eq(c60, S.limitDigits(tNeg[2600], 2600, 60), 'the digits of c are stable');
+quoted('c = 1.41142268846…'); quoted('1.41142268846460705752...');
+
+// --- 03: parity counts for 3 ≤ n ≤ 10,001 (must match the page’s loop).
+{
+  let odd = 0, even = 0, p = 9n, run = 0, best = 0, bestAt = 0, prev = -1;
+  for (let n = 3; n <= 10001; n++) { const k = n - 1, h = (2n * (p % (1n << BigInt(k))) >= (1n << BigInt(k))) ? 1 : 0; h ? even++ : odd++; run = h === prev ? run + 1 : 1; if (run > best) { best = run; bestAt = n; } prev = h; p *= 3n; }
+  eq(odd + even, 9999); console.log(`parity: ${odd} odd, ${even} even, longest run ${best} ending at n = ${bestAt}`);
+  ok(Math.abs(odd - even) < 300, 'near a fair coin');
+}
+
+// --- 04: fractional parts.
+{
+  const { f, g } = S.fracParts(1, 10000), st = S.uniformStats(f, 10000, 10);
+  for (const n of [1, 2, 3, 10, 53, 54, 200, 9999]) { const m = 1n << BigInt(n), r = pow(3n, n) % m; ok(Math.abs(f[n] - Number(r * (1n << 60n) / m) / 2 ** 60) < 1e-15); eq(BigInt(g[n]), (pow(3n, n) / m) & 1n); }
+  eq(st.below, 4963); eq(st.chi2.toFixed(2), '5.06'); eq(st.D.toFixed(5), '0.00929');
+  assert.deepEqual(Array.from(st.records), [1, 2, 4, 29, 95, 153, 532, 613, 840, 2033, 2071, 3328]); // A081464
+  const two = S.fracParts(2, 10000), st2 = S.uniformStats(two.f, 10000, 10);
+  eq(st2.below, 4923);
+  for (let n = 1; n < 2000; n++) { // f(n+1) = frac(3f/2 + g/2), and A117590(n+1) = 2(3/2)^n + 1 − frac
+    const want = (1.5 * f[n] + g[n] / 2) % 1, d = Math.abs(want - f[n + 1]); ok(Math.min(d, 1 - d) < 1e-9);
+  }
+  assert.deepEqual(Array.from(S.waringExceptions(10000)), []);
+  for (let k = 2; k <= 300; k++) { const q = pow(3n, k) / pow(2n, k), r = pow(3n, k) % pow(2n, k); ok(q + r <= pow(2n, k)); }
+  quoted('471,600,000'); quoted('0.5803');
+}
+
+// --- 05: A333588.
+{
+  let a = -2n;
+  for (let n = 1; n <= N; n++) {
+    eq(T.neg[n], a); eq(a < 0n, n % 2 === 1, 'signs alternate');
+    const t = tNeg[n], next = n % 2 ? 3n * t / 2n : ceilQ(3n * t, 2n);
+    eq(tNeg[n + 1], next, 'floor after odd n, ceiling after even n');
+    eq(S.floorLimit(tNeg[2600], 2600, n, n % 2 ? 3 : 2), t, 'rounding formula');
+    const d = S.devIter(tNeg, n, 2600); ok(n % 2 ? (d > -0.4 && d < 0.6) : (d > -0.6 && d < 0.4), 'bounds');
+    const dk = S.devIter(T.ceilIt, n, 2600); ok(dk > -1 && dk < 0, 'A061419 = floor(K(3/2)^n)');
+    if (n >= 3) { const de = S.devExact(T.a[n], n); ok(de > 0 && de < 1); }
+    a = floorNeg(a);
+  }
+  eq(floorNeg(1n), -2n); eq(floorNeg(-1n), 1n);
+  for (let x = -5n; x <= 5n; x++) ok(floorNeg(x) !== -1n, 'no integer maps to −1');
+  eq((1 + 2 / 3 - 4 / 9) / 3, 11 / 27); quoted('11/27');
+}
+console.log(`ok: ${checks} checks`);

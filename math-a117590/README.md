@@ -2,7 +2,21 @@
 
 OEIS: https://oeis.org/A117590
 
-Status: not started. This file is the brief for the investigation.
+Status: done (2026-12-08). The page is [`index.html`](index.html); `node test.mjs` recomputes its numbers.
+The rest of this file is the original brief.
+
+## Findings
+
+- The OEIS name does not match the listed terms. `x(1) = 1` gives 1, 2, 3, 4, 6, 8, 12, ...; the 40 listed
+  terms are `ceiling(2·(3/2)^(n−1))`, i.e. `x(1) = 2`. The formula line is one index ahead.
+- `A117590(n) = A147788(n−1) + 1 = 2·A002379(n−1) + 1 + h(n−1)` for n ≥ 3, where h is 1 when
+  `frac((3/2)^(n−1)) ≥ 1/2`. So a(n) is odd exactly when that fractional part is below 1/2 (Mahler's 3/2
+  problem). Proved; no closed form.
+- A333588: the absolute values alternate `floor(3t/2)` and `ceiling(3t/2)`. `|a(n)| = floor(c·(3/2)^n + 2/5)`
+  for even n and `+ 3/5` for odd n, with c = 1.41142268846460705752... defined by the sequence. It is the
+  orbit of −1 under `x → floor(−3x/2)`. Not in the OEIS in another form (absolute values and differences
+  searched).
+- Section 07 of the page has edits that could be proposed to the OEIS.
 
 ## Definition
 
