@@ -222,3 +222,22 @@ elements.get('land').onpointermove({clientX:5,clientY:5});
 assert.equal(elements.get('landTip').hidden,true);
 elements.get('mode').value='raw';
 console.log('Passed: landscape hover tooltip.');
+
+// Section 01 "Color yellow when n is prime": colors and the Yellow-only filter follow the index.
+elements.get('limit').value='250';elements.get('limit').onchange();
+// Record the dots drawn on the landscape chart.
+vm.runInContext('var __dots=[];var __dot=dot;dot=function(c,x,y,p,r){if(c===landMeta)__dots.push([x,p]);return __dot(c,x,y,p,r)}',sandbox);
+elements.get('overlay').checked=false;
+elements.get('colorBy').value='n';elements.get('filter').value='all';elements.get('colorBy').oninput();
+let dots=evaluate('__dots.map(d=>[d[0],d[1]])');
+assert.equal(dots.length,249);
+assert.ok(dots.every(([n,p])=>p===evaluate(`prime(${n})`)),'yellow exactly at prime n');
+assert.equal(elements.get('landLegendYes').textContent,'● Prime index n');
+vm.runInContext('__dots.length=0',sandbox);
+elements.get('filter').value='prime';elements.get('mode').oninput();
+dots=evaluate('__dots.map(d=>[d[0],d[1]])');
+assert.equal(dots.length,53,'53 primes from 2 to 250');
+elements.get('colorBy').value='a';elements.get('filter').value='all';elements.get('colorBy').oninput();
+assert.equal(elements.get('landLegendYes').textContent,'● Prime output a(n)');
+elements.get('overlay').checked=true;
+console.log('Passed: color by prime index n.');
