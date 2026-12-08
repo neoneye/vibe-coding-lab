@@ -681,3 +681,41 @@ const N=10000000,sv=new Uint8Array(N+1);let P=1,Q=1;for(let i=2;i<=N;i++){if(sv[
 const L=Math.log(1+Math.SQRT2)/Math.SQRT2;assert.equal(L.toFixed(5),'0.62323');assert.equal(Q.toFixed(5),'0.79930');assert.equal((L*Q).toFixed(5),'0.49814');assert.ok(Math.abs(P-L*Q)<5e-5);
 assert.ok(h.includes('L(1, χ₈) = ln(1 + √2)/√2 = 0.62323. The second multiply to 0.79930. Together they give 0.49814.'));}
 console.log('Passed: review points recomputed.');
+
+// Section 01: which Pell step is the nearest neighbour, for how long, and the floor 2^(−1/4) under the evenness.
+{const h=readFileSync(new URL('./index.html',import.meta.url),'utf8');
+// Pell numbers and ‖q√2‖ from a 60-digit integer square root of 2, independent of the identity 1/(q√2 + p).
+const TEN=10n**30n;let S=10n**30n*14n/10n;for(let i=0;i<200;i++)S=(S+2n*TEN*TEN/S)/2n;
+const steps=[];{let p0=1n,q0=0n,p1=1n,q1=1n;for(let i=0;i<26;i++){const r=q1*S-p1*TEN,del=Number((r<0n?-r:r)*10n**20n/TEN)/1e20;steps.push({q:Number(q1),s:Math.sin(Math.PI*del)**2});const p=2n*p1+p0,q=2n*q1+q0;p0=p1;q0=q1;p1=p;q1=q}}
+const dist2=(c,n)=>c.q*c.q+4*n*(n+c.q)*c.s,ratio=n=>Math.sqrt(Math.min(...steps.map(c=>dist2(c,n)))/(2*Math.PI*n));
+// takeover index: the positive root of dist2(a, n) = dist2(b, n), a quadratic in n
+const take=(a,b)=>{const A=4*(a.s-b.s),B=4*(a.q*a.s-b.q*b.s),C=a.q*a.q-b.q*b.q;const r1=(-B-Math.sqrt(B*B-4*A*C))/(2*A),r2=(-B+Math.sqrt(B*B-4*A*C))/(2*A);return Math.max(r1,r2)};
+const body=h.split('<th>A338227 there: evenness</th></tr></thead><tbody>\n')[1].split('</tbody>')[0];
+const trs=body.split('</tr>').filter(r=>r.includes('<td>')).map(r=>[...r.matchAll(/<td>([^<]*)<\/td>/g)].map(m=>m[1]));
+const num=x=>Number(x.replace(/,/g,'').replace('%',''));
+assert.equal(trs.map(r=>num(r[0])).join(),'5,12,29,70,169,408,985,2378,5741,13860,33461','Pell steps listed');
+// n = 3,000,000 terms of A338227: m = floor(sqrt(floor(n²/2))), a = floor(n²/2) mod m (all below 2^53), spot-checked against the page.
+const N=3000000,M=new Float64Array(N+1),Av=new Float64Array(N+1);
+for(let n=2;n<=N;n++){const x=Math.floor(n*n/2);let m=Math.floor(Math.sqrt(x));while((m+1)*(m+1)<=x)m++;while(m*m>x)m--;M[n]=m;Av[n]=x%m}
+for(const n of [2,3,4,22,1000,99991,2999999])assert.equal(`${M[n]},${Av[n]}`,evaluate(`(()=>{const d=exact(${n});return d.m+','+d.a})()`),`terms at ${n}`);
+const pos=n=>{const t=2*Math.PI*Av[n]/M[n];return [M[n]*Math.cos(t),M[n]*Math.sin(t)]};
+const near=n=>{const [x,y]=pos(n);let b=Infinity,o=0;for(let d=1;d<2*b+3;d++)for(const k of [n-d,n+d]){if(k<2||k>N)continue;const [u,v]=pos(k),r=Math.hypot(u-x,v-y);if(r<b){b=r;o=d}}return {o,b}};
+for(const r of trs){const i=steps.findIndex(c=>c.q===num(r[0])),c=steps[i];
+  const from=take(steps[i-1],c),to=take(c,steps[i+1]);assert.equal(num(r[1]),Math.round(from),`takeover at ${c.q}`);assert.equal(num(r[2]),Math.round(to),`handover at ${c.q}`);assert.equal(r[3],(to/from).toFixed(2));
+  // just inside the reign, c is the nearest; just outside, it is not
+  for(const [n,inside] of [[from*1.001,true],[to*0.999,true],[from*0.999,false],[to*1.001,false]])assert.equal(dist2(c,n)===Math.min(...steps.map(s=>dist2(s,n))),inside,`reign of ${c.q} at ${n}`);
+  // lowest evenness: scan the reign on a log grid, then compare with the table
+  let lo=9,at=0;for(let e=Math.log10(from);e<=Math.log10(to);e+=2e-6){const v=ratio(10**e);if(v<lo){lo=v;at=10**e}}
+  assert.equal(r[4],lo.toFixed(4),`lowest at ${c.q}`);assert.ok(Math.abs(num(r[5])-at)<=Math.max(0.5,2e-5*at),`lowest at n for ${c.q}: ${r[5]} vs ${at}`);assert.ok(Math.abs(at/(Math.SQRT2*c.q*c.q/Math.PI)-1)<(c.q>=70?1e-3:0.03),`√2·q²/π at ${c.q}`);
+  if(r[6]==='–'){assert.ok(num(r[5])*1.3>N-5000);continue}
+  let hit=0,k=0,s=0;const a=Math.ceil(num(r[5])/1.3),b=Math.floor(num(r[5])*1.3),st=Math.max(1,Math.floor((b-a)/400));
+  for(let n=a;n<=b;n+=st){const z=near(n);k++;if(z.o===c.q)hit++;s+=z.b/Math.sqrt(2*Math.PI*M[n]/Math.SQRT2)}
+  assert.equal(r[6],(100*hit/k).toFixed(0)+'%',`A338227 share at ${c.q}`);assert.equal(r[7],(s/k).toFixed(3),`A338227 evenness at ${c.q}`)}
+// the floor: computed up to 10^9 the rotation never goes below 2^(−1/4) = 0.8409
+let low=9;for(let e=1;e<=9;e+=1e-4)low=Math.min(low,ratio(10**e));assert.ok(low>2**-0.25-1e-6&&low<0.84095,`floor ${low}`);
+assert.equal((2**-0.25).toFixed(4),'0.8409');assert.equal(Math.sqrt(2/Math.sqrt(5)).toFixed(4),'0.9457');
+for(const c of steps.slice(10,20))assert.ok(Math.abs(c.q*Math.sqrt(c.s)/Math.PI-1/(2*Math.SQRT2))<1e-6,'q‖q√2‖ → 1/(2√2)');
+const plain=h.replace(/<[^>]+>/g,'');
+for(const t of ['an index about 3 + 2√2 = 5.83 times larger','lowest at n ≈ √2·q²/π','The integer rounding lowers the evenness near the centre (0.69 at the 12-arms)','fall towards 2−1/4 = 0.8409 and, computed up to n = 109, never go below it','The golden ratio gives √(2/√5) = 0.9457 the same way','The companion page A344348 does the same with e in place of √2','There every value occurs, infinitely often'])assert.ok(plain.includes(t),t);
+assert.equal(trs.find(r=>r[0]==='12')[7],'0.688');}
+console.log('Passed: Pell step of the nearest neighbour and the evenness floor.');
