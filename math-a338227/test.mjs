@@ -537,3 +537,25 @@ const [x3,y3]=evaluate('sunXY(839,sunMeta)');let d=(Math.atan2(P.cy-y3,x3-P.cx)-
 const [hx,hy]=evaluate('sunXY(1009,sunMeta)');E('sunCanvas').onpointermove({clientX:hx,clientY:hy});
 assert.match(E('sunTip').innerHTML,/k<\/span> 1,009 <b class="gold">prime/);E('sunCanvas').onpointerleave();assert.equal(E('sunTip').hidden,true);}
 console.log('Passed: sunflower spiral.');
+
+// Section 01: arms of the A338227 spiral as curves (n ≡ start mod a Pell step); click to move the arm.
+{const E=id=>elements.get(id);let arcs=[];context2d.arc=function(x,y){arcs.push([x,y])};
+E('spiralN').value='10000';E('spiralCurve').value='arm70';E('spiralCurve').onchange();
+assert.equal(evaluate('curveValues(10000).join()'),Array.from({length:143},(_,t)=>24+70*t).join());
+assert.equal(E('spiralLegendCurve').textContent,'○ Arm n = 24 + 70t (Pell step 70)');
+assert.match(E('curveNote').textContent,/143 values up to 10,000.*each step makes 98\.995 turns, a drift of −0\.0051\. 0 of the indices n are prime; 10 of the outputs a\(n\) are prime\. Click a point/);
+// The arm is smooth: consecutive points turn by the drift, and it ends at 0.224 of a turn at n = 9964.
+const ang=evaluate('curveValues(10000).map(n=>{const d=spiralPts[n-2];return d.a/d.m}).join()').split(',').map(Number);
+assert.ok(Math.abs(ang.at(-1)-0.224)<0.001);
+for(let i=20;i<ang.length;i++){let d=ang[i]-ang[i-1];d-=Math.round(d);assert.ok(Math.abs(d+0.00505)<0.002,`step ${i}: ${d}`)}
+// Clicking a point moves the arm through it: n = 53 + 70t carries 52 prime indices.
+const [cx,cy]=evaluate('spiralXY(spiralPts[9993-2],spiralMeta)');arcs=[];E('spiralCanvas').onclick({clientX:cx,clientY:cy});
+assert.equal(evaluate('armStart'),9993);assert.equal(E('spiralLegendCurve').textContent,'○ Arm n = 53 + 70t (Pell step 70)');
+assert.match(E('curveNote').textContent,/ 52 of the indices n are prime; 6 of the outputs/);assert.equal(arcs.length,4*143);
+// Other steps keep the clicked residue; a residue below 2 starts one step later.
+E('spiralCurve').value='arm12';E('spiralCurve').onchange();assert.equal(E('spiralLegendCurve').textContent,'○ Arm n = 9 + 12t (Pell step 12)');
+vm.runInContext('armStart=408',sandbox);E('spiralCurve').value='arm408';E('spiralCurve').onchange();assert.equal(evaluate('curveValues(10000)[0]'),408);
+// A click does nothing when no arm is selected.
+E('spiralCurve').value='euler';E('spiralCurve').onchange();E('spiralCanvas').onclick({clientX:cx,clientY:cy});assert.equal(evaluate('armStart'),408);
+vm.runInContext('armStart=24',sandbox);E('spiralN').value='3000';E('spiralN').onchange();delete context2d.arc;}
+console.log('Passed: A338227 arms as curves.');
