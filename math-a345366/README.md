@@ -2,7 +2,28 @@
 
 OEIS: https://oeis.org/A345366
 
-Status: not started. This file is the brief for the investigation.
+Status: done (2026-12-08). The page is [`index.html`](index.html); `node test.mjs` recomputes its numbers
+(primes below 10^8, about five seconds; `--full` goes to 10^9). The rest of this file is the original brief.
+
+## Findings
+
+- A345366 is A212769 (p·q mod (p + q), same primes) plus one, folded mod p + q: a(n) = A212769(n) + 1 except at
+  the twin primes, where A212769 = p + q − 1 and a(n) = 0. Also a(n) = (1 − p²) mod (p + q). Proved.
+- Closed form for n ≥ 2, g = q − p: 0 if g = 2; p + 1 − (g/2)(g/2 − 1) if 4 | g; 2p + 2 − (g/2 − 1)² otherwise.
+  Valid whenever (g/2)² ≤ p, so for all p < 2^64 (largest gap below 2^64 is 1550). Beyond, it needs g ≤ 2√p
+  (Andrica is enough). Robert Israel put the same formula on A212769 in January 2022; his second condition is
+  stronger than needed.
+- The brief's hypothesis was right but the midpoint parity is not a second variable: c = p + g/2 is odd exactly
+  when 4 | g. So the plot is one line per gap size, and the branch is gap mod 4, i.e. whether p ≡ q (mod 4):
+  A098059 (middle) and A098058. Dirichlet does not apply to pairs. Middle share 44.5 % for p in [10^7, 10^8),
+  45.0 % in [10^8, 10^9); a Hardy–Littlewood gap model with no fitted parameter is within 0.0052 from 10^4 on.
+  Heuristically the share tends to 1/2 slowly.
+- Values: all even; top branch divisible by 4 (proved). 0 exactly at twins (proved below 2^64). Every other value
+  finitely often, at most once per gap size (proved below 2^64, conditional beyond). Below 10^6 only 46,677 of
+  the 499,999 positive even numbers occur (9.3 %, falling). Max multiplicity 5; smallest value per multiplicity
+  2, 78, 348, 14628, 251472 (not in the OEIS).
+- Section 07 of the page lists proposed FORMULA/COMMENT/CROSSREF lines for A345366 and one for A212769.
+- Checked in Chromium and in Firefox (headless).
 
 ## Definition
 
