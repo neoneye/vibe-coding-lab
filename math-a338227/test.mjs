@@ -208,18 +208,23 @@ console.log('Passed: mirror example a(71770) = a(8674) = 5449.');
 // Section 01 hover tooltip: nearest visible point, its values and primality.
 elements.get('limit').value='1000';elements.get('limit').onchange();
 const tipAt=n=>{const d=evaluate(`data[${n}-2]`);const pt=evaluate(`({x:landMeta.X(${n}),y:landMeta.Y(val(data[${n}-2],$('mode').value))})`);
-  elements.get('landTip').style??={};elements.get('landTip').offsetWidth=150;elements.get('landTip').offsetHeight=100;
+  for(const id of ['landTip','landMark'])elements.get(id).style??={};elements.get('landTip').offsetWidth=150;elements.get('landTip').offsetHeight=100;
   elements.get('land').parentElement={getBoundingClientRect:()=>({left:0,top:0,width:1000,height:500})};
   elements.get('land').onpointermove({clientX:pt.x,clientY:pt.y});return d};
 let d=tipAt(997);
 assert.equal(elements.get('landTip').hidden,false);
 assert.match(elements.get('landTip').innerHTML,new RegExp(`n</span> 997<br><span>a\\(n\\)</span> ${d.a}<br>`));
 assert.match(elements.get('landTip').innerHTML,d.prime?/>prime</:/>not prime</);
+// The hovered point is ringed: the marker sits exactly on its plotted position.
+{const pt=evaluate('({x:landMeta.X(997),y:landMeta.Y(val(data[995],"raw"))})');
+assert.equal(elements.get('landMark').hidden,false);
+assert.equal(elements.get('landMark').style.left,pt.x+'px');assert.equal(elements.get('landMark').style.top,pt.y+'px');}
 elements.get('mode').value='norm';
 d=tipAt(500);
 assert.match(elements.get('landTip').innerHTML,new RegExp(`y</span> ${(d.a/d.m).toFixed(4)} <span>\\(a\\(n\\)/m\\)`));
 elements.get('land').onpointermove({clientX:5,clientY:5});
 assert.equal(elements.get('landTip').hidden,true);
+assert.equal(elements.get('landMark').hidden,true);
 elements.get('mode').value='raw';
 console.log('Passed: landscape hover tooltip.');
 
@@ -265,10 +270,11 @@ elements.get('spiralColor').value='n';elements.get('spiralColor').onchange();
 assert.equal(evaluate('spiralPts.filter(spiralYellow).length'),evaluate('spiralPts.filter(d=>prime(d.n)).length'));
 elements.get('spiralColor').value='a';elements.get('spiralColor').onchange();
 // Hover: the point under the cursor is reported.
-for(const id of ['spiralTip','sacksTip'])elements.get(id).style??={};
+for(const id of ['spiralTip','sacksTip','spiralMark','sacksMark'])elements.get(id).style??={};
 elements.get('spiralCanvas').onpointermove({clientX:ax,clientY:ay});
 assert.equal(elements.get('spiralTip').hidden,false);
 assert.match(elements.get('spiralTip').innerHTML,/n<\/span> 2,000<br>/);
+assert.equal(elements.get('spiralMark').hidden,false);assert.equal(elements.get('spiralMark').style.left,ax+'px');
 elements.get('sacksCanvas').onpointermove({clientX:evaluate('sacksXY(1601,sacksMeta)')[0],clientY:evaluate('sacksXY(1601,sacksMeta)')[1]});
 assert.match(elements.get('sacksTip').innerHTML,/k<\/span> 1,601 /);
 console.log('Passed: Sacks spiral and A338227 spiral geometry, coloring and hover.');
