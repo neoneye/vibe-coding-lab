@@ -322,3 +322,37 @@ assert.match(html,/What the unskewed view and the spirals add/);
 // q = 12 rows hold n ≡ 5k (mod 12), since 17·5 ≡ 1.
 for(let k=0;k<12;k++)assert.equal((17*((5*k)%12))%12,k);}
 console.log('Passed: parity-branch deviation formula.');
+
+// Section 07: value criterion, wrapped-zero list, parity lemma and the mod 8 rule for prime outputs.
+{const isqrt=x=>{let r=Math.floor(Math.sqrt(x));while(r*r>x)r--;while((r+1)*(r+1)<=x)r++;return r};
+const isNorm=k=>{for(let f=2;f*f<=k;f++){let e=0;while(k%f===0){k/=f;e++}if((f%8===3||f%8===5)&&e%2)return false}return !(k>1&&(k%8===3||k%8===5))};
+const isPrime=k=>{if(k<2)return false;for(let f=2;f*f<=k;f++)if(k%f===0)return false;return true};
+const N=1000000,B=2000,seen=new Uint8Array(B),wraps=[],c8=[[0,0,0,0],[0,0,0,0]];
+for(let n=2;n<=N;n++){const x=Math.floor(n*n/2),m=isqrt(x),a=x%m,h=isqrt(2*n*n),D=2*n*n-h*h;
+  if(a<B)seen[a]=1;
+  if(n<=300000&&Math.floor((D+1)/4)===m)wraps.push(n);
+  if(h%2)assert.equal(a%2,0,`h odd gives even a(${n})`);
+  else if(a>0){const b=h/2;
+    if(n%2===0)assert.equal(a,2*(n/2)**2-b*b);
+    else{assert.equal(a,(n*n-1)/2-b*b);assert.ok(a%4===0||a%4===3);assert.equal(2*a+1,n*n-2*b*b)}}
+  if(n<=200000&&a>2&&isPrime(a))c8[n%2][(a%8-1)/2]++}
+for(let v=1;v<B;v++)assert.equal(!!seen[v],[4*v-1,4*v,4*v+1,4*v+2].some(isNorm),`value criterion at v=${v}`);
+// Wrapped zeros: q (A001542), 2q, and A002315.
+const want=new Set();for(let p=3,q=2;q<=300000;[p,q]=[3*p+4*q,2*p+3*q]){want.add(q);if(2*q<=300000)want.add(2*q)}
+for(let x=7,y=5;x<=300000;[x,y]=[3*x+4*y,2*x+3*y])want.add(x);
+assert.deepEqual(wraps,[...want].sort((a,b)=>a-b));
+// Odd primes: p occurs iff p or 2p+1 is a norm; none ≡ 5 (mod 8); every prime ≡ ±1 occurs.
+const occ=[0,0,0,0],all=[0,0,0,0];
+for(let p=3;p<B;p++)if(isPrime(p)){assert.equal(!!seen[p],isNorm(p)||isNorm(2*p+1),`prime rule at ${p}`);if(p<1500){all[(p%8-1)/2]++;if(seen[p])occ[(p%8-1)/2]++}}
+assert.deepEqual(all,[55,60,61,62]);assert.deepEqual(occ,[55,25,0,62]);
+// Even n: only residues 1 and 7. Odd n: only 3 and 7.
+assert.equal(c8[0][1]+c8[0][2]+c8[1][0]+c8[1][2],0);assert.ok(c8[0][0]>0&&c8[0][3]>0&&c8[1][1]>0&&c8[1][3]>0);
+// The live table on the page (default Maximum index) follows the same rule.
+const rows=[...elements.get('mod8Rows').innerHTML.matchAll(/<tr>(.*?)<\/tr>/g)].map(r=>[...r[1].matchAll(/<td>([^<]*)<\/td>/g)].map(m=>m[1]));
+assert.equal(rows.length,2);assert.equal(rows[0][2],'0');assert.equal(rows[0][3],'0');assert.equal(rows[1][1],'0');assert.equal(rows[1][3],'0');
+assert.notEqual(rows[0][1],'0');assert.notEqual(rows[1][2],'0');
+assert.match(elements.get('mod8Note').textContent,/h odd, 2 ≤ n ≤ [\d,]+: 0\./);
+// Heuristic odd/even ratio: product of local factors is near 0.498.
+let P=1;const L=1000000,sv=new Uint8Array(L).fill(1);for(let i=3;i<L;i+=2)if(sv[i]){for(let j=i*i;j<L;j+=2*i)sv[j]=0;P*=(i%8===3||i%8===5)?(i*i-i-1)/(i*i-1):(i*i-i+1)/((i-1)*(i-1))}
+assert.ok(Math.abs(P-0.498)<0.001,`local ratio product ${P}`);}
+console.log('Passed: value criterion, wrapped-zero list, parity lemma, mod 8 prime rule.');
