@@ -248,3 +248,27 @@ for(let n=4;n<=20000;n++){
   assert.ok(diff*d.m<=1+1e-6,`Sacks angle n=${n}`);
 }
 console.log('Passed: a(n)/m is the doubled Sacks angle of floor(n²/2).');
+
+// Section 06 spirals: geometry, coloring, overlays and hover.
+evaluate('drawSpirals()');
+// Sacks: squares sit on the ray to the right, half-integers of sqrt on the ray to the left.
+let P=evaluate('sacksMeta');
+const [sx,sy]=evaluate('sacksXY(1600,sacksMeta)');assert.ok(sx>P.cx&&Math.abs(sy-P.cy)<1e-6,'squares on the right ray');
+const [px2,py2]=evaluate('sacksXY(1640.25,sacksMeta)');assert.ok(px2<P.cx&&Math.abs(py2-P.cy)<1e-6,'(k+1/2)^2 on the left ray');
+// A338227 spiral: radius m/mMax·R, angle 2π·a(n)/m.
+const sp=evaluate('spiralMeta');
+const d20=evaluate('spiralPts.find(d=>d.n===2000)');
+const [ax,ay]=evaluate('spiralXY(spiralPts.find(d=>d.n===2000),spiralMeta)');
+assert.ok(Math.abs(Math.hypot(ax-sp.cx,ay-sp.cy)-d20.m/sp.mMax*sp.R)<1e-6);
+assert.ok(Math.abs(((Math.atan2(sp.cy-ay,ax-sp.cx)/(2*Math.PI)+1)%1)-d20.a/d20.m)<1e-9);
+elements.get('spiralColor').value='n';elements.get('spiralColor').onchange();
+assert.equal(evaluate('spiralPts.filter(spiralYellow).length'),evaluate('spiralPts.filter(d=>prime(d.n)).length'));
+elements.get('spiralColor').value='a';elements.get('spiralColor').onchange();
+// Hover: the point under the cursor is reported.
+for(const id of ['spiralTip','sacksTip'])elements.get(id).style??={};
+elements.get('spiralCanvas').onpointermove({clientX:ax,clientY:ay});
+assert.equal(elements.get('spiralTip').hidden,false);
+assert.match(elements.get('spiralTip').innerHTML,/n<\/span> 2,000<br>/);
+elements.get('sacksCanvas').onpointermove({clientX:evaluate('sacksXY(1601,sacksMeta)')[0],clientY:evaluate('sacksXY(1601,sacksMeta)')[1]});
+assert.match(elements.get('sacksTip').innerHTML,/k<\/span> 1,601 /);
+console.log('Passed: Sacks spiral and A338227 spiral geometry, coloring and hover.');
