@@ -411,8 +411,8 @@ const signed=d=>(d<0?'−':'+')+Math.abs(d).toFixed(5);
 for(const [name,u,turn] of [['Archimedean',6,6/(2*Math.PI)],['Archimedean',44,44/(2*Math.PI)],['Archimedean',710,710/(2*Math.PI)],['A338227',12,12*Math.SQRT2],['A338227',29,29*Math.SQRT2],['A338227',70,70*Math.SQRT2],['A338227',408,408*Math.SQRT2]])
   assert.ok(html2.includes(`<tr><td>${name}</td><td>${u}</td><td>${turn.toFixed(5)}</td><td>${signed(turn-Math.round(turn))}</td><td>${phi(u)} of ${u}</td></tr>`),`table row ${name} ${u}`);
 // Geometry: radius k, angle k radians; k and k + 710 lie almost on one ray.
-for(const [N,u,primes,arms] of [[600,6,109,2],[20000,44,2262,20],[600000,710,49098,280]]){
-  E('archN').value=String(N);E('archN').onchange();
+for(const [N,u,primes,arms] of [[1000,6,168,2],[30000,44,3245,20],[600000,710,49098,280]]){
+  E('spiralN').value=String(N);E('spiralN').onchange();
   assert.equal(evaluate('archMeta.u'),u);
   assert.match(E('archCaption').textContent,new RegExp(`^${primes.toLocaleString()} primes up to ${N.toLocaleString()}.*occupy the ${arms} whose`));}
 const P=evaluate('({cx:archMeta.cx,cy:archMeta.cy,R:archMeta.R})'),[x1,y1]=evaluate('archXY(300000,archMeta)'),[x2,y2]=evaluate('archXY(300710,archMeta)');
@@ -420,9 +420,9 @@ assert.ok(Math.abs(Math.hypot(x1-P.cx,y1-P.cy)-P.R/2)<1e-9,'radius is k');
 const ang=(x,y)=>Math.atan2(P.cy-y,x-P.cx);assert.ok(Math.abs(ang(x1,y1)-ang(x2,y2))<1e-4,'710 steps return to the same ray');
 assert.ok(Math.abs(ang(x1,y1)-Math.atan2(Math.sin(300000),Math.cos(300000)))<1e-9,'angle is k radians');
 // Hover names the prime and its arm.
-E('archN').value='20000';E('archN').onchange();
+E('spiralN').value='30000';E('spiralN').onchange();
 const [hx,hy]=evaluate('archXY(10007,archMeta)');E('archCanvas').onpointermove({clientX:hx,clientY:hy});
-assert.match(E('archTip').innerHTML,/k =<\/span> 10,007 .*prime.*arm<\/span> 19 <span>\(k mod 44\)/);
+assert.match(E('archTip').innerHTML,/k<\/span> 10,007 .*prime.*arm<\/span> 19 <span>\(k mod 44\)/);
 E('archCanvas').onpointerleave();assert.equal(E('archTip').hidden,true);}
 console.log('Passed: Archimedean prime spiral.');
 
@@ -435,18 +435,18 @@ const colorOf=(f,w)=>(/2$/.test(f)?pal2:pal)[dist[f](w)]??'#000000';
 const tally=list=>{const t={};for(const c of list)t[c]=(t[c]??0)+1;return JSON.stringify(Object.entries(t).sort())};
 let fills=[];context2d.fillRect=function(x,y,w){if(w<4)fills.push(this.fillStyle)};
 const drawn=(id,ev='onchange')=>{fills=[];E(id)[ev]();return fills.filter(c=>c!=='#111925')};
-E('sacksN').value='1000';E('spiralN').value='1000';E('archN').value='600';E('sacksEuler').checked=false;E('spiralCurve').checked=false;E('archAll').checked=false;
+E('spiralN').value='1000';E('sacksEuler').checked=false;E('spiralCurve').checked=false;E('spiralAll').checked=true;
 const primesTo=N=>Array.from({length:N-1},(_,i)=>i+2).filter(isP);
 for(const f of ['gapPrev','gapNext','gapPrev2','gapNext2']){
   // Archimedean: primes k ≤ 600.
   // All three spirals share one picker; A338227 follows its own "Color yellow when".
   for(const by of ['a','n']){E('spiralColor').value=by;E('spiralGap').value=f;
     const got=drawn('spiralGap'),vals=by==='n'?primesTo(1000):evaluate('spiralPts.filter(d=>d.prime).map(d=>d.a).join()').split(',').map(Number);
-    assert.equal(tally(got),tally([...primesTo(600),...primesTo(1000),...vals].map(k=>colorOf(f,k))),`sacks+a338 ${f} ${by}`);
+    assert.equal(tally(got),tally([...primesTo(1000),...primesTo(1000),...vals].map(k=>colorOf(f,k))),`sacks+a338 ${f} ${by}`);
     assert.match(E('spiralGapLegendTitle').textContent,new RegExp(`A338227: prime ${by==='n'?'index n':'output a\\(n\\)'}, distance to `));}
   assert.equal(/● 8</.test(E('spiralGapLegendKeys').innerHTML),/2$/.test(f));}
 // The next primes past the range are found: 997 → 1009 → 1013.
-assert.equal(evaluate('[sacksMeta.gaps.gapNext[997],sacksMeta.gaps.gapNext2[997],archMeta.gaps.gapNext[599]].join()'),'12,16,2');
+assert.equal(evaluate('[sacksMeta.gaps.gapNext[997],sacksMeta.gaps.gapNext2[997],archMeta.gaps.gapNext[599]].join()'),'12,16,2');assert.equal(evaluate('[sacksMeta.size,spiralMeta.size,archMeta.size,sacksMeta.N,spiralMeta.N,archMeta.N].join()'),'2.8,2.8,2.8,1000,1000,1000');
 // Tooltips name the neighbouring prime.
 for(const id of ['spiralTip','sacksTip','spiralMark','sacksMark','archTip','archMark'])E(id).style??={};
 E('spiralGap').value='gapNext2';E('spiralGap').onchange();
@@ -459,8 +459,15 @@ E('spiralColor').value='n';E('spiralColor').onchange();
 [x,y]=evaluate('spiralXY(spiralPts.find(d=>d.n===883),spiralMeta)');E('spiralCanvas').onpointermove({clientX:x,clientY:y});
 assert.match(E('spiralTip').innerHTML,/previous prime<\/span> 881 <span>· distance<\/span> 2/);
 // Back to plain yellow: legends hidden, blue non-primes return on the A338227 spiral.
-E('spiralColor').value='a';E('spiralGap').value='all';
+E('spiralColor').value='a';E('spiralGap').value='all';E('spiralN').value='3000';
 const plain=drawn('spiralGap');assert.ok(plain.includes('#5f7fb8')&&plain.includes('#ffda56')&&!plain.includes('#000000'));
+// One range and one toggle: with non-primes shown each spiral draws every integer (3000 + 2999 + 3000 dots); without, only primes.
+assert.equal(plain.length,8999);assert.equal(plain.filter(c=>c==='#ffda56').length,430+430+evaluate('spiralPts.filter(d=>d.prime).length'));
+E('spiralAll').checked=false;const only=drawn('spiralAll');assert.ok(!only.includes('#5f7fb8'));assert.equal(only.length,430+430+evaluate('spiralPts.filter(d=>d.prime).length'));
+for(const id of ['sacksLegendNo','spiralLegendNo','archLegendNo'])assert.equal(E(id).hidden,true,id);
+E('spiralAll').checked=true;E('spiralAll').onchange();for(const id of ['sacksLegendNo','spiralLegendNo','archLegendNo'])assert.equal(E(id).hidden,false,id);
+// Hover reports non-primes too.
+{const [x,y]=evaluate('sacksXY(1600,sacksMeta)');E('sacksCanvas').onpointermove({clientX:x,clientY:y});assert.match(E('sacksTip').innerHTML,/k<\/span> 1,600 <b class="blue">not prime/);}
 assert.equal(E('spiralGapLegend').hidden,true);
 E('sacksEuler').checked=true;E('spiralCurve').checked=true;delete context2d.fillRect;}
 console.log('Passed: distance coloring on the spirals.');
@@ -475,5 +482,5 @@ for(const t of ['Sacks spiral','A338227 spiral','Archimedean prime spiral'])asse
 E('spiralColor').value='n';E('spiralColor').onchange();assert.equal(E('spiralLegendYes').textContent,'● Prime index n');assert.equal(E('spiralLegendNo').textContent,'● Non-prime index n');
 E('spiralColor').value='a';E('spiralGap').value='gapPrev';E('spiralGap').onchange();assert.equal(E('spiralLegendYes').textContent,'● Prime output a(n)');assert.equal(E('spiralLegendNo').hidden,true);
 E('spiralGap').value='all';E('spiralGap').onchange();assert.equal(E('spiralLegendNo').hidden,false);
-E('archAll').checked=true;E('archAll').onchange();assert.equal(E('archLegendNo').hidden,false);E('archAll').checked=false;E('archAll').onchange();assert.equal(E('archLegendNo').hidden,true);}
+assert.equal(h.split('<select id="spiralN"').length,2);assert.ok(!h.includes('id="sacksN"')&&!h.includes('id="archN"'));}
 console.log('Passed: spiral titles and legends.');
