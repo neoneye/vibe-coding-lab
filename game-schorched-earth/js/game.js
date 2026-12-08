@@ -14,6 +14,7 @@ window.SE = window.SE || {};
     var match = null;    // {slots, totalRounds, round, scores[]}
     var game = null;     // per-round state
     var menuTerrain = null;
+    var menuStrata = null;
     var keys = {};
     var autoAdvanceTimer = null;
 
@@ -255,6 +256,7 @@ window.SE = window.SE || {};
         if (autoAdvanceTimer) { clearTimeout(autoAdvanceTimer); autoAdvanceTimer = null; }
         match.round++;
         var hm = SE.terrain.generate(W, H, Math.random);
+        var strata = SE.terrain.strata(hm, H, Math.random);
         var n = match.slots.length;
         var tanks = match.slots.map(function (slot, i) {
             var margin = 90;
@@ -275,6 +277,7 @@ window.SE = window.SE || {};
         });
         game = {
             hm: hm,
+            strata: strata,
             tanks: tanks,
             wind: Math.round((Math.random() * 2 - 1) * 6),
             turnPtr: (match.round - 1) % n - 1, // beginTurn advances first
@@ -1242,20 +1245,64 @@ window.SE = window.SE || {};
         ctx.restore();
     }
 
-    function drawTerrain(hm, scorch) {
-        ctx.fillStyle = '#5a3e1e';
+    // ground colours: top soil, the darker middle layer, magma
+    var SOIL = '#5a3e1e', SOIL_CRUST = '#8a6a35';
+    var MIDDLE = '#36230f', MIDDLE_CRUST = '#5a4126';
+    var MAGMA_CRUST = '#ffc451';
+
+    // The ground from `top[x]` (the higher of the surface and a layer's
+    // boundary) down past the bottom of the screen.
+    function groundPath(hm, layer) {
+        var y = function (x) { return layer ? Math.max(hm[x], layer[x]) : hm[x]; };
         ctx.beginPath();
         // a little over the sides and the bottom, for when the picture shakes
         ctx.moveTo(-12, H + 12);
-        ctx.lineTo(-12, hm[0]);
-        for (var x = 0; x < W; x++) ctx.lineTo(x, hm[x]);
-        ctx.lineTo(W + 12, hm[W - 1]);
+        ctx.lineTo(-12, y(0));
+        for (var x = 0; x < W; x++) ctx.lineTo(x, y(x));
+        ctx.lineTo(W + 12, y(W - 1));
         ctx.lineTo(W + 12, H + 12);
         ctx.closePath();
+    }
+
+    function drawTerrain(hm, scorch, strata) {
+        ctx.fillStyle = SOIL;
+        groundPath(hm);
         ctx.fill();
-        // sunlit crust
-        ctx.fillStyle = '#8a6a35';
+        if (strata) {
+            ctx.fillStyle = MIDDLE;
+            groundPath(hm, strata.mid);
+            ctx.fill();
+            // magma: dark and crusted where it meets the rock, glowing deeper
+            var g = ctx.createLinearGradient(0, H * 0.72, 0, H);
+            g.addColorStop(0, '#6e1206');
+            g.addColorStop(0.35, '#b52a0a');
+            g.addColorStop(0.7, '#e8580f');
+            g.addColorStop(1, '#ffa62b');
+            ctx.fillStyle = g;
+            groundPath(hm, strata.deep);
+            ctx.fill();
+            // its heat on the rock just above: two soft strokes along the edge
+            ctx.save();
+            ctx.beginPath();
+            var down = false;
+            for (var xe = 0; xe < W; xe++) {
+                if (strata.deep[xe] > hm[xe]) {
+                    if (!down) ctx.moveTo(xe, strata.deep[xe]); else ctx.lineTo(xe, strata.deep[xe]);
+                    down = true;
+                } else down = false;
+            }
+            ctx.strokeStyle = 'rgba(255, 110, 30, 0.16)';
+            ctx.lineWidth = 12;
+            ctx.stroke();
+            ctx.strokeStyle = 'rgba(255, 150, 50, 0.45)';
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+            ctx.restore();
+        }
+        // sunlit crust, in the colour of whatever the surface is made of
         for (var x2 = 0; x2 < W; x2++) {
+            ctx.fillStyle = !strata || hm[x2] < strata.mid[x2] ? SOIL_CRUST
+                : hm[x2] < strata.deep[x2] ? MIDDLE_CRUST : MAGMA_CRUST;
             ctx.fillRect(x2, hm[x2], 1, 3);
         }
         if (!scorch) return;
@@ -1319,7 +1366,7 @@ window.SE = window.SE || {};
         if (state === 'playing' || state === 'roundEnd') {
             var shake = SE.fx.shakeOffset();
             ctx.translate(shake.x, shake.y);
-            drawTerrain(game.hm, game.scorch);
+            drawTerrain(game.hm, game.scorch, game.strata);
             SE.fx.drawFrost(ctx, game.hm, game.frost);
             SE.machines.drawStuck(ctx, game.stuck, game.hm);
             SE.fx.drawBack(ctx, game);
@@ -1341,7 +1388,7 @@ window.SE = window.SE || {};
             SE.spectacle.render(canvas, game.hazards, game.wind, game.hm);
             SE.fireGl.render(canvas);
         } else if (menuTerrain) {
-            drawTerrain(menuTerrain);
+            drawTerrain(menuTerrain, null, menuStrata);
         }
     }
 
@@ -1490,6 +1537,7 @@ window.SE = window.SE || {};
         canvas = document.getElementById('canvas');
         ctx = canvas.getContext('2d');
         menuTerrain = SE.terrain.generate(W, H, Math.random);
+        menuStrata = SE.terrain.strata(menuTerrain, H, Math.random);
         fitToViewport();
         window.addEventListener('resize', fitToViewport);
         initClouds();

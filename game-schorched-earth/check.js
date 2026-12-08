@@ -60,6 +60,19 @@ const afterCarve = hm[400];
 SE.terrain.addDirt(hm, 400, 40);
 check('dirt raises surface', afterCarve - hm[400] > 35);
 
+// --- strata ---
+{
+    let ok = true;
+    for (let s = 1; s <= 20; s++) {
+        const g = SE.terrain.generate(960, 600, SE.mulberry32(s));
+        const st = SE.terrain.strata(g, 600, SE.mulberry32(s + 100));
+        for (let x = 0; x < 960; x++) {
+            if (!(st.mid[x] > g[x] && st.deep[x] > st.mid[x] && st.deep[x] <= 600)) ok = false;
+        }
+    }
+    check('strata: top soil, then the middle layer, then magma, under every column', ok);
+}
+
 // --- physics ---
 const flat = new Float64Array(960).fill(550);
 const hitR = SE.physics.simulateShot(100, 500, 45, 80, 0, flat, 960, 600);

@@ -83,5 +83,51 @@ window.SE = window.SE || {};
         }
     }
 
-    SE.terrain = { generate: generate, carve: carve, addDirt: addDirt };
+    // The ground under the surface in three materials: the top soil, a darker
+    // middle layer from strata.mid[x] down and magma from strata.deep[x] down
+    // (canvas y, like hm). Made once per round from the fresh surface: the
+    // middle boundary follows a smoothed copy of the hills about 85 px down,
+    // the magma lies near the bottom and follows them loosely; both wave a
+    // little. Only the picture changes with depth: every layer carves alike.
+    function strata(hm, height, rng) {
+        rng = rng || Math.random;
+        var w = hm.length;
+        var s = Float64Array.from(hm);
+        // two passes of a wide box blur: the hills without their jags
+        for (var pass = 0; pass < 2; pass++) {
+            var src = Float64Array.from(s), R = 36;
+            for (var x = 0; x < w; x++) {
+                var sum = 0, n = 0;
+                for (var k = Math.max(0, x - R); k <= Math.min(w - 1, x + R); k++) { sum += src[k]; n++; }
+                s[x] = sum / n;
+            }
+        }
+        var mean = 0;
+        for (var m = 0; m < w; m++) mean += s[m];
+        mean /= w;
+        // a slow wave: three sines with random wavelengths and phases, -1..1
+        var wave = function () {
+            var parts = [320, 150, 75].map(function (len) {
+                return { k: 2 * Math.PI / (len * (0.8 + rng() * 0.4)), p: rng() * 2 * Math.PI };
+            });
+            return function (x) {
+                return (Math.sin(x * parts[0].k + parts[0].p) * 0.55 +
+                        Math.sin(x * parts[1].k + parts[1].p) * 0.3 +
+                        Math.sin(x * parts[2].k + parts[2].p) * 0.15);
+            };
+        };
+        var midWave = wave(), deepWave = wave();
+        var mid = new Float64Array(w), deep = new Float64Array(w);
+        for (var i = 0; i < w; i++) {
+            var a = s[i] + 85 + midWave(i) * 30;
+            var b = height * 0.915 + (s[i] - mean) * 0.2 + deepWave(i) * 16;
+            a = Math.max(a, hm[i] + 25);           // always some top soil
+            b = Math.min(height - 6, Math.max(b, a + 22));
+            mid[i] = Math.min(a, b - 10);
+            deep[i] = b;
+        }
+        return { mid: mid, deep: deep };
+    }
+
+    SE.terrain = { generate: generate, carve: carve, addDirt: addDirt, strata: strata };
 })(window.SE);

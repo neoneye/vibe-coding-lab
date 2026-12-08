@@ -102,7 +102,9 @@ drift with it: the faster they move, the stronger the wind, and they turn when
 it does.
 
 Terrain is fully destructible; tanks undermined by a blast fall and take fall
-damage.
+damage. The ground has three layers: the top soil, a darker layer under it that
+follows the hills, and glowing magma near the bottom. A deep crater shows the
+layer it reached; all three dig alike.
 
 ## Music
 
