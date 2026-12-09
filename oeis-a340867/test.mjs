@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
-vm.runInContext(shared + '\n;globalThis.S={OEIS,MODS,BLOCK,mod,makeSieve,makeCollector,compute,blockVar,singular,gapWeights,stayShare,strandVar4,valueVar4,asymVar,chain3,valueVar3,runCoin,runChain,runGeom,phi};', sandbox);
+vm.runInContext(shared + '\n;globalThis.S={parseBound,pickLimit,OEIS,MODS,BLOCK,mod,makeSieve,makeCollector,compute,blockVar,singular,gapWeights,stayShare,strandVar4,valueVar4,asymVar,chain3,valueVar3,runCoin,runChain,runGeom,phi};', sandbox);
 const S = sandbox.S, { OEIS, MODS, BLOCK } = S;
 const strip = s => s.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 const text = strip(html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, ''));
@@ -245,4 +245,10 @@ const desc = html.match(/<meta name="description" content="([^"]*)">/)[1]; ok(de
   els.vM.value = '4'; els.vN.value = '3000'; PAGE.drawViews();
   const tip = strip(PAGE.HOVER.v3(6, 6).html.replace(/<br>/g, ' | ')); ok(tip.includes('prime(n) 2') && tip.includes('a(n) 2') && tip.includes('bit b(n) 1'), tip);
 }
+// ---------- ?limit= accepts 1e6, 1000000, 1,000,000 and 10^6 and takes the nearest offered option
+{ const opts = ["1e7", "1e8", "2e8", "1e9"], pick = q => S.pickLimit(q, opts), J = JSON.stringify;
+  ok(J(["1e7", "10000000", "10,000,000", "1e8", "100000000", "100,000,000", "2e8", "200000000", "200,000,000", "1e9", "1000000000", "1,000,000,000", "1", "1e15", "10^6", "1e6", "1000000", "1,000,000", "12000000"].map(pick)) === J(["1e7", "1e7", "1e7", "1e8", "1e8", "1e8", "2e8", "2e8", "2e8", "1e9", "1e9", "1e9", "1e7", "1e9", "1e7", "1e7", "1e7", "1e7", "1e7"]), '?limit picks the nearest option');
+  ok(J([null, '', 'abc', '-5', '0', 'NaN', 'Infinity'].map(pick)) === J([null, null, null, null, null, null, null]), '?limit: garbage gives the default');
+  ok(S.parseBound('1e6') === 1000000 && S.parseBound('10^6') === 1000000 && S.parseBound('1,000,000') === 1000000 && S.parseBound('2·10^8') === 200000000, 'parseBound');
+  ok(J(opts) === J([...html.matchAll(/<select id="limit">(.*?)<\/select>/g)][0][1].match(/<option value="[^"]+"/g).map(o => o.slice(15, -1))), 'the options of the page'); }
 console.log(`all ${checks} checks passed`);

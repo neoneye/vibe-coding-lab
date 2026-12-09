@@ -10,7 +10,7 @@ const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const scripts = [...html.matchAll(/<script(?: id="shared-code")?>([\s\S]*?)<\/script>/g)].map(m => m[1]);
 const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
-vm.runInContext(shared + '\n;globalThis.S={OEIS,OFFLINE,BASES,gcdInv,mulmod,digitsOf,term,makeSieve,makeCollector,compute,singular,gapWeights,sampleModel,blockModel,partModel,tvUniform,cipolla,HBINS,KMAX,PARTS,SLICES,VSEEN,ENDW,ENDP,tiltDensity,tiltTV,tiltMean,tiltEnd,tiltWrap,tiltEven,avgU,tiltHist,pointModel};', sandbox);
+vm.runInContext(shared + '\n;globalThis.S={parseBound,pickLimit,OEIS,OFFLINE,BASES,gcdInv,mulmod,digitsOf,term,makeSieve,makeCollector,compute,singular,gapWeights,sampleModel,blockModel,partModel,tvUniform,cipolla,HBINS,KMAX,PARTS,SLICES,VSEEN,ENDW,ENDP,tiltDensity,tiltTV,tiltMean,tiltEnd,tiltWrap,tiltEven,avgU,tiltHist,pointModel};', sandbox);
 const S = sandbox.S, { OEIS, OFFLINE, BASES } = S;
 const text = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&thinsp;/g, ' ');
 let checks = 0; const ok = (c, m) => { assert.ok(c, m); checks++; };
@@ -443,4 +443,10 @@ ok(html.includes('href="../oeis-a340649/"') && html.includes('href="../oeis-a347
 ok(!/[a-z0-9)] - [a-z0-9(]/i.test(text), 'minus signs are real minus signs');
 for (const id of ['rebuildLine', 'parityLine', 'kLimit', 'sixLine', 'repLine', 'endsLine', 'smallLine', 'sLine', 'tiltRows', 'tiltLine', 'mirrorBases', 'mirrorFix', 'sSel', 'v1Cap', 'v2Cap', 'v3Cap', 'v4Cap', 'shortK0', 'listedLine', 'invLine', 'directLine', 'startLine', 'kLine', 'stepLine', 'nodeCheck', 'nodeLine', 'specLine', 'hLine', 'baseLine', 'relLine', 'mirrorLine', 'status', 'vLegend', 'gapLegend', 'fanLegend', 'basesLegend']) ok(html.includes(`id="${id}"`), `#${id} exists`);
 
+// ---------- ?limit= accepts 1e6, 1000000, 1,000,000 and 10^6 and takes the nearest offered option
+{ const opts = ["1e6", "1e7", "1e8", "1e9"], pick = q => S.pickLimit(q, opts), J = JSON.stringify;
+  ok(J(["1e6", "1000000", "1,000,000", "1e7", "10000000", "10,000,000", "1e8", "100000000", "100,000,000", "1e9", "1000000000", "1,000,000,000", "1", "1e15", "10^6", "1e6", "1000000", "1,000,000", "1200000"].map(pick)) === J(["1e6", "1e6", "1e6", "1e7", "1e7", "1e7", "1e8", "1e8", "1e8", "1e9", "1e9", "1e9", "1e6", "1e9", "1e6", "1e6", "1e6", "1e6", "1e6"]), '?limit picks the nearest option');
+  ok(J([null, '', 'abc', '-5', '0', 'NaN', 'Infinity'].map(pick)) === J([null, null, null, null, null, null, null]), '?limit: garbage gives the default');
+  ok(S.parseBound('1e6') === 1000000 && S.parseBound('10^6') === 1000000 && S.parseBound('1,000,000') === 1000000 && S.parseBound('2·10^8') === 200000000, 'parseBound');
+  ok(J(opts) === J([...html.matchAll(/<select id="limit">(.*?)<\/select>/g)][0][1].match(/<option value="[^"]+"/g).map(o => o.slice(15, -1))), 'the options of the page'); }
 console.log(`all ${checks} checks passed`);

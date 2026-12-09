@@ -253,5 +253,11 @@ const listFor=(sign,max)=>{const set=new Set(sign===1?['2']:[]);for(const c of C
   const h=hit('scatter'),n=+h.html.match(/n<\/span> ([\d,]+)/)[1].replace(/,/g,''),a=+h.html.match(/a\(n\)<\/span> ([\d,]+)/)[1].replace(/,/g,'');
   eq(a,ctx.P.T.a[n],'the scatter tooltip shows a(n) for its n');
 }
+// ---------- ?limit= accepts 1e6, 1000000, 1,000,000 and 10^6 and takes the nearest offered option
+{ const opts = ["100000", "1000000", "3000000"], pick = q => ctx.pickLimit(q, opts), J = JSON.stringify;
+  check(J(["100000", "100000", "100,000", "1000000", "1000000", "1,000,000", "3000000", "3000000", "3,000,000", "1", "1e15", "10^6", "1e6", "1000000", "1,000,000", "120000"].map(pick)) === J(["100000", "100000", "100000", "1000000", "1000000", "1000000", "3000000", "3000000", "3000000", "100000", "3000000", "1000000", "1000000", "1000000", "1000000", "100000"]), '?limit picks the nearest option');
+  check(J([null, '', 'abc', '-5', '0', 'NaN', 'Infinity'].map(pick)) === J([null, null, null, null, null, null, null]), '?limit: garbage gives the default');
+  check(ctx.parseBound('1e6') === 1000000 && ctx.parseBound('10^6') === 1000000 && ctx.parseBound('1,000,000') === 1000000 && ctx.parseBound('2·10^8') === 200000000, 'parseBound');
+  check(J(opts) === J([...html.matchAll(/<select id="limit">(.*?)<\/select>/g)][0][1].match(/<option value="[^"]+"/g).map(o => o.slice(15, -1))), 'the options of the page'); }
 console.log(`${ok} checks passed, ${bad} failed (${((Date.now()-t0)/1000).toFixed(1)} s)`);
 process.exit(bad?1:0);

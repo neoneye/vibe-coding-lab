@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
-vm.runInContext(shared + '\n;globalThis.S={OEIS,OFFLINE,WINDOWS,gcdInv,mulmod,makeSieve,makeCollector,compute,singular,gapWeights,decadeModel,cipolla,HBINS,KMAX};', sandbox);
+vm.runInContext(shared + '\n;globalThis.S={parseBound,pickLimit,OEIS,OFFLINE,WINDOWS,gcdInv,mulmod,makeSieve,makeCollector,compute,singular,gapWeights,decadeModel,cipolla,HBINS,KMAX};', sandbox);
 const S = sandbox.S, { OEIS, OFFLINE } = S;
 const text = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 let checks = 0; const ok = (c, m) => { assert.ok(c, m); checks++; };
@@ -198,4 +198,10 @@ console.log('repeats:', C.rep.total, 'runs:', C.runs.map((R, r) => R ? `${r}×${
   console.log('waits:', sw, 'expected:', se.toFixed(0)); ok(sw > se / 3 && sw < 3 * se, 'waits of the size the model expects');
 }
 
+// ---------- ?limit= accepts 1e6, 1000000, 1,000,000 and 10^6 and takes the nearest offered option
+{ const opts = ["1e7", "1e8", "1e9"], pick = q => S.pickLimit(q, opts), J = JSON.stringify;
+  ok(J(["1e7", "10000000", "10,000,000", "1e8", "100000000", "100,000,000", "1e9", "1000000000", "1,000,000,000", "1", "1e15", "10^6", "1e6", "1000000", "1,000,000", "12000000"].map(pick)) === J(["1e7", "1e7", "1e7", "1e8", "1e8", "1e8", "1e9", "1e9", "1e9", "1e7", "1e9", "1e7", "1e7", "1e7", "1e7", "1e7"]), '?limit picks the nearest option');
+  ok(J([null, '', 'abc', '-5', '0', 'NaN', 'Infinity'].map(pick)) === J([null, null, null, null, null, null, null]), '?limit: garbage gives the default');
+  ok(S.parseBound('1e6') === 1000000 && S.parseBound('10^6') === 1000000 && S.parseBound('1,000,000') === 1000000 && S.parseBound('2·10^8') === 200000000, 'parseBound');
+  ok(J(opts) === J([...html.matchAll(/<select id="limit">(.*?)<\/select>/g)][0][1].match(/<option value="[^"]+"/g).map(o => o.slice(15, -1))), 'the options of the page'); }
 console.log(`all ${checks} checks passed`);

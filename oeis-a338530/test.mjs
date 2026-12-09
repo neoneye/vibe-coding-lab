@@ -184,4 +184,10 @@ ok(/<meta name="description" content="[^"]{60,160}">/.test(html), 'meta descript
   const hit = id => { for (let x = 20; x < 900; x += 7) for (let y = 10; y < 420; y += 7) { const h = P.HOVER[id] && P.HOVER[id](x, y); if (h) return h; } return null; };
   for (const id of ids) { const h = hit(id); ok(h && h.html.length > 10 && Number.isFinite(h.x) && Number.isFinite(h.y) && !/undefined|NaN/.test(h.html), `tooltip on ${id}: ${h && h.html}`); }
   const h = hit('v1'), n = num(h.html.match(/n<\/span> ([\d,]+)/)[1]), a = num(h.html.match(/a\(n\)<\/span> ([\d,]+)/)[1]); eq(a, A[n], 'the tooltip of the first picture shows a(n) for its n'); }
+// ---------- ?limit= accepts 1e6, 1000000, 1,000,000 and 10^6 and takes the nearest offered option
+{ const opts = ["1e7", "1e8", "1e9"], pick = q => ctx.pickLimit(q, opts), J = JSON.stringify;
+  ok(J(["1e7", "10000000", "10,000,000", "1e8", "100000000", "100,000,000", "1e9", "1000000000", "1,000,000,000", "1", "1e15", "10^6", "1e6", "1000000", "1,000,000", "12000000"].map(pick)) === J(["1e7", "1e7", "1e7", "1e8", "1e8", "1e8", "1e9", "1e9", "1e9", "1e7", "1e9", "1e7", "1e7", "1e7", "1e7", "1e7"]), '?limit picks the nearest option');
+  ok(J([null, '', 'abc', '-5', '0', 'NaN', 'Infinity'].map(pick)) === J([null, null, null, null, null, null, null]), '?limit: garbage gives the default');
+  ok(ctx.parseBound('1e6') === 1000000 && ctx.parseBound('10^6') === 1000000 && ctx.parseBound('1,000,000') === 1000000 && ctx.parseBound('2·10^8') === 200000000, 'parseBound');
+  ok(J(opts) === J([...html.matchAll(/<select id="limit">(.*?)<\/select>/g)][0][1].match(/<option value="[^"]+"/g).map(o => o.slice(15, -1))), 'the options of the page'); }
 console.log(`all ${checks} checks passed`);

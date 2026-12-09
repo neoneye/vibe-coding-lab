@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
-vm.runInContext(shared + '\n;globalThis.S={OEIS,OFFLINE,WINDOWS,BFILE_A062742,gcd,units,phi,makeSieve,makeCollector,compute,piTable,classStats,singular,gapModel,a350493};', sandbox);
+vm.runInContext(shared + '\n;globalThis.S={parseBound,pickLimit,OEIS,OFFLINE,WINDOWS,BFILE_A062742,gcd,units,phi,makeSieve,makeCollector,compute,piTable,classStats,singular,gapModel,a350493};', sandbox);
 const S = sandbox.S, { OEIS, OFFLINE } = S;
 const text = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 const quoted = s => assert.ok(text.includes(s), `page quotes "${s}"`);
@@ -242,4 +242,10 @@ ok(4 * P[12] > 144, '2√prime(12) > 12'); checks += 4;
 }
 
 for (const s of ['A062742', 'A102281', 'A072916', 'A038626', 'A038627', 'A004648', 'A038605', 'A038606', 'A038607', 'A038624', 'A062743', 'A014085', 'A001223', 'A065730']) quoted(s);
+// ---------- ?limit= accepts 1e6, 1000000, 1,000,000 and 10^6 and takes the nearest offered option
+{ const opts = ["1e7", "1e8", "1e9", "1e10"], pick = q => S.pickLimit(q, opts), J = JSON.stringify;
+  ok(J(["1e7", "10000000", "10,000,000", "1e8", "100000000", "100,000,000", "1e9", "1000000000", "1,000,000,000", "1e10", "10000000000", "10,000,000,000", "1", "1e15", "10^6", "1e6", "1000000", "1,000,000", "12000000"].map(pick)) === J(["1e7", "1e7", "1e7", "1e8", "1e8", "1e8", "1e9", "1e9", "1e9", "1e10", "1e10", "1e10", "1e7", "1e10", "1e7", "1e7", "1e7", "1e7", "1e7"]), '?limit picks the nearest option');
+  ok(J([null, '', 'abc', '-5', '0', 'NaN', 'Infinity'].map(pick)) === J([null, null, null, null, null, null, null]), '?limit: garbage gives the default');
+  ok(S.parseBound('1e6') === 1000000 && S.parseBound('10^6') === 1000000 && S.parseBound('1,000,000') === 1000000 && S.parseBound('2·10^8') === 200000000, 'parseBound');
+  ok(J(opts) === J([...html.matchAll(/<select id="limit">(.*?)<\/select>/g)][0][1].match(/<option value="[^"]+"/g).map(o => o.slice(15, -1))), 'the options of the page'); }
 console.log(`ok: ${checks.toLocaleString('en-US')} checks, ${liveMax} stretches recounted here, offline table to modulus ${OFFLINE.complete}`);

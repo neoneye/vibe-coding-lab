@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
-vm.runInContext(shared + '\n;globalThis.S={OEIS,BFILE,C_KOTESOVEC,PRIME_LIMIT,PRIMES_OFFLINE,TAIL,step,orbit,pred,rootOf,val2,log10Big,lnBig,compute,cBounds,kappa,parityStats,residues,buildTree,isProbablePrime,family,firstDiff,threeAdic,rev3,bernoulliBins};', sandbox);
+vm.runInContext(shared + '\n;globalThis.S={parseBound,pickLimit,OEIS,BFILE,C_KOTESOVEC,PRIME_LIMIT,PRIMES_OFFLINE,TAIL,step,orbit,pred,rootOf,val2,log10Big,lnBig,compute,cBounds,kappa,parityStats,residues,buildTree,isProbablePrime,family,firstDiff,threeAdic,rev3,bernoulliBins};', sandbox);
 const S = sandbox.S, { OEIS } = S;
 const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]);
 const text = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
@@ -502,4 +502,10 @@ ok(html.includes('href="../oeis-a117590/"'), 'links to the sister page');
 { const body = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, '').replace(/<pre>A112088\n[\s\S]*?<\/pre>/, '').replace(/<[^>]+>/g, ''); ok(!/[a-z0-9)] - [a-z0-9(]/i.test(body), 'minus signs are real minus signs'); }
 console.log(`c = ${cStr.slice(0, 72)}…`);
 console.log(`odd T(n) among the first ${N}: ${REF[N].odd} (${pct(REF[N].odd / N)}), z = ${REF[N].z.toFixed(2)}; longest run ${REF[N].longest[0]} at n = ${REF[N].longest[1]}`);
+// ---------- ?limit= accepts 1e6, 1000000, 1,000,000 and 10^6 and takes the nearest offered option
+{ const opts = ["500", "2000", "5678"], pick = q => S.pickLimit(q, opts), J = JSON.stringify;
+  ok(J(["500", "500", "500", "2000", "2000", "2,000", "5678", "5678", "5,678", "1", "1e15", "10^6", "1e6", "1000000", "1,000,000", "600"].map(pick)) === J(["500", "500", "500", "2000", "2000", "2000", "5678", "5678", "5678", "500", "5678", "5678", "5678", "5678", "5678", "500"]), '?limit picks the nearest option');
+  ok(J([null, '', 'abc', '-5', '0', 'NaN', 'Infinity'].map(pick)) === J([null, null, null, null, null, null, null]), '?limit: garbage gives the default');
+  ok(S.parseBound('1e6') === 1000000 && S.parseBound('10^6') === 1000000 && S.parseBound('1,000,000') === 1000000 && S.parseBound('2·10^8') === 200000000, 'parseBound');
+  ok(J(opts) === J([...html.matchAll(/<select id="limit">(.*?)<\/select>/g)][0][1].match(/<option value="[^"]+"/g).map(o => o.slice(15, -1))), 'the options of the page'); }
 console.log(`all ${checks} checks passed`);

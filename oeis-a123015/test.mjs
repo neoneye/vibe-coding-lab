@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
-vm.runInContext(shared + '\n;globalThis.S={OEIS,OEIS_OFFSET,R_OEIS,S_OEIS,DRAWINGS,VARIANTS,DIGITS,growTree,labelAt,kidsAt,treeStats,treeString,model,literalReading,levelCounts,levelStats,polyRoots,charPoly,rootsOf,quarticRoots,residualClosed,fixedConstants,fixedStr,fixedNum,compute,roundingFailures,agreeWith};', sandbox);
+vm.runInContext(shared + '\n;globalThis.S={parseBound,pickLimit,OEIS,OEIS_OFFSET,R_OEIS,S_OEIS,DRAWINGS,VARIANTS,DIGITS,growTree,labelAt,kidsAt,treeStats,treeString,model,literalReading,levelCounts,levelStats,polyRoots,charPoly,rootsOf,quarticRoots,residualClosed,fixedConstants,fixedStr,fixedNum,compute,roundingFailures,agreeWith};', sandbox);
 const S = sandbox.S, { OEIS } = S;
 const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]);
 const text = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
@@ -320,4 +320,10 @@ ok(html.includes('href="../oeis-a112088/"'), 'links to the sister page');
 { const body = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, '').replace(/<pre>A123015\n[\s\S]*?<\/pre>/, '').replace(/<[^>]+>/g, ''); ok(!/[a-z0-9)] - [a-z0-9(]/i.test(body), 'minus signs are real minus signs'); }
 console.log(`r = ${dec(r, 50)}…   C = ${dec(Cc, 50)}…`);
 console.log(`nearest-integer formula: holds at ${NMAX + 1 - FAILS.length} of the n ≤ ${NMAX}, fails first at n = ${FAILS[0]}; widest level leaves floor(2n/7) at n = ${firstOff}`);
+// ---------- ?limit= accepts 1e6, 1000000, 1,000,000 and 10^6 and takes the nearest offered option
+{ const opts = ["100", "300", "1000"], pick = q => S.pickLimit(q, opts), J = JSON.stringify;
+  ok(J(["100", "100", "100", "300", "300", "300", "1000", "1000", "1,000", "1", "1e15", "10^6", "1e6", "1000000", "1,000,000", "120"].map(pick)) === J(["100", "100", "100", "300", "300", "300", "1000", "1000", "1000", "100", "1000", "1000", "1000", "1000", "1000", "100"]), '?limit picks the nearest option');
+  ok(J([null, '', 'abc', '-5', '0', 'NaN', 'Infinity'].map(pick)) === J([null, null, null, null, null, null, null]), '?limit: garbage gives the default');
+  ok(S.parseBound('1e6') === 1000000 && S.parseBound('10^6') === 1000000 && S.parseBound('1,000,000') === 1000000 && S.parseBound('2·10^8') === 200000000, 'parseBound');
+  ok(J(opts) === J([...html.matchAll(/<select id="limit">(.*?)<\/select>/g)][0][1].match(/<option value="[^"]+"/g).map(o => o.slice(15, -1))), 'the options of the page'); }
 console.log(`all ${checks} checks passed`);

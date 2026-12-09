@@ -13,7 +13,7 @@ const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m =
 const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
 // (wrapped in a function: top-level code in a vm context is several times slower)
-vm.runInContext('(function(){' + shared + '\n;globalThis.S={OEIS,FAR,ARTIN,FAST,mulmod,powmod,jacobi,gcd,aDef,bDef,cDef,aReduced,primeFactors,orderMod,phiOver,chi2Tail,rng,makeSieve,makeStats,makeCollector,compute,classRule,indexTotals,BINS,NEAR,NEAR_FROM};})()', sandbox);
+vm.runInContext('(function(){' + shared + '\n;globalThis.S={parseBound,pickLimit,OEIS,FAR,ARTIN,FAST,mulmod,powmod,jacobi,gcd,aDef,bDef,cDef,aReduced,primeFactors,orderMod,phiOver,chi2Tail,rng,makeSieve,makeStats,makeCollector,compute,classRule,indexTotals,BINS,NEAR,NEAR_FROM};})()', sandbox);
 const S = sandbox.S, { OEIS, FAR } = S;
 const text = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ');
 let checks = 0;
@@ -335,4 +335,10 @@ if (process.argv.includes('--far')) {
   eq(n, FAR.n, 'number of terms below 4·10^9'); same(one, FAR.ones, 'offline a(n) = 1'); same(min, FAR.minus, 'offline a(n) = q − 1'); same(eqs, FAR.equal, 'offline a(n) = a(n+1)');
   console.log(`--far: ${big(n)} terms searched again in ${((Date.now() - t0) / 60000).toFixed(1)} min`);
 }
+// ---------- ?limit= accepts 1e6, 1000000, 1,000,000 and 10^6 and takes the nearest offered option
+{ const opts = ["1e6", "1e7", "1e8"], pick = q => S.pickLimit(q, opts), J = JSON.stringify;
+  ok(J(["1e6", "1000000", "1,000,000", "1e7", "10000000", "10,000,000", "1e8", "100000000", "100,000,000", "1", "1e15", "10^6", "1e6", "1000000", "1,000,000", "1200000"].map(pick)) === J(["1e6", "1e6", "1e6", "1e7", "1e7", "1e7", "1e8", "1e8", "1e8", "1e6", "1e8", "1e6", "1e6", "1e6", "1e6", "1e6"]), '?limit picks the nearest option');
+  ok(J([null, '', 'abc', '-5', '0', 'NaN', 'Infinity'].map(pick)) === J([null, null, null, null, null, null, null]), '?limit: garbage gives the default');
+  ok(S.parseBound('1e6') === 1000000 && S.parseBound('10^6') === 1000000 && S.parseBound('1,000,000') === 1000000 && S.parseBound('2·10^8') === 200000000, 'parseBound');
+  ok(J(opts) === J([...html.matchAll(/<select id="limit">(.*?)<\/select>/g)][0][1].match(/<option value="[^"]+"/g).map(o => o.slice(15, -1))), 'the options of the page'); }
 console.log(`all ${checks} checks passed`);
