@@ -164,6 +164,13 @@ ok(Math.abs(REF[5678].z) < 2 && Math.abs(REF[2000].z) < 2, 'within two standard 
 }
 
 // ---------------------------------------------------------------- 07: the family, each from its own definition
+{ // the two grey rows of the strip: 3·a(n−1)/2 with its rounding, and the curve c·(3/2)^n
+  let T = [5n]; const A = [0n]; for (let n = 1; n <= 400; n++) { A.push(T[n - 1] / 2n); T.push(T[n - 1] * 3n / 2n); }
+  for (let n = 2; n <= 400; n++) { const x3 = 3n * A[n - 1]; if (A[n - 1] % 2n === 0n) eq(2n * A[n], x3, 'even term: exact step'); else eq(2n * A[n] - x3, T[n - 2] % 4n === 3n ? 1n : -1n, `rounding at n = ${n}`); }
+  const c = parseFloat(S.C_KOTESOVEC); for (let n = 1; n <= 16; n++) ok(Math.abs(Number(A[n]) - c * 1.5 ** n) < 1 / 3, `a(${n}) within 1/3 of the curve`);
+  same([7, 11, 81, 183, 411, 617].map(v => { const n = A.indexOf(BigInt(v)); return 2n * A[n + 1] > 3n * A[n] ? 'up' : 'down'; }), ['up', 'down', 'up', 'down', 'up', 'down']);
+  ok(html.includes('The gold row is A112088 itself, the reference') && html.includes('T(n−2) ≡ 3 (mod 4)'), 'section 07 explains the reference row');
+}
 const FAM = S.family(60), fam = id => FAM.find(f => f.id === id).terms;
 { const floorDiv = (x, y) => { const q = x / y; return (x % y !== 0n && (x < 0n) !== (y < 0n)) ? q - 1n : q; };
   const ref = {};
