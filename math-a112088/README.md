@@ -1,9 +1,63 @@
-# math-a112088 (brief, not yet built)
+# A112088: a binary tree that grows by its own leaf count
+
+OEIS: https://oeis.org/A112088
+
+Status: done (2026-12-09). The page is [`index.html`](index.html). `node test.mjs` recomputes its numbers from
+McRae's formula, builds the trees, checks the listed OEIS terms and three b-file terms, and runs the page against
+a stub DOM (about 7 seconds; `--full` also tests primality for every n ≤ 5678, about 30 seconds). The original
+brief is kept below under "The brief".
+
+## Findings
+
+- **The "leaves" are the nodes with fewer than two children.** The author's drawings count a node with one child
+  as a leaf (third drawing: 7 edges, four childless nodes, one node with one child, "5 leafs"). A level-filled
+  tree with E edges has floor((E + 3)/2) such nodes, which is McRae's formula. Proved, and the trees are built
+  edge by edge for steps 1 to 18 and counted. With the usual leaves (no child) the same rule gives
+  2, 3, 4, 6, 9, 14, 21, … = A005428(n+1), the Josephus sequence.
+- **Reduction.** T(n) = 5 + a(1) + … + a(n) satisfies T(n) = floor(3·T(n−1)/2), T(0) = 5, and
+  a(n) = floor(T(n−1)/2) = T(n) − T(n−1). Proved. T is A381677 (2025), which already says "Cf. A112088 (first
+  differences)"; A112088 has no cross-references. Also a(n+1) = floor(3·a(n)/2) + [T(n−1) ≡ 3 mod 4].
+- **Constant.** c = 5/3 − (1/9)·Σ b(j)·(2/3)^j, b(j) = parity of T(j);
+  c = 1.40863933479136394095533122643205293157904578702539743195602884849550032…; Kotesovec's 67 decimals
+  confirmed. a(n) = round(c·(3/2)^n) with |a(n) − c·(3/2)^n| < 1/3, and T(n) = ceiling(3c·(3/2)^n). Proved.
+  Neither c, 2c, 3c nor 3c/2 is in the OEIS.
+- **Parity of T.** Decides the rounding, whether the tree has a node with one child, the sign of
+  a(n) − c·(3/2)^n, and (two bits) a(n) mod 3. Runs of equal parity have length v2(T) or v2(T − 1), so both
+  parities occur infinitely often. Proved. Frequency: 2821 odd among T(0..5677) (49.68 %, −0.48 σ), runs and
+  3-bit blocks like a fair coin, longest run 12 (at n = 3042). Computed; nothing proved (Mahler's 3/2 problem;
+  the orbit of 8 is Antihydra, A386792).
+- **Orbits never merge.** x → floor(3x/2) is strictly increasing, hence injective; every integer ≥ 2 lies in
+  exactly one orbit, and the orbits start at the numbers ≡ 2 (mod 3). Orbit of 2 = A061418, of 5 = A381677,
+  of 8 = A386792; the orbits of 11, 14, 17, 20 are not in the OEIS.
+- **Family.** A112088 equals |A333588| for n ≤ 12, A333589 for n ≤ 10, A117590 for n ≤ 6, A002379(n+1) for
+  n ≤ 5. A333589 follows the orbit of 11 from n = 5 to n = 40.
+- **Residues.** T(n) = 3·a(n) + b(n−1); a(n) mod 3 is 0, 1, 2 according to the last two parities; no term is
+  ≡ 1 or 8 (mod 9). Proved.
+- **Primes.** a(n) is a (probable) prime for n = 1, 2, 3, 4, 5, 15, 23, 52, 67, 83, 151, 428, 576, 1227, 1267,
+  1309, 1701, 4169, 4378 (n ≤ 5678): 19, against Σ 1/ln a(k) = 20.7, or 15.5 after allowing for the factors
+  2 and 3. T(n) is prime for 21 values of n ≤ 5678.
+
+## Where the brief was wrong
+
+- "a(n) is the number of leaves": only if a node with one child counts as a leaf.
+- "x → floor(3x/2) is injective on evens but two starts can meet": it is injective everywhere; orbits are
+  disjoint.
+- T and the link to A112088 are already in the OEIS (A381677), though not on the A112088 entry.
+- A117590 is not an iteration, so it does not differ from A112088 "only through the starting value and the
+  rounding direction".
+
+## Not verified
+
+- Odlyzko and Wilf (1991) is cited from the OEIS entries; the paper itself could not be opened.
+- Mahler (1968): the definition and section 1 were read from the scan linked on A061419.
+- Indices of primes above n = 2000 are strong probable primes from an offline run (re-checked by `--full`).
+
+## The brief
 
 An investigation page for OEIS **A112088**, "Number of leaf nodes in a binary tree", the oldest of the author's
 entries and a relative of [`math-a117590`](../math-a117590/) (ceiling of 2·(3/2)^(n−1)). This file is the brief.
 
-## Definition
+### Definition
 
 The entry's name is only "Number of leaf nodes in a binary tree." The rule is in the author's note linked from
 the entry (`https://oeis.org/A112088/a112088.html`, 2006): grow a binary tree in steps, starting with a root that
@@ -16,7 +70,7 @@ Formulas on the entry: `a(1) = 2; a(n) = floor((5 + Σ_{j<n} a(j))/2)` (Graeme M
 `a(n) ~ c·(3/2)^n` with c = 1.40863933479136394… (Vaclav Kotesovec, 2023). There is a b-file to n = 5678 and a
 Ruby and a PARI program. Keywords: easy, nonn.
 
-## What a first computation shows
+### What a first computation shows
 
 Put `T(0) = 5` and `T(n) = floor(3·T(n−1)/2)`: 5, 7, 10, 15, 22, 33, 49, 73, 109, 163, 244, … Then
 `a(n) = floor(T(n−1)/2)` for the first 14 terms, and T(n) = 5 + a(1) + … + a(n). So the sequence is the
@@ -25,7 +79,7 @@ floor-3/2 iteration started at 5, halved. (Checked on 14 terms only; prove it fr
 The first five terms are the primes 2, 3, 5, 7, 11, like several of the author's other entries (A117590,
 A333588, A333589, A123015, A334041).
 
-## Hypotheses (not checked)
+### Hypotheses (not checked)
 
 1. The tree rule and McRae's formula are the same thing: adding e edges to a level-filled binary tree changes
    the leaf count by ceil(e/2) or floor(e/2) depending on whether the last parent is half filled. Work out the
@@ -41,7 +95,7 @@ A333588, A333589, A123015, A334041).
 5. The run of primes at the start (2, 3, 5, 7, 11) is a coincidence of small numbers; count the primes among the
    first few thousand terms against the prime number theorem's expectation.
 
-## Questions to answer
+### Questions to answer
 
 - Prove the reduction to T and state it as a formula line for the entry. Is T already an entry? Is the
   constant?
@@ -57,7 +111,7 @@ A333588, A333589, A123015, A334041).
 - a(n) modulo small numbers, and the primes among the terms.
 - Verdict: what is the entry's own contribution (the tree), and what is the known 3/2 iteration?
 
-## Pictures to try
+### Pictures to try
 
 - **The growing tree**, step by step, with a step selector or a slider (no animation that runs by itself is
   needed; a slider is enough). New edges in one colour, leaves as dots, the count beside it.
@@ -71,13 +125,13 @@ A333588, A333589, A123015, A334041).
 The page computes with BigInt throughout; a few thousand terms are enough and instant. There is no prime sieve
 here, so the "Primes below" selector of the template becomes a "Terms" selector.
 
-## Done when
+### Done when
 
 The tree is drawn and matches the sequence, the reduction to the floor-3/2 iteration is proved, T and c are
 identified in the OEIS or stated as new, the parity statistics are reported honestly as computed, and the page
 says which part is the author's tree and which part is the known 3/2 problem.
 
-## How to work
+### How to work
 
 - Fetch the OEIS entry first: `https://oeis.org/search?q=id:A112088&fmt=json` gives the name, data, comments,
   formulas and cross-references. Check your own implementation against the listed terms before anything else.
@@ -89,7 +143,7 @@ says which part is the author's tree and which part is the known 3/2 problem.
   `test.mjs` re-check a neighbourhood. The C compiler on this Mac needs
   `-isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`.
 
-### Page structure
+#### Page structure
 
 Copy the structure of [`math-a345366/index.html`](../math-a345366/index.html) (the most compact of the family):
 
@@ -107,7 +161,7 @@ Code layout: `<script id="shared-code">` holds the pure logic (sieve, collector,
 by `test.mjs` through `vm`; a second `<script>` holds rendering. URL parameters `?limit=…` and `?sync` (finish
 before the first paint) must work: the hidden Browser pane and headless screenshots need `?sync`.
 
-### Visualizations
+#### Visualizations
 
 - Reuse `chart(id,o)` (returns `{g,X,Y,l,rr,t,b,done}`) and `sq(id)` (a cleared square canvas, HiDPI backing
   store) from the sibling page. Size the backing store in device pixels; the owner is on a retina display.
@@ -123,7 +177,7 @@ before the first paint) must work: the hidden Browser pane and headless screensh
   (`scrollWidth` against `documentElement.clientWidth`). Label curves inside the plot on a dark backing.
 - No auto-rotation, no game mechanics.
 
-### Tooltips
+#### Tooltips
 
 Every plot gets a hover tooltip. Copy the helper block from `math-a345366/index.html`: the CSS for `.mark` and
 `.tip`, then `HOVER`, `setupHover()`, `nearPoint(lo,hi,xy,html)`, `tipRow(label,value,note)` and `tipBox(rows)`.
@@ -141,7 +195,7 @@ needs a wrapper.
 - Test in the browser by dispatching `pointermove` events over a grid of positions on every canvas and reading
   the box text; a tooltip must appear on each plot.
 
-### Tests and delivery
+#### Tests and delivery
 
 - `test.mjs` recomputes every number quoted on the page with independent code, checks the listed OEIS terms, and
   asserts static page text with a `quoted('…')` helper. `node test.mjs` must pass.
