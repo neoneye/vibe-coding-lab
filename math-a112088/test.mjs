@@ -164,6 +164,17 @@ ok(Math.abs(REF[5678].z) < 2 && Math.abs(REF[2000].z) < 2, 'within two standard 
 }
 
 // ---------------------------------------------------------------- 07: the family, each from its own definition
+{ // a formula, not a shortcut: where a 16-digit c stops, and the drift of unrounded 3/2 steps
+  const T = [5n], A = [0n]; for (let n = 1; n <= 2000; n++) { A.push(T[n - 1] / 2n); T.push(T[n - 1] * 3n / 2n); }
+  const c = 1.4086393347913639; let exact = 0, one = 0;
+  for (let n = 1; n <= 140; n++) { const r = BigInt(Math.round(c * 1.5 ** n)), d = r > A[n] ? r - A[n] : A[n] - r; if (d === 0n && exact === n - 1) exact = n; if (d <= 1n && one === n - 1) one = n; }
+  ok(exact >= 80 && exact <= 92 && one >= exact && one <= 98, `16-digit c: exact to ${exact}, within 1 to ${one}`); console.log(`round(c·(3/2)^n) with a double: exact to n = ${exact}, within 1 to n = ${one}`);
+  const worst = j => { let w = 0; for (let m = 1; m + j <= 2000; m++) { const x = A[m + j] * 2n ** BigInt(j) - A[m] * 3n ** BigInt(j); w = Math.max(w, Number(x < 0n ? -x : x) / 2 ** j); } return w; };
+  same([1, 2, 3, 4].map(worst), [0.5, 0.75, 1.125, 1.6875]);
+  for (let n = 1; n <= 60; n++) ok(Math.abs(Number(A[n]) / (2 * 1.5 ** (n - 1)) - c / (4 / 3)) < (n < 8 ? 0.2 : 0.01), 'unrounded powers are 4/3 against c');
+  ok(Math.abs(1 - (4 / 3) / c - 0.0534) < 0.001, 'about 5 % too small');
+  ok(html.includes('A formula, not a shortcut') && html.includes('0.176·n decimal digits'), 'shortcut text');
+}
 { // the rounding map: the kind of step from two neighbouring parity bits; ups and downs alternate
   const T = [5n]; for (let n = 1; n <= 5678; n++) T.push(T[n - 1] * 3n / 2n); const A = n => T[n - 1] / 2n;
   let last = 0; const cnt = [0, 0, 0];
