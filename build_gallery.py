@@ -22,7 +22,7 @@ SITE_NAME = "Vibe Coding Lab"
 SKIP_DIRS = {"docs", "vendor", "node_modules", "target", "venv", ".venv", "__pycache__"}
 
 # Words that should stay uppercase
-UPPERCASE_WORDS = {"2d", "3d", "fft", "dag", "ai", "api", "css", "html", "js", "ui", "ux"}
+UPPERCASE_WORDS = {"2d", "3d", "fft", "dag", "oeis", "ai", "api", "css", "html", "js", "ui", "ux"}
 # Words that should stay lowercase (unless first word)
 LOWERCASE_WORDS = {"a", "an", "the", "and", "but", "or", "nor", "for", "in", "on", "at", "to", "of"}
 

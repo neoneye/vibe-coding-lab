@@ -201,7 +201,7 @@ same(OEIS.A007495, OEIS.A007495.map((_, i) => J(i + 1, i + 1)));
 
 // ---------------------------------------------------------------- head
 { const d = html.match(/<meta name="description" content="([^"]*)"/)[1]; ok(d.length > 60 && d.length <= 160, `description has ${d.length} characters`); ok(/<title>[^<]{10,}<\/title>/.test(html)); ok(!/\d-\d|[^a-z<!-]-[0-9]/.test(text.replace(/[a-zA-Z]-[a-zA-Z0-9]/g, '')), 'a real minus sign in the text'); }
-ok(html.includes('href="../math-a112088/"') && html.includes('href="../math-a117590/"'));
+ok(html.includes('href="../oeis-a112088/"') && html.includes('href="../oeis-a117590/"'));
 console.log(`mathematics: ${checks} checks in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 
 // ---------------------------------------------------------------- the whole page against a stub DOM

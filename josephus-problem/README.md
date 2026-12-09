@@ -22,7 +22,7 @@ file with no dependencies and works from a `file://` address.
 - **Odlyzko and Wilf.** D(m) = ceiling(k·D(m − 1)/(k − 1)), J(n, k) = k·n + 1 − D(m) for the first
   D(m) > (k − 1)·n, derived from the backward rule; K(k) for k = 2 … 10; their Theorem 1 and Corollary 1 checked;
   the rounding digits and their conjecture; the restarts of the sawtooth as first differences of D
-  (A005428 for k = 3, A005427 for k = 4); the link to the 3/2 pages `../math-a112088/` and `../math-a117590/`.
+  (A005428 for k = 3, A005427 for k = 4); the link to the 3/2 pages `../oeis-a112088/` and `../oeis-a117590/`.
 - **Pictures.** J(n, k)/n against n for k = 2, 3, 5, 9; a heat map over n and k; a polar plot of where the last
   person sits.
 - **Variants.** The last two and three; choosing k (every place can be made safe: a proof with Bertrand's
