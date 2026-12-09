@@ -108,3 +108,4 @@ The page opens with four pictures: the terms coloured by modulus, a dial with on
 
 Section 07 also draws A350493 wrapped around a circle: n at angle a(n)/n of a turn, which joins the teeth of the plot into one spiral, one turn for each value of q (radius ln n, √n or n).
 A checkbox, "Show the slices", colours each tooth of the plot and its turn of the spiral by q and draws the cut at angle 0.
+Every plot has a hover tooltip (a ring on the point and a box with n, prime(n), the modulus and the term, or the counts behind a cell or bar).
