@@ -33,6 +33,57 @@ Computed (primes below 10^8, the page default; 5,761,457 terms):
 - 347,444 terms are prime, against 347,518 expected from 2/ln a on the two odd threads.
 - a(n)/prime(n−2) has minimum 0.4241 (n = 72) and maximum 0.8 (n = 5), and tends to 1/2.
 
+## Added 2026-12-09, from an external review triaged against computation
+
+Each claim of the review was recomputed with separate code (primes below 10^8) or proved by hand before it went in.
+
+Added:
+
+- **Modulo 3, a lock** (section 02, new strip picture). Two terms two apart are coprime (proved). For n ≥ 5 a
+  strand's residue never steps 0 → 0, 1 → 2 or 2 → 1, so it keeps residue 1 or 2 until it passes a multiple of 3
+  (proved; 0 forbidden steps in 5,761,453). Stretches between multiples of 3 hold 2.000 terms on average; 48.9 %
+  hold one term. Modulo 4 a thread keeps its residue exactly when prime(n−2) ≡ prime(n−4); the primes two apart
+  agree modulo 4 in 48.98 % of cases and modulo 3 in 48.96 %.
+- **Smallest step of a thread** (section 02): a(n+4) − a(n) ≥ 6 for n ≥ 3, with equality exactly at prime
+  triplets; 111,156 times, Hardy–Littlewood 110,969.
+- **What the variance ratio measures** (section 03, new bar picture): the ratio is exactly
+  1 − 2ρ(2) + 2ρ(4) − …, the alternating sum of the gaps' correlations at even distances inside the blocks
+  (proved). Counted: ρ(1) = −0.0372, ρ(2) = −0.0183, ρ(4) = −0.0101, all twelve lags negative; lags up to 12 give
+  1.023, the counted ratio is 1.023. The old sentence ("above 1 means gaps two apart are negatively correlated")
+  is replaced. The ratio's own sampling error is 0.019, which the page now says.
+- **The centre of the pen** (section 03): a(n+2) = prime(n)/2 + (prime(n) − prime(n−2))/4 + (the four
+  expressions in the centre), exactly; the centre moves by (g(n) − g(n−2))/2 (proved, checked at every step).
+  This is the offset of a quarter of a double gap, seen in the pen.
+- **The limit 1/2** (section 04): a(n)/prime(n−2) → 1/2 if and only if x/prime(n) and y/prime(n) → 0 (proved);
+  the limit itself is marked open, with a sequence that has the primes' growth and fails.
+- **Other step lengths** (section 04): a(n) = prime(n−k) − a(n−k) is positive exactly when 0 < a(j) < prime(j);
+  1, 2, 8, 48 positive integer sequences for k = 1 to 4 (proved, brute-forced in the test).
+- **Neighbours that differ by 1** (section 05): only for odd n, exactly when x = ±1 (proved); 347 below 10^8,
+  none between 10^7 and 10^8. The walk heuristic expects twice as many as ties (427 against 214 late ones);
+  counted 319 against 245. Also: two terms two apart are both prime only at n = 6; the distance between the two
+  places of a repeated value is about 2·|y| / (mean gap) (largest 2,949 against 2,833).
+- **Error correction** (section 06): the text said the decoder "is not told" anything, but it was given the
+  position of the first term. The text now says so, and a second decoder (`ecBlind`) works without the position;
+  the last line under the strip shows its reading. A window that lost its first or second term cannot be told
+  from a window that starts one place later (stated).
+- `?limit=` accepts `1e6`, `1000000`, `1,000,000` and `10^6` forms and falls back to the nearest offered bound.
+
+Rejected or corrected:
+
+- "x and y carry a ± ln p four-cycle plus a drift of ½·ln n": the half-gap offset at a fixed n mod 4 is right and
+  is the page's quarter of a double gap; the "extra drift" is the same quantity counted twice. The means cannot
+  be measured (the walk is a thousand times larger); the page gives the exact centre identity instead.
+- "Gaps two apart are positively correlated (the 2, 4, 2, 4 alternation)": the count is negative at every lag
+  from 1 to 12.
+- "The law of the iterated logarithm predicts largest deviation / s.d. ≈ 2.4": the law is a limit statement and
+  gives no figure for a finite range; the counted value is 1.84.
+- "Consecutive integers occur twice as often as ties": true of the expected counts only; 1.3 to 1 here, and no
+  single range can settle it.
+- "The limit 1/2" was not claimed as known by the review either; no proof is asserted on the page.
+- "tieHeur should use the walk's variance": a 1 % change in a count that varies by its own size; explained in the
+  text, not changed.
+- The scaling of the largest repeat distance like √(n·ln ln n): kept only as the relation to |y|.
+
 Statements of the brief that were wrong or imprecise: “nothing forces positivity term by term” (the four-apart
 rule does); A275017 is not about primes among the terms (it is the same recurrence started at 1, 2); a wrong term
 breaks two checks only if it is not among the first two or last two of the window, and two wrong terms two apart
@@ -42,7 +93,7 @@ centred a quarter of a double gap above prime(n−2)/2, not on it.
 ## Test
 
 ```
-node test.mjs              # primes below 10^8, about fifteen seconds
+node test.mjs              # primes below 10^8, about twenty seconds
 node test.mjs --limit=1e7  # faster
 ```
 
@@ -51,7 +102,7 @@ independent sieve and recount, checks the 64 listed OEIS terms and the b-file (n
 error-correction logic on 4000 random windows with nine kinds of corruption each, asserts static page text, and
 runs the page against a stub DOM to read its generated text and ask every tooltip.
 
-URL parameters: `?limit=1e7` (bound), `?sync` (finish before the first paint), `?example=drop` (the prepared
+URL parameters: `?limit=1e7` (bound; also `10000000` or `10^7`, and a bound that is not offered gives the nearest one), `?sync` (finish before the first paint), `?example=drop` (the prepared
 example of section 06).
 
 ## The brief
