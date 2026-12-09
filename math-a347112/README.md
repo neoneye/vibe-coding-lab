@@ -1,4 +1,47 @@
-# math-a347112 (brief, not yet built)
+# math-a347112
+
+An investigation page for OEIS **A347112**, `a(n) = concat(prime(n+1), n) mod prime(n)`, in the family of
+[`math-a340649`](../math-a340649/) and [`math-a347342`](../math-a347342/). Open `index.html`.
+
+## Findings
+
+With p = prime(n), q = prime(n+1), g = q − p and d = the number of decimal digits of n:
+
+- **Proved.** `a(n) = (g·10^d + n) mod p`: the prime gap times a power of ten, plus n, modulo the prime.
+- **Proved.** The gap can be read back, `g = (a(n) − n)·(10^d)^(−1) mod p`, except at n = 1 and n = 3, where p divides 10.
+  Those are also the only n with a(n) = n. Outside them the sequence is the prime gaps in a reversible disguise.
+- **Proved.** With k = floor((g·10^d + n)/p) wraps, a(n) = g·10^d + n − k·p. The unwrapped terms (k = 0) are exact lines
+  of slope 1 at height g·10^d. In each block of n with d digits the line of gap g starts at the first n with
+  prime(n) − n > g·10^d and runs to the end of the block. The twin-prime line of the author's plot is 20000 + n, from n = 2518.
+  Along one piece the step is 1 − k·g, never 0.
+- **Proved.** Unfolded, `(a(n) − n)/10^d = g − k·x` with `x = p/10^d`: every piece is a straight line, the same in every
+  block. The knots of the OEIS plot are where prime(n) passes a multiple r·10^d: there every term is close to n + j·10^d.
+- **Computed.** Zeros below p = 10^12 (offline run): n = 9, 182, 1649265356. Repeats a(n) = a(n+1): n = 1, 7, 302.
+  a(n) = p − 1 four times. The random model (sum of 1/prime) expects 3.58 of each.
+- **Computed, heuristic model.** a(n)/prime(n) is not evenly spread: a comb at the end of each block, smoother at its
+  start. The Hardy–Littlewood gap model of the sibling pages reproduces both without a fitted parameter.
+- **Bases.** In base b everything holds with b^d in place of 10^d. The lines, the restarts and the knots are the base's
+  doing; in a base where n is one digit (2^30) nothing is left to see, but the gap is still read back. The page has a
+  base selector (2, 3, 10, 16, 2^30).
+- Verdict: nothing beyond prime gaps plus the bookkeeping of base ten.
+
+Corrections to the brief: the read-back fails at n = 1 and 3; A075110 is concat(prime(n), n), one index off (the number
+reduced here is A075110(n+1) − 1 unless n + 1 is a power of ten); the concatenation stays below 2^53 only for n < 10^7;
+the start of a block is more evenly spread, not evenly spread.
+
+## Test
+
+```
+node test.mjs            # primes below 10^7, about a minute
+node test.mjs --limit=1e8
+```
+
+The test loads the page's `<script id="shared-code">` through `vm`, recomputes the terms by string concatenation in
+BigInt (digit lists in the other bases), re-verifies the offline special values (primality, index by a prime-counting
+recurrence, divisibility), asserts the quoted text, and runs the rendering script against a stub DOM to check that
+every plot's tooltip answers.
+
+## The brief
 
 An investigation page for OEIS **A347112**, in the family of [`math-a340649`](../math-a340649/) (n·gap modulo
 prime(n)) and [`math-a347342`](../math-a347342/). This file is the brief.
