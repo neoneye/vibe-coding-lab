@@ -1,10 +1,53 @@
-# math-a123015 (brief, not yet built)
+# math-a123015
+
+An investigation page for OEIS **A123015**: a binary tree in which a node grows to label 3 and then takes two
+children, one per step; a(n) is the sum of the labels. Open `index.html`. A sister of
+[`math-a112088`](../math-a112088/).
+
+## Findings
+
+- **The rule is about ages** (proved from the Ruby program in the entry). A node born at step b has label 1, 2, 3
+  at steps b, b+1, b+2, gets its children at steps b+3 and b+4, then never changes. The nine drawings in the
+  entry are reproduced. No node shields another; the only ambiguity in the words is whether a node gets a child
+  in the step in which it reaches 3 (it does not).
+- **Recurrence and generating function** (proved): the tree at step n is a root over the trees of steps n−3 and
+  n−4, so a(n) = a(n−3) + a(n−4) + 3 and A(x) = (1 + x + x²)/((1 − x)(1 − x³ − x⁴)). Also
+  a(n) = N(n) + N(n−1) + N(n−2) with N = A123552 (nodes), and N is the partial sums of B = A017817 (births).
+- **Companion counts**: labels 1, 2, 3 are B(n), B(n−1), N(n−2); nodes with 0, 1, 2 children are A079398(n+1),
+  B(n−3), N(n−4); a(n) − a(n−1) is the number of leaves. The height is floor(n/3).
+- **Constant**: r = 1.2207440846… (A060007, root of x⁴ = x + 1), a(n) = C·rⁿ − 3 + oscillation,
+  C = (151 + 250r + 237r² + 176r³)/283 = 3.99131308824329973438…, a root of 283x⁴ − 1132x³ + 10x² − x + 1.
+  The complex roots have modulus 1.0633 > 1, so the oscillation grows: a(n) is the nearest integer to C·rⁿ − 3
+  for n ≤ 16 only, and never for 83 ≤ n ≤ 1000 (computed). a(n+1)/a(n) → r with damping 0.8711 per step and
+  period 3.478 steps.
+- **Shape**: level d holds C(d,0) + … + C(d, n−3d) nodes and is full exactly when d ≤ n/4 (proved). Most nodes
+  lie near level 0.2898·n, 0.2898… = r³/(4r³ − 1) (computed; mean = 0.2898·n − 1.292, variance ≈ 0.00603·n + 2.1).
+  The widest level is floor(2n/7) for n ≤ 30 and not at n = 31.
+- **Variants**: label limit 1, 2, 3 with two children give Fibonacci, Padovan and this entry; Narayana's cows
+  need limit 3 and unlimited children. A table of twelve rules with their OEIS entries is on the page.
+
+Statements of the brief that were wrong are listed in section 08 of the page: the height does not share the
+recurrence; the other roots are not all complex and "C·rⁿ − 3" is not a closed form; Narayana's cows are not the
+three-children variant; the rule's ambiguity is not about shielding.
+
+## Test
+
+```
+node test.mjs
+```
+
+It loads the shared-code block of `index.html`, recomputes every number quoted on the page with independent
+code (its own port of the Ruby program, its own fixed-point arithmetic), checks the 51 listed terms and the
+nine drawings of the entry, and runs the rendering script against a stub DOM to check the text lines, the
+tables and a tooltip on every canvas.
+
+## The brief
 
 An investigation page for OEIS **A123015**, a growing binary tree, in the family of
-[`math-a112088`](../math-a112088/) (the author's other tree) and [`math-a117590`](../math-a117590/). This file is
-the brief.
+[`math-a112088`](../math-a112088/) (the author's other tree) and [`math-a117590`](../math-a117590/). This section is
+the brief as it was written before the page was built.
 
-## Definition
+### Definition
 
 From the entry: grow a binary tree. Initially there is a single node labelled 1. At each step add 1 to all
 labels less than 3. If a node has label 3 and zero or one descendants, add a new descendant labelled 1. a(n) is
@@ -20,13 +63,13 @@ its children grow, then takes a new child if it has fewer than two), drawings of
   Fibonacci's rabbits: a node of age 0 or 1 grows, one of age 2 or 3 produces a new node.
 - Cross-reference: A123552. Keywords: nonn, easy.
 
-## What is known before starting
+### What is known before starting
 
 `1 − x − x³ + x⁵ = (1 − x)(1 − x³ − x⁴)`, so the growth rate is the real root of `x⁴ = x + 1`, about 1.2207.
 (Check; identify the constant in the OEIS.) Everything here is provable: this is a linear recurrence, so the
 page is about making the tree and its bookkeeping visible, not about open problems.
 
-## Hypotheses (not checked)
+### Hypotheses (not checked)
 
 1. The rule in words is ambiguous (do all nodes act at once, or does a node that is growing shield its
    children?). The Ruby program decides it. State the rule exactly and check the nine drawings in the entry.
@@ -40,7 +83,7 @@ page is about making the tree and its bookkeeping visible, not about open proble
 5. Small changes of the rule (label limit 2 or 4 instead of 3, three children instead of two) give Fibonacci,
    Padovan, Narayana's cows and relatives. A small table of rule → recurrence → OEIS entry is worth having.
 
-## Questions to answer
+### Questions to answer
 
 - Prove Stephan's recurrence and Bower's generating function from the rule (each node acts by its age).
 - Exact rule, and the trees for the first 20 or so steps built in code; `test.mjs` checks their label sums
@@ -52,7 +95,7 @@ page is about making the tree and its bookkeeping visible, not about open proble
 - The rule variants table.
 - Verdict: what the entry is in one sentence, and proposed lines (formula with the constant, cross-references).
 
-## Pictures to try
+### Pictures to try
 
 - **The growing tree** with a step slider: labels 1, 2, 3 as three colours, new nodes highlighted, the label sum
   and node count beside it. Hovering a node says its label, age, birth step and children.
@@ -66,13 +109,13 @@ page is about making the tree and its bookkeeping visible, not about open proble
 BigInt is only needed far out; a few hundred terms are instant. The header selector is "Steps", not "Primes
 below".
 
-## Done when
+### Done when
 
 The exact rule is stated and the trees reproduce the entry's drawings and terms, the recurrence and generating
 function are proved from the rule, the companion counts and the constant are identified, the tree can be stepped
 through with tooltips, and the rule-variant table places the entry among its relatives.
 
-## How to work
+### How to work
 
 - Fetch the OEIS entry first: `https://oeis.org/search?q=id:A123015&fmt=json` gives the name, data, comments,
   formulas and cross-references. Check your own implementation against the listed terms before anything else.
@@ -84,7 +127,7 @@ through with tooltips, and the rule-variant table places the entry among its rel
   `test.mjs` re-check a neighbourhood. The C compiler on this Mac needs
   `-isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`.
 
-### Page structure
+#### Page structure
 
 Copy the structure of [`math-a345366/index.html`](../math-a345366/index.html) (the most compact of the family):
 
@@ -102,7 +145,7 @@ Code layout: `<script id="shared-code">` holds the pure logic (sieve, collector,
 by `test.mjs` through `vm`; a second `<script>` holds rendering. URL parameters `?limit=…` and `?sync` (finish
 before the first paint) must work: the hidden Browser pane and headless screenshots need `?sync`.
 
-### Visualizations
+#### Visualizations
 
 - Reuse `chart(id,o)` (returns `{g,X,Y,l,rr,t,b,done}`) and `sq(id)` (a cleared square canvas, HiDPI backing
   store) from the sibling page. Size the backing store in device pixels; the owner is on a retina display.
@@ -118,7 +161,7 @@ before the first paint) must work: the hidden Browser pane and headless screensh
   (`scrollWidth` against `documentElement.clientWidth`). Label curves inside the plot on a dark backing.
 - No auto-rotation, no game mechanics.
 
-### Tooltips
+#### Tooltips
 
 Every plot gets a hover tooltip. Copy the helper block from `math-a345366/index.html`: the CSS for `.mark` and
 `.tip`, then `HOVER`, `setupHover()`, `nearPoint(lo,hi,xy,html)`, `tipRow(label,value,note)` and `tipBox(rows)`.
@@ -136,7 +179,7 @@ needs a wrapper.
 - Test in the browser by dispatching `pointermove` events over a grid of positions on every canvas and reading
   the box text; a tooltip must appear on each plot.
 
-### Tests and delivery
+#### Tests and delivery
 
 - `test.mjs` recomputes every number quoted on the page with independent code, checks the listed OEIS terms, and
   asserts static page text with a `quoted('…')` helper. `node test.mjs` must pass.
