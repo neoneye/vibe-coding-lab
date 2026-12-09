@@ -1,0 +1,151 @@
+# math-a336236 (brief, not yet built)
+
+An investigation page for OEIS **A336236**, in the family of [`math-a340867`](../math-a340867/) (the alternating
+sum of the primes modulo 4 and 3) and [`math-a338530`](../math-a338530/). This file is the brief.
+
+## Definition
+
+`a(n) = prime(n−2) − a(n−2)` for n > 2, with `a(1) = 1`, `a(2) = 1`. By Simon Strandgaard (2020).
+
+Data: 1, 1, 1, 2, 4, 5, 7, 8, 10, 11, 13, 18, 18, 19, 23, 24, 24, 29, 35, 32, 32, 39, 41, 40, 42, 49, 55, 52, 48,
+55, 61, 58, 66, 73, 71, 66, 78, 85, 79, 78, 88, 95, 91, 86, 100, 107, 97, 92, 114, 131, 113, 98, 120, 141, …
+
+The entry cross-references A000040 and A275017, has a b-file to n = 1000, and no comments or formulas.
+
+## The owner's remark
+
+"Adding a(n) + a(n−2) yields a prime. I don't know if there are any good use cases for that, perhaps error
+correction." Take this seriously and answer it honestly in a section of its own: what kind of redundancy the
+sequence has, what it can detect and correct, and whether that is useful.
+
+## What is known before starting
+
+- By definition `a(n) + a(n−2) = prime(n−2)`: every pair two apart sums to a prime, and to the primes in order.
+- Odd n and even n are two separate strands. Unrolled, each strand is an alternating sum of every second prime,
+  plus or minus the starting value. So `a(n) − a(n−4) = prime(n−2) − prime(n−4)`, a "double gap".
+- The sibling page math-a340867 treats A008347, the alternating sum of all primes; this is the same idea with a
+  step of two. Reuse its gap model and its walk statistics.
+- Everything is fixed by a(1) and a(2). Changing a(1) by d changes the odd strand by ±d alternately.
+
+## Hypotheses (not checked)
+
+1. `a(n) = prime(n−2)/2 + (−1)^k·D(n)` where D is a slowly wandering half-sum of alternating double gaps. Its
+   size should grow like √n times the gap scale. The visible four-term pattern in the data (… 114, 131, 113, 98,
+   120, 141, 121, 110 …) is the two strands, each alternating above and below prime/2.
+2. The terms stay positive for ever, though nothing forces it term by term. Decide: proved, or computed to a
+   bound with a heuristic. Which starting values (a(1), a(2)) keep it positive?
+3. The sequence is not monotone and repeats values. Which values never occur? How often is a(n) itself prime
+   (A275017 may be about this; read it)?
+4. As an error-detecting structure: one wrong term breaks exactly two of the sums a(n) + a(n−2), the ones at n
+   and n + 2, so its position is located and, since the two primes are known from the index, its value is
+   recovered. Two wrong terms four apart in the same strand… work out exactly what is detectable and what is
+   correctable, as for a parity-check code.
+5. Verdict on the use case: the "message" is only the two starting values, so as a code it has rate zero; the
+   primes play the role of a public pad. If the reader does not know n, the test "is a(n) + a(n−2) prime" is a
+   weak check (a random number near x is prime with chance 1/ln x). Say what, if anything, is left: for example a
+   self-synchronising check (the sums must be consecutive primes, which pins down n) or a toy checksum. Do not
+   oversell it.
+
+## Questions to answer
+
+- Closed forms for both strands; the relation to A008347 and to math-a340867, stated and checked.
+- The deviation from prime/2: its size, its sign pattern, a random-walk model from the gap model, by decade.
+- Positivity; smallest term in each range; what other starting values do.
+- Values taken and missed; repeated values (`a(n) = a(n+1)`, and plateaus such as 18, 18 and 24, 24 and 32, 32);
+  primes among the terms.
+- The error-correction section: a precise statement of what one, two and burst errors do to the sums, an
+  interactive demonstration (the reader changes a term or deletes one; the page shows which checks fail and the
+  recovered value), and the honest verdict. This is a demonstration of the mathematics, not a game: no scores.
+- Synchronisation: given a window of k consecutive terms with unknown position, how large must k be to find n
+  uniquely? Compute it.
+- Proposed lines for the OEIS entry.
+
+## Pictures to try
+
+- The OEIS plot with the two strands in two colours and prime(n)/2 as a curve between them.
+- The deviation a(n) − prime(n−2)/2 against n: four interleaved walks; and its histogram against the model.
+- A "check strip": the terms in a row, and above each pair two apart the prime they sum to; a corrupted term
+  lights up exactly two failed checks. This is the picture for the error-correction section.
+- A mosaic of a(n) mod small m, or of the sign of the deviation.
+- Window length needed to synchronise, against position.
+
+## Done when
+
+The strands and their closed forms are on the page with proofs, the deviation is modelled and measured, positivity
+is settled or bounded, and the error-correction question has a precise, demonstrated and honest answer.
+
+## How to work
+
+- Fetch the OEIS entry first: `https://oeis.org/search?q=id:A336236&fmt=json` gives the name, data, comments,
+  formulas and cross-references. Check your own implementation against the listed terms before anything else.
+- Search the OEIS for every derived sequence you find (positions, differences, counts). Say on the page what the
+  entry already cross-references, and check that claim against the fetched entry.
+- Label every statement as proved, computed (say up to which n) or heuristic. No sales pitch: if the sequence is
+  a known object in disguise, say that first.
+- Numbers above 2^53 need BigInt. Far-out terms can come from an offline run; mark them on the page (†) and let
+  `test.mjs` re-check a neighbourhood. The C compiler on this Mac needs
+  `-isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`.
+
+### Page structure
+
+Copy the structure of [`math-a345366/index.html`](../math-a345366/index.html) (the most compact of the family):
+
+1. `<header>`: title, authorship line with OEIS links, the definition in a `<pre>`, one paragraph on the status
+   labels, and the "Primes below" selector with a status line.
+2. **"Four pictures"**: a `.views` grid of four square canvases, each with a title (`.vt`) and a caption, and a
+   small `.controls` row. This comes before any mathematics. Captions say what is seen, in plain words.
+3. **"In short"**: a numbered list, each item with a `.st.proved` / `.st.computed` / `.st.conj` tag, then a
+   one-paragraph verdict.
+4. Numbered sections `01 / …`, each with its plot, a table where numbers matter, and a line of computed text
+   filled in by JavaScript (`id="…Line"`).
+5. A last section with proposed lines for the OEIS entry.
+
+Code layout: `<script id="shared-code">` holds the pure logic (sieve, collector, models, OEIS data) and is loaded
+by `test.mjs` through `vm`; a second `<script>` holds rendering. URL parameters `?limit=…` and `?sync` (finish
+before the first paint) must work: the hidden Browser pane and headless screenshots need `?sync`.
+
+### Visualizations
+
+- Reuse `chart(id,o)` (returns `{g,X,Y,l,rr,t,b,done}`) and `sq(id)` (a cleared square canvas, HiDPI backing
+  store) from the sibling page. Size the backing store in device pixels; the owner is on a retina display.
+- The four opening pictures should each show a different thing: the OEIS plot, a normalised version that turns
+  the structure into level rows or a few lines, a mosaic or return map, and one polar/spiral view when an angle
+  is natural (a value divided by its modulus is an angle). If a plot is a sawtooth, wrap it: value/modulus as a
+  fraction of a turn joins the teeth into one spiral (see section 07 of `math-a347342`).
+- Colour by the hidden variable (the prime gap, the branch, the modulus), with a legend that follows the colour
+  mode. Offer one or two selectors (number of terms, colour, radius law), not more.
+- When points fall into rows or arms, explain why next to the picture, and add a colour mode that makes the
+  explanation visible (one colour per row).
+- Check for overlapping labels and missing margins, at 1300 px and at 375 px
+  (`scrollWidth` against `documentElement.clientWidth`). Label curves inside the plot on a dark backing.
+- No auto-rotation, no game mechanics.
+
+### Tooltips
+
+Every plot gets a hover tooltip. Copy the helper block from `math-a345366/index.html`: the CSS for `.mark` and
+`.tip`, then `HOVER`, `setupHover()`, `nearPoint(lo,hi,xy,html)`, `tipRow(label,value,note)` and `tipBox(rows)`.
+`setupHover()` is called once before `start()`; it appends one ring and one box to `document.body`, so no canvas
+needs a wrapper.
+
+- Each draw function ends by registering `HOVER.<canvas id> = (px,py) => ({x,y,html}) | null`, in canvas CSS
+  pixels. For point plots use `nearPoint`; for mosaics, heat maps and bars compute the cell from the pixel.
+- A tooltip answers "which term is this and what is it made of": n, the primes involved, the gap, the hidden
+  variable, the term, and the ratio that the plot shows. Use a real minus sign (−).
+- Hover only what is drawn: if a plot thins its points, keep the list of drawn indices and search that.
+- If a draw function reuses one `let c` for several charts, capture `c.X` and `c.Y` in a block
+  (`{const X=c.X,Y=c.Y;HOVER.v1=…}`), otherwise the first plot's tooltip uses the last plot's scale.
+- Never give `nearPoint` an open-ended upper bound; it loops over the whole range on every pointer move.
+- Test in the browser by dispatching `pointermove` events over a grid of positions on every canvas and reading
+  the box text; a tooltip must appear on each plot.
+
+### Tests and delivery
+
+- `test.mjs` recomputes every number quoted on the page with independent code, checks the listed OEIS terms, and
+  asserts static page text with a `quoted('…')` helper. `node test.mjs` must pass.
+- Verify in the Browser pane (`.claude/launch.json` config `static-auto`, URL with `?limit=…&sync`), then in
+  headless Firefox:
+  `/Applications/Firefox.app/Contents/MacOS/firefox --headless --no-remote -profile <dir> --window-size=1300,4200 --screenshot out.png URL`.
+- Repository rules (`CLAUDE.md`): `<meta name="description">` of at most about 160 characters, `screenshot1.jpg`,
+  a `math` tag in `gallery-tags.yaml`, a line in the root `README.md`, `python3 build_gallery.py`, browser check
+  before committing. Replace this brief with a README of the findings, keeping the brief below it.
+- Link the sibling pages both ways where a result connects them.
