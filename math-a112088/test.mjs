@@ -164,6 +164,14 @@ ok(Math.abs(REF[5678].z) < 2 && Math.abs(REF[2000].z) < 2, 'within two standard 
 }
 
 // ---------------------------------------------------------------- 07: the family, each from its own definition
+{ // the rounding map: the kind of step from two neighbouring parity bits; ups and downs alternate
+  const T = [5n]; for (let n = 1; n <= 5678; n++) T.push(T[n - 1] * 3n / 2n); const A = n => T[n - 1] / 2n;
+  let last = 0; const cnt = [0, 0, 0];
+  for (let n = 2; n <= 5678; n++) { const x3 = 3n * A(n - 1), direct = x3 % 2n === 0n ? 0 : 2n * A(n) > x3 ? 1 : 2, b0 = T[n - 2] % 2n, b1 = T[n - 1] % 2n, byBits = b0 === b1 ? 0 : b0 ? 1 : 2;
+    eq(direct, byBits, `rounding kind at n = ${n}`); eq(direct, [0, 0, 2, 1][Number(T[n - 2] % 4n)]); if (direct) { ok(direct !== last, `alternation at n = ${n}`); last = direct; } cnt[direct]++; }
+  ok(Math.abs(cnt[1] - cnt[2]) <= 1 && cnt[0] + cnt[1] + cnt[2] === 5677, 'ups and downs differ by at most one');
+  ok(html.includes('the ups and downs alternate strictly') && html.includes('id="rnd"'), 'rounding map text');
+}
 { // the two grey rows of the strip: 3·a(n−1)/2 with its rounding, and the curve c·(3/2)^n
   let T = [5n]; const A = [0n]; for (let n = 1; n <= 400; n++) { A.push(T[n - 1] / 2n); T.push(T[n - 1] * 3n / 2n); }
   for (let n = 2; n <= 400; n++) { const x3 = 3n * A[n - 1]; if (A[n - 1] % 2n === 0n) eq(2n * A[n], x3, 'even term: exact step'); else eq(2n * A[n] - x3, T[n - 2] % 4n === 3n ? 1n : -1n, `rounding at n = ${n}`); }
@@ -239,7 +247,7 @@ for (const M of [500, 2000, 5678]) ok(Math.abs(C.expect[M] - expectA(M)) < 1e-6,
 // ---------------------------------------------------------------- the whole page against a stub DOM
 const g2d = new Proxy({}, { get: (t, k) => ['font', 'fillStyle', 'strokeStyle', 'lineWidth', 'textAlign', 'textBaseline', 'globalAlpha'].includes(k) ? '' : () => {} });
 const canvasIds = [...html.matchAll(/<canvas id="([^"]+)"/g)].map(m => m[1]);
-same(canvasIds, ['v1', 'v2', 'v3', 'v4', 'tree', 'ret', 'mosaic', 'walk', 'orb', 'fam', 'pr']);
+same(canvasIds, ['v1', 'v2', 'v3', 'v4', 'tree', 'ret', 'mosaic', 'walk', 'orb', 'fam', 'rnd', 'pr']);
 function renderPage(limit, width = 900) {
   const els = {}, vals = { limit: String(limit), vN: '500', vC: 'bit', vS: '7', treeS: '7' };
   const el = id => els[id] || (els[id] = { id, value: vals[id] || '', options: [{ value: '500' }, { value: '2000' }, { value: '5678' }], textContent: '', innerHTML: '',
@@ -314,6 +322,7 @@ for (const limit of [2000, 5678, 500]) {
       ok(p.all.every(t => /after step \d+/.test(t)), 'every tree tooltip says the step');
     }
     ok(/n .*a\(n\).*T\(n−1\).*a\(n\) − c·\(3\/2\)ⁿ.*a\(n\) mod 3/.test(probe(R, 'v3').sample), 'term tooltip rows');
+    ok(probe(R, 'rnd').all.some(x => x.includes('rounded up')) && probe(R, 'rnd').all.some(x => x.includes('exact')), 'rnd tooltip');
     ok(probe(R, 'v4').all.some(t => t.includes('the last digit: the hidden bit')) && probe(R, 'ret').sample.includes('fractional part of K·(3/2)ⁿ') && probe(R, 'mosaic').sample.includes('in a row'), 'v4, ret, mosaic tooltips');
     ok(probe(R, 'walk').sample.includes('standard deviations') && probe(R, 'orb').all.some(t => t.includes('A381677 (T)')) && probe(R, 'orb').all.some(t => t.includes('an orbit starts here')), 'walk, orb tooltips');
     ok(probe(R, 'fam').all.some(t => t.includes('equal')) && probe(R, 'fam').all.some(t => t.includes('−1 from a(n)')) && probe(R, 'pr').all.some(t => t.includes('prime, 300 digits')), 'fam, pr tooltips');
