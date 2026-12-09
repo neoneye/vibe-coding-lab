@@ -22,10 +22,10 @@ const g2d=new Proxy({},{get:(t,k)=>['font','fillStyle','strokeStyle','lineWidth'
 const els={};
 const el=id=>els[id]||(els[id]={id,value:{limit:String(LIMIT),spN:'10000',spC:'7'}[id]||'',options:[{value:String(LIMIT)}],textContent:'',innerHTML:'',
   getBoundingClientRect:()=>({width:900,height:420}),getContext:()=>g2d});
-const ctx={performance,console,Math,URLSearchParams,setTimeout,clearTimeout,document:{getElementById:el},window:{devicePixelRatio:1,addEventListener(){}},location:{search:`?sync&limit=${LIMIT}`}};
+const ctx={performance,console,Math,URLSearchParams,setTimeout,clearTimeout,document:{getElementById:el,createElement:()=>({}),body:{append(){}},querySelectorAll:()=>[]},window:{devicePixelRatio:1,addEventListener(){}},location:{search:`?sync&limit=${LIMIT}`}};
 vm.createContext(ctx);
 const t0=Date.now();
-vm.runInContext(scripts.join('\n')+';globalThis.P={T,CONV,CF,E,DIG,rotationNN,reigns,convergents,OEIS,E_ERR,floatErrorExpected,convergentsBig,extremes,fatouNeighbours,cfE};',ctx);
+vm.runInContext(scripts.join('\n')+';globalThis.P={HOVER,T,CONV,CF,E,DIG,rotationNN,reigns,convergents,OEIS,E_ERR,floatErrorExpected,convergentsBig,extremes,fatouNeighbours,cfE};',ctx);
 const P=ctx.P,T=P.T,N=T.N;
 const txt=id=>(els[id].innerHTML||els[id].textContent).replace(/<[^>]+>/g,' ').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/\s+/g,' ').trim();
 const rows=id=>els[id].innerHTML.split('</tr>').filter(r=>r.includes('<td')).map(r=>[...r.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map(m=>m[1].replace(/<[^>]+>/g,'').trim()));
@@ -245,6 +245,13 @@ const listFor=(sign,max)=>{const set=new Set(sign===1?['2']:[]);for(const c of C
   if(N>=300000){check(Math.abs(one/T.firstFloatFail-1)<0.02,`the model expects the first wrong term at ${one}, it is at ${T.firstFloatFail}`);check(Math.abs(s/T.floatFails-1)<0.35,`expected ${s.toFixed(1)} wrong terms, counted ${T.floatFails}`)}
   check(txt('floatWhy').includes(`reaches 1 at n = ${big(one)}`)&&txt('floatWhy').includes(`it is ${s.toFixed(1)} against ${big(T.floatFails)} counted`),'floatWhy text');
   console.log(`float model: first expected at ${one}, first wrong at ${T.firstFloatFail}; expected ${s.toFixed(1)}, counted ${T.floatFails}`);
+}
+// ---- tooltips: every plot answers somewhere, with the term it marks ----
+{
+  const H=ctx.P.HOVER,hit=id=>{for(let x=20;x<900;x+=9)for(let y=10;y<420;y+=9){const h=H[id]&&H[id](x,y);if(h)return h}return null};
+  for(const id of ['scatter','spiral','even']){const h=hit(id);check(h&&h.html.length>10&&Number.isFinite(h.x)&&Number.isFinite(h.y),`tooltip on ${id}`)}
+  const h=hit('scatter'),n=+h.html.match(/n<\/span> ([\d,]+)/)[1].replace(/,/g,''),a=+h.html.match(/a\(n\)<\/span> ([\d,]+)/)[1].replace(/,/g,'');
+  eq(a,ctx.P.T.a[n],'the scatter tooltip shows a(n) for its n');
 }
 console.log(`${ok} checks passed, ${bad} failed (${((Date.now()-t0)/1000).toFixed(1)} s)`);
 process.exit(bad?1:0);
