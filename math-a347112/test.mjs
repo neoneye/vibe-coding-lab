@@ -10,7 +10,7 @@ const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const scripts = [...html.matchAll(/<script(?: id="shared-code")?>([\s\S]*?)<\/script>/g)].map(m => m[1]);
 const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
-vm.runInContext(shared + '\n;globalThis.S={OEIS,OFFLINE,BASES,gcdInv,mulmod,digitsOf,term,makeSieve,makeCollector,compute,singular,gapWeights,sampleModel,blockModel,partModel,tvUniform,cipolla,HBINS,KMAX,PARTS};', sandbox);
+vm.runInContext(shared + '\n;globalThis.S={OEIS,OFFLINE,BASES,gcdInv,mulmod,digitsOf,term,makeSieve,makeCollector,compute,singular,gapWeights,sampleModel,blockModel,partModel,tvUniform,cipolla,HBINS,KMAX,PARTS,SLICES,VSEEN,ENDW,ENDP,tiltDensity,tiltTV,tiltMean,tiltEnd,tiltWrap,tiltEven,avgU,tiltHist,pointModel};', sandbox);
 const S = sandbox.S, { OEIS, OFFLINE, BASES } = S;
 const text = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&thinsp;/g, ' ');
 let checks = 0; const ok = (c, m) => { assert.ok(c, m); checks++; };
@@ -79,8 +79,8 @@ for (const bs of BASES) {
   same(lost, P.slice(1, 12).map((p, i) => b % p === 0 ? i + 1 : 0).filter(Boolean), `base ${bs.label}: the gap is lost exactly where the prime divides the base`);
   same(R.lost, lost); same(R.fixed.map(o => o.n), lost, 'a(n) = n only there');
   // special values over the whole range, by concatenation in BigInt
-  const zeros = [], pm1 = [], reps = [], mz = []; let prev = -1;
-  for (let n = 1; n <= N; n++) { const a = aRef(n, b); if (a === 0) zeros.push(n); if (a === P[n] - 1) pm1.push(n); if (a === prev) reps.push(n - 1); prev = a; if (cRef(n, b) === 0) mz.push(n); }
+  const zeros = [], pm1 = [], reps = [], mz = [], A = new Float64Array(N + 1), Cm = new Float64Array(N + 1); let prev = -1;   // A, Cm: every term and every mirror term, by concatenation
+  for (let n = 1; n <= N; n++) { const a = A[n] = aRef(n, b); if (a === 0) zeros.push(n); if (a === P[n] - 1) pm1.push(n); if (a === prev) reps.push(n - 1); prev = a; if ((Cm[n] = cRef(n, b)) === 0) mz.push(n); }
   same(R.zeros.map(o => o.n), zeros, `base ${bs.label}: zeros`); same(R.pm1.map(o => o.n), pm1); same(R.reps.map(o => o.n), reps); same(R.mirrorZeros.map(o => o.n), mz);
   eq(R.count.zeros, zeros.length); eq(R.count.reps, reps.length);
   for (const o of [...R.zeros, ...R.pm1]) { eq(o.p, P[o.n]); eq(o.g, P[o.n + 1] - P[o.n]); eq(B(o.k) * B(o.p) + B(o.a), B(o.g) * B(b) ** B(digits(o.n, b).length) + B(o.n)); }
@@ -90,6 +90,40 @@ for (const bs of BASES) {
   for (let n = 1; n < K; n++) { const d = digits(n, b).length, pw = b ** d, g = P[n + 1] - P[n], k = Math.floor((g * pw + n) / P[n]);
     if (digits(n + 1, b).length === d && P[n + 2] - P[n + 1] === g && Math.floor((g * pw + n + 1) / P[n + 1]) === k) { steps++; if (R.a[n + 1] - R.a[n] !== 1 - k * g) assert.fail(`step rule at ${n}`); if (R.a[n + 1] === R.a[n]) assert.fail('a repeat along one piece'); } }
   ok(steps > 100, `base ${bs.label}: ${steps} steps along a piece`);
+  // the new counts, from the terms by concatenation: parity, blocks, slices, ends, first appearances, runs along a piece, the mirror's fixed points
+  { const blk = {}, first = new Int32Array(S.VSEEN), mfix = []; let low = 0, high = 0, endSum = 0, endLim = 0, run = 0, runBest = 0, runAt = 0, nEq = 0, not6 = 0, pg = 0, pk = -1, pd = 0, ap3 = 0;
+    for (let n = 1; n <= N; n++) { const p = P[n], q = P[n + 1], g = q - p, d = digits(n, b).length, pw = b ** d, a = A[n], k = Number((B(g) * B(pw) + B(n) - B(a)) / B(p));
+      if (n > 1 && (a - n - k) % 2 !== 0) assert.fail(`parity at n = ${n}`);
+      const o = blk[d] || (blk[d] = { count: 0, even: 0, below: 0, np: 0, y: 0, kMax: 0, kMaxG: 0, kMaxN: 0, k0: 0, knots: [], r: Math.floor(p / pw) });
+      o.count++; if (k % 2 === 0) o.even++; if (a < n) o.below++; o.np += n / p; o.y += a / p; if (k > o.kMax) { o.kMax = k; o.kMaxG = g; o.kMaxN = n; } if (k === 0) o.k0++;
+      if (Math.floor(p / pw) > o.r) { o.r = Math.floor(p / pw); o.knots.push(n); }
+      if (a < S.VSEEN && !first[a]) first[a] = n;
+      if (p > S.ENDP) { if (a < S.ENDW) low++; if (a >= p - S.ENDW) high++; endSum += S.ENDW / p; const u = n / pw; endLim += S.ENDW / p * (u / Math.expm1(u)); }
+      if (n > 1 && d === pd && g === pg && k === pk) { nEq++; if (g % 6) not6++; if (++run > runBest) { runBest = run; runAt = n; } } else run = 0;
+      if (n >= 3 && n < N && P[n + 2] - q === g) { ap3++; if (g % 6) assert.fail(`three primes in progression with a gap not divisible by 6 at n = ${n}`); }
+      if (Cm[n] === n) mfix.push(n);
+      pg = g; pk = k; pd = d; }
+    eq(R.failParity, 0, 'a ≡ n + k (mod 2)'); eq(R.failRepParity, 0); eq(R.eqSteps, nEq, `base ${bs.label}: steps along a piece`); eq(R.eqNot6, 0); eq(not6, 0); ok(ap3 >= nEq, 'every step along a piece is a progression of three primes');
+    eq(R.runBest, runBest); eq(R.runAt, runAt); eq(R.low, low); eq(R.high, high); ok(Math.abs(R.endSum - endSum) < 1e-9 && Math.abs(R.endLim - endLim) < 1e-9, 'the sums at the ends');
+    same(R.firstAt, first, 'first appearances of the small values'); same(R.mirrorFixed, mfix); same(mfix, P.slice(2, 12).map((q, i) => b % q === 0 ? i + 1 : 0).filter(Boolean), 'c(n) = n exactly where prime(n+1) divides the base');
+    for (const d in blk) { const o = blk[d], Bk = R.blocks[d]; eq(Bk.count, o.count); eq(Bk.even, o.even); eq(Bk.below, o.below); eq(Bk.kMax, o.kMax); eq(Bk.kMaxG, o.kMaxG); eq(Bk.kMaxN, o.kMaxN); eq(Bk.k[0], o.k0); ok(Math.abs(Bk.npSum - o.np) < 1e-6 && Math.abs(Bk.ySum - o.y) < 1e-6);
+      same(Bk.knots.map(K => K.n), o.knots.slice(0, 80), `base ${bs.label}, block ${d}: knots`); for (const K of Bk.knots) { ok(P[K.n] >= K.r * Bk.pw && P[K.n - 1] < K.r * Bk.pw && K.p === P[K.n]); }
+      // the slices: contiguous, eight to a part, and their histograms recounted
+      const NS = S.PARTS * S.SLICES, lo = Bk.lo, cut = Array.from({ length: NS + 1 }, (_, s) => s === NS ? Bk.pw : Math.ceil(lo * b ** (s / NS)));
+      eq(Bk.slices.length, NS); Bk.slices.forEach((sl, s) => { if (sl.from !== cut[s] || sl.end !== cut[s + 1]) assert.fail(`slice ${s} of block ${d}: ${sl.from}..${sl.end} against ${cut[s]}..${cut[s + 1]}`); });
+      Bk.parts.forEach((pt, j) => { const sl = Bk.slices.slice(j * S.SLICES, (j + 1) * S.SLICES); eq(sl[0].from, pt.from); eq(sl[S.SLICES - 1].end, pt.end); eq(sl.reduce((t, x) => t + x.count, 0), pt.count); for (let i = 0; i < S.HBINS; i += 7) eq(sl.reduce((t, x) => t + x.hist[i], 0), pt.hist[i]); });
+      if (o.count >= 5000 && o.count <= 100000) { const h = cut.slice(1).map(() => new Float64Array(S.HBINS)); for (let n = lo; n < lo + o.count; n++) { let sidx = 0; while (n >= cut[sidx + 1]) sidx++; h[sidx][Math.floor(S.HBINS * A[n] / P[n])]++; } Bk.slices.forEach((sl, i) => same(sl.hist, h[i], `slice histogram ${i} of block ${d}`)); } }
+    const k0pm1 = R.pm1.filter(o => o.k === 0).map(o => o.n); same(k0pm1, bs.id === '2' && N >= 5568 ? [5568] : [], `base ${bs.label}: unwrapped terms equal to p − 1`);
+    for (const o of R.reps) { const n = o.n, d1 = digits(n, b).length, d2 = digits(n + 1, b).length; eq(o.g2, P[n + 2] - P[n + 1]); eq(B(o.k2), (B(o.g2) * B(b) ** B(d2) + B(n + 1)) / B(P[n + 1]));
+      if (n >= 2) ok((o.k + o.k2) % 2 === 1, `repeat at n = ${n}: wraps ${o.k} and ${o.k2} of opposite parity`);
+      if (d1 === d2) eq(B(o.k2 - o.k) * B(o.p) + B(o.k2) * B(o.g), B(o.g2 - o.g) * B(b) ** B(d1) + 1n, 'the identity of a repeat'); }
+    // every prime from the terms, with the primes after a lost gap supplied
+    { let p = 2; const given = []; for (let n = 1; n <= 20000; n++) { const pw = B(b) ** B(digits(n, b).length), inv = modInv(pw % B(p), p); if (inv === null) { given.push(n + 1); p = P[n + 1]; } else p += Number((B(aRef(n, b) - n + p) % B(p)) * inv % B(p)); if (p !== P[n + 1]) assert.fail(`rebuilt prime at ${n}`); }
+      same(given, { 2: [2], 3: [3], 10: [2, 4], 16: [2], big: [2] }[bs.id], `base ${bs.label}: the primes that must be supplied`); }
+    let v = 0; while (first[v]) v++; console.log(`base ${bs.label}: even wraps ${(100 * Object.values(blk).reduce((t, o) => t + o.even, 0) / N).toFixed(1)} %, ends ${low} and ${high} against ${endSum.toFixed(1)} (even) and ${endLim.toFixed(1)} (limit), smallest missing value ${v}, longest run ${runBest}, mirror fixed ${mfix.join(' ') || '–'}`);
+    if (bs.id === '10') { eq(v, OFFLINE.missing, 'the smallest number that is not a term'); eq(first[6], 93); }
+    if (bs.id === '2' && LIMIT >= 1e7) ok(low + high < 2 * endSum - 2 * Math.sqrt(2 * endSum) && low + high > 2 * endLim, 'base 2: the ends are thinner than even, not as thin as the limit');
+    if (bs.id === '10' && LIMIT >= 1e7) ok(Math.abs(low + high - 2 * endSum) < 2.5 * Math.sqrt(2 * endSum), 'base ten: the thinning does not show'); }
   console.log(`base ${bs.label}: no wrap ${(100 * R.k0 / R.total).toFixed(1)} %, zeros ${zeros.join(' ') || '–'}, p − 1 at ${pm1.join(' ') || '–'}, repeats ${reps.join(' ') || '–'}, mirror zeros ${mz.join(' ') || '–'}`);
 }
 
@@ -122,7 +156,9 @@ checks += 2;
     if (OFFLINE.starts[d] && hi === pw - 1) { eq(OFFLINE.starts[d].kFirst, Bk.kFirst); eq(OFFLINE.starts[d].kLast, Bk.kLast); }
   }
   eq(starts[4][2], 2518); eq(P[2518], 22531); same([4, 6, 8].map(g => starts[4][g]), [4640, 6645, 8581]); eq(starts[4][10], undefined);
-  quoted('The twin-prime line of the OEIS plot starts at n = 2,518.'); quoted('from n = 2,518 the long line 20,000 + n'); quoted('40,000 + n, 60,000 + n and 80,000 + n');
+  quoted('The twin-prime line of the OEIS plot is open from n = 2,518, and its first term is a(2519) = 22,519'); quoted('and then the long line 20,000 + n, open from n = 2,518 with its first term at n = 2,519');
+  eq(P[2519] - P[2518], 10, 'the gap at n = 2518 is not 2'); eq(P[2520] - P[2519], 2); eq(aRef(2519), 22519); eq(String(P[2520] - P[2519]) + String(2519), '22519', 'an unwrapped term is the gap followed by n'); quoted('a(2519) = 22519'); quoted('the first being n = 2519');
+  for (let n = 1; n <= 20000; n++) { const g = P[n + 1] - P[n]; if (g * 10 ** String(n).length + n < P[n] && String(aRef(n)) !== String(g) + String(n)) assert.fail('concat(g, n) on a level line'); } checks++; quoted('40,000 + n, 60,000 + n and 80,000 + n');
   same([2, 3, 4, 5, 6, 7].filter(d => starts[d] && 10 ** d - 1 <= N).map(d => starts[d][2]), [55, 349, 2518, 19573, 159963, 1350730].slice(0, [2, 3, 4, 5, 6, 7].filter(d => 10 ** d - 1 <= N).length));
   same([2, 3, 4, 5, 6, 7].map(d => OFFLINE.starts[d][2].n), [55, 349, 2518, 19573, 159963, 1350730]);
   // the first term on the twin line, and the two falling strokes before it: two wraps from n = 1000, then one
@@ -195,7 +231,86 @@ checks += 2;
   quoted('c(n) = 0 at n = 1, 6, 17, 24, 232, 297, 406, 3451'); eq((OFFLINE.sumInv[10] - 0.5).toFixed(1), '2.9'); quoted('expects 2.9 there');
   same(Array.from({ length: 18 }, (_, i) => cRef(i + 1)), [0, 2, 4, 8, 11, 0, 6, 14, 7, 27, 3, 22, 28, 37, 51, 6, 0, 21]); quoted('It begins 0, 2, 4, 8, 11, 0, 6, 14, 7, 27, 3, 22, 28, 37, 51, 6, 0, 21');
   for (let n = 1; n <= 20000; n++) { const pw = 10 ** String(n).length, q = P[n + 1], g = q - P[n]; if (B(cRef(n)) !== (((B(n) - B(g) * B(pw)) % B(q)) + B(q)) % B(q)) assert.fail('mirror reduction'); if (g * pw - n < q && cRef(n) !== q - g * pw + n) assert.fail('mirror level line'); }
-  checks++; }
+  checks++;
+  // the ninth zero of the mirror, from the second offline run
+  { const o = OFFLINE.mirrorNext, q = o.p + o.g; ok(isPrime(o.p) && nextPrime(o.p) === q, 'mirror: consecutive primes'); eq(primePi(o.p), o.n, 'mirror: the index'); eq(concat(o.p, o.n, 10) % B(q), 0n, 'mirror: c(n) = 0'); ok(o.p > OFFLINE.mirrorLimit && o.p < OFFLINE.limit2); quoted('the ninth is n = 927,380,561'); }
+  eq(cRef(2), 2); eq(32 % 5, 2); quoted('in base ten only n = 2, where 32 mod 5 = 2');
+  // the repeats at n = 7 and n = 302: 2·10^d − 3, 2·10^d − 1, 2·10^d + 3
+  { const found = [];
+    for (let d = 1; d <= 8; d++) { const T = 2 * 10 ** d, pi = primePi(T), n = pi - 1;      // π(2·10^d − 3) = π(2·10^d) − 1 when 2·10^d − 1 is prime
+      ok(pi >= 10 ** (d - 1) && pi < 10 ** d, `π(2·10^${d}) = ${pi} has ${d} digits`);
+      if (isPrime(T - 3) && isPrime(T - 1) && isPrime(T + 3)) { found.push(d); ok(!isPrime(T + 1) && (T + 1) % 3 === 0); eq(String(n).length, d); eq(String(n + 1).length, d);
+        const a1 = concat(T - 1, n, 10) % B(T - 3), a2 = concat(T + 3, n + 1, 10) % B(T - 1); eq(a1, B(n + 3)); eq(a2, B(n + 3)); eq(B(2 * 10 ** d + n), B(T - 3) + B(n + 3)); eq(B(4 * 10 ** d + n + 1), 2n * B(T - 1) + B(n + 3)); } }
+    same(found, [1, 3]); same(found, OFFLINE.triple); eq(aRef(7), 10); eq(aRef(8), 10); eq(aRef(302), 305); eq(aRef(303), 305); same([P[7], P[8], P[9]], [17, 19, 23]); same([P[302], P[303], P[304]], [1997, 1999, 2003]);
+    quoted('The primes 17, 19, 23 give a(7) = a(8) = 10, and 1997, 1999, 2003 give a(302) = a(303) = 305.');
+    // from d = 9 on the index has fewer than d digits
+    eq(primePi(2e9), OFFLINE.pi2[9]); eq(primePi(2e10), OFFLINE.pi2[10]); ok(OFFLINE.pi2[9] < 1e8 && OFFLINE.pi2[10] < 1e9); quoted('π(2·109) = 98,222,287 has eight digits, π(2·1010) = 882,206,716 has nine');
+    for (let d = 11; d <= 400; d++) if (!(1.25506 * 2 / (Math.LN10 * d + Math.LN2) < 0.1)) assert.fail(`Rosser–Schoenfeld at d = ${d}`); checks++; ok(1.25506 * 2 / Math.log(2e10) > 0.1, 'the bound does not reach d = 10, hence the two exact values');
+    // a probable-prime search further out, and in base 16
+    const mp = (x, e, m) => { let r = 1n; x %= m; while (e) { if (e & 1n) r = r * x % m; x = x * x % m; e >>= 1n; } return r; };
+    const prp = n => { if (n < 2n) return false; for (const p of [2n, 3n, 5n, 7n, 11n, 13n, 17n, 19n, 23n, 29n, 31n, 37n]) { if (n === p) return true; if (n % p === 0n) return false; } let d = n - 1n, r = 0; while (!(d & 1n)) { d >>= 1n; r++; }
+      for (const a of [2n, 3n, 5n, 7n, 11n, 13n]) { let x = mp(a, d, n); if (x === 1n || x === n - 1n) continue; let comp = true; for (let i = 1; i < r; i++) { x = x * x % n; if (x === n - 1n) { comp = false; break; } } if (comp) return false; } return true; };
+    const triples = (b, D) => { const out = []; for (let d = 1; d <= D; d++) { const T = 2n * B(b) ** B(d); if (prp(T - 3n) && prp(T - 1n) && prp(T + 3n)) out.push(d); } return out; };
+    t0 = Date.now(); same(triples(10, 400), [1, 3]); same(triples(16, 170), []); same(triples(2, 60), [2]); console.log(`prime triples 2·b^d − 3, − 1, + 3 searched in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    quoted('primes together for no other d up to 400 (probable-prime test), and for no d up to 170 in base 16');
+    // the family k, k + 1: p = 2·b^d − (2k(k+1) − 1), gaps 2k and 2k + 2; k = 2 in base 3
+    same([P[14], P[15], P[16]], [43, 47, 53]); eq(2 * 27 - 11, 43); eq(aRef(14, 3), 36); eq(aRef(15, 3), 36); eq(digits(14, 3).length, 3); eq(digits(15, 3).length, 3); quoted('43, 47, 53 give a(14) = a(15) = 36');
+    for (let k = 1; k <= 6; k++) { const e = 2 * k * (k + 1) - 1, Bd = 10 ** 6, p = 2 * Bd - e, n = 12345; eq(2 * k * Bd + n - k * p, (2 * k + 2) * Bd + n + 1 - (k + 1) * (p + 2 * k), `family k = ${k}`); }
+    // a term equal to p − 1 on a level line
+    eq(aRef(5568, 2), P[5568] - 1); eq(6 * 2 ** 13 + 5568, 54720); eq(P[5568], 54721); eq(P[5569] - P[5568], 6); eq(digits(5568, 2).length, 13); quoted('a(5568) = 6·213 + 5568 = 54,720 = prime(5568) − 1'); ok(OFFLINE.pm1.every(o => o.k > 0), 'base ten: no unwrapped term equals p − 1');
+    eq(aRef(93), 6); eq(493 % 487, 6); eq(P[93], 487); ok(!OEIS.A347112.includes(6)); quoted('a(93) = 493 mod 487');
+    // the knot p = 2·10^d: in the start third for d = 5 … 8, in the middle third for d = 4, before the block from d = 9
+    const third = 10 ** (-2 / 3); for (let d = 4; d <= 9; d++) { const u = (d === 9 ? OFFLINE.pi2[9] : primePi(2 * 10 ** d)) / 10 ** d; ok(d === 4 ? u > third && u < 10 ** (-1 / 3) : d === 9 ? u < 0.1 : u > 0.1 && u < third, `knot r = 2 of block ${d} at u = ${u.toFixed(4)}`); }
+    quoted('lies in the start third of the blocks d = 5 to 8');
+    for (const d of [5, 6]) { const n0 = primePi(2 * 10 ** d) + 1; if (n0 + 20 > N) continue; for (let n = n0; n < n0 + 20; n++) { const g = P[n + 1] - P[n], e = P[n] - 2 * 10 ** d, y = aRef(n) / P[n], u = n / 10 ** d; if (aRef(n) !== n - g / 2 * e || Math.abs(y - u / 2) > 0.03) assert.fail(`collapse at the knot r = 2, n = ${n}: ${y} against ${u / 2}`); } checks++; }
+    // the offline sums of the limit density, and the counts at the ends
+    ok(Math.abs(OFFLINE.endLim[e0] - (() => { let t = 0; for (let n = 1; n <= N; n++) { const u = n / 10 ** String(n).length; t += u / Math.expm1(u) / P[n]; } return t; })()) < 2e-6, `offline sum of the limit density below 10^${e0}`);
+    { const r = (OFFLINE.endLim[12] - OFFLINE.endLim[10]) / (OFFLINE.sumInv[12] - OFFLINE.sumInv[10]); ok(r > 0.78 && r < 0.9, `the last two decades carry the factor ${r.toFixed(3)}`); eq(OFFLINE.endLim[12].toFixed(2), '3.03'); quoted('the limit density gives 3.03 instead of 3.58'); }
+    quoted(`the counts are ${OFFLINE.ends.low} and ${OFFLINE.ends.high}, against ${OFFLINE.ends.even} for the even spread and ${OFFLINE.ends.lim} for the limit`); ok(OFFLINE.ends.low + OFFLINE.ends.high < 2 * OFFLINE.ends.even && OFFLINE.ends.low + OFFLINE.ends.high > 2 * OFFLINE.ends.lim);
+  } }
+
+// ---------------------------------------------------------------- the limit of large p: the tilt, the shares of the wraps, the ends
+{ const integ = (F, a, b, m = 20000) => { let t = 0; for (let i = 0; i < m; i++) t += F(a + (b - a) * (i + .5) / m); return t * (b - a) / m; };
+  const f = (u, y) => u * Math.exp(-u * y) / (1 - Math.exp(-u)), tvOf = dens => integ(y => Math.abs(dens(y) - 1), 0, 1, 4000) / 2;
+  for (const u of [0.05, 0.1, 0.3, 0.5, 1]) { ok(Math.abs(S.tiltTV(u) - tvOf(y => f(u, y))) < 1e-6, `distance of the limit from even at u = ${u}`); ok(Math.abs(integ(y => f(u, y), 0, 1) - 1) < 1e-9); ok(Math.abs(f(u, 0) - f(u, 1) - u) < 1e-12, 'the drop is u');
+    ok(Math.abs(S.tiltDensity(u, 0.3) - f(u, 0.3)) < 1e-12 && Math.abs(S.tiltMean(u) - integ(y => y * f(u, y), 0, 1)) < 1e-8 && Math.abs(S.tiltEnd(u) - f(u, 1)) < 1e-12 && Math.abs(S.tiltTV(u) - u / 8) < 0.002);
+    // the density is that of frac(X/u), X exponential: quantiles of X, binned
+    const M = 200000, h = new Float64Array(S.HBINS); let even = 0, k0 = 0; for (let i = 0; i < M; i++) { const x = -Math.log(1 - (i + .5) / M) / u, k = Math.floor(x); h[Math.floor(S.HBINS * (x - k))]++; if (k % 2 === 0) even++; if (k === 0) k0++; }
+    const th = S.tiltHist(u, u); for (let i = 0; i < S.HBINS; i++) if (Math.abs(h[i] / M - th[i]) > 2e-4) assert.fail(`frac(X/u) against the density, u = ${u}, bin ${i}`);
+    ok(Math.abs(even / M - S.tiltEven(u)) < 1e-4 && Math.abs(k0 / M - S.tiltWrap(u, 0)) < 1e-4, 'even wraps and no wrap in the limit'); }
+  eq(S.tiltTV(1).toFixed(3), '0.123'); ok(Math.abs(S.tiltTV(1) - (1 / (Math.E - 1) + Math.log(1 - 1 / Math.E))) < 1e-12); eq(S.tiltTV(0.1).toFixed(4), '0.0125'); eq(f(1, 0).toFixed(3), '1.582'); eq(f(1, 1).toFixed(3), '0.582');
+  quoted('1/(e − 1) + ln(1 − 1/e) = 0.123'); quoted('That is 0.0125 at the start of a base-ten block (u = 0.1)'); quoted('where the density runs from 1.582 down to 0.582'); quoted('at a distance from even of 0.123 at the end of every block');
+  const pooled = b => tvOf(y => integ(u => f(u, y), 1 / b, 1, 400) / (1 - 1 / b)); eq(pooled(10).toFixed(3), '0.068'); eq(pooled(2).toFixed(3), '0.093'); quoted('Pooled over a whole block the distance is 0.068 in base ten and 0.093 in base 2');
+  ok(Math.abs(S.tvUniform(S.tiltHist(0.1, 1), 1) - pooled(10)) < 0.001, 'tiltHist pooled over a block');
+  // the shares of the wraps
+  const share = (b, j) => integ(u => Math.exp(-j * u) - Math.exp(-(j + 1) * u), 1 / b, 1) / (1 - 1 / b), k0 = b => 1 - (Math.exp(-1 / b) - Math.exp(-1)) / (1 - 1 / b), pc = x => (100 * x).toFixed(1) + ' %';
+  for (const b of [2, 3, 10, 16]) { ok(Math.abs(share(b, 0) - k0(b)) < 1e-9); ok(Math.abs(S.avgU(u => S.tiltWrap(u, 0), 1 / b, 1) - k0(b)) < 1e-6); }
+  quoted(`that gives ${pc(share(10, 0))} for k = 0, ${pc(share(10, 1))} for k = 1, ${pc(share(10, 2))} for k = 2 and ${pc(1 - share(10, 0) - share(10, 1) - share(10, 2))} for k ≥ 3`); eq(pc(share(10, 0)), '40.3 %');
+  quoted(`${pc(k0(2))} in base 2, ${pc(k0(3))} in base 3, ${pc(k0(16))} in base 16`); eq(pc(k0(16)), '39.0 %');
+  // the ends: u/(e^u − 1), and its mean over a block with the weight 1/p, that is du/u
+  const endF = b => integ(u => 1 / Math.expm1(u), 1 / b, 1) / Math.log(b), endC = b => Math.log((1 - Math.exp(-1)) / (1 - Math.exp(-1 / b))) / Math.log(b);
+  for (const b of [2, 10]) ok(Math.abs(endF(b) - endC(b)) < 1e-8); eq(endC(10).toFixed(3), '0.822'); eq(endC(2).toFixed(3), '0.684'); eq(S.tiltEnd(0.1).toFixed(2), '0.95'); eq(S.tiltEnd(1).toFixed(2), '0.58');
+  quoted('0.822 in base ten, 0.684 in base 2'); quoted('0.95 at the start of a base-ten block and 0.58 at its end');
+  // the gap model at one point, with its own weights here: far from the limit until the mean gap is in the hundreds
+  const point = (L, u) => { const H = Math.ceil(60 * L), sg = []; for (let h = 2; h <= H; h += 2) sg.push(S.singular(h)); const make = t => { let z = 0, m = 0; const w = sg.map((x, i) => { const v = x * Math.exp(-(2 * i + 2) / t); z += v; m += (2 * i + 2) * v; return v; }); return { w: w.map(x => x / z), mean: m / z }; };
+    let lo = 0.5, hi = 4 * L; for (let i = 0; i < 70; i++) { const t = (lo + hi) / 2; if (make(t).mean < L) lo = t; else hi = t; } const w = make((lo + hi) / 2).w, h = new Float64Array(60); w.forEach((x, i) => { const v = (2 * i + 2 + u) / (u * L); h[Math.min(59, Math.floor(60 * (v - Math.floor(v))))] += x; }); return S.tvUniform(h, 1); };
+  for (const [L, txt] of [[15, '0.73'], [60, '0.40'], [300, '0.13'], [1000, '0.124']]) { const v = point(L, 1); eq(v.toFixed(txt.length - 2), txt, `the gap model at mean gap ${L}`); ok(Math.abs(S.pointModel(L, 1).tv - v) < 1e-6); }
+  quoted('0.73 from even at mean gap 15, 0.40 at mean gap 60, 0.13 at 300 and 0.124 at 1000'); ok(Math.abs(300 / Math.LN10 - 130.3) < 0.05); quoted('for primes beyond 10130');
+  ok(point(1000, 1) > S.tiltTV(1) && point(1000, 1) - S.tiltTV(1) < 0.002, 'the model tends to the limit');
+  // the whole blocks: the counted shares against the offline run, and all of them between even and the limit
+  const Bs = C.blocks.filter(Bk => Bk && Bk.pw - 1 <= N && Bk.d >= 3);
+  for (const Bk of Bs) { eq((Bk.k[0] / Bk.count).toFixed(4), OFFLINE.k0[Bk.d].toFixed(4), `block ${Bk.d}: unwrapped share`); eq((Bk.even / Bk.count).toFixed(4), OFFLINE.even[Bk.d].toFixed(4)); if (OFFLINE.mean[Bk.d]) eq((Bk.ySum / Bk.count).toFixed(4), OFFLINE.mean[Bk.d].toFixed(4), `block ${Bk.d}: mean of a(n)/p`);
+    ok(Bk.k[0] / Bk.count < share(10, 0) && Bk.even / Bk.count > 0.5 && Bk.even / Bk.count < 0.6321 && Bk.below / Bk.npSum < 1 && Bk.below / Bk.npSum > 0.7555 && Bk.ySum / Bk.count < 0.53 && Bk.ySum / Bk.count > 0.4545, `block ${Bk.d}: between even and the limit`); }
+  ok(Bs.length >= 2); for (let d = 4; d <= 10; d++) ok(OFFLINE.k0[d] > OFFLINE.k0[d - 1] && OFFLINE.k0[d] < 0.4034 && OFFLINE.even[d] > OFFLINE.even[d - 1] && OFFLINE.even[d] < 0.6321);
+  quoted(`the share of k = 0 is ${[3, 4, 5, 6, 7, 8, 9].map(d => (100 * OFFLINE.k0[d]).toFixed(1)).join(', ')} and ${(100 * OFFLINE.k0[10]).toFixed(1)} % for d = 3, …, 10`);
+  ok(Math.abs(100 * (OFFLINE.k0[4] - OFFLINE.k0[3]) - 4.2) < 0.3); eq((100 * (OFFLINE.k0[10] - OFFLINE.k0[9])).toFixed(1), '0.6'); quoted('shrinks from about 4 points to 0.6');
+  ok([4, 5, 6].every(d => Math.abs(OFFLINE.mean[d] - 0.5) < 0.01 && OFFLINE.mean[d] >= 0.5)); quoted(`is ${[7, 8, 9].map(d => OFFLINE.mean[d].toFixed(3)).join(', ')} and ${OFFLINE.mean[10].toFixed(3)} in the blocks from 106, 107, 108 and 109 of base ten`); for (let d = 5; d <= 10; d++) ok(OFFLINE.mean[d] < OFFLINE.mean[d - 1] && OFFLINE.mean[d] > 0.4545);
+  // prime(10^8)/10^8 < 21 < prime(10^9)/10^9 (A006988: prime(10^8) = 2038074743)
+  ok(2038074743 / 1e8 < 21 && OFFLINE.starts[10][2].p / 1e9 > 21); quoted('prime(n)/n passes 21 between n = 108 and 109');
+  // narrow slices are further from even than the pooled thirds
+  for (const Bk of Bs) if (Bk.slices.every(s => s.count >= 1000)) { const sl = Bk.slices.map(s => S.tvUniform(s.hist, s.count)), th = Bk.parts.map(p => S.tvUniform(p.hist, p.count)); for (let j = 0; j < 3; j++) ok(Math.min(...sl.slice(8 * j, 8 * j + 8)) > th[j] * 0.95 && sl.slice(8 * j, 8 * j + 8).reduce((a, x) => a + x) / 8 > 1.5 * th[j], `block ${Bk.d}, third ${j}: slices ${sl.slice(8 * j, 8 * j + 8).map(x => x.toFixed(2))} against ${th[j].toFixed(3)}`);
+    const md = Bk.slices.map(s => s.sample.length ? S.tvUniform(S.sampleModel(10, [s], s.gapSum / s.count).hist, 1) : NaN); let worst = 0; sl.forEach((x, i) => worst = Math.max(worst, Math.abs(x - md[i]))); ok(worst < 0.06, `block ${Bk.d}: the gap model follows the slices within ${worst.toFixed(3)}`);
+    console.log(`block ${Bk.d}: slices ${Math.min(...sl).toFixed(3)} to ${Math.max(...sl).toFixed(3)} from even, thirds ${th.map(x => x.toFixed(3)).join(' ')}, model within ${worst.toFixed(3)}`); } }
 
 // ---------------------------------------------------------------- 06: the distribution by part of a block
 { const tv = (h, c) => S.tvUniform(h, c); let rising = 0;
@@ -229,7 +344,7 @@ function loadPage(limit, base) {
     getBoundingClientRect: () => ({ width: 900, height: 420, left: 0, top: 0 }), getContext: () => g2d });
   const ctx = { performance, console, Math, URLSearchParams, setTimeout, clearTimeout, document: { getElementById: el, createElement: () => ({}), body: { append() {} }, querySelectorAll: () => [] }, window: { devicePixelRatio: 1, addEventListener() {} }, location: { search: `?sync&limit=${lim}&base=${base}` } };
   vm.createContext(ctx);
-  vm.runInContext('(function(){' + scripts.join('\n') + ';globalThis.PAGE={HOVER,C,drawViews,showInv,drawFan,drawNodes,drawHist};})()', ctx);
+  vm.runInContext('(function(){' + scripts.join('\n') + ';globalThis.PAGE={HOVER,C,drawViews,showInv,drawFan,drawNodes,drawHist,drawSlices};})()', ctx);
   const plain = id => (els[id].innerHTML || els[id].textContent).replace(/<[^>]+>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&thinsp;/g, '').replace(/\s+/g, ' ').trim();
   for (const id in els) if (/class="bad"/.test(els[id].innerHTML)) assert.fail(`the page reports a failure in #${id}: ${plain(id)}`);
   checks++; return { PAGE: ctx.PAGE, els, plain };
@@ -266,12 +381,34 @@ t0 = Date.now();
   ok(plain('specRows').includes('a(n) = 0 9, 182 2') && plain('specRows').includes('9, 182, 1,649,265,356 (3)') && plain('specRows').includes('a(n) = a(n+1) 1, 7, 302 3') && plain('specRows').includes('a(n) = n 1, 3 2'), `specRows: ${plain('specRows')}`);
   ok(/total-variation distance between the counted histogram and the gap model is 0\.0\d\d; from the even spread it is 0\.\d\d\d/.test(plain('hLine')), `hLine: ${plain('hLine')}`);
   { const B5 = C.blocks[5]; ok(plain('partRows').includes(`10,000 90,000 ${B5.parts.map(p => S.tvUniform(p.hist, p.count).toFixed(3)).join(' ')}`), `partRows: ${plain('partRows')}`); }
-  for (const bs of BASES) { const R = LIMIT === 1e7 ? RUN[bs.id] : null; if (R) ok(plain('baseRows').includes(`${bs.label}${bs.b === 10 ? ' (A347112)' : ''} ${(100 * R.k0 / R.total).toFixed(1)} % ${R.lost.join(', ')} ${R.zeros.map(o => big(o.n)).join(', ') || 'none'}`), `baseRows ${bs.label}: ${plain('baseRows')}`); }
+  for (const bs of BASES) { const R = LIMIT === 1e7 ? RUN[bs.id] : null; if (R) ok(plain('baseRows').includes(`${bs.label}${bs.b === 10 ? ' (A347112)' : ''} ${(100 * R.k0 / R.total).toFixed(1)} % ${bs.b > 16 ? '0 % (u → 0)' : (100 * (1 - (Math.exp(-1 / bs.b) - Math.exp(-1)) / (1 - 1 / bs.b))).toFixed(1) + ' %'} ${R.lost.join(', ')} ${R.zeros.map(o => big(o.n)).join(', ') || 'none'}`), `baseRows ${bs.label}: ${plain('baseRows')}`); }
   ok(plain('baseLine').includes('hold at every n in every base') && plain('baseLine').includes('664,578 terms'), `baseLine: ${plain('baseLine')}`);
   ok(plain('relLine').includes('reproduced in 40 places and give n modulo prime(n) in 40') && plain('relLine').includes('holds at the 38 n below 40'), `relLine: ${plain('relLine')}`);
   ok(plain('mirrorLine').includes('are at n = 1, 6, 17, 24, 232, 297, 406, 3,451.'), `mirrorLine: ${plain('mirrorLine')}`);
+  // the lines added with the limit, the parity, the repeats and the slices
+  ok(plain('rebuildLine').includes('with prime(2) and prime(4) supplied: all primes up to prime(200,001) = 2,750,161 come out right'), `rebuildLine: ${plain('rebuildLine')}`); eq(P[200001], 2750161);
+  { let ev = 0; for (let n = 1; n <= N; n++) { const g = P[n + 1] - P[n], pw = 10 ** String(n).length; if (Math.floor((g * pw + n) / P[n]) % 2 === 0) ev++; }
+    ok(plain('parityLine').includes(`Checked at the ${big(N - 1)} n from 2 on`) && plain('parityLine').includes('it holds every time') && plain('parityLine').includes(`In base 10, ${(100 * ev / N).toFixed(1)} % of the terms have an even number of wraps`), `parityLine: ${plain('parityLine')}`); }
+  eq(plain('kLimit'), '', 'base ten: the limit shares are in the fixed text');
+  ok(plain('sixLine').includes(`All ${big(C.eqSteps)} such places have a gap divisible by 6`) && plain('sixLine').includes(`the longest run on one piece is ${C.runBest} steps in a row, from n = ${big(C.runAt - C.runBest)} to ${big(C.runAt)}, which takes ${C.runBest + 2} primes in arithmetic progression`), `sixLine: ${plain('sixLine')}`);
+  { const n1 = C.runAt, g = P[n1 + 1] - P[n1]; for (let n = n1 - C.runBest; n <= n1; n++) eq(P[n + 1] - P[n], g, 'the longest run: equal gaps'); ok(g % 6 === 0); }
+  ok(plain('startLine').includes('The gap there is 10, and the first twin primes on the line are at n = 2519: a(2519) = 22,519'), 'startLine: the first term on the twin line');
+  ok(plain('repLine').includes('the 2 repeats at n ≥ 2 have wraps 1 and 2; 1 and 2; two are of the form n + 3 with gaps 2 and 4'), `repLine: ${plain('repLine')}`);
+  ok(plain('endsLine').includes(`${big(C.low)} are below 1000 and ${big(C.high)} are within 1000 of the prime. The even spread expects ${C.endSum.toFixed(1)} of each, the limit density ${C.endLim.toFixed(1)}`), `endsLine: ${plain('endsLine')}`);
+  ok(plain('smallLine').includes('the smallest number that is not a term with prime(n) below') && plain('smallLine').includes('is 12, and it is still missing below 2.6·10 11 †') && plain('smallLine').includes('No unwrapped term equals p − 1 here'), `smallLine: ${plain('smallLine')}`);
+  { const B5 = C.blocks[5], A = F => S.avgU(F, 0.1, 1); ok(plain('tiltRows').includes(`10,000 90,000 ${(100 * B5.k[0] / B5.count).toFixed(1)} % 40.3 % ${(100 * B5.even / B5.count).toFixed(1)} % 63.2 % ${(B5.below / B5.npSum).toFixed(3)} 0.756 ${(B5.ySum / B5.count).toFixed(4)} 0.4545`), `tiltRows: ${plain('tiltRows')}`);
+    ok(Math.abs(A(S.tiltEven) - Math.log((1 + Math.E) / (1 + Math.exp(0.1))) / 0.9) < 1e-6 && Math.abs(A(S.tiltMean) - (Math.log(1 / (1 - Math.exp(-1))) - Math.log(0.1 / (1 - Math.exp(-0.1)))) / 0.9) < 1e-6, 'the limit columns against closed forms'); }
+  ok(plain('tiltLine').includes('Base 10, prime(n) below'), 'tiltLine');
+  ok(/The block n = [\d,]+ to [\d,]+ in base 10: \d+ slices with at least 1,000 terms, between 0\.\d\d\d and 0\.\d\d\d from even; the pooled thirds are 0\.\d\d\d, 0\.\d\d\d, 0\.\d\d\d\. In the start third the largest distance is 0\.\d\d\d, in the slice from n = [\d,]+/.test(plain('sLine')), `sLine: ${plain('sLine')}`);
+  if (LIMIT === 1e7) ok(plain('sLine').includes('n = 10,000 to 99,999') && plain('sLine').includes('which holds the knot where prime(n) passes 2·10⁵ (n = 17,985)'), `sLine names the knot: ${plain('sLine')}`); eq(P[17985] > 200000 && P[17984] < 200000, true);
+  ok(/The limit of large p for this stretch \(u from 0\.\d\d\d to \d\.\d\d\d\) is 0\.\d\d\d from even/.test(plain('hLine')), `hLine: the limit: ${plain('hLine')}`);
+  ok(plain('mirrorFix').includes('c(n) = n at n = 2 only'), `mirrorFix: ${plain('mirrorFix')}`);
+  if (LIMIT === 1e7) ok(plain('mirrorBases').includes(`the mirror has ${BASES.map(b => RUN[b.id].count.mirrorZeros).join(', ').replace(/, (\d+)$/, ' and $1')} zeros`), `mirrorBases: ${plain('mirrorBases')}`);
+  { const B4 = C.blocks[4]; ok(plain('kRows').includes(`${B4.kMax} (gap ${B4.kMaxG})`) && B4.kMax === 40 && B4.kMaxG === 34 && B4.kMaxN === 1059, 'kRows: most wraps'); eq(Math.floor((34 * 1e4 + 1059) / P[1059]), 40); }
+  { const f = PAGE.HOVER.slices; let knot = false, any = 0; for (let x = 55; x < 890; x += 2) { const h = f(x, 200); if (h) { any++; if (h.html.includes('knot')) knot = true; ok(/distance from even/.test(h.html) && /limit of large p/.test(h.html) && /random values/.test(h.html)); } } ok(any > 100 && knot, 'slice plot: every slice answers and the knots are named'); }
+  ok(probe(PAGE, 'slices').includes('gap model') && probe(PAGE, 'hist').includes('limit of large p'), 'tooltips of the slices and of the limit line');
   // every plot has a tooltip that answers, in each colour mode
-  eq(canvasIds.length, 11); same(canvasIds, ['v1', 'v2', 'v3', 'v4', 'seq', 'fan', 'nodes', 'special', 'norm', 'hist', 'bases']);
+  eq(canvasIds.length, 12); same(canvasIds, ['v1', 'v2', 'v3', 'v4', 'seq', 'fan', 'nodes', 'special', 'norm', 'hist', 'slices', 'bases']);
   for (const id of canvasIds) probe(PAGE, id, 19, 13);
   for (const mode of ['gap', 'k', 'one']) { els.vC.value = mode; PAGE.drawViews(); for (const id of ['v1', 'v2', 'v3', 'v4']) probe(PAGE, id, 29, 17); ok(mode === 'one' ? els.vLegend.innerHTML === '' : els.vLegend.innerHTML.includes(mode === 'gap' ? 'gap 2' : 'one wrap'), `legend follows the colour mode ${mode}`); }
   ok(/n .*digits? in base 10.*prime\(n\).*gap .*next prime.*gap · 10[¹²³⁴⁵⁶]+ \+ n.*a\(n\)/.test(probe(PAGE, 'v1')), `term tooltip rows: ${probe(PAGE, 'v1')}`);
@@ -282,6 +419,7 @@ t0 = Date.now();
   // each block and each part can be chosen
   for (const m of els.fanD.innerHTML.matchAll(/value="(\d+)"/g)) { els.fanD.value = m[1]; PAGE.drawFan(); PAGE.drawNodes(); probe(PAGE, 'fan', 53, 23); probe(PAGE, 'nodes', 53, 23); }
   for (const m of els.hSel.innerHTML.matchAll(/value="(\d+:\d)"/g)) { els.hSel.value = m[1]; PAGE.drawHist(); probe(PAGE, 'hist', 53, 23); }
+  for (const m of els.sSel.innerHTML.matchAll(/value="(\d+)"/g)) { els.sSel.value = m[1]; PAGE.drawSlices(); probe(PAGE, 'slices', 53, 23); }
   ok(/value="4"/.test(els.fanD.innerHTML) && /n from 1,000 to 9,999/.test(els.fanD.innerHTML), 'the block of the OEIS plot is offered');
 }
 // the other bases render too, with tooltips on every plot
@@ -290,6 +428,9 @@ for (const base of ['2', '16', 'big']) { const { PAGE, els, plain } = loadPage(1
   ok(plain('listedLine').includes('64 of 64 agree') && plain('listedLine').includes(`The table below is in base ${label}`), `base ${base}: listedLine`);
   ok(plain('invLine').includes('is right every time') && plain('status').includes(`base ${label}`), `base ${base}: invLine`); ok(probe(PAGE, 'v1', 29, 17).includes(`in base ${label}`), `base ${base}: tooltip names the base`);
   if (base === '2') ok(plain('firstRows').includes('5 11 13 2 3 1101101 21 1 10 2'), `base 2 table row: ${plain('firstRows').slice(0, 300)}`);
+  ok(plain('rebuildLine').includes(`with prime(${base === '2' || base === '16' || base === 'big' ? 2 : 3}) supplied`) && plain('rebuildLine').includes('come out right') && plain('parityLine').includes('it holds every time') && plain('sixLine').includes('gap divisible by 6'), `base ${base}: rebuildLine, parityLine, sixLine`);
+  if (base === '2') ok(plain('kLimit').includes('52.3 % for k = 0, 24.5 % for k = 1 and 11.7 % for k = 2') && plain('smallLine').includes('Unwrapped terms equal to p − 1 in this base: n = 5,568') && plain('mirrorFix').includes('c(n) = n at no n'), `base 2: kLimit, smallLine: ${plain('kLimit')} ${plain('smallLine')}`);
+  if (base === 'big') ok(plain('kLimit').includes('none is counted') && plain('tiltRows').includes('0.0 %'), `one-digit base: kLimit ${plain('kLimit')}`);
   if (base === 'big') ok(/single digit/.test(els.v1Cap.innerHTML) && plain('nodeLine').includes('there is no knot'), 'one-digit base: captions'); }
 eq(Number(concat(13, 5, 2)), 0b1101101); eq(aRef(5, 2), 10);
 
@@ -300,6 +441,6 @@ quoted('c(n) = (p·10^d + n) mod q = (n − g·10^d) mod q'); quoted('There is n
 ok(html.includes('<h2>Four pictures</h2>') && html.indexOf('<h2>Four pictures</h2>') < html.indexOf('<h2>In short</h2>'), 'the four pictures come first');
 ok(html.includes('href="../math-a340649/"') && html.includes('href="../math-a347342/"') && html.includes('https://oeis.org/A347112') && html.includes('https://oeis.org/A075110') && html.includes('https://oeis.org/A038813'), 'links');
 ok(!/[a-z0-9)] - [a-z0-9(]/i.test(text), 'minus signs are real minus signs');
-for (const id of ['v1Cap', 'v2Cap', 'v3Cap', 'v4Cap', 'shortK0', 'listedLine', 'invLine', 'directLine', 'startLine', 'kLine', 'stepLine', 'nodeCheck', 'nodeLine', 'specLine', 'hLine', 'baseLine', 'relLine', 'mirrorLine', 'status', 'vLegend', 'gapLegend', 'fanLegend', 'basesLegend']) ok(html.includes(`id="${id}"`), `#${id} exists`);
+for (const id of ['rebuildLine', 'parityLine', 'kLimit', 'sixLine', 'repLine', 'endsLine', 'smallLine', 'sLine', 'tiltRows', 'tiltLine', 'mirrorBases', 'mirrorFix', 'sSel', 'v1Cap', 'v2Cap', 'v3Cap', 'v4Cap', 'shortK0', 'listedLine', 'invLine', 'directLine', 'startLine', 'kLine', 'stepLine', 'nodeCheck', 'nodeLine', 'specLine', 'hLine', 'baseLine', 'relLine', 'mirrorLine', 'status', 'vLegend', 'gapLegend', 'fanLegend', 'basesLegend']) ok(html.includes(`id="${id}"`), `#${id} exists`);
 
 console.log(`all ${checks} checks passed`);

@@ -25,6 +25,45 @@ With p = prime(n), q = prime(n+1), g = q − p and d = the number of decimal dig
   base selector (2, 3, 10, 16, 2^30).
 - Verdict: nothing beyond prime gaps plus the bookkeeping of base ten.
 
+### Added 2026-12-09, after an external review triaged against computation
+
+Added (each recomputed in `test.mjs`):
+
+- **The limit of large p is not the even spread (heuristic).** With u = n/10^d and gap/ln p exponential, a(n)/p tends to
+  frac(X/u) with density u·e^(−u·y)/(1 − e^(−u)): distance from even about u/8, 0.123 at the end of every block, 0.068
+  pooled over a base-ten block, 0.093 in base 2. It is far away: the gap model at one point is 0.73 from even at mean
+  gap 15 and reaches 0.124 only at mean gap 1000 (primes beyond 10^130). Section 06 has the formula, a table of four
+  counted signs per block against the limit, and the limit drawn into the histogram.
+- **Narrow slices and knots (computed).** 24 slices per block: a slice is 0.1 to 0.35 from even, the pooled thirds
+  0.03 to 0.08; spikes at the knots of even r, the first at p = 2·10^d where a(n)/p = u/2 for every gap. New plot.
+- **Shares of the wraps in the limit (heuristic):** 40.3 / 21.7 / 12.4 / 25.6 % for k = 0, 1, 2, ≥ 3 in base ten; k = 0:
+  52.3 % base 2, 47.7 % base 3, 39.0 % base 16. Counted in whole blocks d = 3 … 10: 20.7 … 34.0 % (second offline run,
+  p < 2.6·10^11).
+- **The repeats at n = 7 and 302 are one event (proved):** 2·10^d − 3, 2·10^d − 1, 2·10^d + 3 consecutive primes force
+  a(n) = a(n+1) = n + 3. Possible only for d ≤ 8 in base ten; happens for d = 1, 3. General identity
+  (k′ − k)·p + k′·g = (g′ − g)·10^d + 1; a repeat needs k, k′ of opposite parity. Family k, k + 1: base 3, n = 14.
+- **Parity (proved):** a(n) ≡ n + k (mod 2) for n ≥ 2. An unwrapped term is concat(g, n).
+- Steps along a piece need 6 | g (three primes in progression); longest run counted. Most wraps per block.
+- The primes can be rebuilt from the terms with prime(2) and prime(4) supplied (base ten).
+- The ends: a zero needs a wrap, a term p − 1 does not (base 2, n = 5568). Limit density at the ends u/(e^u − 1);
+  factor 0.822 with the weight 1/p. Terms within 1000 of an end counted against both models.
+- Small values: 6 first at n = 93; smallest missing number 12 (p < 2.6·10^11). Mirror: c(n) = n only at n = 2; ninth
+  zero at n = 927,380,561; the other bases have 2 to 5 zeros below 10^7.
+- Wording: the twin line is open from n = 2518, its first term is n = 2519.
+
+Corrected or rejected from the review:
+
+- The distance formula at u = 1 was misprinted (it is 1/(e − 1) + ln(1 − 1/e)); the limit shares for k = 1, 2, ≥ 3 were
+  wrong (24.6 / 13.9 / 21.2 → 21.7 / 12.4 / 25.6); base 16 is 39.0 %, not 39.2 %.
+- “The tilt is already visible under the comb”: not as a slope. At mean gap 15 to 25 the comb is several times
+  larger and the mean of a(n)/p is still 0.49 to 0.51.
+- “No unwrapped term can be p − 1”: false (base 2, n = 5568). The factor 0.757 for the zeros weights n evenly; with
+  the weight 1/p it is 0.822, and in reach the ends of base ten are not measurably thinner (804 and 774 against 825).
+- “6 is likely never a term, the range has density 0”: 6 = a(93); the random model expects every number to appear.
+- “(a(n) − n) mod 10 is 1, 3, 7 or 9 for odd k”: fails for k ≡ 5 (mod 10). Not added.
+- “The knot p = 2·10^d is in the start third of block 4”: it is just inside the middle third; start third for d = 5 … 8.
+- Not added: the reverse concatenation concat(n, q) mod p (another sequence).
+
 Corrections to the brief: the read-back fails at n = 1 and 3; A075110 is concat(prime(n), n), one index off (the number
 reduced here is A075110(n+1) − 1 unless n + 1 is a power of ten); the concatenation stays below 2^53 only for n < 10^7;
 the start of a block is more evenly spread, not evenly spread.
@@ -32,7 +71,7 @@ the start of a block is more evenly spread, not evenly spread.
 ## Test
 
 ```
-node test.mjs            # primes below 10^7, about a minute
+node test.mjs            # primes below 10^7, under a minute
 node test.mjs --limit=1e8
 ```
 
