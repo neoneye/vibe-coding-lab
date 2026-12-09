@@ -1,6 +1,6 @@
 // Recompute every number quoted on the page, independently of the page's own helpers where practical,
 // build the trees and count their leaves, and run the whole page against a stub DOM to read its text and tooltips.
-// node test.mjs            all 5678 terms of the b-file range; primality for n ≤ 2000 and around the offline indices (about 7 s)
+// node test.mjs            all 5678 terms of the b-file range; primality for n ≤ 2000 and around the offline indices (about 18 s)
 // node test.mjs --full     primality for every n ≤ 5678 as well (about 30 s)
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
-vm.runInContext(shared + '\n;globalThis.S={OEIS,BFILE,C_KOTESOVEC,PRIME_LIMIT,PRIMES_OFFLINE,TAIL,step,orbit,pred,rootOf,val2,log10Big,lnBig,compute,cBounds,kappa,parityStats,residues,buildTree,isProbablePrime,family,firstDiff};', sandbox);
+vm.runInContext(shared + '\n;globalThis.S={OEIS,BFILE,C_KOTESOVEC,PRIME_LIMIT,PRIMES_OFFLINE,TAIL,step,orbit,pred,rootOf,val2,log10Big,lnBig,compute,cBounds,kappa,parityStats,residues,buildTree,isProbablePrime,family,firstDiff,threeAdic,rev3,bernoulliBins};', sandbox);
 const S = sandbox.S, { OEIS } = S;
 const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]);
 const text = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
@@ -251,14 +251,135 @@ const PA = [1, 2, 3, 4, 5, 15, 23, 52, 67, 83, 151, 428, 576, 1227, 1267, 1309, 
   eq(A[15], 617n); eq(A[6], 16n); quoted('a(6) = 16 is not 13');
   console.log(`primes among a(n), n ≤ ${lim}: ${pa.length}; among T(n): ${pt.length}${FULL ? '' : ' (run with --full for all 5678)'}`);
 }
+ok(PT.every(n => n < 2 || [1n, 4n].includes(T[n] % 9n)) && PA.every(n => A[n] === 3n || [2n, 4n, 5n, 7n].includes(A[n] % 9n)), 'primes and the classes modulo 9');
+for (let n = 2; n <= N; n++) if (![0n, 1n, 4n, 6n].includes(T[n] % 9n)) assert.fail('T modulo 9'); checks++;
 const expectA = M => { let e = 0; for (let n = 1; n <= M; n++) e += 1 / (A[n].toString().length < 16 ? Math.log(Number(A[n])) : Math.log(Number(A[n].toString().slice(0, 16))) + (A[n].toString().length - 16) * Math.LN10); return e; };
 const expectT = M => { let e = 0; for (let n = 0; n <= M; n++) e += 1 / (T[n].toString().length < 16 ? Math.log(Number(T[n])) : Math.log(Number(T[n].toString().slice(0, 16))) + (T[n].toString().length - 16) * Math.LN10); return e; };
 for (const M of [500, 2000, 5678]) ok(Math.abs(C.expect[M] - expectA(M)) < 1e-6, `sum of 1/ln a(k) to ${M}`);
 
+// ---------------------------------------------------------------- additions of 9 December 2026, each recomputed from T alone
+const NEW = {};
+{ // 01: the b-file ends at the last term with at most 1000 digits
+  eq(A[5678].toString().length, 1000); eq(A[5679].toString().length, 1001); eq(A[5677].toString().length, 1000);
+  quoted('a(5678) is the last term with at most 1000 digits, the customary limit for a b-file; a(5679) has 1001.');
+}
+{ // 02: the last level of the tree. Level sizes are counted directly: a tree with M nodes fills the levels 1, 2, 4, … in turn.
+  const last = M => { let cap = 1n, left = M; while (left > cap) { left -= cap; cap *= 2n; } return [left, cap]; };   // [nodes in the last level, its capacity]
+  for (let E = 0; E < 300; E++) { const [l, c] = last(BigInt(E + 1)); let d = 0; while (2 ** (d + 1) <= E + 1) d++; eq(Number(c), 2 ** d); eq(Number(l), E + 2 - 2 ** d); }
+  const count = lim => { let half = 0, quarter = 0, one = 0; const full = []; for (let n = 1; n <= lim; n++) { const [l, c] = last(T[n - 1] - 2n); if (l === c) full.push(n); if (2n * l <= c) half++; if (4n * l <= c) quarter++; if (A[n].toString()[0] === '1') one++; } return { half, quarter, one, full }; };
+  NEW.fill = { 5678: count(5678), 2000: count(2000), 500: count(500) }; const f = NEW.fill[5678];
+  same(f.full, [1, 6]); eq(f.half, 3321); eq(f.one, 1707);
+  ok(Math.abs(f.half / N - Math.log2(1.5)) < 0.002 && Math.abs(f.quarter / N - Math.log2(1.25)) < 0.002 && Math.abs(f.one / N - Math.log10(2)) < 0.002, 'Weyl: the shares are near log2(1 + x) and log10 2');
+  // the filled share is 2^x − 1 with x the fractional part of log2(T(n−1) − 1), checked in floating point for small n
+  for (let n = 2; n <= 60; n++) { const [l, c] = last(T[n - 1] - 2n), x = Math.log2(Number(T[n - 1] - 1n)) % 1; if (l !== c) ok(Math.abs(Number(l) / Number(c) - (2 ** x - 1)) < 1e-9, `filled share at step ${n}`); }
+  // full exactly when T(n−1) = 2^e + 1, which starts a run of e odd terms; powers of 2 among a(n), T(n), T(n) − 1
+  const pow2 = x => x > 0n && (x & (x - 1n)) === 0n, pa = [], pt = [], pt1 = [];
+  for (let n = 0; n <= N; n++) { if (n && pow2(A[n])) pa.push(n); if (pow2(T[n])) pt.push(n); if (pow2(T[n] - 1n)) pt1.push(n); }
+  same(pa, [1, 6]); same(pt, []); same(pt1, [0, 5]); eq(T[5], 33n); eq(A[6], 16n);
+  for (const n of pt1) { const e = (T[n] - 1n).toString(2).length - 1; for (let i = 0; i < e; i++) eq(B(n + i), 1); eq(B(n + e), 0); }
+  quoted('That is so after step 1 (T(0) = 5) and after step 6 (T(5) = 33, a(6) = 16), and after no other step up to 5678.');
+  // d children per node: trees built edge by edge
+  const dary = (d, steps) => { const kids = [0]; let first = 0, add = d, E = 0; const out = []; for (let st = 1; st <= steps; st++) { for (let i = 0; i < add; i++) { while (kids[first] === d) first++; kids.push(0); kids[first]++; E++; } let open = 0, full = 0; for (const k of kids) k < d ? open++ : full++; out.push({ E, open, full }); add = open; } return out; };
+  same(dary(2, 14).map(r => r.open), A.slice(1, 15)); same(dary(3, 10).map(r => r.open), [3, 5, 9, 15, 25, 41, 69, 115, 191, 319]); same(dary(4, 10).map(r => r.open), [4, 7, 13, 22, 39, 68, 119, 208, 364, 637]);
+  quoted('d = 3:   counts 3, 5, 9, 15, 25, 41, 69, 115, 191, 319, …'); quoted('d = 4:   counts 4, 7, 13, 22, 39, 68, 119, 208, 364, 637, …');
+  for (let d = 2; d <= 7; d++) { const r = dary(d, 11); r.forEach((x, i) => { eq(x.full, Math.floor(x.E / d)); eq(x.open, x.E + 1 - Math.floor(x.E / d)); if (i) { eq(x.E, 2 * r[i - 1].E + 1 - Math.floor(r[i - 1].E / d)); eq(x.E, Math.ceil((2 * d - 1) * r[i - 1].E / d) + 1); } });
+    ok(Math.abs(r[10].open / r[9].open - (2 * d - 1) / d) < 0.02, `growth factor for d = ${d}`);
+    // a shift s with floor((2d − 1)(E + s)/d) = 2E + 1 − floor(E/d) + s for every E exists for d = 2, s = 3 only
+    const shifts = []; for (let sh = -40; sh <= 40; sh++) { let all = true; for (let E = 0; E < 200 && all; E++) if (Math.floor((2 * d - 1) * (E + sh) / d) !== 2 * E + 1 - Math.floor(E / d) + sh) all = false; if (all) shifts.push(sh); }
+    same(shifts, d === 2 ? [3] : []); }
+}
+{ // 04: the middle third, the gap to 1/3, the first differences. δ(n) is between X/3^80 and (X + 2^80)/3^80, exactly.
+  for (let n = 1; n <= 2000; n++) {      // the fractional part of c·(3/2)^n, with the 420-digit bounds for c
+    const p3 = 3n ** BigInt(n), p2 = 2n ** BigInt(n), lo = cLo * p3 / p2, hi = cHi * p3 / p2 + 1n, fl = lo % SC, fh = hi % SC;
+    if (lo / SC !== hi / SC) assert.fail(`c·(3/2)^${n} is too near an integer for the test`);
+    if (B(n - 1) ? !(3n * fh < SC && fl > 0n) : !(3n * fl > 2n * SC)) assert.fail(`fractional part of c·(3/2)^${n}`);
+    const half = x => (x + SC) / (2n * SC);                                       // (c/2)·(3/2)^n rounded
+    if (half(lo) !== A[n + 1] - A[n] || half(hi) !== A[n + 1] - A[n]) assert.fail(`a(${n + 1}) − a(${n}) = round((c/2)·(3/2)^n)`);
+  }
+  checks += 2;
+  const recs = []; let best = null; const kinds = [0, 0, 0];
+  for (let n = 1; n <= N; n++) {
+    const X = T[n] * P3 - T[n + KK] * P2, b0 = B(n - 1), b1 = B(n);
+    let L = 0; while (B(n + L) !== b0) L++;
+    // gap = δ(n)/3 (odd T(n−1)) or (1 − δ(n))/3 (even): (2/3)^L/3 < δ(n) or 1 − δ(n) < (2/3)^L
+    const lo = b0 ? X : P3 - X - P2, hi = b0 ? X + P2 : P3 - X, p2 = 2n ** BigInt(L), p3 = 3n ** BigInt(L);
+    if (!(3n * lo * p3 >= p2 * P3 && hi * p3 <= p2 * P3)) assert.fail(`gap at n = ${n}`);
+    if (best === null || hi < best) { best = hi; recs.push([n, L]); }
+    // first differences: 18·(error) = 3·δ(n) − 9·b(n) + 6·b(n−1), in the band of the kind of step
+    const elo = 3n * X + BigInt(6 * b0 - 9 * b1) * P3, ehi = elo + 3n * P2, kind = b0 === b1 ? 0 : b0 ? 1 : 2; kinds[kind]++;
+    if (kind === 0 ? !(elo > -2n * P3 && ehi < 2n * P3 && (elo > 0n || ehi < 0n)) : kind === 1 ? !(elo > 6n * P3 && ehi < 8n * P3) : !(elo > -8n * P3 && ehi < -6n * P3)) assert.fail(`band of the first difference at n = ${n}`);
+    if (2n * (A[n + 1] - A[n]) !== A[n] + BigInt(b0 - b1)) assert.fail('a(n+1) − a(n) = (a(n) + b(n−1) − b(n))/2');
+    if (n >= 2 && kind !== (3n * A[n] % 2n === 0n ? 0 : 2n * A[n + 1] > 3n * A[n] ? 1 : 2)) assert.fail('kind of step');
+  }
+  checks += 4; NEW.kinds = kinds;
+  ok(recs.some(r => r[0] === 113 && r[1] === 10) && recs[recs.length - 1][0] === 3042 && recs[recs.length - 1][1] === 12, `records of the gap: ${JSON.stringify(recs)}`);
+  // the second differences: not rounded; first failure at n = 2
+  { const c = Number(cStr.slice(0, 18)); eq(A[4] - 2n * A[3] + A[2], 0n); eq(Math.round(c / 4 * 2.25), 1); eq((c / 4 * 2.25).toFixed(2), '0.79'); eq(Number(A[3] - 2n * A[2] + A[1]), Math.round(c / 4 * 1.5)); }
+  quoted('a(4) − 2·a(3) + a(2) = 0, while (c/4)·(3/2)² = 0.79 rounds to 1'); quoted('a(n+1) − a(n) is (c/2)·(3/2)n rounded to the nearest integer');
+  // the fair-coin distribution: its distribution function satisfies F(x) = F(3x/2)/2 + F((3x − 1)/2)/2
+  const F = (x, d = 0) => x <= 0 ? 0 : x >= 1 ? 1 : d >= 44 ? x : .5 * F(1.5 * x, d + 1) + .5 * F(1.5 * x - .5, d + 1);
+  ok(Math.abs(F(1 / 3) - .25) < 1e-7 && Math.abs(F(2 / 3) - .75) < 1e-7 && Math.abs(F(.5) - .5) < 1e-7, 'the thirds get 1/4, 1/2, 1/4');
+  NEW.model = {}; for (const Bn of [30, 60]) { const p = S.bernoulliBins(Bn), ref = Array.from({ length: Bn }, (_, i) => F((i + 1) / Bn) - F(i / Bn)); NEW.model[Bn] = ref;
+    for (let i = 0; i < Bn; i++) { ok(Math.abs(p[i] - ref[i]) < 5e-6, `bin ${i} of ${Bn}`); ok(Math.abs(p[i] - p[Bn - 1 - i]) < 1e-9, 'symmetric'); }
+    ok(Math.abs(p.slice(0, Bn / 3).reduce((x, y) => x + y) - .25) < 1e-6 && Math.abs(p.reduce((x, y) => x + y) - 1) < 1e-9); }
+  // the histogram, with exact bins
+  NEW.hist = lim => { const Bn = lim >= 2000 ? 60 : 30, cnt = [new Array(Bn).fill(0), new Array(Bn).fill(0)], bb = BigInt(Bn); for (let n = 0; n < lim; n++) { const X = T[n] * P3 - T[n + KK] * P2, i = X * bb / P3; if ((X + P2) * bb / P3 !== i) assert.fail('δ on a bin edge'); cnt[B(n)][Number(i)]++; }
+    const tot = cnt[0].map((v, i) => v + cnt[1][i]), third = [0, 1, 2].map(j => tot.slice(j * Bn / 3, (j + 1) * Bn / 3).reduce((x, y) => x + y)); let chi = 0; tot.forEach((v, i) => chi += (v - lim * NEW.model[Bn][i]) ** 2 / (lim * NEW.model[Bn][i]));
+    return { Bn, cnt, tot, third, chi }; };
+  { const h = NEW.hist(5678); same(h.third, [1465, 2807, 1406]); ok(h.chi > 30 && h.chi < 95, `chi-square ${h.chi}`); ok(h.cnt[1].slice(0, 20).every(v => v === 0) && h.cnt[0].slice(40).every(v => v === 0), 'below 1/3 only even, above 2/3 only odd'); }
+}
+{ // 06: 2^k − (2/3)^k < κ(2^k) < 2^k < κ(2^k + 1) < 2^k + (2/3)^k
+  for (let k = 1; k <= 14; k++) { const lo = Number(S.kappa(2 ** k, 14)), hi = Number(S.kappa(2 ** k + 1, 14)), e = (2 / 3) ** k; ok(lo > 2 ** k - e && lo < 2 ** k && hi > 2 ** k && hi < 2 ** k + e, `κ near 2^${k}`);
+    const o = S.orbit(2 ** k, k + 1), o1 = S.orbit(2 ** k + 1, k + 1); eq(o[k], 3n ** BigInt(k)); eq(o1[k], 3n ** BigInt(k) + 1n); ok(o.slice(0, k).every(x => x % 2n === 0n) && o1.slice(0, k).every(x => x % 2n === 1n)); }
+  ok(S.kappa(8, 6).startsWith('7.8641')); quoted('7.8641…');
+}
+{ // 08: powers of 3 and of 2
+  const kindOf = j => B(j - 1) === B(j) ? '=' : B(j - 1) ? '↑' : '↓';      // the step a(j) → a(j+1)
+  for (let k = 1; k <= 7; k++) {
+    const m = 3n ** BigInt(k), byBits = new Map(), bySteps = new Map(), TA = S.threeAdic(k);
+    for (let i = k; i <= N; i++) { let h = ''; for (let j = i - k; j < i; j++) h += B(j); const r = Number(T[i] % m); if (byBits.has(h) && byBits.get(h) !== r) assert.fail('T mod 3^k is not fixed by the k parities'); byBits.set(h, r); if (TA.T.get(r) !== h) assert.fail(`threeAdic(${k}).T at ${r}`); }
+    for (let n = k + 1; n <= N; n++) { let h = ''; for (let j = n - k; j < n; j++) h += kindOf(j); const r = Number(A[n] % m); if (bySteps.has(h) && bySteps.get(h) !== r) assert.fail('a mod 3^k is not fixed by the k steps'); bySteps.set(h, r); if (TA.a.get(r) !== h) assert.fail(`threeAdic(${k}).a at ${r}: ${TA.a.get(r)} against ${h}`); }
+    eq(TA.T.size, 2 ** k); eq(TA.a.size, 2 ** (k + 1) - 1); eq(TA.m, 3 ** k);
+    eq(new Set(byBits.values()).size, byBits.size, 'different parities, different classes'); eq(new Set(bySteps.values()).size, bySteps.size, 'different steps, different classes');
+    if (k <= 6) { eq(byBits.size, 2 ** k, `all ${2 ** k} classes of T modulo 3^${k} occur`); eq(bySteps.size, 2 ** (k + 1) - 1, `all classes of a modulo 3^${k} occur`); }
+    // the proof, by enumeration: Σ 3^i·2^(k−1−i)·e_i takes 3^k different values modulo 3^k over all strings of +1, 0, −1; the alternating ones number 2^(k+1) − 1
+    const seen = new Set(); let alt = 0;
+    for (let code = 0; code < 3 ** k; code++) { let c = code, sum = 0n, last = 0, okAlt = true; for (let i = 0; i < k; i++) { const e = c % 3 - 1; c = Math.floor(c / 3); sum += 3n ** BigInt(i) * 2n ** BigInt(k - 1 - i) * BigInt(e); if (e) { if (e === last) okAlt = false; last = e; } } seen.add(((sum % m) + m) % m); if (okAlt) alt++; }
+    eq(seen.size, 3 ** k); eq(alt, 2 ** (k + 1) - 1);
+    // the order of the classes: a permutation, and a class sits under the class it reduces to
+    const pos = new Set(); for (let v = 0; v < 3 ** k; v++) { pos.add(S.rev3(v, k)); if (k > 1) eq(Math.floor(S.rev3(v, k) / 3), S.rev3(v % 3 ** (k - 1), k - 1)); } eq(pos.size, 3 ** k);
+    if (k <= 4) NEW['cls' + k] = { T: [...TA.T.keys()].sort((x, y) => x - y), a: [...TA.a.keys()].sort((x, y) => x - y) };
+  }
+  same(NEW.cls2.T, [0, 1, 4, 6]); same(NEW.cls2.a, [0, 2, 3, 4, 5, 6, 7]); eq(NEW.cls3.a.length, 15); eq(NEW.cls4.a.length, 31); eq(NEW.cls4.T.length, 16);
+  ok(!NEW.cls2.T.includes(5) && !NEW.cls2.T.includes(7) && !NEW.cls3.a.includes(2) && !NEW.cls3.a.includes(5) && NEW.cls3.a.includes(3), 'the early terms outside');
+  quoted('T(0) = 5 and T(1) = 7 modulo 9, and a(1) = 2, a(3) = 5 modulo 27'); quoted('Modulo 9 the classes of T are 0, 1, 4, 6, and those of a(n) are all but 1 and 8.');
+  for (let n = 1; n <= N; n++) { if (2n * T[n] !== 3n * T[n - 1] - BigInt(B(n - 1))) assert.fail('2T(m) = 3T(m−1) − b(m−1)'); if (n >= 2 && 2n * A[n] !== 3n * A[n - 1] + BigInt(B(n - 2) - B(n - 1))) assert.fail('2a(n) = 3a(n−1) + e(n−1)'); } checks += 2;
+  ok(Math.abs(Math.log(2) / Math.log(3) - 0.6309) < 0.0001); quoted('log 2/log 3 = 0.6309…');
+  // powers of 2: the classes modulo 2^k against the strings of the next k bits, for every integer
+  for (let k = 1; k <= 12; k++) { const seen = new Set(); for (let x = 0n; x < 2n ** BigInt(k); x++) { let y = x + 2n ** 40n, h = ''; for (let i = 0; i < k; i++) { h += y % 2n; y = 3n * y / 2n; } seen.add(h); } eq(seen.size, 2 ** k, `bijection modulo 2^${k}`); }
+  NEW.blocks = lim => { let kAll = 0; for (let k = 1; k <= 16; k++) { const seen = new Set(); for (let n = 0; n < lim; n++) seen.add(Number(T[n] % 2n ** BigInt(k))); if (seen.size === 2 ** k) kAll = k; else return { kAll, k, c: seen.size }; } };
+  { const b = NEW.blocks(5678); eq(b.kAll, 9); eq(b.c, 1023); for (let k = 2; k <= 9; k++) eq(new Set(A.slice(1, N + 1).map(x => x % 2n ** BigInt(k))).size, 2 ** k); }
+  // neighbours
+  const gcd = (x, y) => { while (y) [x, y] = [y, x % y]; return x; };
+  for (let n = 0; n < N; n++) { if (gcd(T[n], T[n + 1]) !== (T[n] % 2n ? 1n : T[n] / 2n)) assert.fail(`gcd(T(${n}), T(${n + 1}))`); if (n && gcd(A[n], A[n + 1]) !== (A[n] % 2n ? 1n : A[n] / 2n)) assert.fail(`gcd(a(${n}), a(${n + 1}))`); } checks += 2;
+  for (let m = 0n; m < 3000n; m++) { const x = 2n * m + 1n; if (gcd(x, 3n * m + 1n) !== 1n || gcd(x, 3n * m + 2n) !== 1n || gcd(2n * m + 2n, 3n * m + 3n) !== m + 1n) assert.fail('gcd of neighbours'); } checks++;
+  // perfect powers: for each prime exponent p, a filter modulo three primes q ≡ 1 (mod p), then an exact root
+  const sp = []; for (let i = 2; i < 3400; i++) if (sp.every(q => q * q > i || i % q)) sp.push(i);
+  const isP = q => { for (let d = 2; d * d <= q; d++) if (q % d === 0) return false; return true; };
+  const filt = {}; for (const pp of sp) { filt[pp] = []; for (let k = 1; filt[pp].length < 3; k++) if (isP(k * pp + 1)) filt[pp].push(BigInt(k * pp + 1)); }
+  const mp = (b, e, m) => { let r = 1n; b %= m; while (e > 0n) { if (e & 1n) r = r * b % m; b = b * b % m; e >>= 1n; } return r; };
+  const iroot = (x, pp) => { let r = 1n << BigInt(Math.ceil(x.toString(2).length / pp)); const P = BigInt(pp); for (;;) { const nr = ((P - 1n) * r + x / r ** (P - 1n)) / P; if (nr >= r) return r; r = nr; } };
+  const power = x => { const bits = x.toString(2).length; for (const pp of sp) { if (pp >= bits) break; if (filt[pp].some(q => { const r = x % q; return r !== 0n && mp(r, (q - 1n) / BigInt(pp), q) !== 1n; })) continue; const r = iroot(x, pp); if (r ** BigInt(pp) === x) return `${r}^${pp}`; } return ''; };
+  for (const [x, pp, r] of [[10n ** 300n, 2, 10n ** 150n], [7n ** 331n, 331, 7n], [3n ** 500n + 1n, 2, 3n ** 250n], [12345678901234567890n ** 3n, 3, 12345678901234567890n]]) eq(iroot(x, pp), r);
+  eq(power(2n ** 3001n), '2^3001'); eq(power(6n ** 62n), `${6n ** 31n}^2`); eq(power(6n ** 62n + 1n), ''); eq(power(1000n), '10^3');
+  const found = []; for (let n = 0; n <= N; n++) { if (power(T[n])) found.push(`T(${n}) = ${power(T[n])}`); if (n && power(A[n])) found.push(`a(${n}) = ${power(A[n])}`); }
+  same(found, ['T(6) = 7^2', 'a(6) = 4^2', 'a(8) = 6^2', 'a(10) = 9^2']); quoted('a(6) = 16 = 24, a(8) = 36 = 6², a(10) = 81 = 34 and T(6) = 49 = 7²');
+  // primes and the classes modulo 9
+}
 // ---------------------------------------------------------------- the whole page against a stub DOM
 const g2d = new Proxy({}, { get: (t, k) => ['font', 'fillStyle', 'strokeStyle', 'lineWidth', 'textAlign', 'textBaseline', 'globalAlpha'].includes(k) ? '' : () => {} });
 const canvasIds = [...html.matchAll(/<canvas id="([^"]+)"/g)].map(m => m[1]);
-same(canvasIds, ['v1', 'v2', 'v3', 'v4', 'tree', 'ret', 'mosaic', 'walk', 'orb', 'fam', 'rnd', 'pr']);
+same(canvasIds, ['v1', 'v2', 'v3', 'v4', 'tree', 'ret', 'dhist', 'mosaic', 'walk', 'orb', 'fam', 'rnd', 'cant', 'pr']);
 function renderPage(limit, width = 900) {
   const els = {}, vals = { limit: String(limit), vN: '500', vC: 'bit', vS: '7', treeS: '7' };
   const el = id => els[id] || (els[id] = { id, value: vals[id] || '', options: [{ value: '500' }, { value: '2000' }, { value: '5678' }], textContent: '', innerHTML: '',
@@ -305,6 +426,21 @@ for (const limit of [2000, 5678, 500]) {
   ok(plain('primeLine').includes(`the largest is a(${big(lastA[lastA.length - 1])}), with ${big(A[lastA[lastA.length - 1]].toString().length)} digits`), 'primeLine');
   ok(plain('cLine').includes('The 67 decimals on the entry are all confirmed'), 'cLine'); ok(cStr.startsWith(plain('cDigits').slice(4, -1)) && plain('cDigits').length > 80, `cDigits: ${plain('cDigits')}`);
   ok(plain('status').includes(`${big(limit)} terms; a(${limit}) has ${big(A[limit].toString().length)} digits`), 'status');
+  { const f = NEW.fill[limit], h = NEW.hist(limit), bl = NEW.blocks(limit);
+    ok(plain('fillLine').includes(`at most half full after ${big(f.half)} steps, ${pct(f.half / limit)} (log 2 (3/2) is 58.50 %), and completely full after steps 1 and 6 only. The first digit of a(n) is 1 for ${big(f.one)} terms, ${pct(f.one / limit)} (log 10 2 is 30.10 %)`), `fillLine: ${plain('fillLine')}`);
+    ok(plain('gapLine').includes('the two bounds hold at every n') && plain('diffLine').includes('is in the band of its step every time'), 'gapLine, diffLine');
+    ok(plain('dhistLine').includes(`${pct(h.third[0] / limit, 1)} are below 1/3, ${pct(h.third[1] / limit, 1)} in the middle third and ${pct(h.third[2] / limit, 1)} above 2/3`) && plain('dhistLine').includes(`in ${h.Bn} bars`) && plain('dhistLine').includes(`over the bars is ${h.chi.toFixed(1)};`), `dhistLine: ${plain('dhistLine')} against ${h.chi}`);
+    ok(plain('cantLine').includes('the T(m) take 2 of 2, 4 of 4, 8 of 8, 16 of 16 allowed classes and the a(n) take 3 of 3, 7 of 7, 15 of 15, 31 of 31. No term falls outside the allowed classes.'), `cantLine: ${plain('cantLine')}`);
+    ok(plain('twoLine').includes(`every string of k bits occurs for k ≤ ${bl.kAll}, so T(n) takes every class modulo ${big(2 ** bl.kAll)}; of the ${big(2 ** bl.k)} strings of ${bl.k} bits, ${big(bl.c)} occur`), `twoLine: ${plain('twoLine')}`);
+    const dh = probe(R, 'dhist', 5, 11), ct = probe(R, 'cant', 5, 5);
+    ok(dh.all.every(t => t.includes('fair coin') && t.includes('with T(n) even')) && dh.all.length >= h.Bn - 2, `dhist tooltips: ${dh.all.length}`);
+    { const t = dh.all.find(x => x.includes('between 0.500 and')); ok(t && t.includes(`values ${big(h.tot[h.Bn / 2])} `) && t.includes(`with T(n) even ${big(h.cnt[0][h.Bn / 2])}`) && t.includes(`fair coin ${pct(NEW.model[h.Bn][h.Bn / 2])}`), `dhist tooltip of the middle bar: ${t}`); }
+    ok(ct.all.some(t => t.includes('never') && t.includes('proved')) && ct.all.some(t => t.includes('fair coin 6.3 %')) && ct.all.some(t => t.includes('but T(0)') && t.includes('too early')) && ct.all.some(t => t.includes('but a(1)')), 'cant tooltips');
+    ok(ct.all.some(t => t.includes('T(m) ≡ 4 (mod 9)') && t.includes('even, odd')) && ct.all.some(t => t.includes('a(n) ≡ 0 (mod 27)') && t.includes('= = =') && t.includes('fair coin 12.5 %')) && ct.all.some(t => t.includes('a(n) ≡ 2 (mod 3)') && t.includes('↑')), `cant tooltips: histories`);
+    eq(ct.all.filter(t => t.includes('(mod 81)') && t.includes('a(n)') && t.includes('fair coin')).length, 31); eq(ct.all.filter(t => t.includes('(mod 81)') && t.includes('T(m)') && t.includes('fair coin')).length, 16);
+    if (limit === 5678) { ok(plain('gapLine').includes('The smallest gap is 0.00138, at n = 3,042, where a run of 12 odd terms starts: the longest run in the range (section 05)'), `gapLine: ${plain('gapLine')}`);
+      ok(plain('diffLine').includes(`${big(NEW.kinds[0] - (B(5677) === B(5678) ? 1 : 0))} exact steps`), `diffLine: ${plain('diffLine')}`); }
+  }
   if (limit === 2000) {
     ok(plain('recLine').includes(`rounded up ${big(UP2000)} times`) && plain('roundLine').includes('the largest distance is 0.3297, at n = 113, and the sign follows the parity every time'), `recLine, roundLine: ${plain('roundLine')}`);
     ok(plain('cLine').includes('they share the 110 decimals shown below') && plain('briefC').includes('110 decimals from 2,000 terms'), 'cLine digits');
@@ -359,7 +495,8 @@ quoted('T(n) = T(n−1) + a(n) = T(n−1) + floor(T(n−1)/2) = floor(3·T(n−1
 quoted('a(n+1) = floor(3·a(n)/2) + 1   if T(n−1) ≡ 3 (mod 4)'); quoted('c = K/3 = 5/3 − (1/9)·Σ b(j)·(2/3)^j');
 quoted('The orbits of 2, 5, 8, 11, … are disjoint and together contain every integer from 2 on, once each.'); quoted('injective on evens but two starts can meet');
 quoted('No term is ≡ 1 or 8 (mod 9).'); quoted('A112088 has no cross-references at all.'); quoted('by Juan Martin Rodriguez, March 2025');
-quoted('a(n) = floor(A381677(n)/2) = A381677(n+1) - A381677(n).'); quoted('Counting only the nodes without children gives A005428(n+1) instead.');
+quoted('a(n) = floor(A381677(n)/2) = A381677(n+1) - A381677(n).'); quoted('For n > k, a(n) mod 3^k takes exactly 2^(k+1) - 1 of the 3^k possible values.'); quoted('a(n+1) - a(n) = round((c/2)*(3/2)^n) for n >= 1.');
+quoted('Powers of 3 remember, powers of 2 predict.'); quoted('gcd(a(n), a(n+1)) = a(n)/2 if a(n) is even,  1 if a(n) is odd'); quoted('share of the steps n ≤ N after which the last level is at most x full   →   log2(1 + x)'); quoted('Counting only the nodes without children gives A005428(n+1) instead.');
 ok(html.includes('href="../math-a117590/"'), 'links to the sister page');
 // real minus signs everywhere except in the lines written in OEIS style
 { const body = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, '').replace(/<pre>A112088\n[\s\S]*?<\/pre>/, '').replace(/<[^>]+>/g, ''); ok(!/[a-z0-9)] - [a-z0-9(]/i.test(body), 'minus signs are real minus signs'); }

@@ -4,7 +4,7 @@ OEIS: https://oeis.org/A112088
 
 Status: done (2026-12-09). The page is [`index.html`](index.html). `node test.mjs` recomputes its numbers from
 McRae's formula, builds the trees, checks the listed OEIS terms and three b-file terms, and runs the page against
-a stub DOM (about 7 seconds; `--full` also tests primality for every n ≤ 5678, about 30 seconds). The original
+a stub DOM (about 18 seconds; `--full` also tests primality for every n ≤ 5678, about 30 seconds). The original
 brief is kept below under "The brief".
 
 ## Findings
@@ -36,6 +36,34 @@ brief is kept below under "The brief".
 - **Primes.** a(n) is a (probable) prime for n = 1, 2, 3, 4, 5, 15, 23, 52, 67, 83, 151, 428, 576, 1227, 1267,
   1309, 1701, 4169, 4378 (n ≤ 5678): 19, against Σ 1/ln a(k) = 20.7, or 15.5 after allowing for the factors
   2 and 3. T(n) is prime for 21 values of n ≤ 5678.
+
+Added on 2026-12-09 after an outside review of the page (each item triaged by computation and proof):
+
+- **Powers of 3 remember, powers of 2 predict.** T(m) mod 3^k is fixed, injectively, by the k parities before
+  it, so T(m), m ≥ k, takes only 2^k of the 3^k classes (0, 1, 4, 6 mod 9). a(n) mod 3^k is fixed by the kinds
+  (exact, up, down) of the k steps before it, via 2·a(n) = 3·a(n−1) + b(n−2) − b(n−1), and takes exactly
+  2^(k+1) − 1 classes for n ≥ k + 1 (7 of 9, 15 of 27, 31 of 81). T(n) mod 2^k corresponds one to one to the
+  next k parities. Proved; all allowed classes occur for k ≤ 6, every 9-bit string occurs, 1023 of the 10-bit
+  ones. Picture: the classes modulo 3, 9, 27, 81 in 3-adic order.
+- **First differences.** a(n+1) − a(n) = round((c/2)·(3/2)^n) for n ≥ 1, with the error in one of three bands
+  according to the kind of step. Proved. False for second differences (n = 2).
+- **Middle third and the edge.** The fractional part of c·(3/2)^n is never in [1/3, 2/3] for n ≥ 1. The gap
+  1/3 − |a(n) − c·(3/2)^n| lies between (2/3)^L/9 and (2/3)^L/3, L the length of the run that starts at n.
+  Proved. Smallest gap 0.00138 at n = 3042, the start of the longest run.
+- **δ against a fair coin.** For coin bits δ follows the Bernoulli convolution with ratio 2/3 and the thirds
+  get 1/4, 1/2, 1/4. Observed: 25.8 %, 49.4 %, 24.8 %; chi-square 68.1 on 60 bars. Heuristic.
+- **The last level of the tree.** Its filled share is at most x for a share log2(1 + x) of the steps (Weyl),
+  not uniform; at most half full: 3321 of 5678 steps, 58.49 % against log2(3/2) = 58.50 %. First digits follow
+  Benford. Proved. The tree is complete after steps 1 and 6 only (n ≤ 5678).
+- **Other arities.** With d children per node, E → ceiling((2d − 1)·E/d) + 1; a shift makes this a pure
+  floor map only for d = 2. Proved.
+- **Neighbours and powers.** gcd(x(n), x(n+1)) is x(n)/2 or 1 as x(n) is even or odd, for both T and a.
+  Proved. The only perfect powers for n ≤ 5678 are a(6) = 16, a(8) = 36, a(10) = 81 and T(6) = 49.
+- **κ near powers of 2.** 2^k − (2/3)^k < κ(2^k) < 2^k < κ(2^k + 1) < 2^k + (2/3)^k. Proved.
+- Rejected from the review: that the last level is uniformly filled (the logarithm is); that d-ary trees give
+  x → floor((2d − 1)x/d) (only the growth factor is right); that the error band of the first differences is
+  (−1/9, 1/6); spikes of the δ histogram at 1/3 and 2/3 (none); the Josephus and base-3/2 guesses (not
+  checked, not added). Longest repeated parity block among 5678 bits: 22 (coin: about 24); not added.
 
 ## Where the brief was wrong
 
