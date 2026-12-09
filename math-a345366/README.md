@@ -93,3 +93,5 @@ The closed form is confirmed or corrected and stated with its exceptions, the pl
 is a proposed FORMULA or COMMENT line suitable for the OEIS entry if the result is not already there.
 
 The page opens with four pictures of the same terms: the OEIS plot by branch, a(n)/(p + q), a mosaic of the branches in order, and each term against the next.
+
+Every plot has a hover tooltip: a ring on the nearest point, cell or bar and a box with the term and what it is made of.

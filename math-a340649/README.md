@@ -99,3 +99,5 @@ relation to A340128 and A343496 written out, and an honest verdict on whether th
 beyond the gaps.
 
 The page opens with four pictures of the same terms: the OEIS plot, a(n)/n (the rays become level rows at the gap sizes), n·gap before the fold with the curves prime(n), 2·prime(n), 3·prime(n), and a spiral with angle a(n)/prime(n).
+
+Every plot has a hover tooltip: a ring on the nearest point, cell or bar and a box with the term and what it is made of.

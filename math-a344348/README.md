@@ -105,3 +105,5 @@ A short statement of what the sequence is, the arm table with measured turn and 
 figures, and a clear list of which A338227 results do and do not carry over.
 
 The page opens with four spirals of floor({α·n}·n) for α = e, √2, the golden ratio and π, with selectors for the number of points, the radius (n or √n) and the colouring.
+
+Every plot has a hover tooltip: a ring on the nearest point, cell or bar and a box with the term and what it is made of.
