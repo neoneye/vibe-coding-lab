@@ -1,10 +1,66 @@
-# math-a340867 (brief, not yet built)
+# math-a340867
+
+An investigation page for OEIS **A340867**, `a(n) = (prime(n) − a(n−1)) mod 4`, and its twin **A339448**, the same
+with `mod 3`, both with `a(0) = 0`. Sibling of [`math-a345366`](../math-a345366/),
+[`math-a340649`](../math-a340649/) and [`math-a347342`](../math-a347342/). Open `index.html`; it sieves the primes
+in the browser (10^7 to 10^9) and recounts everything it shows.
+
+## Findings
+
+Proved:
+
+- Both are A008347 (the alternating sum prime(n) − prime(n−1) + …) reduced modulo m. The A340867 entry has this
+  formula; the A339448 entry does not and does not mention A340867.
+- One step apart `a(n) + a(n−1) ≡ prime(n)`, two steps apart `a(n) − a(n−2) ≡ prime(n) − prime(n−1)` (mod m). The
+  odd n and the even n are two strands, each adding every second prime gap. Both rules are already on A008347.
+- Modulo 4, `a(n) ≡ n + 1 (mod 2)` for n ≥ 1 (the brief had the parity the other way round), and
+  `a(n) = ((n + 1) mod 2) + 2·b(n)` with `b(n) = (1 + #{k ≤ n : prime(k) ≡ 3 (mod 4)}) mod 2`. The bit flips at the
+  indices in A080148 and equals `((n + 1 + A038698(n))/2) mod 2`. The bit sequence is not in the OEIS.
+- Modulo 3, `a(n) ≡ (−1)^n·(1 + T(n))` for n ≥ 2, where T(n) is the alternating sum of ±1 over the primes ≡ 1 and
+  ≡ 2 (mod 3). A 0 is never followed by a 0.
+- `a(n) = a(n−2)` exactly when 4 divides the gap (m = 4, the middle branch of A345366) or 6 divides it (m = 3). By
+  Shiu's theorem both sequences contain arbitrarily long stretches of period 2.
+
+Computed (primes below 10^8, 5,761,455 terms; the page recounts for the chosen bound):
+
+- Shares of 0, 1, 2, 3 modulo 4: 0.2498, 0.2501, 0.2502, 0.2499. Shares of 0, 1, 2 modulo 3: 0.3332, 0.3331,
+  0.3336. Below 2·10^8 the brief's figures are reproduced (`node test.mjs --limit=2e8`).
+- 44.35 % of the gaps are divisible by 4 and 43.89 % by 6. The right naive value is one half, not one third; the
+  deficit is the Lemke Oliver and Soundararajan bias. The Hardy–Littlewood gap model of the sibling pages, with
+  nothing fitted, is within 0.0052 (m = 4) and 0.0035 (m = 3) for every decade from 10^4.
+- Runs of the bit: 44.4 % have length 1 (a fair coin gives 50 %). A two-state chain on the classes modulo 4 gives
+  the run lengths to within 0.008; long runs are rarer than it predicts. The longest run has 17 terms, starting at
+  n = 804,583; the 16 primes ≡ 1 (mod 4) in it start at 12,270,077 = A057624(16).
+- Variance of the count of each value over blocks of 2000 terms: 0.100 to 0.104 per term modulo 4 (walk with the
+  same step law 0.0996, independent values 0.1875); modulo 3: 0.058, 0.426, 0.420 (walk 0.058, 0.406, 0.406).
+  By decade no excess is beyond 2.54 model standard deviations. No bias found.
+
+Heuristic or open: the shares of repeats tend to 1/φ(m); the equal shares of the values follow from mixing and are
+not proved (a case of Zhi-Wei Sun's conjecture on A008347).
+
+Verdict: neither sequence has anything of its own beyond the primes and their gaps in residue classes.
+
+## Test
+
+```
+node test.mjs              # primes below 10^8, about ten seconds
+node test.mjs --limit=2e8  # also 1e7, 1e9
+```
+
+It loads the page's shared-code block through `vm`, recounts every quoted number with a separate sieve and separate
+loops, checks the listed terms of A340867, A339448, A008347, A038698, A080148, A098058, A098059 and A057624,
+simulates the walk models, then runs the whole page against a stub DOM, reads its generated text back and asks
+every tooltip.
+
+## The brief
+
+The original brief, kept for reference.
 
 An investigation page for OEIS **A340867** and its twin **A339448**, in the family of
 [`math-a345366`](../math-a345366/), [`math-a340649`](../math-a340649/) and [`math-a347342`](../math-a347342/).
 This file is the brief. Nothing is built yet.
 
-## Definition
+### Definition
 
 - A340867: `a(n) = (prime(n) − a(n−1)) mod 4`, `a(0) = 0`. Data: 0, 2, 1, 0, 3, 0, 1, 0, 3, 0, 1, 2, 3, 2, 1, 2, …
 - A339448: `a(n) = (prime(n) − a(n−1)) mod 3`, `a(0) = 0`. Data: 0, 2, 1, 1, 0, 2, 2, 0, 1, 1, 1, 0, 1, 1, 0, 2, …
@@ -12,7 +68,7 @@ This file is the brief. Nothing is built yet.
 Both by Simon Strandgaard (2020–2021). Unrolled, a(n) is the alternating sum
 prime(n) − prime(n−1) + prime(n−2) − … reduced modulo 4 or 3.
 
-## What a first computation shows (all primes below 2·10^8, 11,078,937 terms)
+### What a first computation shows (all primes below 2·10^8, 11,078,937 terms)
 
 - `a(n) − a(n−2) ≡ prime(n) − prime(n−1)` (mod m), with no exception. So two steps apart the sequence moves by
   the prime gap modulo m. This is the link to A345366, whose branches are the gaps modulo 4.
@@ -25,7 +81,7 @@ prime(n) − prime(n−1) + prime(n−2) − … reduced modulo 4 or 3.
   apart it is the gap modulo m, which is far from equal: on the A345366 page gaps divisible by 4 are 41 % of the
   pairs near 10^5 and rise slowly towards one half.
 
-## Hypotheses (not checked)
+### Hypotheses (not checked)
 
 1. The sequence is a walk on Z/m driven by the gaps, in two interleaved strands (odd and even n). Each strand is
    the running sum of every gap modulo m.
@@ -36,7 +92,7 @@ prime(n) − prime(n−1) + prime(n−2) − … reduced modulo 4 or 3.
 4. Modulo 3 the well-known reluctance of consecutive primes to share a residue (Lemke Oliver and Soundararajan,
    2016) should be visible as a deficit of `a(n) = a(n−2)` against the naive one third.
 
-## Questions to answer
+### Questions to answer
 
 - State and prove the two-step rule and the parity rule; give the bit sequence b(n) and search the OEIS for it
   (and for the positions of its flips: primes with gap ≡ 2 mod 4, A098058/A098059 and neighbours).
@@ -46,7 +102,7 @@ prime(n) − prime(n−1) + prime(n−2) − … reduced modulo 4 or 3.
   selector (m = 3, 4, 5, 6, 8, 12)?
 - Is there anything here that is not a restatement of gaps modulo m? Say so plainly if there is not.
 
-## Pictures to try
+### Pictures to try
 
 - The walk: the cumulative count of each value minus n/m, against n (log axis), one colour per value.
 - A mosaic of the terms in order, and a mosaic of the bit b(n) alone.
@@ -55,13 +111,13 @@ prime(n) − prime(n−1) + prime(n−2) − … reduced modulo 4 or 3.
   unit, to make the drift visible. Offer the strands separately.
 - Share of `a(n) = a(n−2)` by decade against the gap model (the A345366 share plot, reused).
 
-## Done when
+### Done when
 
 The two-step rule and the parity rule are proved on the page, the run lengths and value shares are compared with
 the gap model and a random walk, both moduli are covered, and the verdict says what, if anything, is the
 sequence's own.
 
-## How to work
+### How to work
 
 - Fetch the OEIS entry first: `https://oeis.org/search?q=id:A340867&fmt=json` gives the name, data, comments,
   formulas and cross-references. Check your own implementation against the listed terms before anything else.
@@ -73,7 +129,7 @@ sequence's own.
   `test.mjs` re-check a neighbourhood. The C compiler on this Mac needs
   `-isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`.
 
-## Page structure
+### Page structure
 
 Copy the structure of [`math-a345366/index.html`](../math-a345366/index.html) (the most compact of the family):
 
@@ -91,7 +147,7 @@ Code layout: `<script id="shared-code">` holds the pure logic (sieve, collector,
 by `test.mjs` through `vm`; a second `<script>` holds rendering. URL parameters `?limit=…` and `?sync` (finish
 before the first paint) must work: the hidden Browser pane and headless screenshots need `?sync`.
 
-## Visualizations
+### Visualizations
 
 - Reuse `chart(id,o)` (returns `{g,X,Y,l,rr,t,b,done}`) and `sq(id)` (a cleared square canvas, HiDPI backing
   store) from the sibling page. Size the backing store in device pixels; the owner is on a retina display.
@@ -107,7 +163,7 @@ before the first paint) must work: the hidden Browser pane and headless screensh
   (`scrollWidth` against `documentElement.clientWidth`). Label curves inside the plot on a dark backing.
 - No auto-rotation, no game mechanics.
 
-## Tooltips
+### Tooltips
 
 Every plot gets a hover tooltip. Copy the helper block from `math-a345366/index.html`: the CSS for `.mark` and
 `.tip`, then `HOVER`, `setupHover()`, `nearPoint(lo,hi,xy,html)`, `tipRow(label,value,note)` and `tipBox(rows)`.
@@ -125,7 +181,7 @@ needs a wrapper.
 - Test in the browser by dispatching `pointermove` events over a grid of positions on every canvas and reading
   the box text; a tooltip must appear on each plot.
 
-## Tests and delivery
+### Tests and delivery
 
 - `test.mjs` recomputes every number quoted on the page with independent code, checks the listed OEIS terms, and
   asserts static page text with a `quoted('…')` helper. `node test.mjs` must pass.
