@@ -20,6 +20,9 @@ SITE_URL = "https://neoneye.github.io/vibe-coding-lab/"
 # folders that are not served (see exclude in _config.yml) or are build output
 SITE_NAME = "Vibe Coding Lab"
 SKIP_DIRS = {"docs", "vendor", "node_modules", "target", "venv", ".venv", "__pycache__"}
+# 404.html is what GitHub Pages serves for every address that does not exist. It has no address of its own, so it gets
+# no canonical link and stays out of the sitemap.
+SKIP_PAGES = {"404.html"}
 
 # Words that should stay uppercase
 UPPERCASE_WORDS = {"2d", "3d", "fft", "dag", "oeis", "ai", "api", "css", "html", "js", "ui", "ux"}
@@ -394,6 +397,8 @@ def ensure_all_canonicals():
             if not name.endswith(".html"):
                 continue
             relpath = name if rel_root == "." else os.path.join(rel_root, name)
+            if relpath in SKIP_PAGES:
+                continue
             path = os.path.join(root, name)
             canonical_changed = ensure_canonical(path, relpath)
             preview_changed = ensure_preview(path)
