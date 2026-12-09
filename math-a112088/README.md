@@ -1,0 +1,154 @@
+# math-a112088 (brief, not yet built)
+
+An investigation page for OEIS **A112088**, "Number of leaf nodes in a binary tree", the oldest of the author's
+entries and a relative of [`math-a117590`](../math-a117590/) (ceiling of 2·(3/2)^(n−1)). This file is the brief.
+
+## Definition
+
+The entry's name is only "Number of leaf nodes in a binary tree." The rule is in the author's note linked from
+the entry (`https://oeis.org/A112088/a112088.html`, 2006): grow a binary tree in steps, starting with a root that
+has 2 leaves. **At each step add as many edges as there were leaves in the previous step**, filling the tree
+level by level from the left, each node taking two children. a(n) is the number of leaves after step n.
+
+Data: 2, 3, 5, 7, 11, 16, 24, 36, 54, 81, 122, 183, 274, 411, 617, 925, 1388, 2082, 3123, 4684, …
+
+Formulas on the entry: `a(1) = 2; a(n) = floor((5 + Σ_{j<n} a(j))/2)` (Graeme McRae, 2006) and
+`a(n) ~ c·(3/2)^n` with c = 1.40863933479136394… (Vaclav Kotesovec, 2023). There is a b-file to n = 5678 and a
+Ruby and a PARI program. Keywords: easy, nonn.
+
+## What a first computation shows
+
+Put `T(0) = 5` and `T(n) = floor(3·T(n−1)/2)`: 5, 7, 10, 15, 22, 33, 49, 73, 109, 163, 244, … Then
+`a(n) = floor(T(n−1)/2)` for the first 14 terms, and T(n) = 5 + a(1) + … + a(n). So the sequence is the
+floor-3/2 iteration started at 5, halved. (Checked on 14 terms only; prove it from McRae's formula.)
+
+The first five terms are the primes 2, 3, 5, 7, 11, like several of the author's other entries (A117590,
+A333588, A333589, A123015, A334041).
+
+## Hypotheses (not checked)
+
+1. The tree rule and McRae's formula are the same thing: adding e edges to a level-filled binary tree changes
+   the leaf count by ceil(e/2) or floor(e/2) depending on whether the last parent is half filled. Work out the
+   exact rule and prove the formula from the tree.
+2. T is an orbit of the map x → floor(3x/2), the same map as A061418 (start 2) and the Josephus-type sequences
+   of Odlyzko and Wilf. The constant c is (1/3)·K(5)-like: a limit of T(n)·(2/3)^n. Identify T and c in the OEIS
+   (search 5, 7, 10, 15, 22, 33, 49 and the digits of c and of 2c, 3c, 3c/2 …).
+3. The parity of T(n) is the "bit in every term", as on the A117590 page. It decides the rounding at each step
+   and looks random; nothing is proved about its frequency (this is the 3x/2 problem, related to Mahler's
+   Z-numbers and to the distribution of (3/2)^n modulo 1).
+4. a(n) differs from A117590(n) and from the other 3/2 sequences only through the starting value and the
+   rounding direction; a table of who equals whom, and from which index they part, is worth making.
+5. The run of primes at the start (2, 3, 5, 7, 11) is a coincidence of small numbers; count the primes among the
+   first few thousand terms against the prime number theorem's expectation.
+
+## Questions to answer
+
+- Prove the reduction to T and state it as a formula line for the entry. Is T already an entry? Is the
+  constant?
+- Give the exact tree rule, and draw the tree: the first eight or so steps as real pictures, new edges
+  highlighted, leaves marked. Check the leaf counts of the drawn trees against the sequence in `test.mjs`.
+- Compute c to many digits from the b-file range (BigInt), and say what is known about such constants (not known
+  to be irrational; cite Odlyzko–Wilf, "Functional iteration and the Josephus problem", 1991, after checking it).
+- The parity sequence of T: frequency of odd terms, run lengths, block frequencies, against a fair coin, for a
+  few thousand terms. Label clearly as computed, with no proof available.
+- The same map from other starts: which starting values give which constants, and do orbits merge? (x → floor(3x/2)
+  is injective on evens but two starts can meet.) Where do A061418, A070885, A083286 and the author's own
+  A117590 and A333588 sit?
+- a(n) modulo small numbers, and the primes among the terms.
+- Verdict: what is the entry's own contribution (the tree), and what is the known 3/2 iteration?
+
+## Pictures to try
+
+- **The growing tree**, step by step, with a step selector or a slider (no animation that runs by itself is
+  needed; a slider is enough). New edges in one colour, leaves as dots, the count beside it.
+- a(n)·(2/3)^n against n, converging to c, with the rounding bit as colour: each odd T pushes the ratio down.
+- The parity bits of T as a mosaic, and as a walk (+1 for odd, −1 for even).
+- T(n) in binary as rows of cells (a triangle that widens by log2(3/2) bits per row): the floor is a shift with
+  the last bit dropped.
+- A comparison strip of the 3/2 family: A112088, A117590, A333588 (absolute values), A061418, aligned, with the
+  first index where each pair differs.
+
+The page computes with BigInt throughout; a few thousand terms are enough and instant. There is no prime sieve
+here, so the "Primes below" selector of the template becomes a "Terms" selector.
+
+## Done when
+
+The tree is drawn and matches the sequence, the reduction to the floor-3/2 iteration is proved, T and c are
+identified in the OEIS or stated as new, the parity statistics are reported honestly as computed, and the page
+says which part is the author's tree and which part is the known 3/2 problem.
+
+## How to work
+
+- Fetch the OEIS entry first: `https://oeis.org/search?q=id:A112088&fmt=json` gives the name, data, comments,
+  formulas and cross-references. Check your own implementation against the listed terms before anything else.
+- Search the OEIS for every derived sequence you find (positions, differences, counts). Say on the page what the
+  entry already cross-references, and check that claim against the fetched entry.
+- Label every statement as proved, computed (say up to which n) or heuristic. No sales pitch: if the sequence is
+  a known object in disguise, say that first.
+- Numbers above 2^53 need BigInt. Far-out terms can come from an offline run; mark them on the page (†) and let
+  `test.mjs` re-check a neighbourhood. The C compiler on this Mac needs
+  `-isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`.
+
+### Page structure
+
+Copy the structure of [`math-a345366/index.html`](../math-a345366/index.html) (the most compact of the family):
+
+1. `<header>`: title, authorship line with OEIS links, the definition in a `<pre>`, one paragraph on the status
+   labels, and the "Primes below" selector with a status line.
+2. **"Four pictures"**: a `.views` grid of four square canvases, each with a title (`.vt`) and a caption, and a
+   small `.controls` row. This comes before any mathematics. Captions say what is seen, in plain words.
+3. **"In short"**: a numbered list, each item with a `.st.proved` / `.st.computed` / `.st.conj` tag, then a
+   one-paragraph verdict.
+4. Numbered sections `01 / …`, each with its plot, a table where numbers matter, and a line of computed text
+   filled in by JavaScript (`id="…Line"`).
+5. A last section with proposed lines for the OEIS entry.
+
+Code layout: `<script id="shared-code">` holds the pure logic (sieve, collector, models, OEIS data) and is loaded
+by `test.mjs` through `vm`; a second `<script>` holds rendering. URL parameters `?limit=…` and `?sync` (finish
+before the first paint) must work: the hidden Browser pane and headless screenshots need `?sync`.
+
+### Visualizations
+
+- Reuse `chart(id,o)` (returns `{g,X,Y,l,rr,t,b,done}`) and `sq(id)` (a cleared square canvas, HiDPI backing
+  store) from the sibling page. Size the backing store in device pixels; the owner is on a retina display.
+- The four opening pictures should each show a different thing: the OEIS plot, a normalised version that turns
+  the structure into level rows or a few lines, a mosaic or return map, and one polar/spiral view when an angle
+  is natural (a value divided by its modulus is an angle). If a plot is a sawtooth, wrap it: value/modulus as a
+  fraction of a turn joins the teeth into one spiral (see section 07 of `math-a347342`).
+- Colour by the hidden variable (the prime gap, the branch, the modulus), with a legend that follows the colour
+  mode. Offer one or two selectors (number of terms, colour, radius law), not more.
+- When points fall into rows or arms, explain why next to the picture, and add a colour mode that makes the
+  explanation visible (one colour per row).
+- Check for overlapping labels and missing margins, at 1300 px and at 375 px
+  (`scrollWidth` against `documentElement.clientWidth`). Label curves inside the plot on a dark backing.
+- No auto-rotation, no game mechanics.
+
+### Tooltips
+
+Every plot gets a hover tooltip. Copy the helper block from `math-a345366/index.html`: the CSS for `.mark` and
+`.tip`, then `HOVER`, `setupHover()`, `nearPoint(lo,hi,xy,html)`, `tipRow(label,value,note)` and `tipBox(rows)`.
+`setupHover()` is called once before `start()`; it appends one ring and one box to `document.body`, so no canvas
+needs a wrapper.
+
+- Each draw function ends by registering `HOVER.<canvas id> = (px,py) => ({x,y,html}) | null`, in canvas CSS
+  pixels. For point plots use `nearPoint`; for mosaics, heat maps and bars compute the cell from the pixel.
+- A tooltip answers "which term is this and what is it made of": n, the primes involved, the gap, the hidden
+  variable, the term, and the ratio that the plot shows. Use a real minus sign (−).
+- Hover only what is drawn: if a plot thins its points, keep the list of drawn indices and search that.
+- If a draw function reuses one `let c` for several charts, capture `c.X` and `c.Y` in a block
+  (`{const X=c.X,Y=c.Y;HOVER.v1=…}`), otherwise the first plot's tooltip uses the last plot's scale.
+- Never give `nearPoint` an open-ended upper bound; it loops over the whole range on every pointer move.
+- Test in the browser by dispatching `pointermove` events over a grid of positions on every canvas and reading
+  the box text; a tooltip must appear on each plot.
+
+### Tests and delivery
+
+- `test.mjs` recomputes every number quoted on the page with independent code, checks the listed OEIS terms, and
+  asserts static page text with a `quoted('…')` helper. `node test.mjs` must pass.
+- Verify in the Browser pane (`.claude/launch.json` config `static-auto`, URL with `?limit=…&sync`), then in
+  headless Firefox:
+  `/Applications/Firefox.app/Contents/MacOS/firefox --headless --no-remote -profile <dir> --window-size=1300,4200 --screenshot out.png URL`.
+- Repository rules (`CLAUDE.md`): `<meta name="description">` of at most about 160 characters, `screenshot1.jpg`,
+  a `math` tag in `gallery-tags.yaml`, a line in the root `README.md`, `python3 build_gallery.py`, browser check
+  before committing. Replace this brief with a README of the findings, keeping the brief below it.
+- Link the sibling pages both ways where a result connects them.
