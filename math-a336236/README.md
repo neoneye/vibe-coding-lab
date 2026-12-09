@@ -1,9 +1,67 @@
-# math-a336236 (brief, not yet built)
+# math-a336236
+
+An investigation page for OEIS **A336236**: `a(n) = prime(n−2) − a(n−2)`, `a(1) = a(2) = 1`.
+Open `index.html`. Sibling of [`math-a340867`](../math-a340867/) (the alternating sum of all the primes).
+
+## Findings
+
+Proved:
+
+- **Two strands, four threads.** Odd n and even n are separate. Each strand is an alternating sum of every second
+  prime, plus or minus 1. `a(n) − a(n−4) = prime(n−2) − prime(n−4) > 0`, so the terms with equal n mod 4 form a
+  strictly increasing thread.
+- **Positivity.** The first four terms are 1, 1, 1, 2 and each thread increases, so all terms are positive. Among
+  integer starting values only (1, 1) and (1, 2) keep every term positive; (1, 2) is A275017.
+- **A walk of prime gaps.** A pen starts at (0, 2), moves `prime(n) − prime(n−1)` at step n and turns a quarter
+  turn. Then `a(n+2) = prime(n)/2 ± (x ± y)/2` and `a(n+2) − a(n+1) = ±x or ±y`. With
+  `z(n) = a(n+2) + i·a(n+1)` the recurrence is `z(n) = prime(n) + i·z(n−1)`; A008347 is the same with −1 for i.
+  Also `a(n+2) + a(n) = A008347(n) + A008347(n−1)`.
+- **Values.** For n ≥ 4, a(n) is even for n ≡ 0, 1 (mod 4) and odd otherwise. Every value except 1 occurs at most
+  twice. `a(n) = a(n+1)` only for even n (and n = 1, 2), exactly when the pen's y is 0.
+- **Error correction.** The checks `a(n) + a(n−2) = prime(n−2)` detect every change except a whole strand shifted
+  by +c, −c, +c, … A majority vote per strand corrects any errors on fewer than half of the strand. This is a
+  repetition code with a public sequence added: rate 2/N, no better than repeating two numbers. Not a use case.
+- **Synchronisation.** Three consecutive terms name n for any starting values (their outer sum is prime(n)). For
+  A336236 itself two terms name n for n ≥ 3.
+
+Computed (primes below 10^8, the page default; 5,761,457 terms):
+
+- Largest |a(n) − prime(n−2)/2| is 32,643.5 at n = 5,019,652. The walk's variance is 1.02 times that of
+  independent gaps. The gap model of the sibling pages overestimates the gap variance by about 10 %.
+- 332,959 terms (5.78 %) have a value that occurs twice; the share follows 1 / (mean gap) closely.
+- 250 values of n with a(n) = a(n+1): 1, 2, 12, 16, 20, 4292, 4394, … in clusters.
+- 347,444 terms are prime, against 347,518 expected from 2/ln a on the two odd threads.
+- a(n)/prime(n−2) has minimum 0.4241 (n = 72) and maximum 0.8 (n = 5), and tends to 1/2.
+
+Statements of the brief that were wrong or imprecise: “nothing forces positivity term by term” (the four-apart
+rule does); A275017 is not about primes among the terms (it is the same recurrence started at 1, 2); a wrong term
+breaks two checks only if it is not among the first two or last two of the window, and two wrong terms two apart
+break two or three checks; the “four interleaved walks” are two walks, each seen with both signs; the strand is
+centred a quarter of a double gap above prime(n−2)/2, not on it.
+
+## Test
+
+```
+node test.mjs              # primes below 10^8, about fifteen seconds
+node test.mjs --limit=1e7  # faster
+```
+
+The test loads the shared-code block of `index.html` through `vm`, recomputes every quoted number with an
+independent sieve and recount, checks the 64 listed OEIS terms and the b-file (n = 1 to 1000, embedded), tries the
+error-correction logic on 4000 random windows with nine kinds of corruption each, asserts static page text, and
+runs the page against a stub DOM to read its generated text and ask every tooltip.
+
+URL parameters: `?limit=1e7` (bound), `?sync` (finish before the first paint), `?example=drop` (the prepared
+example of section 06).
+
+## The brief
+
+The text below is the brief the page was built from, kept for reference.
 
 An investigation page for OEIS **A336236**, in the family of [`math-a340867`](../math-a340867/) (the alternating
 sum of the primes modulo 4 and 3) and [`math-a338530`](../math-a338530/). This file is the brief.
 
-## Definition
+### Definition
 
 `a(n) = prime(n−2) − a(n−2)` for n > 2, with `a(1) = 1`, `a(2) = 1`. By Simon Strandgaard (2020).
 
@@ -12,13 +70,13 @@ Data: 1, 1, 1, 2, 4, 5, 7, 8, 10, 11, 13, 18, 18, 19, 23, 24, 24, 29, 35, 32, 32
 
 The entry cross-references A000040 and A275017, has a b-file to n = 1000, and no comments or formulas.
 
-## The owner's remark
+### The owner's remark
 
 "Adding a(n) + a(n−2) yields a prime. I don't know if there are any good use cases for that, perhaps error
 correction." Take this seriously and answer it honestly in a section of its own: what kind of redundancy the
 sequence has, what it can detect and correct, and whether that is useful.
 
-## What is known before starting
+### What is known before starting
 
 - By definition `a(n) + a(n−2) = prime(n−2)`: every pair two apart sums to a prime, and to the primes in order.
 - Odd n and even n are two separate strands. Unrolled, each strand is an alternating sum of every second prime,
@@ -27,7 +85,7 @@ sequence has, what it can detect and correct, and whether that is useful.
   step of two. Reuse its gap model and its walk statistics.
 - Everything is fixed by a(1) and a(2). Changing a(1) by d changes the odd strand by ±d alternately.
 
-## Hypotheses (not checked)
+### Hypotheses (not checked)
 
 1. `a(n) = prime(n−2)/2 + (−1)^k·D(n)` where D is a slowly wandering half-sum of alternating double gaps. Its
    size should grow like √n times the gap scale. The visible four-term pattern in the data (… 114, 131, 113, 98,
@@ -46,7 +104,7 @@ sequence has, what it can detect and correct, and whether that is useful.
    self-synchronising check (the sums must be consecutive primes, which pins down n) or a toy checksum. Do not
    oversell it.
 
-## Questions to answer
+### Questions to answer
 
 - Closed forms for both strands; the relation to A008347 and to math-a340867, stated and checked.
 - The deviation from prime/2: its size, its sign pattern, a random-walk model from the gap model, by decade.
@@ -60,7 +118,7 @@ sequence has, what it can detect and correct, and whether that is useful.
   uniquely? Compute it.
 - Proposed lines for the OEIS entry.
 
-## Pictures to try
+### Pictures to try
 
 - The OEIS plot with the two strands in two colours and prime(n)/2 as a curve between them.
 - The deviation a(n) − prime(n−2)/2 against n: four interleaved walks; and its histogram against the model.
@@ -69,12 +127,12 @@ sequence has, what it can detect and correct, and whether that is useful.
 - A mosaic of a(n) mod small m, or of the sign of the deviation.
 - Window length needed to synchronise, against position.
 
-## Done when
+### Done when
 
 The strands and their closed forms are on the page with proofs, the deviation is modelled and measured, positivity
 is settled or bounded, and the error-correction question has a precise, demonstrated and honest answer.
 
-## How to work
+### How to work
 
 - Fetch the OEIS entry first: `https://oeis.org/search?q=id:A336236&fmt=json` gives the name, data, comments,
   formulas and cross-references. Check your own implementation against the listed terms before anything else.
@@ -86,7 +144,7 @@ is settled or bounded, and the error-correction question has a precise, demonstr
   `test.mjs` re-check a neighbourhood. The C compiler on this Mac needs
   `-isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`.
 
-### Page structure
+#### Page structure
 
 Copy the structure of [`math-a345366/index.html`](../math-a345366/index.html) (the most compact of the family):
 
@@ -104,7 +162,7 @@ Code layout: `<script id="shared-code">` holds the pure logic (sieve, collector,
 by `test.mjs` through `vm`; a second `<script>` holds rendering. URL parameters `?limit=…` and `?sync` (finish
 before the first paint) must work: the hidden Browser pane and headless screenshots need `?sync`.
 
-### Visualizations
+#### Visualizations
 
 - Reuse `chart(id,o)` (returns `{g,X,Y,l,rr,t,b,done}`) and `sq(id)` (a cleared square canvas, HiDPI backing
   store) from the sibling page. Size the backing store in device pixels; the owner is on a retina display.
@@ -120,7 +178,7 @@ before the first paint) must work: the hidden Browser pane and headless screensh
   (`scrollWidth` against `documentElement.clientWidth`). Label curves inside the plot on a dark backing.
 - No auto-rotation, no game mechanics.
 
-### Tooltips
+#### Tooltips
 
 Every plot gets a hover tooltip. Copy the helper block from `math-a345366/index.html`: the CSS for `.mark` and
 `.tip`, then `HOVER`, `setupHover()`, `nearPoint(lo,hi,xy,html)`, `tipRow(label,value,note)` and `tipBox(rows)`.
@@ -138,7 +196,7 @@ needs a wrapper.
 - Test in the browser by dispatching `pointermove` events over a grid of positions on every canvas and reading
   the box text; a tooltip must appear on each plot.
 
-### Tests and delivery
+#### Tests and delivery
 
 - `test.mjs` recomputes every number quoted on the page with independent code, checks the listed OEIS terms, and
   asserts static page text with a `quoted('…')` helper. `node test.mjs` must pass.
