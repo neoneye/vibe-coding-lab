@@ -5,8 +5,8 @@ sliders, press Start, and watch it drive itself. Reach 10 with at least one carg
 2016 concept deck: *it's addictive to tweak sliders over and over and see how the new vehicle behaves
 and if it passes the track.*
 
-- **Garage:** 11 sliders. Wheel sizes front and rear, wheel type (smooth, hex, gear, horse carriage, airless tire, continuous track), motor speed and torque, leg length,
-  chassis width and height, suspension, cargo, booster fuel.
+- **Garage:** 12 sliders. Wheel sizes front and rear, wheel type (smooth, hex, gear, horse carriage, airless tire, continuous track), motor speed and torque, leg length,
+  chassis width and height, suspension, cargo, cargo type, booster fuel.
 - **Run:** Space starts; Enter or a click starts and stops. Hold Space for the booster and use ← → to tilt.
   On a touch screen, hold a finger anywhere on the picture for the booster; Stop is
   then a small button in the corner. In a portrait window the panel lies below the car instead of beside it.
@@ -26,12 +26,22 @@ and if it passes the track.*
 - **Cargo:** the car carries 1 to 6 blocks, and at least one must reach the finish on the bed. During a run the
   line under the score shows how many are still on board. A block counts while it is over the bed, between the
   chassis ends and at most 1.5 m above it. When the last block has been off the bed for 1 s the run ends with "no cargo"; a car that crosses the finish empty is out at 9.
+- **Cargo type:** easy, TNT or ice, all in the same blocks.
+  - *Easy* (green) only has to stay on the bed.
+  - *TNT* (red) goes off when a block is knocked at more than 3 m/s against the bed, another block, a wheel or
+    the ground; a drop of half a metre is enough. The blast pushes everything within 2.5 m and sets off the
+    TNT blocks within 1.5 m a moment later. The default car on level 1 never knocks a block harder than 0.5 m/s.
+    Nothing goes off in the garage.
+  - *Ice* (pale blue) melts while the car drives: every block loses 8 mm of width and of height per second, so
+    the six blocks last 21, 46, 59, 34, 34 and 28 s. It is slippery too.
 - **Levels:** Bumps, Steep places, Pitfalls, Rope bridge, Friction varies, Seesaws, Seesaws timed. Pick any. The list shows which
   are completed, which were tried but not yet cleared (with the best score), and which are not tried yet; this is
   remembered. A seesaw is a ramp up until the car has passed the post; then the board tips and is a ramp down.
   A timed seesaw is moved by a motor on a schedule instead. A red gate rises with its near end: the car waits there
   until it drops. The dial on the post shows the schedule: near end down (green), moving (yellow), far end down (red).
-  Every level can be cleared with sliders alone; `test.mjs` checks one solution per level headless.
+  Every level can be cleared with sliders alone; `test.mjs` checks one solution per level headless. Those solutions
+  carry easy cargo. They also deliver ice on every level, but TNT only on levels 1 and 5: whether the other
+  levels can be cleared with TNT is not known.
 
 The soundtrack, `music.mp3`, is the owner's own song. It starts with the first click or key press (browsers
 don't allow sound before then) and loops. To change it, replace the file; without it the game runs without

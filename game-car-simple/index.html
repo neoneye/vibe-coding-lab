@@ -300,6 +300,29 @@ const WHEEL_TYPES = [
   { name: "airless tire", friction: 1.0, airless: true },
   { name: "continuous track", friction: 1.2, track: true },
 ];
+// New types go last: the index is what a save keeps. All come in the same blocks.
+const CARGO_TYPES = [
+  { name: "easy", friction: 0.7 },
+  { name: "TNT", friction: 0.7, tnt: true },
+  { name: "ice", friction: 0.3, ice: true },  // slippery as well
+];
+// TNT goes off when a block is knocked: it meets the bed, another block, a wheel or the ground faster than `knock`.
+// On the default car on level 1 no block is knocked harder than 0.5 m/s; a drop of half a metre is 3 m/s.
+const TNT = {
+  knock: 3,     // m/s
+  reach: 2.5,   // m: how far the blast pushes
+  kick: 400,    // N·s per m² of block, at the block; less with distance, none at `reach`
+  fling: 12,    // m/s: no body is thrown faster than this (the links of a track are light)
+  chain: 1.5,   // m: other TNT blocks this near go off too,
+  fuse: 0.1,    // s later
+};
+// Ice melts while the car drives: every side of a block comes in at the same rate, so small blocks go first.
+// The six blocks last 21, 46, 59, 34, 34 and 28 s on a chassis they fit on.
+const ICE = {
+  melt: 0.008,  // m/s off the width and off the height
+  gone: 0.03,   // m: a block thinner than this is water
+  refit: 12,    // steps between two fittings of a block's shape to its size
+};
 const SLIDERS = [
   { key: "rearRadius", label: "Rear wheel", min: 3, max: 12, def: 5, show: v => (v / 10).toFixed(1) + " m" },
   { key: "frontRadius", label: "Front wheel", min: 3, max: 12, def: 5, show: v => (v / 10).toFixed(1) + " m" },
@@ -311,13 +334,14 @@ const SLIDERS = [
   { key: "chassisHeight", label: "Chassis height", min: 1, max: 5, def: 2, show: v => (v * 0.2).toFixed(1) + " m" },
   { key: "suspension", label: "Suspension", min: 1, max: 10, def: 4, show: v => v + " Hz" },
   { key: "cargo", label: "Cargo", min: 1, max: 6, def: 4, show: v => v + (v === 1 ? " block" : " blocks") },
+  { key: "cargoType", label: "Cargo type", min: 0, max: CARGO_TYPES.length - 1, def: 0, show: v => CARGO_TYPES[v].name },
   { key: "fuel", label: "Booster fuel", min: 0, max: 5, def: 2, show: v => v + " s" },
 ];
 // Cargo block sizes (w, h) in metres; the first four are the Car6 blocks (15x10, 20x40, 25x30, 15x20 px at 50 px/m).
 const CARGO_BLOCKS = [[0.3, 0.2], [0.4, 0.8], [0.5, 0.6], [0.3, 0.4], [0.3, 0.3], [0.25, 0.5]];
 
 const VehicleConfig = {
-  SLIDERS, WHEEL_TYPES,
+  SLIDERS, WHEEL_TYPES, CARGO_TYPES,
   defaults() {
     const v = {};
     for (const s of SLIDERS) v[s.key] = s.def;
@@ -354,7 +378,7 @@ const VehicleConfig = {
       cargo.push({ x: x + bw * k / 2, y: h / 2 + 0.01 + bh / 2, w: bw * k, h: bh });
       x += (bw + gap) * k;
     }
-    return { chassis: { w, h }, posts, legs, wheels, cargo,
+    return { chassis: { w, h }, posts, legs, wheels, cargo, cargoType: CARGO_TYPES[v.cargoType],
       motor: { speed: v.motorSpeed, torque: v.motorTorque * 20 },
       spring: { hz: v.suspension, damping: 0.7 }, fuel: v.fuel };
   },
@@ -612,10 +636,13 @@ function createSim(pl, levelIndex, values, opts = {}) {
   }
   const cargo = spec.cargo.map(c => {
     const b = world.createDynamicBody({ position: pl.Vec2(x0 + c.x, lift + c.y) });
-    b.createFixture(new pl.Box(c.w / 2, c.h / 2), { density: 8, friction: 0.7 });
+    b.createFixture(new pl.Box(c.w / 2, c.h / 2), { density: 8, friction: spec.cargoType.friction });
     b.setUserData({ kind: "cargo" });
     return b;
   });
+  // One entry per block: its size now (ice melts), whether it is gone (blown up or melted), and for TNT the
+  // seconds until it goes off (-1: not lit).
+  const load = spec.cargo.map((c, i) => ({ body: cargo[i], w: c.w, h: c.h, gone: false, fuse: -1 }));
   const sprung = [chassis, ...cargo].reduce((s, b) => s + b.getMass(), 0);
   const tires = spec.wheels.flatMap((w, i) => w.airless
     ? [new AirlessTire(pl, world, wheels[i], w, i, 10 * (sprung / 2 + wheels[i].getMass()), spec.motor.torque)] : []);
@@ -655,6 +682,51 @@ function createSim(pl, levelIndex, values, opts = {}) {
     }
   });
 
+  // TNT: a block that is knocked while the car drives is lit, and goes off after this step.
+  if (spec.cargoType.tnt) world.on("begin-contact", contact => {
+    if (!running) return;
+    const ba = contact.getFixtureA().getBody(), bb = contact.getFixtureB().getBody();
+    const hit = load.filter(l => !l.gone && l.fuse < 0 && (l.body === ba || l.body === bb));
+    if (!hit.length) return;
+    const wm = contact.getWorldManifold(null);
+    if (!wm) return;
+    for (let i = 0; i < (wm.pointCount || 0); i++) {
+      const p = wm.points[i];
+      const va = ba.getLinearVelocityFromWorldPoint(p), vb = bb.getLinearVelocityFromWorldPoint(p);
+      if (-((vb.x - va.x) * wm.normal.x + (vb.y - va.y) * wm.normal.y) > TNT.knock) for (const l of hit) l.fuse = 0;
+    }
+  });
+  let blasts = [];  // of the last step: where, and how big the block was (m)
+  const explode = item => {
+    const p = item.body.getPosition(), at = { x: p.x, y: p.y, size: Math.sqrt(item.w * item.h) }, push = TNT.kick * item.w * item.h;
+    item.gone = true;
+    world.destroyBody(item.body);
+    for (const b of [chassis, ...wheels, ...treads, ...load.filter(l => !l.gone).map(l => l.body)]) {
+      const c = b.getWorldCenter(), dx = c.x - at.x, dy = c.y - at.y, d = Math.hypot(dx, dy);
+      if (d >= TNT.reach) continue;
+      const f = (1 - d / TNT.reach) * Math.min(push, b.getMass() * TNT.fling);
+      b.applyLinearImpulse(d > 1e-6 ? pl.Vec2(dx / d * f, dy / d * f) : pl.Vec2(0, f), c, true);
+    }
+    for (const l of load) if (!l.gone && l.fuse < 0 && pl.Vec2.distance(l.body.getPosition(), pl.Vec2(at.x, at.y)) < TNT.chain) l.fuse = TNT.fuse;
+    blasts.push(at);
+  };
+  let steps = 0;
+  const tendCargo = () => {
+    steps++;
+    for (const l of load) {
+      if (l.gone) continue;
+      if (l.fuse >= 0) { l.fuse -= 1 / 60; if (l.fuse <= 0) explode(l); }
+      if (spec.cargoType.ice && running) {
+        l.w -= ICE.melt / 60; l.h -= ICE.melt / 60;
+        if (Math.min(l.w, l.h) < ICE.gone) { l.gone = true; world.destroyBody(l.body); continue; }
+        if (steps % ICE.refit === 0) {
+          l.body.destroyFixture(l.body.getFixtureList());
+          l.body.createFixture(new pl.Box(l.w / 2, l.h / 2), { density: 8, friction: spec.cargoType.friction });
+        }
+      }
+    }
+  };
+
   // The motor of a timed seesaw lifts this car anywhere on the board, but gives way if the car is jammed under it.
   for (const { q, hinge } of seesaws) if (q.every) {
     hinge.enableMotor(true);
@@ -665,7 +737,7 @@ function createSim(pl, levelIndex, values, opts = {}) {
   const TILT_ACC = 3;    // rad/s² of tilt (torque = TILT_ACC × car inertia): about a quarter turn in 1 s in the air
   const TILT_MAX_W = 2;  // rad/s: no more tilt torque once the chassis spins this fast in the tilt direction
   const sim = {
-    geom, spec, world, chassis, wheels, tires, belt, cargo, planks, seesaws, mass, t: 0,
+    geom, spec, world, chassis, wheels, tires, belt, cargo, load, planks, seesaws, mass, t: 0,
     get fuel() { return fuel; },
     get running() { return running; },
     get clock() { return clock; },
@@ -679,7 +751,7 @@ function createSim(pl, levelIndex, values, opts = {}) {
       for (const j of joints) j.setMotorSpeed(0);
     },
     step(input = {}) {
-      impact = 0;
+      impact = 0; blasts = [];
       let boosting = false;
       const n = substeps;
       for (let k = 0; k < n; k++) {  // forces last for one step
@@ -706,19 +778,20 @@ function createSim(pl, levelIndex, values, opts = {}) {
         const was = s.was, now = s.was = s.body.getAngle(), end = now >= s.q.up - 0.01 ? s.q.a : now <= s.q.down + 0.01 ? s.q.b : 0;
         if (end) impact = Math.max(impact, Math.abs(now - was) * 60 * end);
       }
+      tendCargo();
       sim.t += 1 / 60;
-      return { boosting, impact };
+      return { boosting, impact, blasts };
     },
     state() {
       const p = chassis.getPosition();
       return { x: p.x, y: p.y, angle: chassis.getAngle(), cargo: sim.cargoAboard() };
     },
-    // Cargo blocks still on board: the centre is over the bed (between the chassis ends) and at most 1.5 m above it,
+    // Cargo blocks still on board (not blown up, not melted): the centre is over the bed (between the chassis ends) and at most 1.5 m above it,
     // so a block bouncing over the bed counts and one on the ground, or pushed along in front, does not.
     cargoAboard() {
       const hw = spec.chassis.w / 2, top = spec.chassis.h / 2;
-      return cargo.filter(b => {
-        const l = chassis.getLocalPoint(b.getPosition());
+      return load.filter(item => !item.gone).filter(item => {
+        const l = chassis.getLocalPoint(item.body.getPosition());
         return Math.abs(l.x) <= hw && l.y >= top && l.y <= top + 1.5;
       }).length;
     },
@@ -922,7 +995,10 @@ const LithiumTests = {
     });
     test("sliders: defaults in range, clamp handles junk", () => {
       const d = VehicleConfig.defaults();
-      ok(VehicleConfig.SLIDERS.length === 11, "11 sliders");
+      ok(VehicleConfig.SLIDERS.length === 12, "12 sliders");
+      ok(d.cargoType === 0 && CARGO_TYPES.map(t => t.name).join() === "easy,TNT,ice", "cargo types, easy first");
+      ok(VehicleConfig.toPhysicsSpec({ cargoType: 1 }).cargoType.tnt && VehicleConfig.toPhysicsSpec({ cargoType: 9 }).cargoType.ice, "cargo type in the spec");
+      ok([0, 1, 2].every(t => JSON.stringify(VehicleConfig.toPhysicsSpec({ cargoType: t, cargo: 6 }).cargo) === JSON.stringify(VehicleConfig.toPhysicsSpec({ cargo: 6 }).cargo)), "the same blocks");
       for (const s of VehicleConfig.SLIDERS) ok(d[s.key] >= s.min && d[s.key] <= s.max && Number.isInteger(d[s.key]), s.key);
       const c = VehicleConfig.clamp({ rearRadius: 99, frontRadius: -4, motorSpeed: "7", cargo: NaN, fuel: 2.6, bogus: 1 });
       ok(c.rearRadius === 12 && c.frontRadius === 3 && c.motorSpeed === 7, "clamped");
@@ -1056,6 +1132,46 @@ const LithiumTests = {
       while (!r && mon.t < 120) { sim.step(); r = mon.update(1 / 60, sim.state()); }
       ok(r === "no cargo" && mon.score === 0 && sim.cargoAboard() === 0 && Math.abs(mon.t - 1) < 0.05, `${r} at ${mon.score} after ${mon.t} s`);
     });
+    test("TNT: careful driving delivers it, a dropped block sets off the rest and kicks the car", () => {
+      const tnt = { ...VehicleConfig.defaults(), cargoType: 1 };
+      const calm = createSim(pl, 0, tnt), mon = new RunMonitor(calm.geom);
+      for (let k = 0; k < 60; k++) calm.step();
+      calm.start();
+      let r = null, n = 0;
+      while (!r && mon.t < 120) { n += calm.step().blasts.length; r = mon.update(1 / 60, calm.state()); }
+      ok(r === "win" && n === 0 && calm.cargoAboard() === 4, `${r}, ${n} blasts, ${calm.cargoAboard()} on board`);
+      for (const drive of [false, true]) {
+        const sim = createSim(pl, 0, tnt);
+        for (let k = 0; k < 60; k++) sim.step();
+        if (drive) sim.start();
+        const p = sim.cargo[1].getPosition();
+        sim.cargo[1].setPosition(pl.Vec2(p.x, p.y + 2));
+        let blasts = 0, up = 0;
+        for (let k = 0; k < 120; k++) { blasts += sim.step({}).blasts.length; up = Math.max(up, Math.abs(sim.chassis.getLinearVelocity().y)); }
+        if (drive) ok(blasts === 4 && sim.load.every(l => l.gone) && sim.cargoAboard() === 0 && up > 1, `${blasts} blasts, chassis at ${up} m/s`);
+        else ok(blasts === 0 && sim.cargoAboard() === 4, "nothing goes off in the garage");
+        ok([sim.state().x, sim.state().y, sim.state().angle].every(Number.isFinite), "finite");
+      }
+    });
+    test("ice: it melts only while the car drives, small blocks first; a slow car arrives empty", () => {
+      const ice = { ...VehicleConfig.defaults(), cargoType: 2, cargo: 6 };
+      const sim = createSim(pl, 0, ice, { motorSpeed: 0 }), m0 = sim.cargo.map(b => b.getMass());
+      for (let k = 0; k < 120; k++) sim.step();
+      ok(sim.load.every((l, i) => l.w === sim.spec.cargo[i].w && !l.gone), "none in the garage");
+      sim.start();
+      const gone = sim.load.map(() => 0);
+      for (let k = 1; k <= 60 * 62; k++) {
+        sim.step();
+        sim.load.forEach((l, i) => { if (l.gone && !gone[i]) gone[i] = k / 60; });
+        if (k === 600) ok(sim.load.every((l, i) => Math.abs(l.h - (sim.spec.cargo[i].h - 0.08)) < 1e-6 && sim.cargo[i].getMass() < m0[i]), "10 s: 8 cm off, and lighter");
+      }
+      ok(gone.every(t => t > 0) && sim.cargoAboard() === 0, "all melted in 62 s: " + gone);
+      ok(gone.map(t => Math.round(t)).join() === "21,46,59,34,34,28", "they last " + gone.map(t => Math.round(t)));
+      const quick = Sim.runHeadless(pl, 0, { ...ice, cargo: 4 }, { maxT: 120 });
+      ok(quick.result === "win", "the default car: " + JSON.stringify(quick));
+      const slow = Sim.runHeadless(pl, 0, { ...ice, cargo: 4, motorSpeed: 3 }, { maxT: 120 });
+      ok(slow.result === "no cargo" && slow.score < 10, "a slow car: " + JSON.stringify(slow));
+    });
     test("zero motor speed ends stuck", () => {
       const r = Sim.runHeadless(pl, 0, VehicleConfig.defaults(), { maxT: 10, opts: { motorSpeed: 0 } });
       ok(r.result === "stuck", JSON.stringify(r));
@@ -1140,7 +1256,7 @@ const LithiumTests = {
       const combos = [lo, hi,
         { ...hi, legLength: 1, chassisWidth: 2, chassisHeight: 1 },
         { ...lo, legLength: 8, chassisWidth: 6, cargo: 6, motorTorque: 10, motorSpeed: 14 },
-        { ...hi, rearRadius: 3, frontRadius: 12, suspension: 1 }, { ...hi, wheelType: 4 }, { ...lo, wheelType: 5 }];
+        { ...hi, rearRadius: 3, frontRadius: 12, suspension: 1 }, { ...hi, wheelType: 4 }, { ...lo, wheelType: 5 }, { ...hi, cargoType: 1 }, { ...hi, cargoType: 1, wheelType: 4 }];
       for (const v of combos) for (const lvl of [1, 3, 6]) {
         const sim = createSim(pl, lvl, v);
         sim.start();
@@ -1162,6 +1278,7 @@ const C = {
   tyre: 0x5a5a5a, hub: 0xe0e0e0, gearRing: 0x6e6e6e, gearDisc: 0x9a9a9a, cargo: 0x00ff00,
   wood: 0xa8652a, woodDark: 0x5e3411, iron: 0x3a3a3a, brass: 0xe0b040, cyan: 0x00ffff,
   red: 0xff0000, green: 0x00ff00, spark: 0xffff00,
+  tnt: 0xe01808, tntBand: 0xfff0d0, iceCube: 0x8fdcff, iceShine: 0xe2f8ff, blast: 0xff8a00, white: 0xffffff,
 };
 const KIND_COLOR = { normal: C.track, ice: C.ice, grip: C.grip };
 const MIN_VIEW_H = 9, VIEW_W = 18;
@@ -1362,6 +1479,15 @@ function beltObject(belt) {
   return { obj: g, sync };
 }
 
+// A cargo block: green (easy), red with a pale label band (TNT), or pale blue with a shine (ice).
+function cargoObject(c, type) {
+  const g = new THREE.Group(), hx = c.w / 2, hy = c.h / 2;
+  g.add(polyMesh(rectPts(0, 0, hx, hy), type.tnt ? C.tnt : type.ice ? C.iceCube : C.cargo, 1.5));
+  if (type.tnt) g.add(polyMesh(rectPts(0, 0, hx, hy * 0.3), C.tntBand, 1.51));
+  if (type.ice) g.add(polyMesh(rectPts(-hx * 0.15, hy * 0.15, hx * 0.6, hy * 0.6), C.iceShine, 1.51));
+  return g;
+}
+
 function wheelObject(w) {
   const g = new THREE.Group();
   if (w.type === "gear") {
@@ -1439,9 +1565,15 @@ function buildWorld() {
   world.dynamic.push({ body: sim.chassis, obj: chassisGroup });
   sim.wheels.forEach((b, i) => world.dynamic.push(sim.tires[i] ? airlessObject(sim.tires[i]) : { body: b, obj: wheelObject(spec.wheels[i]) }));
   if (sim.belt) world.dynamic.push(beltObject(sim.belt));
-  sim.cargo.forEach((b, i) => {
-    const c = spec.cargo[i];
-    world.dynamic.push({ body: b, obj: polyMesh(rectPts(0, 0, c.w / 2, c.h / 2), C.cargo, 1.5) });
+  sim.load.forEach((item, i) => {
+    const c = spec.cargo[i], obj = cargoObject(c, spec.cargoType);
+    world.dynamic.push({ obj, sync() {
+      obj.visible = !item.gone;
+      if (item.gone) return;
+      const p = item.body.getPosition();
+      obj.position.x = p.x; obj.position.y = p.y; obj.rotation.z = item.body.getAngle();
+      obj.scale.set(item.w / c.w, item.h / c.h, 1);  // ice melts
+    } });
   });
   for (const b of sim.planks) {
     const len = b.getUserData().len;
@@ -1751,6 +1883,31 @@ for (let i = 0; i < 40; i++) {
   sparks.push({ m, vx: 0, vy: 0, life: 0 });
 }
 let sparkIx = 0;
+// A TNT blast: three discs that grow for a moment, the inner ones gone first, and sparks thrown all round.
+const BLAST_T = 0.35;
+const flashes = [];
+for (let i = 0; i < 6; i++) {
+  const g = new THREE.Group(), discs = [circleMesh(1, C.blast, 3), circleMesh(0.72, C.spark, 3.01), circleMesh(0.42, C.white, 3.02)];
+  g.add(...discs);
+  g.visible = false;
+  scene.add(g);
+  flashes.push({ g, discs, life: 0, r: 1 });
+}
+let flashIx = 0;
+function emitBlast(b) {
+  const f = flashes[flashIx++ % flashes.length];
+  f.g.position.x = b.x; f.g.position.y = b.y;
+  f.r = 0.9 + 1.6 * b.size; f.life = BLAST_T;
+  f.g.visible = true;
+  for (let i = 0; i < 10; i++) {
+    const a = Math.random() * 2 * Math.PI, v = 4 + Math.random() * 6, s = sparks[sparkIx++ % sparks.length];
+    s.m.position.set(b.x, b.y, 0.6);
+    s.vx = v * Math.cos(a); s.vy = v * Math.sin(a) + 2;
+    s.life = 0.4 + Math.random() * 0.4;
+    s.m.visible = true;
+  }
+  sound.boom(b.size);
+}
 function emitSpark() {
   const tip = flameGroup.getObjectByName("flameTip");
   if (!tip) return;
@@ -1768,6 +1925,7 @@ function afterStep(r) {
   boosting = r.boosting;
   if (boosting && Math.random() < 0.5) emitSpark();
   if (r.impact > 2) sound.thump(r.impact);  // landing faster than 2 m/s
+  for (const b of r.blasts) emitBlast(b);
 }
 function drawEffects(dt) {
   if (flameGroup) {
@@ -1782,6 +1940,14 @@ function drawEffects(dt) {
     s.vy -= 6 * dt;
     s.m.position.x += s.vx * dt;
     s.m.position.y += s.vy * dt;
+  }
+  for (const f of flashes) {
+    if (!f.g.visible) continue;
+    f.life -= dt;
+    if (f.life <= 0) { f.g.visible = false; continue; }
+    const t = 1 - f.life / BLAST_T;  // 0..1
+    f.g.scale.setScalar(f.r * (1 - (1 - t) ** 3));
+    f.discs[2].visible = t < 0.45; f.discs[1].visible = t < 0.75;
   }
   sound.update(mode === "run", sim ? sim.wheelSpeed() : 0, boosting && mode === "run");
   if (mode !== "run") boosting = false;
@@ -1858,6 +2024,18 @@ class Sound {
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
     src.connect(lp).connect(g).connect(this.master);
     src.start(t, Math.random() * 0.8, 0.2);
+  }
+  boom(size) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime, src = this.ctx.createBufferSource(), lp = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
+    src.buffer = this.noise; src.loop = true;
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(900, t);
+    lp.frequency.exponentialRampToValueAtTime(70, t + 0.5);
+    g.gain.setValueAtTime(Math.min(1, 0.6 + size), t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
+    src.connect(lp).connect(g).connect(this.master);
+    src.start(t, Math.random() * 0.5); src.stop(t + 0.75);
   }
   win() {
     if (!this.ctx) return;
