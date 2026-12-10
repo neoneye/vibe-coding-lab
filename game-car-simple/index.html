@@ -262,7 +262,8 @@ const Score = {
 };
 
 // Watches one run. Ends it as stuck (< 0.3 m new progress in 3 s, plus a cycle where timed seesaws make it wait), flipped (|angle| > 120° for 1.5 s),
-// fell (4 m under the track surface, or 5 m under its lowest point), or win (score 10).
+// fell (4 m under the track surface, or 5 m under its lowest point), no cargo (at the finish with nothing left on the bed: the score stays 9),
+// or win (score 10 with at least one cargo block on board; s.cargo is the number on board).
 class RunMonitor {
   constructor(geom) {
     this.geom = geom; this.t = 0; this.score = 0;
@@ -274,7 +275,9 @@ class RunMonitor {
     if (this.gainX === null) { this.gainX = s.x; this.gainT = this.t; }
     if (s.x > this.bestX) this.bestX = s.x;
     if (this.bestX > this.gainX + 0.3) { this.gainX = this.bestX; this.gainT = this.t; }
-    this.score = Math.max(this.score, Score.scoreFor(this.bestX, this.geom));
+    const reached = Score.scoreFor(this.bestX, this.geom);
+    if (reached >= 10 && !(s.cargo >= 1)) { this.score = Math.max(this.score, 9); return "no cargo"; }
+    this.score = Math.max(this.score, reached);
     if (this.score >= 10) return "win";
     if (s.y < this.geom.minY - 5 || s.y < Tracks.groundYAt(this.geom, s.x) - 4) return "fell";
     const a = Math.atan2(Math.sin(s.angle), Math.cos(s.angle));
@@ -304,7 +307,7 @@ const SLIDERS = [
   { key: "chassisWidth", label: "Chassis width", min: 2, max: 6, def: 4, show: v => v + " m" },
   { key: "chassisHeight", label: "Chassis height", min: 1, max: 5, def: 2, show: v => (v * 0.2).toFixed(1) + " m" },
   { key: "suspension", label: "Suspension", min: 1, max: 10, def: 4, show: v => v + " Hz" },
-  { key: "cargo", label: "Cargo", min: 0, max: 6, def: 4, show: v => v + (v === 1 ? " block" : " blocks") },
+  { key: "cargo", label: "Cargo", min: 1, max: 6, def: 4, show: v => v + (v === 1 ? " block" : " blocks") },
   { key: "fuel", label: "Booster fuel", min: 0, max: 5, def: 2, show: v => v + " s" },
 ];
 // Cargo block sizes (w, h) in metres; the first four are the Car6 blocks (15x10, 20x40, 25x30, 15x20 px at 50 px/m).
@@ -652,7 +655,16 @@ function createSim(pl, levelIndex, values, opts = {}) {
     },
     state() {
       const p = chassis.getPosition();
-      return { x: p.x, y: p.y, angle: chassis.getAngle() };
+      return { x: p.x, y: p.y, angle: chassis.getAngle(), cargo: sim.cargoAboard() };
+    },
+    // Cargo blocks still on board: the centre is over the bed (between the chassis ends) and at most 1.5 m above it,
+    // so a block bouncing over the bed counts and one on the ground, or pushed along in front, does not.
+    cargoAboard() {
+      const hw = spec.chassis.w / 2, top = spec.chassis.h / 2;
+      return cargo.filter(b => {
+        const l = chassis.getLocalPoint(b.getPosition());
+        return Math.abs(l.x) <= hw && l.y >= top && l.y <= top + 1.5;
+      }).length;
     },
     wheelSpeed() {
       return wheels.reduce((s, w) => s + Math.abs(w.getAngularVelocity()), 0) / wheels.length;
@@ -831,7 +843,14 @@ const LithiumTests = {
       const m2 = new RunMonitor(flatGeom());
       ok(m2.update(1 / 60, { x: -100, y: -6, angle: 0 }) === "fell", "below minY");
       const m3 = new RunMonitor(flatGeom());
-      ok(m3.update(1 / 60, { x: 100, y: 1, angle: 0 }) === "win", "win");
+      ok(m3.update(1 / 60, { x: 100, y: 1, angle: 0, cargo: 1 }) === "win", "win");
+    });
+    test("monitor: the finish without cargo is no win, the score stays 9", () => {
+      for (const cargo of [0, undefined]) {
+        const m = new RunMonitor(flatGeom());
+        ok(m.update(1 / 60, { x: 100, y: 1, angle: 0, cargo }) === "no cargo" && m.score === 9, "cargo " + cargo + ": score " + m.score);
+      }
+      ok(VehicleConfig.clamp({ cargo: 0 }).cargo === 1 && VehicleConfig.toPhysicsSpec({ cargo: 0 }).cargo.length === 1, "at least 1 block");
     });
     test("monitor: waiting at a timed seesaw is not stuck", () => {
       const g = flatGeom(), wait = seconds => { const m = new RunMonitor(g); let r = null; for (let k = 0; k < seconds * 60 && !r; k++) r = m.update(1 / 60, { x: 1, y: 1, angle: 0 }); return r; };
@@ -864,7 +883,7 @@ const LithiumTests = {
       ok(s.wheels.every(w => w.type === "horse carriage" && w.friction > 0.6 && w.friction < 0.9), "grips between smooth and hex");
     });
     test("cargo never overlaps and stays between the posts", () => {
-      for (let w = 2; w <= 6; w++) for (let n = 0; n <= 6; n++) {
+      for (let w = 2; w <= 6; w++) for (let n = 1; n <= 6; n++) {
         const s = VehicleConfig.toPhysicsSpec({ ...VehicleConfig.defaults(), chassisWidth: w, cargo: n });
         ok(s.cargo.length === n, "count");
         const inner = w / 2 - 0.2;
@@ -947,6 +966,20 @@ const LithiumTests = {
         }
       }
       ok(late / n < 0.02, "late " + late / n);
+    });
+    test("cargo on board is counted; a car that lost it all does not win", () => {
+      for (const n of [1, 4, 6]) {
+        const sim = createSim(pl, 0, { ...VehicleConfig.defaults(), cargo: n });
+        for (let k = 0; k < 60; k++) sim.step();
+        ok(sim.cargoAboard() === n && sim.state().cargo === n, `${n} blocks: ${sim.cargoAboard()} on board`);
+      }
+      const sim = createSim(pl, 0, VehicleConfig.defaults()), mon = new RunMonitor(sim.geom);
+      for (let k = 0; k < 60; k++) sim.step();
+      sim.cargo.forEach((b, i) => { b.setPosition(pl.Vec2(sim.state().x - 4 - i, 1)); b.setLinearVelocity(pl.Vec2(0, 0)); });
+      sim.start();
+      let r = null;
+      while (!r && mon.t < 120) { sim.step(); r = mon.update(1 / 60, sim.state()); }
+      ok(r === "no cargo" && mon.score === 9 && sim.cargoAboard() === 0, `${r} at ${mon.score}`);
     });
     test("zero motor speed ends stuck", () => {
       const r = Sim.runHeadless(pl, 0, VehicleConfig.defaults(), { maxT: 10, opts: { motorSpeed: 0 } });
@@ -1439,7 +1472,7 @@ function updateHud() {
   ui.score.textContent = mode === "garage" ? lastScore : monitor ? monitor.score : 0;
   ui.caption.textContent = mode === "garage"
     ? (lastResult || `level ${level + 1} · ${Tracks.name(level)}` + (Save.status(save, level) === "done" ? " · completed" : save.best[level] ? ` · best ${save.best[level]}` : ""))
-    : mode === "over" ? lastResult : "";
+    : mode === "over" ? lastResult : mode === "run" ? `cargo ${sim.cargoAboard()} of ${sim.cargo.length}` : "";
   const showFuel = mode === "run" && sim.spec.fuel > 0;
   ui.fuel.style.display = showFuel ? "block" : "none";
   if (showFuel) ui.fuelFill.style.width = (sim.fuel / sim.spec.fuel * 100) + "%";

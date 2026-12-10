@@ -1,7 +1,7 @@
 # Simple Car
 
 A desktop revival of an unfinished iOS car prototype from 2016 (SpriteKit), once called *Lithium* as a working title. Tune the car with
-sliders, press Start, and watch it drive itself. Reach 10 to clear the track. The idea comes from the
+sliders, press Start, and watch it drive itself. Reach 10 with at least one cargo block still on the bed to clear the track. The idea comes from the
 2016 concept deck: *it's addictive to tweak sliders over and over and see how the new vehicle behaves
 and if it passes the track.*
 
@@ -20,6 +20,9 @@ and if it passes the track.*
   pull straight and hang the hub up (they turn cyan). The spokes are far softer than a real tire's, so that the
   squeeze is easy to see: a resting car sinks by about a third of the wheel radius. They are made to suit the
   weight of the car, so every car squeezes them about alike.
+- **Cargo:** the car carries 1 to 6 blocks, and at least one must reach the finish on the bed. During a run the
+  line under the score shows how many are still on board. A block counts while it is over the bed, between the
+  chassis ends and at most 1.5 m above it. A car that arrives empty is out at 9 with "no cargo".
 - **Levels:** Bumps, Steep places, Pitfalls, Rope bridge, Friction varies, Seesaws, Seesaws timed. Pick any. The list shows which
   are completed, which were tried but not yet cleared (with the best score), and which are not tried yet; this is
   remembered. A seesaw is a ramp up until the car has passed the post; then the board tips and is a ramp down.
@@ -50,7 +53,6 @@ suspension spring and a motor).
 - Tilt (← →) turns the car about a quarter turn per second in the air, but on the ground it only shifts
   weight a little; it cannot pull a wheelie.
 - A car that drops into a pit usually wedges against the far rim and ends as "stuck", not "fell".
-- Cargo can fall off the bed; nothing counts it.
 - The help line and the stats box overlap in windows narrower than about 800 px.
 - Booster sparks still in flight survive a restart or slider change.
 - No render interpolation between the 60 Hz physics steps, so motion is slightly uneven on 120 Hz displays.
