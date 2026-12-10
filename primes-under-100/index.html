@@ -102,6 +102,14 @@
   .keys button.flash { background: var(--bad-bg); border-color: var(--bad); color: var(--bad); }
   .fb { min-height: 4.6em; font-size: 17px; margin-top: 6px; }
   .fb.good { color: var(--good); } .fb.bad { color: var(--bad); }
+  #pnFb { min-height: 12.5em; margin-top: 16px; }
+  .verdict { font-size: 13px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
+  .verdict.good { color: var(--good); } .verdict.bad { color: var(--bad); }
+  .formula { font: 600 26px ui-monospace, Menlo, monospace; margin: 4px 0 12px; }
+  dl.why { display: grid; grid-template-columns: auto auto; justify-content: center; gap: 5px 14px; margin: 0 0 16px;
+    font-size: 15px; text-align: left; }
+  dl.why dt { color: var(--muted); text-align: right; }
+  dl.why dd { margin: 0; }
   .score { color: var(--muted); font-size: 14px; margin-top: 8px; }
   #rcIn { font: 700 44px ui-monospace, Menlo, monospace; width: 3.2ch; text-align: center; color: var(--fg);
     background: var(--bg); border: 2px solid var(--line); border-radius: 12px; padding: 4px 6px; outline: none; }
@@ -250,6 +258,24 @@ function sevenRule(n) {
     (d % 7 === 0 && n > 70 ? ' Or split it: ' + n + ' = 70 + ' + (n - 70) + '.' : '');
 }
 
+// The same reasoning as explain(), in parts for a laid-out answer: a formula and labelled lines.
+function breakdown(n) {
+  const prime = isPrime(n), rows = [];
+  const formula = prime || n === 1 ? '' : n + ' = ' + factorize(n).join(' × ');
+  if (n === 1) rows.push(['Why', 'a prime has exactly two divisors, 1 has one']);
+  else if (prime) rows.push(['Why', n < 10 ? 'only 1 and ' + n + ' divide it' : '2, 3, 5 and 7 all leave a remainder']);
+  else if (n % 2 === 0) rows.push(['Why', 'it is even']);
+  else if (n % 5 === 0) rows.push(['Why', 'it ends in 5']);
+  else if (n % 3 === 0) rows.push(['Digit sum', (n > 9 ? Math.floor(n / 10) + ' + ' + n % 10 + ' = ' : '') + digitSum(n) + ', divisible by 3']);
+  else {
+    const t = Math.floor(n / 10), u = n % 10;
+    rows.push(['Impostor', 'one of three: 49, 77, 91']);
+    rows.push(['Rule for 7', t + ' − 2 × ' + u + ' = ' + String(t - 2 * u).replace('-', '−') + ', a multiple of 7']);
+    if (n > 70) rows.push(['Or split it', n + ' = 70 + ' + (n - 70)]);
+  }
+  return { prime, formula, rows };
+}
+
 // The numbers a drill draws from.
 function pool(lo, hi, trickyOnly) {
   const out = [];
@@ -295,6 +321,10 @@ const XTests = {
     eq(sevenRule(49), 'Rule for 7: 4 − 2 × 9 = −14, a multiple of 7.', 'seven 49');
     eq(sevenRule(97), 'Rule for 7: 9 − 2 × 7 = −5, not a multiple of 7.', 'seven 97');
     for (let n = 10; n < 100; n++) if (sevenRule(n).includes('not a multiple') !== (n % 7 !== 0)) throw new Error('seven rule ' + n);
+    eq(breakdown(91), { prime: false, formula: '91 = 7 × 13', rows: [['Impostor', 'one of three: 49, 77, 91'], ['Rule for 7', '9 − 2 × 1 = 7, a multiple of 7'], ['Or split it', '91 = 70 + 21']] }, 'breakdown 91');
+    eq(breakdown(51).rows, [['Digit sum', '5 + 1 = 6, divisible by 3']], 'breakdown 51');
+    eq(breakdown(97), { prime: true, formula: '', rows: [['Why', '2, 3, 5 and 7 all leave a remainder']] }, 'breakdown 97');
+    for (let n = 1; n <= 100; n++) { const b = breakdown(n); if (!b.rows.length || b.prime !== isPrime(n)) throw new Error('breakdown ' + n); }
     const t = pool(32, 99, true);
     eq(t.length, 27, 'tricky pool'); eq(t.filter(isPrime).length, 14, 'tricky pool primes');
     eq(pickWeighted([5], {}, 0.5, 5), 5, 'single');
@@ -444,12 +474,17 @@ const XTests = {
     const ok = isPrime(pn.n) === saysPrime;
     rec('pn', pn.n, ok);
     pn.total++; if (ok) { pn.right++; pn.streak++; } else pn.streak = 0;
-    $('pnFb').className = 'fb ' + (ok ? 'good' : 'bad');
-    $('pnFb').textContent = (ok ? 'Yes. ' : 'No. ') + explain(pn.n) + (IMPOSTORS.includes(pn.n) ? ' ' + sevenRule(pn.n) : '');
+    const b = breakdown(pn.n);
+    $('pnFb').className = 'fb';
+    $('pnFb').innerHTML =
+      '<div class="verdict ' + (ok ? 'good' : 'bad') + '">' + (ok ? 'Correct' : 'Wrong') + '</div>' +
+      '<div class="formula">' + (b.formula || pn.n + ' is ' + (b.prime ? '' : 'not ') + 'prime') + '</div>' +
+      '<dl class="why">' + b.rows.map(r => '<dt>' + r[0] + '</dt><dd>' + r[1] + '</dd>').join('') + '</dl>' +
+      (ok ? '' : '<button id="pnGo">Next <kbd>Enter</kbd></button>');
     $('pnScore').textContent = pn.right + ' of ' + pn.total + ' right, streak ' + pn.streak;
     pn.waiting = true;
-    if (ok) pn.timer = setTimeout(pnNext, 900);
-    else $('pnFb').insertAdjacentHTML('beforeend', '<br><button id="pnGo">Next <kbd>Enter</kbd></button>'), $('pnGo').onclick = pnNext;
+    if (ok) pn.timer = setTimeout(pnNext, b.rows.length > 1 ? 2600 : 1000);
+    else $('pnGo').onclick = pnNext;
   }
   $('pnYes').onclick = () => pnAnswer(true);
   $('pnNo').onclick = () => pnAnswer(false);
