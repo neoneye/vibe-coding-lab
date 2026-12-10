@@ -5,7 +5,7 @@ sliders, press Start, and watch it drive itself. Reach 10 with at least one carg
 2016 concept deck: *it's addictive to tweak sliders over and over and see how the new vehicle behaves
 and if it passes the track.*
 
-- **Garage:** 11 sliders. Wheel sizes front and rear, wheel type (smooth, hex, gear, horse carriage, airless tire), motor speed and torque, leg length,
+- **Garage:** 11 sliders. Wheel sizes front and rear, wheel type (smooth, hex, gear, horse carriage, airless tire, continuous track), motor speed and torque, leg length,
   chassis width and height, suspension, cargo, booster fuel.
 - **Run:** Space starts; Enter or a click starts and stops. Hold Space for the booster and use ← → to tilt.
   On a touch screen, hold a finger anywhere on the picture for the booster; Stop is
@@ -20,6 +20,9 @@ and if it passes the track.*
   pull straight and hang the hub up (they turn cyan). The spokes are far softer than a real tire's, so that the
   squeeze is easy to see: a resting car sinks by about a third of the wheel radius. They are made to suit the
   weight of the car, so every car squeezes them about alike.
+- **Continuous track:** one belt of links round both wheels, as on a tank. The wheels run on the belt and drive it
+  by friction; they do not touch the ground. The belt has a little slack, so its upper run sags and its lower run
+  lies on the ground between the wheels. It weighs one and a half times what the two wheels weigh.
 - **Cargo:** the car carries 1 to 6 blocks, and at least one must reach the finish on the bed. During a run the
   line under the score shows how many are still on board. A block counts while it is over the bed, between the
   chassis ends and at most 1.5 m above it. When the last block has been off the bed for 1 s the run ends with "no cargo"; a car that crosses the finish empty is out at 9.

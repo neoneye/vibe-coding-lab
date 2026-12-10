@@ -298,6 +298,7 @@ const WHEEL_TYPES = [
   { name: "gear", friction: 1.4 },
   { name: "horse carriage", friction: 0.75 },  // an iron tyre on wood
   { name: "airless tire", friction: 1.0, airless: true },
+  { name: "continuous track", friction: 1.2, track: true },
 ];
 const SLIDERS = [
   { key: "rearRadius", label: "Rear wheel", min: 3, max: 12, def: 5, show: v => (v / 10).toFixed(1) + " m" },
@@ -338,8 +339,8 @@ const VehicleConfig = {
     const wt = WHEEL_TYPES[v.wheelType];
     const axleY = -h / 2 - leg;
     const wheels = [
-      { x: -wx, y: axleY, r: v.rearRadius / 10, friction: wt.friction, type: wt.name, airless: !!wt.airless },
-      { x: wx, y: axleY, r: v.frontRadius / 10, friction: wt.friction, type: wt.name, airless: !!wt.airless },
+      { x: -wx, y: axleY, r: v.rearRadius / 10, friction: wt.friction, type: wt.name, airless: !!wt.airless, track: !!wt.track },
+      { x: wx, y: axleY, r: v.frontRadius / 10, friction: wt.friction, type: wt.name, airless: !!wt.airless, track: !!wt.track },
     ];
     const posts = [-1, 1].map(sx => ({ x: sx * (w / 2 - 0.1), y: h / 2 + 0.15, hx: 0.1, hy: 0.15 }));
     const legs = wheels.map(wh => ({ x: wh.x, top: -h / 2, bottom: axleY, hw: 0.1 }));
@@ -483,6 +484,56 @@ class AirlessTire {
   }
 }
 
+// Continuous track: one belt of links round both wheels, as on a tank. A link is a small body that cannot turn,
+// held to its two neighbours at a fixed distance. The wheels do not touch the ground: they run on the belt and
+// drive it by friction, where the weight of the car presses it to the ground. The chassis ignores the belt.
+const TRACK = {
+  h: 0.06,       // m: half the thickness of the belt (a link's radius)
+  pitch: 0.15,   // m between links, about
+  slack: 1.01,   // length of the belt, as a fraction of the taut path round the wheels
+  mass: 1.5,     // of the two wheels' mass: what the whole belt weighs. A light belt stretches under a wedged car
+  wheelGrip: 4,  // friction of a wheel on the belt: it must not slip before the belt slips on the ground
+  substeps: 4,
+};
+const TrackBelt = {
+  // The taut path round two wheels, the rear at (0, 0) and the front at (d, 0), as points n equal steps apart.
+  // R0, R1: the radius out to the middle of the belt.
+  path(d, R0, R1, pitch) {
+    const s = (R0 - R1) / d, c = Math.sqrt(1 - s * s), a = Math.atan2(c, s), run = d * c;
+    const parts = [run, 2 * a * R1, run, (2 * Math.PI - 2 * a) * R0], length = parts.reduce((x, y) => x + y, 0);
+    const n = Math.max(12, Math.round(length / pitch)), points = [];
+    for (let i = 0; i < n; i++) {
+      let t = i * length / n, k = 0;
+      while (k < 3 && t > parts[k]) t -= parts[k++];
+      const f = t / parts[k];
+      if (k === 0) points.push({ x: R0 * s + (d + (R1 - R0) * s) * f, y: R0 * c + (R1 - R0) * c * f });  // top run, to the front
+      else if (k === 1) { const th = a - 2 * a * f; points.push({ x: d + R1 * Math.cos(th), y: R1 * Math.sin(th) }); }
+      else if (k === 2) points.push({ x: d + R1 * s + (-d + (R0 - R1) * s) * f, y: -R1 * c + (R1 - R0) * c * f });  // bottom run, back
+      else { const th = -a - (2 * Math.PI - 2 * a) * f; points.push({ x: R0 * Math.cos(th), y: R0 * Math.sin(th) }); }
+    }
+    return { points, length, n };
+  },
+  create(pl, world, wheels, spec) {
+    const [w0, w1] = spec.wheels, c0 = wheels[0].getPosition(), c1 = wheels[1].getPosition();
+    const { points, length, n } = TrackBelt.path(c1.x - c0.x, w0.r + TRACK.h, w1.r + TRACK.h, TRACK.pitch);
+    const m = TRACK.mass * (wheels[0].getMass() + wheels[1].getMass()) / n;
+    const links = points.map(p => {
+      const b = world.createDynamicBody({ position: pl.Vec2(c0.x + p.x, c0.y + p.y), fixedRotation: true });
+      b.createFixture(new pl.Circle(TRACK.h), { density: m / (Math.PI * TRACK.h ** 2), friction: w0.friction,
+        filterCategoryBits: TREAD_BITS[0], filterMaskBits: NOT_TREAD & ~(HUB_BITS[0] | HUB_BITS[1]) });
+      b.setUserData({ kind: "link" });
+      return b;
+    });
+    const step = length / n * TRACK.slack;
+    links.forEach((b, i) => {
+      const next = links[(i + 1) % n];
+      world.createJoint(new pl.DistanceJoint({ frequencyHz: 0, dampingRatio: 0, length: step,
+        localAnchorA: pl.Vec2(0, 0), localAnchorB: pl.Vec2(0, 0) }, b, next)).setLength(step);
+    });
+    return { links, step, h: TRACK.h };
+  },
+};
+
 // Builds the planck world for one level and one slider set. Wheel motors start braked (speed 0):
 // the garage shows the car resting on its suspension; start() releases them.
 function createSim(pl, levelIndex, values, opts = {}) {
@@ -535,7 +586,8 @@ function createSim(pl, levelIndex, values, opts = {}) {
 
   // The car. The run-up is flat at y = 0; lift the chassis so the lower wheel just clears it.
   const x0 = geom.spawnX;
-  const lift = Math.max(...spec.wheels.map(w => w.r - w.y)) + 0.05;
+  const onTrack = spec.wheels[0].track;
+  const lift = Math.max(...spec.wheels.map(w => w.r - w.y)) + 0.05 + (onTrack ? 2 * TRACK.h : 0);
   const chassis = world.createDynamicBody({ position: pl.Vec2(x0, lift) });
   chassis.setUserData({ kind: "chassis" });
   chassis.createFixture(new pl.Box(spec.chassis.w / 2, spec.chassis.h / 2), { density: 20, friction: 0.6, filterMaskBits: NOT_TREAD });
@@ -549,8 +601,8 @@ function createSim(pl, levelIndex, values, opts = {}) {
     const wb = world.createDynamicBody({ position: pl.Vec2(x0 + w.x, lift + w.y) });
     // An airless tire's hub weighs as much as a whole wheel and touches down when the spokes are folded flat.
     const rr = w.airless ? (AIRLESS.hub + 2 * Math.PI / AIRLESS.n) * w.r : w.r;
-    wb.createFixture(new pl.Circle(rr), { density: 6 * (w.r / rr) ** 2, friction: w.friction, filterGroupIndex: -1,
-      filterCategoryBits: w.airless ? RIM_BIT : 1, filterMaskBits: NOT_TREAD });
+    wb.createFixture(new pl.Circle(rr), { density: 6 * (w.r / rr) ** 2, friction: w.track ? TRACK.wheelGrip : w.friction, filterGroupIndex: -1,
+      filterCategoryBits: w.airless ? RIM_BIT : 1, filterMaskBits: w.track ? NOT_TREAD | TREAD_BITS[0] : NOT_TREAD });
     wb.setUserData({ kind: "wheel", type: w.type, r: w.r });
     joints.push(world.createJoint(new pl.WheelJoint({
       enableMotor: true, motorSpeed: 0, maxMotorTorque: spec.motor.torque,
@@ -567,10 +619,12 @@ function createSim(pl, levelIndex, values, opts = {}) {
   const sprung = [chassis, ...cargo].reduce((s, b) => s + b.getMass(), 0);
   const tires = spec.wheels.flatMap((w, i) => w.airless
     ? [new AirlessTire(pl, world, wheels[i], w, i, 10 * (sprung / 2 + wheels[i].getMass()), spec.motor.torque)] : []);
-  const treads = tires.flatMap(t => t.tread);
+  const belt = onTrack ? TrackBelt.create(pl, world, wheels, spec) : null;
+  const treads = belt ? belt.links : tires.flatMap(t => t.tread);
+  const substeps = belt ? TRACK.substeps : tires.length ? AIRLESS.substeps : 1;
   // The track is a line without thickness, and a soft tread could fold round its end at a pit. Give the yellow
-  // band a solid end and underside there, for these tires alone: the other wheels keep the track they always had.
-  if (tires.length) for (const g of geom.gaps) for (const [x, y, side] of [[g.x0, g.y0, -1], [g.x1, g.y1, 1]]) {
+  // band a solid end and underside there, for these tires and the continuous track alone: the other wheels keep the track they always had.
+  if (treads.length) for (const g of geom.gaps) for (const [x, y, side] of [[g.x0, g.y0, -1], [g.x1, g.y1, 1]]) {
     const back = x + side * 2, under = Tracks.groundYAt(geom, back) - BAND;
     ground.createFixture(new pl.Chain([pl.Vec2(x, y), pl.Vec2(x, y - BAND), pl.Vec2(back, under)], false),
       { friction: FRICTION.normal, filterMaskBits: TREAD_BITS[0] | TREAD_BITS[1] | RIM_BIT });
@@ -611,7 +665,7 @@ function createSim(pl, levelIndex, values, opts = {}) {
   const TILT_ACC = 3;    // rad/s² of tilt (torque = TILT_ACC × car inertia): about a quarter turn in 1 s in the air
   const TILT_MAX_W = 2;  // rad/s: no more tilt torque once the chassis spins this fast in the tilt direction
   const sim = {
-    geom, spec, world, chassis, wheels, tires, cargo, planks, seesaws, mass, t: 0,
+    geom, spec, world, chassis, wheels, tires, belt, cargo, planks, seesaws, mass, t: 0,
     get fuel() { return fuel; },
     get running() { return running; },
     get clock() { return clock; },
@@ -627,7 +681,7 @@ function createSim(pl, levelIndex, values, opts = {}) {
     step(input = {}) {
       impact = 0;
       let boosting = false;
-      const n = tires.length ? AIRLESS.substeps : 1;
+      const n = substeps;
       for (let k = 0; k < n; k++) {  // forces last for one step
         if (running && input.boost && fuel > 0) {
           const f = chassis.getWorldVector(pl.Vec2(1, 0));
@@ -890,6 +944,19 @@ const LithiumTests = {
       ok(WHEEL_TYPES[4].airless && WHEEL_TYPES.filter(t => t.airless).length === 1, "airless tire is the fifth");
       ok(s.wheels.every(w => w.type === "horse carriage" && w.friction > 0.6 && w.friction < 0.9), "grips between smooth and hex");
     });
+    test("continuous track: the belt's path goes round both wheels in equal steps", () => {
+      ok(WHEEL_TYPES[5].track && WHEEL_TYPES.filter(t => t.track).length === 1, "continuous track is the sixth");
+      ok(VehicleConfig.toPhysicsSpec({ wheelType: 5 }).wheels.every(w => w.track && !w.airless), "both wheels");
+      for (const [d, R0, R1] of [[2.4, 0.56, 0.56], [1.2, 0.36, 1.26], [4.4, 1.26, 0.36], [1.2, 1.26, 1.26]]) {
+        const { points, length, n } = TrackBelt.path(d, R0, R1, 0.15);
+        ok(points.length === n && Math.abs(length / n - 0.15) < 0.01, `${n} links for ${length}`);
+        points.forEach((p, i) => {
+          const q = points[(i + 1) % n], gap = Math.hypot(q.x - p.x, q.y - p.y);
+          ok(gap <= length / n + 1e-9 && gap > 0.9 * length / n, `step ${i} of ${d},${R0},${R1}: ${gap}`);
+          ok(Math.hypot(p.x, p.y) >= R0 - 1e-9 && Math.hypot(p.x - d, p.y) >= R1 - 1e-9, "outside the wheels");
+        });
+      }
+    });
     test("cargo never overlaps and stays between the posts", () => {
       for (let w = 2; w <= 6; w++) for (let n = 1; n <= 6; n++) {
         const s = VehicleConfig.toPhysicsSpec({ ...VehicleConfig.defaults(), chassisWidth: w, cargo: n });
@@ -1024,6 +1091,27 @@ const LithiumTests = {
       const r = Sim.runHeadless(pl, 0, { ...VehicleConfig.defaults(), wheelType: 4 }, { maxT: 120 });
       ok(r.result === "win", JSON.stringify(r));
     });
+    test("continuous track: it clears level 1, and the belt stays whole and round the wheels", () => {
+      const r = Sim.runHeadless(pl, 0, { ...VehicleConfig.defaults(), wheelType: 5 }, { maxT: 120 });
+      ok(r.result === "win", JSON.stringify(r));
+      for (const extra of [{}, { motorSpeed: 14, motorTorque: 10 }, { rearRadius: 3, frontRadius: 12, suspension: 1 },
+        { chassisWidth: 6, chassisHeight: 5, cargo: 6, rearRadius: 12, frontRadius: 3, motorTorque: 10 }]) {
+        for (const lvl of [0, 1, 3]) {
+          const sim = createSim(pl, lvl, { ...VehicleConfig.defaults(), ...extra, wheelType: 5 }), L = sim.belt.links;
+          ok(sim.tires.length === 0 && L.length >= 12, "a belt, no tires");
+          sim.start();
+          for (let k = 0; k < 600; k++) {
+            sim.step({ boost: k % 120 < 30 });
+            const mid = pl.Vec2.mid(sim.wheels[0].getPosition(), sim.wheels[1].getPosition());
+            L.forEach((b, i) => {
+              const gap = pl.Vec2.distance(b.getPosition(), L[(i + 1) % L.length].getPosition()) / sim.belt.step;
+              ok(gap < 1.15, `level ${lvl + 1} ${JSON.stringify(extra)}: a step stretched to ${gap}`);
+              ok(pl.Vec2.distance(b.getPosition(), mid) < sim.spec.chassis.w, `level ${lvl + 1} ${JSON.stringify(extra)}: a link left the wheels`);
+            });
+          }
+        }
+      }
+    });
     test("every level has a known slider solution", () => {
       ok(SOLUTIONS.length === Tracks.count, "one per level");
       ok(JSON.stringify(VehicleConfig.clamp(SOLUTIONS[0].values)) === JSON.stringify(VehicleConfig.defaults()), "level 1 = defaults");
@@ -1052,7 +1140,7 @@ const LithiumTests = {
       const combos = [lo, hi,
         { ...hi, legLength: 1, chassisWidth: 2, chassisHeight: 1 },
         { ...lo, legLength: 8, chassisWidth: 6, cargo: 6, motorTorque: 10, motorSpeed: 14 },
-        { ...hi, rearRadius: 3, frontRadius: 12, suspension: 1 }];
+        { ...hi, rearRadius: 3, frontRadius: 12, suspension: 1 }, { ...hi, wheelType: 4 }, { ...lo, wheelType: 5 }];
       for (const v of combos) for (const lvl of [1, 3, 6]) {
         const sim = createSim(pl, lvl, v);
         sim.start();
@@ -1256,6 +1344,24 @@ function airlessObject(tire) {
   return { obj: g, sync };
 }
 
+// The belt of a continuous track: one pad from each link to the next, in two shades by turns so that its motion shows.
+function beltObject(belt) {
+  const g = new THREE.Group(), n = belt.links.length;
+  const pads = belt.links.map((_, i) => {
+    const m = polyMesh(rectPts(0, 0, belt.step * 0.44, belt.h), i % 2 ? C.gearRing : C.iron, 1.9);
+    g.add(m);
+    return m;
+  });
+  const sync = () => {
+    for (let i = 0; i < n; i++) {
+      const a = belt.links[i].getPosition(), b = belt.links[(i + 1) % n].getPosition();
+      pads[i].position.x = (a.x + b.x) / 2; pads[i].position.y = (a.y + b.y) / 2;
+      pads[i].rotation.z = Math.atan2(b.y - a.y, b.x - a.x);
+    }
+  };
+  return { obj: g, sync };
+}
+
 function wheelObject(w) {
   const g = new THREE.Group();
   if (w.type === "gear") {
@@ -1332,6 +1438,7 @@ function buildWorld() {
   flameGroup.add(tip);
   world.dynamic.push({ body: sim.chassis, obj: chassisGroup });
   sim.wheels.forEach((b, i) => world.dynamic.push(sim.tires[i] ? airlessObject(sim.tires[i]) : { body: b, obj: wheelObject(spec.wheels[i]) }));
+  if (sim.belt) world.dynamic.push(beltObject(sim.belt));
   sim.cargo.forEach((b, i) => {
     const c = spec.cargo[i];
     world.dynamic.push({ body: b, obj: polyMesh(rectPts(0, 0, c.w / 2, c.h / 2), C.cargo, 1.5) });
