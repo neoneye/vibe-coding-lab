@@ -402,6 +402,29 @@ function checkTyped(item, text) {
   const t = norm(text);
   return !!t && (t === norm(item.name) || item.alts.some(a => norm(a) === t));
 }
+// Edit distance where a swap of two neighbouring letters counts as one slip (Damerau–Levenshtein, restricted).
+function editDistance(a, b) {
+  const m = a.length, n = b.length, d = [];
+  for (let i = 0; i <= m; i++) { d.push([i]); }
+  for (let j = 1; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) {
+    const c = a[i - 1] === b[j - 1] ? 0 : 1;
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + c);
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+  }
+  return d[m][n];
+}
+// How many slips a name forgives: none up to 3 letters (mu, nu, xi, pi are one letter apart), one up to 7, two beyond.
+function slack(name) { return name.length <= 3 ? 0 : name.length <= 7 ? 1 : 2; }
+// 'exact', 'typo' (close enough to this name and not the exact name of another symbol), or '' for wrong.
+function matchTyped(item, text) {
+  const t = norm(text);
+  if (!t) return '';
+  if (checkTyped(item, text)) return 'exact';
+  if (ITEMS.some(o => o !== item && checkTyped(o, text))) return '';
+  const names = [item.name].concat(item.alts).map(norm);
+  return names.some(nm => { const k = slack(nm); return k > 0 && Math.abs(nm.length - t.length) <= k && editDistance(nm, t) <= k; }) ? 'typo' : '';
+}
 
 // Four choices for a question: the answer, up to two look-alikes, the rest from the same group. rnd() gives [0, 1).
 function options(item, rnd) {
@@ -473,6 +496,16 @@ const XTests = {
     eq(checkTyped(BY.forall, 'For every'), true, 'typed for every'); eq(checkTyped(BY.forall, 'exists'), false, 'typed wrong');
     eq(checkTyped(BY.in, 'is an element of'), true, 'typed element'); eq(checkTyped(BY.pm, 'plus-minus'), true, 'typed hyphen');
     eq(checkTyped(BY.nu, ''), false, 'typed empty'); eq(checkTyped(BY.nu, 'the'), false, 'typed filler');
+    eq(editDistance('implies', 'imlies'), 1, 'dist drop'); eq(editDistance('theta', 'tehta'), 1, 'dist swap'); eq(editDistance('abc', 'abc'), 0, 'dist same');
+    eq(matchTyped(BY.implies, 'imlies'), 'typo', 'typo implies'); eq(matchTyped(BY.implies, 'Implies'), 'exact', 'exact implies');
+    eq(matchTyped(BY.lambda, 'lamda'), 'typo', 'typo lambda'); eq(matchTyped(BY.epsilon, 'epslion'), 'typo', 'typo swap');
+    eq(matchTyped(BY.intersection, 'intersecton'), 'typo', 'typo long'); eq(matchTyped(BY.intersection, 'intrsecton'), 'typo', 'two slips');
+    eq(matchTyped(BY.beta, 'zeta'), '', 'another letter'); eq(matchTyped(BY.zeta, 'beta'), '', 'another letter 2');
+    eq(matchTyped(BY.nu, 'mu'), '', 'short exact only'); eq(matchTyped(BY.psi, 'phi'), '', 'psi phi'); eq(matchTyped(BY.eta, 'eat'), '', 'short no slack');
+    eq(matchTyped(BY.subseteq, 'subset'), '', 'other symbol'); eq(matchTyped(BY.union, 'intersection'), '', 'far');
+    eq(matchTyped(BY.implies, ''), '', 'empty'); eq(matchTyped(BY.implies, 'xyz'), '', 'nonsense');
+    // a typo is never accepted when it is the exact name of a different symbol
+    for (const a of ITEMS) for (const b of ITEMS) if (a !== b && !checkTyped(a, b.name) && matchTyped(a, b.name)) throw new Error(b.name + ' accepted for ' + a.id);
     let seed = 1; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
     for (const it of ITEMS) for (let k = 0; k < 5; k++) {
       const o = options(it, rnd);
@@ -561,7 +594,7 @@ const XTests = {
   const HELP = {
     name: 'Pick the name of the symbol, with the mouse or keys <kbd>1</kbd> to <kbd>4</kbd>. The wrong choices include its look-alikes.',
     find: 'Pick the symbol that goes with the name, with the mouse or keys <kbd>1</kbd> to <kbd>4</kbd>.',
-    type: 'Type the name and press <kbd>Enter</kbd>. Capitals and “the” do not matter, and common other names count: “for every” for ∀, “del” for ∇, “sum” for Σ.',
+    type: 'Type the name and press <kbd>Enter</kbd>. Capitals and “the” do not matter, a small typo is forgiven (and pointed out), and common other names count: “for every” for ∀, “del” for ∇, “sum” for Σ.',
   };
   const D = { mode: '', cur: null, opts: [], waiting: false, timer: 0, score: { name: [0, 0, 0], find: [0, 0, 0], type: [0, 0, 0] } };
   function startMode(m) {
@@ -597,12 +630,13 @@ const XTests = {
     if (keep === true && v) v.textContent = 'Last answer: correct';
     else $('fb').innerHTML = '';
   }
-  function finish(ok, gave) {
+  function finish(ok, gave, typo) {
     const it = D.cur, s = D.score[D.mode];
     rec(MODES[D.mode], it.id, ok);
     s[1]++; if (ok) { s[0]++; s[2]++; } else s[2] = 0;
     const rows = [];
     if (!ok && gave) rows.push(['You answered', gave]);
+    if (ok && typo) rows.push(['Spelling', 'you typed “' + gave + '”; it is “' + it.name + '”']);
     rows.push(['Used for', it.use]);
     if (it.up) rows.push(['Capital', '<span class="sym">' + it.up + '</span>' + (BY[it.id[0].toUpperCase() + it.id.slice(1)] ? '' : ', which looks Latin and is not used')]);
     if (it.ex) rows.push(['Example', '<span class="sym">' + it.ex + '</span>'], ['Read', '“' + it.say + '”']);
@@ -633,7 +667,8 @@ const XTests = {
     if (D.waiting) { clearTimeout(D.timer); ask(); return; }
     const v = $('typeIn').value;
     if (!v.trim()) return;
-    finish(checkTyped(D.cur, v), esc(v.trim()));
+    const mt = matchTyped(D.cur, v);
+    finish(!!mt, esc(v.trim()), mt === 'typo');
     $('typeIn').select();
   });
   addEventListener('keydown', e => {
