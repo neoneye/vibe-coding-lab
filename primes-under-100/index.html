@@ -117,6 +117,18 @@
   #rcPrompt { font-size: 18px; margin-bottom: 10px; }
   #rcChain { justify-content: center; min-height: 36px; margin-top: 16px; }
   #trouble .chips .chip { font-size: 15px; }
+  #heat { display: grid; grid-template-columns: repeat(10, 1fr); gap: 5px; margin: 14px 0 12px; }
+  .hcell { aspect-ratio: 1; border-radius: 8px; background: var(--cell); display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 1px; min-width: 0; user-select: none; }
+  .hcell .num { font: 600 clamp(13px, 3.3vw, 22px) ui-monospace, Menlo, monospace; line-height: 1.1; }
+  .hcell .cnt { font: clamp(8px, 1.6vw, 11.5px) ui-monospace, Menlo, monospace; line-height: 1.1; min-height: 1.1em; opacity: .85; }
+  .hcell.none .num { color: var(--muted); opacity: .6; }
+  .hcell.pr, .sw.pr { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--fg) 65%, transparent); }
+  .legend { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; color: var(--muted); font-size: 14px; }
+  .legend .ramp { width: 130px; height: 14px; border-radius: 4px; }
+  .legend .key { display: inline-flex; align-items: center; gap: 6px; margin-left: 12px; }
+  .legend .sw { width: 16px; height: 16px; border-radius: 4px; background: var(--cell); display: inline-block; }
+  #heatInfo { min-height: 4.6em; }
 </style>
 </head>
 <body>
@@ -127,6 +139,7 @@
     <button data-tab="prime">Prime or not</button>
     <button data-tab="factor">Factorise</button>
     <button data-tab="recite">Recite</button>
+    <button data-tab="progress">Progress</button>
   </nav>
 </div></header>
 
@@ -166,7 +179,6 @@
   </table>
   <p>The count per decade from the 30s on is 2, 3, 2, 2, 3, 2, 1. The endings repeat every 30: the 30s and 60s both have <b class="m">1</b> and <b class="m">7</b>, the 50s and 80s both have <b class="m">3</b> and <b class="m">9</b>, and the 40s and 70s both start <b class="m">1</b>, <b class="m">3</b> and then lose one number to 7 (49 in the 40s, 77 in the 70s).</p>
 
-  <div id="trouble"></div>
 </section>
 
 <section id="tab-prime" hidden>
@@ -216,6 +228,24 @@
     <div class="keys"><button id="rcAgain">Start over</button></div>
   </div>
   <p class="muted">Type the primes in order, upwards or backwards from 97. No Enter needed: a right answer moves on by itself. After a wrong one you stay on the same prime and try again; the second miss shows the answer. A prime you missed turns red in the row.</p>
+</section>
+
+<section id="tab-progress" hidden>
+  <p id="heatSum"></p>
+  <div class="opts" id="heatKind">
+    <label><input type="radio" name="hk" value="all" checked> All drills</label>
+    <label><input type="radio" name="hk" value="pn"> Prime or not</label>
+    <label><input type="radio" name="hk" value="fx"> Factorise</label>
+    <label><input type="radio" name="hk" value="rc"> Recite</label>
+  </div>
+  <div id="heat"></div>
+  <div class="legend">
+    <span>struggling</span><span class="ramp" id="heatRamp"></span><span>doing well</span>
+    <span class="key"><i class="sw none"></i> not asked yet</span>
+    <span class="key"><i class="sw pr"></i> prime</span>
+  </div>
+  <p id="heatInfo" class="muted">Each cell shows right answers out of times asked. The colour is the share you got right: red at half or less, teal at all of them. It is faint after one or two answers and full after five. Point at a number for the detail.</p>
+  <div id="trouble"></div>
 </section>
 
 </main>
@@ -276,6 +306,22 @@ function breakdown(n) {
   return { prime, formula, rows };
 }
 
+// Heatmap: right and wrong answers for one number, summed over the given stat tables.
+function tally(tables, n) {
+  let r = 0, w = 0;
+  for (const t of tables) { const e = t[n]; if (e) { r += e.r; w += e.w; } }
+  return { r, w, total: r + w, acc: r + w ? r / (r + w) : null };
+}
+// Colour for a share of right answers: red at 50 % or less, amber at 75 %, teal at 100 %.
+// Faint after one answer, full after five.
+function heatColor(acc, total) {
+  const stops = [[229, 83, 75], [217, 164, 65], [47, 184, 168]];
+  const t = Math.max(0, Math.min(1, (acc - 0.5) / 0.5)) * 2, i = t >= 1 ? 1 : 0, f = t - i;
+  const c = stops[i].map((v, k) => Math.round(v + (stops[i + 1][k] - v) * f));
+  const a = 0.3 + 0.6 * Math.min(1, total / 5);
+  return 'rgba(' + c.join(', ') + ', ' + a.toFixed(2) + ')';
+}
+
 // The numbers a drill draws from.
 function pool(lo, hi, trickyOnly) {
   const out = [];
@@ -325,6 +371,11 @@ const XTests = {
     eq(breakdown(51).rows, [['Digit sum', '5 + 1 = 6, divisible by 3']], 'breakdown 51');
     eq(breakdown(97), { prime: true, formula: '', rows: [['Why', '2, 3, 5 and 7 all leave a remainder']] }, 'breakdown 97');
     for (let n = 1; n <= 100; n++) { const b = breakdown(n); if (!b.rows.length || b.prime !== isPrime(n)) throw new Error('breakdown ' + n); }
+    eq(tally([{ 7: { r: 2, w: 1, s: 0 } }, { 7: { r: 1, w: 0, s: 1 } }, {}], 7), { r: 3, w: 1, total: 4, acc: 0.75 }, 'tally');
+    eq(tally([{}], 7).acc, null, 'tally unseen');
+    eq(heatColor(1, 5), 'rgba(47, 184, 168, 0.90)', 'heat good');
+    eq(heatColor(0.75, 5), 'rgba(217, 164, 65, 0.90)', 'heat mid');
+    eq(heatColor(0.2, 1), 'rgba(229, 83, 75, 0.42)', 'heat bad');
     const t = pool(32, 99, true);
     eq(t.length, 27, 'tricky pool'); eq(t.filter(isPrime).length, 14, 'tricky pool primes');
     eq(pickWeighted([5], {}, 0.5, 5), 5, 'single');
@@ -354,7 +405,7 @@ const XTests = {
   const lo = () => S.opt.low ? 2 : 32;
 
   // ---------- tabs ----------
-  const TABS = ['chart', 'prime', 'factor', 'recite'];
+  const TABS = ['chart', 'prime', 'factor', 'recite', 'progress'];
   let tab = 'chart';
   function show(t) {
     if (!TABS.includes(t)) t = 'chart';
@@ -416,7 +467,46 @@ const XTests = {
   $('optFac').addEventListener('change', () => { S.opt.fac = $('optFac').checked; save(); facSync(); });
   facSync();
 
+  // ---------- progress heatmap ----------
+  const KIND = { pn: 'prime or not', fx: 'factorise', rc: 'recite' };
+  const heat = $('heat');
+  for (let n = 1; n <= 100; n++) {
+    const c = document.createElement('div');
+    c.className = 'hcell none' + (isPrime(n) ? ' pr' : '');
+    c.dataset.n = n;
+    c.innerHTML = '<span class="num">' + n + '</span><span class="cnt"></span>';
+    heat.appendChild(c);
+  }
+  $('heatRamp').style.background = 'linear-gradient(90deg, ' + [0.5, 0.75, 1].map(a => heatColor(a, 5)).join(', ') + ')';
+  const heatKind = () => document.querySelector('input[name="hk"]:checked').value;
+  const heatTables = () => heatKind() === 'all' ? [S.pn, S.fx, S.rc] : [S[heatKind()]];
+  function renderHeat() {
+    const tables = heatTables();
+    let seen = 0, r = 0, w = 0;
+    for (const c of heat.children) {
+      const t = tally(tables, +c.dataset.n);
+      c.classList.toggle('none', !t.total);
+      c.style.background = t.total ? heatColor(t.acc, t.total) : '';
+      c.lastChild.textContent = t.total ? t.r + '/' + t.total : '';
+      if (t.total) { seen++; r += t.r; w += t.w; }
+    }
+    $('heatSum').textContent = seen
+      ? 'Asked ' + (r + w) + ' times over ' + seen + ' different numbers, ' + Math.round(100 * r / (r + w)) + ' % right.'
+      : 'Nothing answered yet. Do a few rounds of the drills and come back.';
+  }
+  function heatDetail(e) {
+    const c = e.target.closest('.hcell'); if (!c) return;
+    const n = +c.dataset.n, parts = [];
+    for (const k in KIND) { const t = tally([S[k]], n); if (t.total) parts.push(KIND[k] + ' ' + t.r + ' of ' + t.total); }
+    $('heatInfo').textContent = n + (isPrime(n) ? ' (prime)' : n > 1 ? ' = ' + factorize(n).join(' × ') : '') + ': ' +
+      (parts.length ? 'right in ' + parts.join(', ') + '.' : 'not asked yet.');
+  }
+  heat.addEventListener('pointerover', heatDetail);
+  heat.addEventListener('click', heatDetail);
+  $('heatKind').addEventListener('change', renderHeat);
+
   function renderTrouble() {
+    renderHeat();
     const rows = [];
     for (let n = 1; n <= 100; n++) {
       let w = 0, shaky = false;
