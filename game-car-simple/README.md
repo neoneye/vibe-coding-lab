@@ -32,6 +32,13 @@ and if it passes the track.*
     the ground; a drop of half a metre is enough. The blast pushes everything within 2.5 m and sets off the
     TNT blocks within 1.5 m a moment later. The default car on level 1 never knocks a block harder than 0.5 m/s.
     Nothing goes off in the garage.
+    A blast does damage. To the car: the chassis snaps in two under a block that goes off on its bed, and within
+    0.8 to 1.3 m of the block (more for a bigger block) a wheel comes off, a post is blown off, and the belt of a
+    continuous track parts. A broken chassis has no booster and no tilt. To the level: the blast digs a crater
+    into the yellow band, deeper for a bigger block and a block nearer the track; where it goes through the band
+    there is a hole, which the car can fall into. One small block on the bed of the default car leaves a dent,
+    four blocks a hole wider than the car. Planks of the rope bridge near a blast are gone. Seesaws and the end
+    walls are not harmed. After a blast the wreck keeps moving while the result shows.
   - *Ice* (pale blue) melts while the car drives: every block loses 8 mm of width and of height per second, so
     the six blocks last 21, 46, 59, 34, 34 and 28 s. It is slippery too.
 - **Levels:** Bumps, Steep places, Pitfalls, Rope bridge, Friction varies, Seesaws, Seesaws timed. Pick any. The list shows which

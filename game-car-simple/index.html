@@ -158,13 +158,9 @@ const Tracks = {
 
   build(i) {
     const L = LEVELS[i];
-    const segments = [], runs = [], gaps = [], bridges = [], seesaws = [];
-    let cur = null, x = 0, y = 0;
-    const addSeg = (x0, y0, x1, y1, kind) => {
-      segments.push({ x0, y0, x1, y1, kind });
-      if (!cur || cur.kind !== kind) { cur = { kind, points: [{ x: x0, y: y0 }] }; runs.push(cur); }
-      cur.points.push({ x: x1, y: y1 });
-    };
+    const segments = [], gaps = [], bridges = [], seesaws = [];
+    let x = 0, y = 0;
+    const addSeg = (x0, y0, x1, y1, kind) => { segments.push({ x0, y0, x1, y1, kind }); };
     addSeg(-RUNUP, 0, 0, 0, "normal");
     for (const e of L.slopes) {
       if (typeof e === "object" && (e.gap || e.bridge)) {
@@ -172,7 +168,7 @@ const Tracks = {
         const drop = e.gap ? (e.drop ?? 0.3) : 0;
         if (e.gap) gaps.push({ x0: x, x1: x + w, y0: y, y1: y - drop });
         else bridges.push({ x0: x, x1: x + w, y0: y, y1: y, sag: e.sag ?? 0.06 });
-        x += w; y -= drop; cur = null;
+        x += w; y -= drop;
         continue;
       }
       if (typeof e === "object" && e.seesaw) {  // stands on flat ground
@@ -194,7 +190,7 @@ const Tracks = {
       { x0: x + RUNOUT, y0: y, x1: x + RUNOUT, y1: y + WALL_H },
     ];
     const minY = Math.min(...segments.map(s => Math.min(s.y0, s.y1)));
-    return { name: L.name, segments, runs, gaps, bridges, seesaws, walls,
+    return { name: L.name, segments, runs: Tracks.runsOf(segments), gaps, bridges, seesaws, walls,
       spawnX: -RUNUP / 2, scoreStartX: 0, scoreEndX, endX: x + RUNOUT, minY };
   },
 
@@ -243,6 +239,50 @@ const Tracks = {
       out.push({ x: pts[j].x + (pts[j + 1].x - pts[j].x) * f, y: pts[j].y + (pts[j + 1].y - pts[j].y) * f });
     }
     return out;
+  },
+
+  // The surface as polylines: one per unbroken stretch of one kind.
+  runsOf(segments) {
+    const runs = [];
+    let cur = null, last = null;
+    for (const s of segments) {
+      if (!cur || cur.kind !== s.kind || Math.abs(last.x1 - s.x0) > 1e-9 || Math.abs(last.y1 - s.y0) > 1e-9) {
+        cur = { kind: s.kind, points: [{ x: s.x0, y: s.y0 }] };
+        runs.push(cur);
+      }
+      cur.points.push({ x: s.x1, y: s.y1 });
+      last = s;
+    }
+    return runs;
+  },
+  // Underside of the band at the two ends of a segment: BAND below, until a blast has dug into it.
+  under(s) { return [s.b0 ?? s.y0 - BAND, s.b1 ?? s.y1 - BAND]; },
+  // A blast digs a crater into the band: `depth` deep under cx, shallower to the sides (a parabola), nothing
+  // beyond halfW. Where less than 8 cm of band is left it is a hole, listed in geom.gaps like a pit.
+  // Changes geom.segments, runs and gaps. Returns the new holes.
+  carve(geom, cx, halfW, depth) {
+    const out = [], holes = [];
+    let hole = null;
+    for (const s of geom.segments) {
+      if (s.x1 <= cx - halfW || s.x0 >= cx + halfW || depth <= 0) { out.push(s); continue; }
+      const n = Math.max(1, Math.ceil((s.x1 - s.x0) / 0.12 - 1e-9)), [b0, b1] = Tracks.under(s);
+      const pts = [];
+      for (let i = 0; i <= n; i++) {
+        const f = i / n, x = s.x0 + (s.x1 - s.x0) * f, top = s.y0 + (s.y1 - s.y0) * f, bot = b0 + (b1 - b0) * f;
+        const y = top - depth * Math.max(0, 1 - ((x - cx) / halfW) ** 2);
+        pts.push({ x, y, top, bot, open: y < bot + 0.08 });
+      }
+      for (let i = 0; i < n; i++) {
+        const a = pts[i], b = pts[i + 1];
+        if (!a.open && !b.open) { out.push({ x0: a.x, y0: a.y, x1: b.x, y1: b.y, kind: s.kind, b0: a.bot, b1: b.bot }); continue; }
+        if (hole && Math.abs(hole.x1 - a.x) < 1e-9) { hole.x1 = b.x; hole.y1 = b.top; }
+        else { hole = { x0: a.x, y0: a.top, x1: b.x, y1: b.top, blasted: true }; holes.push(hole); }
+      }
+    }
+    geom.segments = out;
+    geom.runs = Tracks.runsOf(out);
+    geom.gaps.push(...holes);
+    return holes;
   },
 
   // Track surface height under x. Over a gap or bridge: the lower rim. Outside the track: nearest end.
@@ -312,9 +352,17 @@ const TNT = {
   knock: 3,     // m/s
   reach: 2.5,   // m: how far the blast pushes
   kick: 400,    // N·s per m² of block, at the block; less with distance, none at `reach`
-  fling: 12,    // m/s: no body is thrown faster than this (the links of a track are light)
+  fling: 12,    // m/s: no blast throws a body faster than this (the links of a track are light),
+  most: 25,     // m/s: and a row of blasts none faster than this
   chain: 1.5,   // m: other TNT blocks this near go off too,
   fuse: 0.1,    // s later
+  // Damage. A block's size is the side of a square as big: 0.24 to 0.57 m.
+  wreck: [0.4, 1.6],    // m: what breaks on the car within 0.4 + 1.6 × size: a wheel comes off, a post, the belt of a track,
+                        // a plank of a bridge. The chassis snaps in two under a block that goes off on its bed.
+  crater: [0.8, 1.5],   // m: half the width of the crater in the track is 0.8 + 1.5 × size
+  dig: [0.25, 0.9],     // m: its depth is 0.25 + 0.9 × size for a block 2 m above the track (on the bed of the default car),
+  high: 4,              // less the higher it is, and nothing from this height (m) up;
+  near: [0.6, 2],       // a block that goes off within 0.6 m of the track digs twice as deep: that is a hole
 };
 // Ice melts while the car drives: every side of a block comes in at the same rate, so small blocks go first.
 // The six blocks last 21, 46, 59, 34, 34 and 28 s on a chassis they fit on.
@@ -549,12 +597,13 @@ const TrackBelt = {
       return b;
     });
     const step = length / n * TRACK.slack;
-    links.forEach((b, i) => {
-      const next = links[(i + 1) % n];
-      world.createJoint(new pl.DistanceJoint({ frequencyHz: 0, dampingRatio: 0, length: step,
-        localAnchorA: pl.Vec2(0, 0), localAnchorB: pl.Vec2(0, 0) }, b, next)).setLength(step);
+    const joints = links.map((b, i) => {
+      const j = world.createJoint(new pl.DistanceJoint({ frequencyHz: 0, dampingRatio: 0, length: step,
+        localAnchorA: pl.Vec2(0, 0), localAnchorB: pl.Vec2(0, 0) }, b, links[(i + 1) % n]));
+      j.setLength(step);
+      return j;
     });
-    return { links, step, h: TRACK.h };
+    return { links, joints, step, h: TRACK.h };  // joints[i] holds link i to the next: null where a blast has parted the belt
   },
 };
 
@@ -567,9 +616,12 @@ function createSim(pl, levelIndex, values, opts = {}) {
 
   const ground = world.createBody({ type: "static" });
   ground.setUserData({ kind: "ground" });
-  for (const run of geom.runs) {
-    ground.createFixture(new pl.Chain(run.points.map(p => pl.Vec2(p.x, p.y)), false), { friction: FRICTION[run.kind] });
-  }
+  let runFixtures = [];
+  const layTrack = () => {  // again after a blast has dug into it
+    for (const f of runFixtures) ground.destroyFixture(f);
+    runFixtures = geom.runs.map(run => ground.createFixture(new pl.Chain(run.points.map(p => pl.Vec2(p.x, p.y)), false), { friction: FRICTION[run.kind] }));
+  };
+  layTrack();
   for (const wl of geom.walls) ground.createFixture(new pl.Edge(pl.Vec2(wl.x0, wl.y0), pl.Vec2(wl.x1, wl.y1)), { friction: 0.5 });
 
   const planks = [];
@@ -581,7 +633,7 @@ function createSim(pl, levelIndex, values, opts = {}) {
       const len = Math.hypot(p1.x - p0.x, p1.y - p0.y);
       const body = world.createDynamicBody({ position: pl.Vec2((p0.x + p1.x) / 2, (p0.y + p1.y) / 2), angle: Math.atan2(p1.y - p0.y, p1.x - p0.x) });
       body.createFixture(new pl.Box(len / 2, 0.1, pl.Vec2(0, -0.1), 0), { density: 20, friction: 0.9 });
-      body.setUserData({ kind: "plank", len });
+      body.setUserData({ kind: "plank", len, gone: false });
       world.createJoint(new pl.RevoluteJoint({}, prev, body, pl.Vec2(p0.x, p0.y)));
       prev = body;
       planks.push(body);
@@ -614,12 +666,28 @@ function createSim(pl, levelIndex, values, opts = {}) {
   const lift = Math.max(...spec.wheels.map(w => w.r - w.y)) + 0.05 + (onTrack ? 2 * TRACK.h : 0);
   const chassis = world.createDynamicBody({ position: pl.Vec2(x0, lift) });
   chassis.setUserData({ kind: "chassis" });
-  chassis.createFixture(new pl.Box(spec.chassis.w / 2, spec.chassis.h / 2), { density: 20, friction: 0.6, filterMaskBits: NOT_TREAD });
-  for (const p of spec.posts) chassis.createFixture(new pl.Box(p.hx, p.hy, pl.Vec2(p.x, p.y), 0), { density: 20, friction: 0.6, filterMaskBits: NOT_TREAD });
-  // Legs add mass but never collide (filterMaskBits 0); they are drawn to the axle.
-  for (const l of spec.legs) {
-    chassis.createFixture(new pl.Box(l.hw, (l.top - l.bottom) / 2, pl.Vec2(l.x, (l.top + l.bottom) / 2), 0), { density: 10, filterMaskBits: 0 });
-  }
+  // The hull: the parts the chassis is in. One, until TNT breaks it: then the bed is in two, and a post that is
+  // blown off is a part of its own. Every part keeps the chassis's coordinates, so its pieces stay where the spec
+  // puts them. A part has a stretch of bed (x0 to x1) or none, posts and legs.
+  const hw = spec.chassis.w / 2;
+  const fitPart = part => {
+    for (let f = part.body.getFixtureList(); f;) { const next = f.getNext(); part.body.destroyFixture(f); f = next; }
+    const solid = { density: 20, friction: 0.6, filterMaskBits: NOT_TREAD };
+    if (part.x1 > part.x0) part.body.createFixture(new pl.Box((part.x1 - part.x0) / 2, spec.chassis.h / 2, pl.Vec2((part.x0 + part.x1) / 2, 0), 0), solid);
+    for (const p of part.posts) part.body.createFixture(new pl.Box(p.hx, p.hy, pl.Vec2(p.x, p.y), 0), solid);
+    // Legs add mass but never collide (filterMaskBits 0); they are drawn to the axle.
+    for (const l of part.legs) part.body.createFixture(new pl.Box(l.hw, (l.top - l.bottom) / 2, pl.Vec2(l.x, (l.top + l.bottom) / 2), 0), { density: 10, filterMaskBits: 0 });
+  };
+  const hull = [{ body: chassis, x0: -hw, x1: hw, posts: [...spec.posts], legs: [...spec.legs] }];
+  fitPart(hull[0]);
+  const splitOff = part => {  // a new part, moving as the chassis does
+    part.body = world.createDynamicBody({ position: chassis.getPosition(), angle: chassis.getAngle(),
+      linearVelocity: chassis.getLinearVelocity(), angularVelocity: chassis.getAngularVelocity() });
+    part.body.setUserData({ kind: "chassis" });
+    fitPart(part);
+    hull.push(part);
+    return part;
+  };
   const wheels = [], joints = [];
   for (const w of spec.wheels) {
     const wb = world.createDynamicBody({ position: pl.Vec2(x0 + w.x, lift + w.y) });
@@ -631,7 +699,8 @@ function createSim(pl, levelIndex, values, opts = {}) {
     joints.push(world.createJoint(new pl.WheelJoint({
       enableMotor: true, motorSpeed: 0, maxMotorTorque: spec.motor.torque,
       frequencyHz: spec.spring.hz, dampingRatio: spec.spring.damping,
-    }, chassis, wb, wb.getPosition(), pl.Vec2(0, 1))));
+      localAnchorA: pl.Vec2(w.x, w.y), localAnchorB: pl.Vec2(0, 0), localAxisA: pl.Vec2(0, 1),
+    }, chassis, wb)));
     wheels.push(wb);
   }
   const cargo = spec.cargo.map(c => {
@@ -656,6 +725,63 @@ function createSim(pl, levelIndex, values, opts = {}) {
     ground.createFixture(new pl.Chain([pl.Vec2(x, y), pl.Vec2(x, y - BAND), pl.Vec2(back, under)], false),
       { friction: FRICTION.normal, filterMaskBits: TREAD_BITS[0] | TREAD_BITS[1] | RIM_BIT });
   }
+  // What a blast breaks. `damage` counts the changes, so that the picture knows when to draw the car and track anew.
+  let damage = 0, motorOn = 0, bedL = -hw, bedR = hw;
+  const wreck = at => {
+    const p = pl.Vec2(at.x, at.y), reach = TNT.wreck[0] + TNT.wreck[1] * at.size;
+    const l = chassis.getLocalPoint(p);
+    // The chassis snaps where a block goes off on its bed, but not at its very ends. Once.
+    if (hull[0].x0 === -hw && hull[0].x1 === hw && Math.abs(l.x) < hw && l.y > 0 && l.y < spec.chassis.h / 2 + 1) {
+      const cut = Math.max(-hw + 0.5, Math.min(hw - 0.5, l.x)), part = hull[0];
+      const far = { x0: cut + 0.04, x1: hw, posts: part.posts.filter(q => q.x > cut), legs: part.legs.filter(q => q.x > cut) };
+      part.x1 = cut - 0.04; part.posts = part.posts.filter(q => q.x <= cut); part.legs = part.legs.filter(q => q.x <= cut);
+      fitPart(part);
+      splitOff(far);
+      spec.wheels.forEach((w, i) => {  // a wheel goes with its leg
+        if (w.x <= cut || !joints[i]) return;
+        world.destroyJoint(joints[i]);
+        joints[i] = world.createJoint(new pl.WheelJoint({
+          enableMotor: true, motorSpeed: motorOn, maxMotorTorque: spec.motor.torque,
+          frequencyHz: spec.spring.hz, dampingRatio: spec.spring.damping,
+          localAnchorA: pl.Vec2(w.x, w.y), localAnchorB: pl.Vec2(0, 0), localAxisA: pl.Vec2(0, 1),
+        }, far.body, wheels[i]));
+      });
+      bedR = part.x1;
+      damage++;
+    }
+    wheels.forEach((wb, i) => {
+      if (!joints[i] || pl.Vec2.distance(wb.getPosition(), p) > reach + 0.3 * spec.wheels[i].r) return;
+      world.destroyJoint(joints[i]);
+      joints[i] = null;
+      damage++;
+    });
+    for (const part of [...hull]) for (const post of [...part.posts]) {
+      if (part.x1 <= part.x0 || pl.Vec2.distance(part.body.getWorldPoint(pl.Vec2(post.x, post.y)), p) > reach) continue;
+      part.posts = part.posts.filter(q => q !== post);
+      fitPart(part);
+      const piece = { x0: 0, x1: 0, posts: [post], legs: [] }, from = part.body;
+      splitOff(piece);
+      piece.body.setTransform(from.getPosition(), from.getAngle());
+      piece.body.setLinearVelocity(from.getLinearVelocity());
+      damage++;
+    }
+    if (belt) {
+      let best = -1, d = reach;
+      belt.links.forEach((b, i) => { const e = pl.Vec2.distance(b.getPosition(), p); if (e < d && belt.joints[i]) { d = e; best = i; } });
+      if (best >= 0) { world.destroyJoint(belt.joints[best]); belt.joints[best] = null; damage++; }
+    }
+    for (const b of planks) {
+      if (b.getUserData().gone || pl.Vec2.distance(b.getPosition(), p) > reach) continue;
+      b.getUserData().gone = true;
+      world.destroyBody(b);
+      damage++;
+    }
+    // The crater in the track.
+    const height = Math.max(0, at.y - Tracks.groundYAt(geom, at.x));
+    const depth = (TNT.dig[0] + TNT.dig[1] * at.size) * Math.max(0, 1 - height / TNT.high) / (1 - 2 / TNT.high) * (height < TNT.near[0] ? TNT.near[1] : 1);
+    const before = geom.segments.length, holes = Tracks.carve(geom, at.x, TNT.crater[0] + TNT.crater[1] * at.size, depth);
+    if (geom.segments.length !== before || holes.length) { layTrack(); damage++; }
+  };
   const mass = [chassis, ...wheels, ...cargo, ...treads].reduce((s, b) => s + b.getMass(), 0);
   // Rotational inertia of the whole car about the chassis origin, so tilt turns big and small cars alike.
   const inertia = [chassis, ...wheels, ...cargo, ...treads].reduce((s, b) => {
@@ -696,19 +822,26 @@ function createSim(pl, levelIndex, values, opts = {}) {
       if (-((vb.x - va.x) * wm.normal.x + (vb.y - va.y) * wm.normal.y) > TNT.knock) for (const l of hit) l.fuse = 0;
     }
   });
-  let blasts = [];  // of the last step: where, and how big the block was (m)
+  let blasts = [], blasted = 0;  // of the last step: where, and how big the block was (m); and how many in all
   const explode = item => {
     const p = item.body.getPosition(), at = { x: p.x, y: p.y, size: Math.sqrt(item.w * item.h) }, push = TNT.kick * item.w * item.h;
     item.gone = true;
     world.destroyBody(item.body);
-    for (const b of [chassis, ...wheels, ...treads, ...load.filter(l => !l.gone).map(l => l.body)]) {
+    for (const b of [...hull.map(h => h.body), ...wheels, ...treads, ...load.filter(l => !l.gone).map(l => l.body)]) {
       const c = b.getWorldCenter(), dx = c.x - at.x, dy = c.y - at.y, d = Math.hypot(dx, dy);
       if (d >= TNT.reach) continue;
-      const f = (1 - d / TNT.reach) * Math.min(push, b.getMass() * TNT.fling);
-      b.applyLinearImpulse(d > 1e-6 ? pl.Vec2(dx / d * f, dy / d * f) : pl.Vec2(0, f), c, true);
+      const dv = (1 - d / TNT.reach) * Math.min(push / b.getMass(), TNT.fling), v = b.getLinearVelocity();
+      let vx = v.x + (d > 1e-6 ? dx / d * dv : 0), vy = v.y + (d > 1e-6 ? dy / d * dv : dv);
+      // Several blasts in a row do not add up without end.
+      const fast = Math.hypot(vx, vy), most = Math.max(TNT.most, v.length());
+      if (fast > most) { vx *= most / fast; vy *= most / fast; }
+      b.setLinearVelocity(pl.Vec2(vx, vy));
+      b.setAwake(true);
     }
     for (const l of load) if (!l.gone && l.fuse < 0 && pl.Vec2.distance(l.body.getPosition(), pl.Vec2(at.x, at.y)) < TNT.chain) l.fuse = TNT.fuse;
     blasts.push(at);
+    blasted++;
+    wreck(at);
   };
   let steps = 0;
   const tendCargo = () => {
@@ -737,31 +870,34 @@ function createSim(pl, levelIndex, values, opts = {}) {
   const TILT_ACC = 3;    // rad/s² of tilt (torque = TILT_ACC × car inertia): about a quarter turn in 1 s in the air
   const TILT_MAX_W = 2;  // rad/s: no more tilt torque once the chassis spins this fast in the tilt direction
   const sim = {
-    geom, spec, world, chassis, wheels, tires, belt, cargo, load, planks, seesaws, mass, t: 0,
+    geom, spec, world, chassis, hull, wheels, joints, tires, belt, cargo, load,
+    get damage() { return damage; },
+    get blasted() { return blasted; }, planks, seesaws, mass, t: 0,
     get fuel() { return fuel; },
     get running() { return running; },
     get clock() { return clock; },
     start() {
       running = true;
-      const speed = opts.motorSpeed ?? spec.motor.speed;
-      for (const j of joints) j.setMotorSpeed(-speed);  // negative = clockwise = drive right
+      motorOn = -(opts.motorSpeed ?? spec.motor.speed);  // negative = clockwise = drive right
+      for (const j of joints) if (j) j.setMotorSpeed(motorOn);
     },
     stop() {
-      running = false;
-      for (const j of joints) j.setMotorSpeed(0);
+      running = false; motorOn = 0;
+      for (const j of joints) if (j) j.setMotorSpeed(0);
     },
     step(input = {}) {
       impact = 0; blasts = [];
       let boosting = false;
       const n = substeps;
       for (let k = 0; k < n; k++) {  // forces last for one step
-        if (running && input.boost && fuel > 0) {
+        const whole = bedR === hw;  // a chassis in two has no booster and no tilt: they push with the weight of the whole car
+        if (running && input.boost && fuel > 0 && whole) {
           const f = chassis.getWorldVector(pl.Vec2(1, 0));
           chassis.applyForceToCenter(pl.Vec2(f.x * BOOST_ACC * mass, f.y * BOOST_ACC * mass), true);
           fuel = Math.max(0, fuel - 1 / 60 / n);
           boosting = true;
         }
-        if (running && input.tilt) {
+        if (running && input.tilt && whole) {
           const dir = -Math.sign(input.tilt);  // +tilt (→) = clockwise = nose down
           if (dir * chassis.getAngularVelocity() < TILT_MAX_W) chassis.applyTorque(dir * TILT_ACC * inertia, true);
         }
@@ -786,13 +922,14 @@ function createSim(pl, levelIndex, values, opts = {}) {
       const p = chassis.getPosition();
       return { x: p.x, y: p.y, angle: chassis.getAngle(), cargo: sim.cargoAboard() };
     },
-    // Cargo blocks still on board (not blown up, not melted): the centre is over the bed (between the chassis ends) and at most 1.5 m above it,
+    // Cargo blocks still on board (not blown up, not melted): the centre is over the bed (between the chassis ends,
+    // or what is left of it after a blast) and at most 1.5 m above it,
     // so a block bouncing over the bed counts and one on the ground, or pushed along in front, does not.
     cargoAboard() {
-      const hw = spec.chassis.w / 2, top = spec.chassis.h / 2;
+      const top = spec.chassis.h / 2;
       return load.filter(item => !item.gone).filter(item => {
         const l = chassis.getLocalPoint(item.body.getPosition());
-        return Math.abs(l.x) <= hw && l.y >= top && l.y <= top + 1.5;
+        return l.x >= bedL && l.x <= bedR && l.y >= top && l.y <= top + 1.5;
       }).length;
     },
     wheelSpeed() {
@@ -917,6 +1054,23 @@ const LithiumTests = {
       const lens = [];
       for (let k = 1; k < p.length; k++) lens.push(Math.hypot(p[k].x - p[k - 1].x, p[k].y - p[k - 1].y));
       ok(Math.max(...lens) - Math.min(...lens) < 0.01, "even planks");
+    });
+    test("carve: a shallow blast dents the band, a deep one makes a hole", () => {
+      const g = Tracks.build(0), n = g.segments.length, cx = -5;
+      ok(Tracks.carve(g, cx, 1.5, 0).length === 0 && g.segments.length === n, "no depth, no change");
+      ok(Tracks.carve(g, cx, 1.5, 0.3).length === 0 && g.segments.length > n, "a dent");
+      near(Tracks.groundYAt(g, cx), -0.3, 0.01, "deepest in the middle");
+      near(Tracks.groundYAt(g, cx - 1.6), 0, 1e-9, "untouched beside it");
+      ok(g.segments.every(s => Tracks.under(s).every(b => Math.abs(b + 0.6) < 1e-9 || s.x0 > 0)), "the underside stays");
+      ok(g.runs.length === Tracks.runsOf(Tracks.build(0).segments).length, "still one piece");
+      for (const r of g.runs) for (let i = 1; i < r.points.length; i++) ok(r.points[i].x > r.points[i - 1].x, "left to right");
+      const holes = Tracks.carve(g, cx, 1.5, 0.4);  // 0.7 in all: through the 0.6 band
+      ok(holes.length === 1 && holes[0].blasted && g.gaps.includes(holes[0]), "a hole, listed with the pits");
+      ok(holes[0].x0 > cx - 1.5 && holes[0].x1 < cx + 1.5 && holes[0].x0 < cx && holes[0].x1 > cx, "under the blast");
+      near(Tracks.groundYAt(g, cx), Math.min(holes[0].y0, holes[0].y1), 1e-9, "over it: its lower rim");
+      ok(holes[0].y0 < 0 && holes[0].y0 > -0.6, "the rim is the dent's side");
+      ok(g.runs.length === Tracks.runsOf(Tracks.build(0).segments).length + 1, "the track is in two");
+      ok(g.segments.every(s => s.x1 <= holes[0].x0 + 1e-9 || s.x0 >= holes[0].x1 - 1e-9), "nothing left in the hole");
     });
     test("groundYAt interpolates and covers gaps", () => {
       const g = Tracks.build(0);
@@ -1148,10 +1302,36 @@ const LithiumTests = {
         sim.cargo[1].setPosition(pl.Vec2(p.x, p.y + 2));
         let blasts = 0, up = 0;
         for (let k = 0; k < 120; k++) { blasts += sim.step({}).blasts.length; up = Math.max(up, Math.abs(sim.chassis.getLinearVelocity().y)); }
-        if (drive) ok(blasts === 4 && sim.load.every(l => l.gone) && sim.cargoAboard() === 0 && up > 1, `${blasts} blasts, chassis at ${up} m/s`);
-        else ok(blasts === 0 && sim.cargoAboard() === 4, "nothing goes off in the garage");
+        if (drive) ok(blasts === 4 && sim.blasted === 4 && sim.load.every(l => l.gone) && sim.cargoAboard() === 0 && up > 1, `${blasts} blasts, chassis at ${up} m/s`);
+        else ok(blasts === 0 && sim.cargoAboard() === 4 && sim.damage === 0 && sim.hull.length === 1, "nothing goes off in the garage");
+        if (drive) {
+          const hw = sim.spec.chassis.w / 2, parts = sim.hull.filter(h => h.x1 > h.x0);
+          ok(parts.length === 2 && parts[0].x1 < parts[1].x0 && parts[0].x0 === -hw && parts[1].x1 === hw, "the chassis is in two");
+          ok(sim.hull.reduce((n, h) => n + h.posts.length, 0) === 2 && sim.hull.reduce((n, h) => n + h.legs.length, 0) === 2, "no post or leg lost count of");
+          ok(pl.Vec2.distance(sim.hull[0].body.getPosition(), parts[1].body.getPosition()) > 0.1, "the halves part");
+          ok(sim.geom.segments.length > Tracks.build(0).segments.length && sim.damage > 1, "a crater in the track");
+          for (let k = 0; k < 30; k++) sim.step({ boost: true });
+          ok(sim.fuel === sim.spec.fuel, "no booster on a broken chassis");
+        }
         ok([sim.state().x, sim.state().y, sim.state().angle].every(Number.isFinite), "finite");
       }
+    });
+    test("TNT: a block that goes off on the track makes a hole, on a bridge it takes planks", () => {
+      const tnt = { ...VehicleConfig.defaults(), cargoType: 1, cargo: 1 };
+      const sim = createSim(pl, 0, tnt);
+      sim.start();
+      const x = sim.state().x + 6;
+      sim.cargo[0].setPosition(pl.Vec2(x, 1.5));
+      for (let k = 0; k < 90; k++) sim.step();
+      const hole = sim.geom.gaps.find(g => g.blasted);
+      ok(sim.blasted === 1 && hole && hole.x0 < x && hole.x1 > x && hole.x1 - hole.x0 > 0.5, "a hole: " + JSON.stringify(hole));
+      ok(sim.hull.length === 1 && sim.joints.every(j => j), "too far to harm the car");
+      const br = createSim(pl, 3, tnt), b = br.geom.bridges[0];
+      br.start();
+      br.cargo[0].setPosition(pl.Vec2((b.x0 + b.x1) / 2, b.y0 + 1.2));
+      for (let k = 0; k < 90; k++) br.step();
+      const gone = br.planks.filter(q => q.getUserData().gone).length;
+      ok(br.blasted === 1 && gone >= 1 && gone < br.planks.length, gone + " planks gone");
     });
     test("ice: it melts only while the car drives, small blocks first; a slow car arrives empty", () => {
       const ice = { ...VehicleConfig.defaults(), cargoType: 2, cargo: 6 };
@@ -1474,6 +1654,7 @@ function beltObject(belt) {
       const a = belt.links[i].getPosition(), b = belt.links[(i + 1) % n].getPosition();
       pads[i].position.x = (a.x + b.x) / 2; pads[i].position.y = (a.y + b.y) / 2;
       pads[i].rotation.z = Math.atan2(b.y - a.y, b.x - a.x);
+      pads[i].visible = !!belt.joints[i];  // not where a blast has parted the belt
     }
   };
   return { obj: g, sync };
@@ -1530,26 +1711,47 @@ function dialObject(q) {
 const world = { static: [], dynamic: [] };
 let chassisGroup = null, flameGroup = null;
 
+// The yellow band, and the chassis in its parts: both are drawn anew when a blast has damaged them.
+let trackMeshes = [], hullObjects = [], drawnDamage = 0;
+function drawTrack() {
+  for (const m of trackMeshes) { scene.remove(m); m.geometry.dispose(); }
+  trackMeshes = sim.geom.segments.map(s => {
+    // Adjacent quads at different angles leave the small notches the SpriteKit track showed.
+    const [b0, b1] = Tracks.under(s);
+    const m = polyMesh([{ x: s.x0, y: s.y0 }, { x: s.x1, y: s.y1 }, { x: s.x1, y: b1 }, { x: s.x0, y: b0 }], KIND_COLOR[s.kind], 0);
+    scene.add(m);
+    return m;
+  });
+}
+function drawHull() {
+  const spec = sim.spec;
+  if (flameGroup.parent) flameGroup.parent.remove(flameGroup);
+  for (const d of hullObjects) { scene.remove(d.obj); d.obj.traverse(n => { if (n.geometry && !flameGroup.getObjectById(n.id)) n.geometry.dispose(); }); }
+  world.dynamic = world.dynamic.filter(d => !hullObjects.includes(d));
+  hullObjects = sim.hull.map(part => {
+    const g = new THREE.Group();
+    if (part.x1 > part.x0) g.add(polyMesh(rectPts((part.x0 + part.x1) / 2, 0, (part.x1 - part.x0) / 2, spec.chassis.h / 2), C.black, 1));
+    for (const p of part.posts) g.add(polyMesh(rectPts(p.x, p.y, p.hx, p.hy), C.black, 1));
+    for (const l of part.legs) g.add(polyMesh(rectPts(l.x, (l.top + l.bottom) / 2, l.hw, (l.top - l.bottom) / 2), C.black, 0.9));
+    scene.add(g);
+    return { body: part.body, obj: g };
+  });
+  chassisGroup = hullObjects[0].obj;
+  chassisGroup.add(flameGroup);
+  world.dynamic.push(...hullObjects);
+}
+
 function buildWorld() {
   const geom = sim.geom, spec = sim.spec;
-  for (const s of geom.segments) {
-    // Adjacent quads at different angles leave the small notches the SpriteKit track showed.
-    const m = polyMesh([{ x: s.x0, y: s.y0 }, { x: s.x1, y: s.y1 }, { x: s.x1, y: s.y1 - BAND }, { x: s.x0, y: s.y0 - BAND }], KIND_COLOR[s.kind], 0);
-    world.static.push(m);
-  }
+  drawTrack();
   for (const wl of geom.walls) {
     const dir = wl.x0 < 0 ? -1 : 1;
     world.static.push(polyMesh(rectPts(wl.x0 + dir * BAND / 2, (wl.y0 + wl.y1) / 2 - BAND / 2, BAND / 2, (wl.y1 - wl.y0) / 2 + BAND / 2), C.track, 0));
   }
   for (const o of world.static) scene.add(o);
 
-  chassisGroup = new THREE.Group();
-  chassisGroup.add(polyMesh(rectPts(0, 0, spec.chassis.w / 2, spec.chassis.h / 2), C.black, 1));
-  for (const p of spec.posts) chassisGroup.add(polyMesh(rectPts(p.x, p.y, p.hx, p.hy), C.black, 1));
-  for (const l of spec.legs) chassisGroup.add(polyMesh(rectPts(l.x, (l.top + l.bottom) / 2, l.hw, (l.top - l.bottom) / 2), C.black, 0.9));
   flameGroup = new THREE.Group();
   flameGroup.visible = false;
-  chassisGroup.add(flameGroup);
   // Booster flame (screenshot 1): a red triangle at the rear of the chassis, a long green one behind it,
   // a small yellow square at its tip.
   const rx = -spec.chassis.w / 2, hy = spec.chassis.h / 2;
@@ -1562,7 +1764,9 @@ function buildWorld() {
   tip.name = "flameTip";
   tip.position.set(rx - 0.5 - 1.1, -hy - 0.28 - 0.75, 0.75);
   flameGroup.add(tip);
-  world.dynamic.push({ body: sim.chassis, obj: chassisGroup });
+  hullObjects = [];
+  drawHull();
+  drawnDamage = sim.damage;
   sim.wheels.forEach((b, i) => world.dynamic.push(sim.tires[i] ? airlessObject(sim.tires[i]) : { body: b, obj: wheelObject(spec.wheels[i]) }));
   if (sim.belt) world.dynamic.push(beltObject(sim.belt));
   sim.load.forEach((item, i) => {
@@ -1610,8 +1814,10 @@ function disposeWorld() {
 }
 
 function syncBodies() {
+  if (sim.damage !== drawnDamage) { drawnDamage = sim.damage; drawTrack(); drawHull(); }
   for (const d of world.dynamic) {
     if (d.sync) { d.sync(); continue; }
+    if (d.body.getUserData()?.gone) { d.obj.visible = false; continue; }  // a plank a blast took
     const p = d.body.getPosition();
     d.obj.position.x = p.x; d.obj.position.y = p.y;  // keep z: meshes carry their own depth
     d.obj.rotation.z = d.body.getAngle();
@@ -1764,11 +1970,12 @@ let overTimer = 0;
 function endRun(reason) {
   mode = "over";
   lastScore = monitor.score;
-  lastResult = `out at ${monitor.score} · ${reason}`;
+  // After a blast the wreck keeps moving while the result shows, and it shows longer.
+  lastResult = `out at ${monitor.score} · ${reason === "no cargo" && sim.blasted ? "cargo exploded" : reason}`;
   recordBest(monitor.score);
   updateHud();
   clearTimeout(overTimer);
-  overTimer = setTimeout(() => { if (mode === "over") stopRun(); }, 1500);
+  overTimer = setTimeout(() => { if (mode === "over") stopRun(); }, sim.blasted ? 3000 : 1500);
 }
 // The prototype's winnerSequence: the background flashes white/black, then the next level opens.
 function winRun() {
@@ -2071,6 +2278,7 @@ updateSoundUi();
 
 function tick() {
   if (mode === "garage") { sim.step(); return; }
+  if (mode === "over" && sim.blasted) { afterStep(sim.step({})); return; }  // the wreck comes to rest
   if (mode !== "run") return;  // over / win: the car is frozen
   const input = { boost: keys.has("Space") || fingers.size > 0, tilt: (keys.has("ArrowRight") ? 1 : 0) - (keys.has("ArrowLeft") ? 1 : 0) };
   const r = sim.step(input);
