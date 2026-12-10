@@ -262,13 +262,13 @@ const Score = {
 };
 
 // Watches one run. Ends it as stuck (< 0.3 m new progress in 3 s, plus a cycle where timed seesaws make it wait), flipped (|angle| > 120° for 1.5 s),
-// fell (4 m under the track surface, or 5 m under its lowest point), no cargo (at the finish with nothing left on the bed: the score stays 9),
+// fell (4 m under the track surface, or 5 m under its lowest point), no cargo (nothing on the bed for 1 s, so a block in a high bounce is not lost at once; or at the finish with nothing on the bed: the score stays 9),
 // or win (score 10 with at least one cargo block on board; s.cargo is the number on board).
 class RunMonitor {
   constructor(geom) {
     this.geom = geom; this.t = 0; this.score = 0;
     this.patience = 3 + Math.max(0, ...(geom.seesaws || []).map(q => q.every));
-    this.bestX = -Infinity; this.gainX = null; this.gainT = 0; this.flipT = 0;
+    this.bestX = -Infinity; this.gainX = null; this.gainT = 0; this.flipT = 0; this.emptyT = 0;
   }
   update(dt, s) {
     this.t += dt;
@@ -283,6 +283,8 @@ class RunMonitor {
     const a = Math.atan2(Math.sin(s.angle), Math.cos(s.angle));
     this.flipT = Math.abs(a) > 2 * Math.PI / 3 ? this.flipT + dt : 0;
     if (this.flipT > 1.5 + 1e-9) return "flipped";
+    this.emptyT = s.cargo < 1 ? this.emptyT + dt : 0;
+    if (this.emptyT > 1 + 1e-9) return "no cargo";
     if (this.t - this.gainT > this.patience) return "stuck";
     return null;
   }
@@ -850,6 +852,12 @@ const LithiumTests = {
         const m = new RunMonitor(flatGeom());
         ok(m.update(1 / 60, { x: 100, y: 1, angle: 0, cargo }) === "no cargo" && m.score === 9, "cargo " + cargo + ": score " + m.score);
       }
+      let m = new RunMonitor(flatGeom()), r = null, i = 0;
+      for (; i < 50; i++) r = r || m.update(1 / 60, { x: i * 0.1, y: 1, angle: 0, cargo: 0 });
+      for (; i < 100; i++) r = r || m.update(1 / 60, { x: i * 0.1, y: 1, angle: 0, cargo: 1 });
+      ok(r === null, "a block back within 1 s: " + r);
+      while (!r && i < 300) { r = m.update(1 / 60, { x: i * 0.1, y: 1, angle: 0, cargo: 0 }); i++; }
+      ok(r === "no cargo" && i >= 160 && i <= 162 && m.score < 9, "lost on the way: " + r + " at step " + i);
       ok(VehicleConfig.clamp({ cargo: 0 }).cargo === 1 && VehicleConfig.toPhysicsSpec({ cargo: 0 }).cargo.length === 1, "at least 1 block");
     });
     test("monitor: waiting at a timed seesaw is not stuck", () => {
@@ -967,7 +975,7 @@ const LithiumTests = {
       }
       ok(late / n < 0.02, "late " + late / n);
     });
-    test("cargo on board is counted; a car that lost it all does not win", () => {
+    test("cargo on board is counted; a car that lost it all is out after 1 s", () => {
       for (const n of [1, 4, 6]) {
         const sim = createSim(pl, 0, { ...VehicleConfig.defaults(), cargo: n });
         for (let k = 0; k < 60; k++) sim.step();
@@ -979,7 +987,7 @@ const LithiumTests = {
       sim.start();
       let r = null;
       while (!r && mon.t < 120) { sim.step(); r = mon.update(1 / 60, sim.state()); }
-      ok(r === "no cargo" && mon.score === 9 && sim.cargoAboard() === 0, `${r} at ${mon.score}`);
+      ok(r === "no cargo" && mon.score === 0 && sim.cargoAboard() === 0 && Math.abs(mon.t - 1) < 0.05, `${r} at ${mon.score} after ${mon.t} s`);
     });
     test("zero motor speed ends stuck", () => {
       const r = Sim.runHeadless(pl, 0, VehicleConfig.defaults(), { maxT: 10, opts: { motorSpeed: 0 } });

@@ -22,7 +22,7 @@ and if it passes the track.*
   weight of the car, so every car squeezes them about alike.
 - **Cargo:** the car carries 1 to 6 blocks, and at least one must reach the finish on the bed. During a run the
   line under the score shows how many are still on board. A block counts while it is over the bed, between the
-  chassis ends and at most 1.5 m above it. A car that arrives empty is out at 9 with "no cargo".
+  chassis ends and at most 1.5 m above it. When the last block has been off the bed for 1 s the run ends with "no cargo"; a car that crosses the finish empty is out at 9.
 - **Levels:** Bumps, Steep places, Pitfalls, Rope bridge, Friction varies, Seesaws, Seesaws timed. Pick any. The list shows which
   are completed, which were tried but not yet cleared (with the best score), and which are not tried yet; this is
   remembered. A seesaw is a ramp up until the car has passed the post; then the board tips and is a ramp down.
