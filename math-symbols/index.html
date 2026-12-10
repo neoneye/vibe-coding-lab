@@ -124,7 +124,17 @@
   .legend .ramp { width: 130px; height: 14px; border-radius: 4px; }
   .legend .key { display: inline-flex; align-items: center; gap: 6px; margin-left: 12px; }
   .legend .sw { width: 16px; height: 16px; border-radius: 4px; background: var(--cell); display: inline-block; }
-  #heatInfo { min-height: 3.2em; }
+  .hcell { cursor: default; }
+  .hcell.on { outline: 2px solid var(--fg); outline-offset: 1px; }
+  #heatTip { position: fixed; z-index: 10; width: min(300px, calc(100vw - 16px)); background: var(--panel); border: 1px solid var(--muted);
+    border-radius: 12px; padding: 11px 13px 12px; box-shadow: 0 8px 28px rgba(0, 0, 0, .45); pointer-events: none; font-size: 14px; }
+  #heatTip .hd { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 17px; }
+  #heatTip .hd .sym { font-size: 30px; line-height: 1.1; color: var(--prime); }
+  #heatTip .use { color: var(--muted); margin: 2px 0 8px; line-height: 1.4; }
+  #heatTip dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 0; }
+  #heatTip dt { color: var(--muted); } #heatTip dd { margin: 0; }
+  #heatTip .rule { border-top: 1px solid var(--line); margin-top: 9px; padding-top: 8px; line-height: 1.4; }
+  #heatTip .rule .sym { font-size: 17px; line-height: 1; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
   .chip { padding: 3px 10px; border-radius: 7px; background: var(--bad-bg); color: var(--bad); font-size: 15px; }
   .chip .sym { font-size: 18px; margin-right: 6px; }
@@ -204,7 +214,7 @@
     <span>struggling</span><span class="ramp" id="heatRamp"></span><span>doing well</span>
     <span class="key"><i class="sw"></i> not asked yet</span>
   </div>
-  <p id="heatInfo" class="muted">Each cell shows right answers out of times asked. The colour is the share you got right: red at half or less, teal at all of them. It is faint after one or two answers and full after five. Point at a symbol for the detail.</p>
+  <p class="muted">Each cell shows right answers out of times asked. The colour is the share you got right: red at half or less, teal at all of them. It is faint after one or two answers and full after five. Point at a symbol, or tap it, for its name, your results per drill and its memory rule.</p>
   <div id="trouble"></div>
 </section>
 
@@ -542,10 +552,13 @@ const XTests = {
   }
   const label = it => '<span class="sym">' + it.sym + '</span> ' + it.name;
 
+  // Running text with its symbols set in the maths font.
+  const symText = t => esc(t).replace(/[\u0370-\u03ff\u2100-\u2bff\u1e00-\u1eff·′]+/g, m => '<span class="sym">' + m + '</span>');
+
   // Look-alikes side by side with the rule for telling them apart; cur is the one being asked about.
   function compare(tip, cur) {
     return '<div class="cmp"><div class="pair">' + tip[0].map(id => '<div class="one' + (id === cur ? ' cur' : '') + '"><span class="sym">' +
-      BY[id].sym + '</span><span class="nm">' + BY[id].name + '</span></div>').join('') + '</div><div class="tip">' + esc(tip[1]).replace(/[\u0370-\u03ff\u2100-\u2bff\u1e00-\u1eff·′]+/g, m => '<span class="sym">' + m + '</span>') + '</div></div>';
+      BY[id].sym + '</span><span class="nm">' + BY[id].name + '</span></div>').join('') + '</div><div class="tip">' + symText(tip[1]) + '</div></div>';
   }
 
   // ---------- chart ----------
@@ -565,6 +578,7 @@ const XTests = {
   function show(t) {
     if (!TABS.includes(t)) t = 'chart';
     tab = t;
+    hideTip();
     $('tab-chart').hidden = t !== 'chart';
     $('tab-progress').hidden = t !== 'progress';
     $('tab-drill').hidden = !(t in MODES);
@@ -713,14 +727,35 @@ const XTests = {
     const b = $('reset');
     if (b) b.onclick = () => { S.nm = {}; S.fd = {}; S.ty = {}; save(); renderProgress(); };
   }
+  // A card beside the cell under the pointer (or the one tapped): name, use, results per drill, memory rule.
+  const tipEl = document.createElement('div');
+  tipEl.id = 'heatTip'; tipEl.hidden = true;
+  document.body.appendChild(tipEl);
+  let tipCell = null;
+  function hideTip() { tipEl.hidden = true; if (tipCell) tipCell.classList.remove('on'); tipCell = null; }
   function heatDetail(e) {
-    const c = e.target.closest('.hcell'); if (!c) return;
-    const it = BY[c.dataset.id], parts = [];
-    for (const k in KIND) { const t = tally([S[k]], it.id); if (t.total) parts.push(KIND[k] + ' ' + t.r + ' of ' + t.total); }
-    $('heatInfo').innerHTML = label(it) + ' (' + it.use + '): ' + (parts.length ? 'right in ' + parts.join(', ') + '.' : 'not asked yet.');
+    const c = e.target.closest('.hcell');
+    if (!c) { if (e.type === 'click') hideTip(); return; }
+    if (c === tipCell) return;
+    hideTip();
+    const it = BY[c.dataset.id], rule = tipsFor(it.id)[0];
+    const rows = Object.keys(KIND).map(k => { const t = tally([S[k]], it.id);
+      return '<dt>' + KIND[k][0].toUpperCase() + KIND[k].slice(1) + '</dt><dd>' + (t.total ? t.r + ' of ' + t.total + ' right' : 'not asked yet') + '</dd>'; }).join('');
+    tipEl.innerHTML = '<div class="hd"><span class="sym">' + it.sym + '</span><b>' + it.name + '</b></div>' +
+      '<div class="use">' + it.use + '</div><dl>' + rows + '</dl>' +
+      (rule ? '<div class="rule">' + symText(rule[1]) + '</div>' : '');
+    tipEl.hidden = false;
+    tipCell = c; c.classList.add('on');
+    const r = c.getBoundingClientRect(), w = tipEl.offsetWidth, h = tipEl.offsetHeight, vw = document.documentElement.clientWidth;
+    const x = Math.max(8, Math.min(vw - w - 8, r.left + r.width / 2 - w / 2));
+    const y = r.bottom + 8 + h <= innerHeight || r.top - 8 - h < 0 ? r.bottom + 8 : r.top - 8 - h;
+    tipEl.style.left = x + 'px'; tipEl.style.top = y + 'px';
   }
   $('heat').addEventListener('pointerover', heatDetail);
   $('heat').addEventListener('click', heatDetail);
+  $('heat').addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hideTip(); });
+  addEventListener('scroll', hideTip, { passive: true });
+  addEventListener('resize', hideTip);
   $('heatKind').addEventListener('change', renderProgress);
 
   renderProgress();
