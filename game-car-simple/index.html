@@ -339,7 +339,25 @@ const WHEEL_TYPES = [
   { name: "horse carriage", friction: 0.75 },  // an iron tyre on wood
   { name: "airless tire", friction: 1.0, airless: true },
   { name: "continuous track", friction: 1.2, track: true },
+  { name: "Reuleaux triangle", friction: 0.9, reuleaux: true },
 ];
+// Reuleaux triangle: three arcs, each drawn from the opposite corner. It is as wide as a round wheel of the same
+// size (2 r) whichever way it is turned, so it would roll under a flat board; but its middle is not at a fixed
+// height: the axle is 1.15 r up when it stands on a corner and 0.85 r up when it rests on the middle of a side.
+const Reuleaux = {
+  corner: 2 / Math.sqrt(3),      // × r: from the middle to a corner
+  side: 2 - 2 / Math.sqrt(3),    // × r: from the middle to the middle of a side
+  // The three sides, each as steps + 1 points from one corner to the next, anticlockwise. The first corner points up.
+  sides(r, steps = 6) {
+    const c = k => { const a = Math.PI / 2 + k * 2 * Math.PI / 3; return { x: Reuleaux.corner * r * Math.cos(a), y: Reuleaux.corner * r * Math.sin(a) }; };
+    return [0, 1, 2].map(k => {
+      const from = c(k), to = c(k + 1), o = c(k + 2), a0 = Math.atan2(from.y - o.y, from.x - o.x), pts = [];
+      for (let i = 0; i <= steps; i++) { const a = a0 + i / steps * Math.PI / 3; pts.push({ x: o.x + 2 * r * Math.cos(a), y: o.y + 2 * r * Math.sin(a) }); }
+      pts[0] = from; pts[steps] = to;
+      return pts;
+    });
+  },
+};
 // New types go last: the index is what a save keeps. All come in the same blocks.
 const CARGO_TYPES = [
   { name: "easy", friction: 0.7 },
@@ -411,8 +429,8 @@ const VehicleConfig = {
     const wt = WHEEL_TYPES[v.wheelType];
     const axleY = -h / 2 - leg;
     const wheels = [
-      { x: -wx, y: axleY, r: v.rearRadius / 10, friction: wt.friction, type: wt.name, airless: !!wt.airless, track: !!wt.track },
-      { x: wx, y: axleY, r: v.frontRadius / 10, friction: wt.friction, type: wt.name, airless: !!wt.airless, track: !!wt.track },
+      { x: -wx, y: axleY, r: v.rearRadius / 10, friction: wt.friction, type: wt.name, airless: !!wt.airless, track: !!wt.track, reuleaux: !!wt.reuleaux },
+      { x: wx, y: axleY, r: v.frontRadius / 10, friction: wt.friction, type: wt.name, airless: !!wt.airless, track: !!wt.track, reuleaux: !!wt.reuleaux },
     ];
     const posts = [-1, 1].map(sx => ({ x: sx * (w / 2 - 0.1), y: h / 2 + 0.15, hx: 0.1, hy: 0.15 }));
     const legs = wheels.map(wh => ({ x: wh.x, top: -h / 2, bottom: axleY, hw: 0.1 }));
@@ -663,7 +681,8 @@ function createSim(pl, levelIndex, values, opts = {}) {
   // The car. The run-up is flat at y = 0; lift the chassis so the lower wheel just clears it.
   const x0 = geom.spawnX;
   const onTrack = spec.wheels[0].track;
-  const lift = Math.max(...spec.wheels.map(w => w.r - w.y)) + 0.05 + (onTrack ? 2 * TRACK.h : 0);
+  // A Reuleaux triangle starts with a corner up: it stands on the middle of a side.
+  const lift = Math.max(...spec.wheels.map(w => (w.reuleaux ? Reuleaux.side : 1) * w.r - w.y)) + 0.05 + (onTrack ? 2 * TRACK.h : 0);
   const chassis = world.createDynamicBody({ position: pl.Vec2(x0, lift) });
   chassis.setUserData({ kind: "chassis" });
   // The hull: the parts the chassis is in. One, until TNT breaks it: then the bed is in two, and a post that is
@@ -693,8 +712,11 @@ function createSim(pl, levelIndex, values, opts = {}) {
     const wb = world.createDynamicBody({ position: pl.Vec2(x0 + w.x, lift + w.y) });
     // An airless tire's hub weighs as much as a whole wheel and touches down when the spokes are folded flat.
     const rr = w.airless ? (AIRLESS.hub + 2 * Math.PI / AIRLESS.n) * w.r : w.r;
-    wb.createFixture(new pl.Circle(rr), { density: 6 * (w.r / rr) ** 2, friction: w.track ? TRACK.wheelGrip : w.friction, filterGroupIndex: -1,
-      filterCategoryBits: w.airless ? RIM_BIT : 1, filterMaskBits: w.track ? NOT_TREAD | TREAD_BITS[0] : NOT_TREAD });
+    const made = { density: 6 * (w.r / rr) ** 2, friction: w.track ? TRACK.wheelGrip : w.friction, filterGroupIndex: -1,
+      filterCategoryBits: w.airless ? RIM_BIT : 1, filterMaskBits: w.track ? NOT_TREAD | TREAD_BITS[0] : NOT_TREAD };
+    // The Reuleaux triangle in three pieces, each a side and the middle: a polygon may have 8 corners.
+    if (w.reuleaux) for (const side of Reuleaux.sides(w.r)) wb.createFixture(new pl.Polygon([pl.Vec2(0, 0), ...side.map(q => pl.Vec2(q.x, q.y))]), made);
+    else wb.createFixture(new pl.Circle(rr), made);
     wb.setUserData({ kind: "wheel", type: w.type, r: w.r });
     joints.push(world.createJoint(new pl.WheelJoint({
       enableMotor: true, motorSpeed: 0, maxMotorTorque: spec.motor.torque,
@@ -1187,6 +1209,18 @@ const LithiumTests = {
         });
       }
     });
+    test("Reuleaux triangle: as wide as the round wheel whichever way it is turned", () => {
+      ok(WHEEL_TYPES[6].reuleaux && VehicleConfig.toPhysicsSpec({ wheelType: 6 }).wheels.every(w => w.reuleaux && !w.track && !w.airless), "the seventh");
+      const r = 0.5, pts = Reuleaux.sides(r, 6).flat(), fine = Reuleaux.sides(r, 60).flat();
+      ok(pts.length === 21 && Reuleaux.sides(r, 6).every(side => side.length <= 7), "three sides of 6 steps");
+      for (let k = 0; k < 36; k++) {
+        const a = k * Math.PI / 36, along = fine.map(q => q.x * Math.cos(a) + q.y * Math.sin(a));
+        near(Math.max(...along) - Math.min(...along), 2 * r, 1e-3, "width at " + k * 5 + "°");
+      }
+      near(Math.max(...fine.map(q => Math.hypot(q.x, q.y))), Reuleaux.corner * r, 1e-9, "corner");
+      near(Math.min(...fine.map(q => Math.hypot(q.x, q.y))), Reuleaux.side * r, 1e-4, "middle of a side");
+      near(Math.min(...fine.map(q => q.y)), -Reuleaux.side * r, 1e-4, "it starts on a side, a corner up");
+    });
     test("cargo never overlaps and stays between the posts", () => {
       for (let w = 2; w <= 6; w++) for (let n = 1; n <= 6; n++) {
         const s = VehicleConfig.toPhysicsSpec({ ...VehicleConfig.defaults(), chassisWidth: w, cargo: n });
@@ -1408,6 +1442,17 @@ const LithiumTests = {
         }
       }
     });
+    test("Reuleaux triangles: the axle rises and falls as they roll, and they clear level 1", () => {
+      const sim = createSim(pl, 0, { ...VehicleConfig.defaults(), wheelType: 6 }), r = 0.5;
+      for (let k = 0; k < 60; k++) sim.step();
+      ok(Math.abs(sim.wheels[0].getPosition().y - Reuleaux.side * r) < 0.03, "at rest on a side: " + sim.wheels[0].getPosition().y);
+      sim.start();
+      let lo = Infinity, hi = -Infinity;
+      for (let k = 0; k < 150; k++) { sim.step(); const w = sim.wheels[0].getPosition(); if (w.x < -0.5) { lo = Math.min(lo, w.y); hi = Math.max(hi, w.y); } }
+      ok(lo < 0.9 * r && hi > 1.08 * r && hi < 1.3 * r, `on the flat the axle is ${lo.toFixed(2)} to ${hi.toFixed(2)} m up`);
+      const res = Sim.runHeadless(pl, 0, { ...VehicleConfig.defaults(), wheelType: 6 }, { maxT: 120 });
+      ok(res.result === "win", JSON.stringify(res));
+    });
     test("every level has a known slider solution", () => {
       ok(SOLUTIONS.length === Tracks.count, "one per level");
       ok(JSON.stringify(VehicleConfig.clamp(SOLUTIONS[0].values)) === JSON.stringify(VehicleConfig.defaults()), "level 1 = defaults");
@@ -1436,7 +1481,7 @@ const LithiumTests = {
       const combos = [lo, hi,
         { ...hi, legLength: 1, chassisWidth: 2, chassisHeight: 1 },
         { ...lo, legLength: 8, chassisWidth: 6, cargo: 6, motorTorque: 10, motorSpeed: 14 },
-        { ...hi, rearRadius: 3, frontRadius: 12, suspension: 1 }, { ...hi, wheelType: 4 }, { ...lo, wheelType: 5 }, { ...hi, cargoType: 1 }, { ...hi, cargoType: 1, wheelType: 4 }];
+        { ...hi, rearRadius: 3, frontRadius: 12, suspension: 1 }, { ...hi, wheelType: 4 }, { ...lo, wheelType: 5 }, { ...hi, cargoType: 1 }, { ...hi, cargoType: 1, wheelType: 4 }, { ...hi, wheelType: 5 }, { ...hi, cargoType: 1, wheelType: 5 }];
       for (const v of combos) for (const lvl of [1, 3, 6]) {
         const sim = createSim(pl, lvl, v);
         sim.start();
@@ -1677,6 +1722,10 @@ function wheelObject(w) {
     g.add(spoke(w.r * 0.75, 2.2));
   } else if (w.type === "horse carriage") {
     carriageWheel(g, w.r);
+  } else if (w.reuleaux) {
+    g.add(polyMesh(Reuleaux.sides(w.r, 16).flatMap(side => side.slice(1)), C.tyre, 2));
+    g.add(polyMesh(Reuleaux.sides(w.r * 0.45, 8).flatMap(side => side.slice(1)), C.hub, 2.1));
+    g.add(circleMesh(w.r * 0.08, C.black, 2.2));
   } else if (w.type === "hex") {
     g.add(circleMesh(w.r, C.tyre, 2));
     g.add(polyMesh(ngonPts(w.r * 0.42, 6, 0.3), C.hub, 2.1));

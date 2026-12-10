@@ -5,7 +5,8 @@ sliders, press Start, and watch it drive itself. Reach 10 with at least one carg
 2016 concept deck: *it's addictive to tweak sliders over and over and see how the new vehicle behaves
 and if it passes the track.*
 
-- **Garage:** 12 sliders. Wheel sizes front and rear, wheel type (smooth, hex, gear, horse carriage, airless tire, continuous track), motor speed and torque, leg length,
+- **Garage:** 12 sliders. Wheel sizes front and rear, wheel type (smooth, hex, gear, horse carriage, airless tire, continuous track,
+  Reuleaux triangle), motor speed and torque, leg length,
   chassis width and height, suspension, cargo, cargo type, booster fuel.
 - **Run:** Space starts; Enter or a click starts and stops. Hold Space for the booster and use ← → to tilt.
   On a touch screen, hold a finger anywhere on the picture for the booster; Stop is
@@ -23,6 +24,11 @@ and if it passes the track.*
 - **Continuous track:** one belt of links round both wheels, as on a tank. The wheels run on the belt and drive it
   by friction; they do not touch the ground. The belt has a little slack, so its upper run sags and its lower run
   lies on the ground between the wheels. It weighs one and a half times what the two wheels weigh.
+- **Reuleaux triangle:** three arcs, each drawn from the opposite corner. It is as wide as a round wheel of the
+  same size whichever way it is turned, but its middle is not at a fixed height: the axle is 1.15 radii up when
+  the wheel stands on a corner and 0.85 when it rests on the middle of a side. So the car rises and falls three
+  times per turn of a wheel, and the cargo is shaken. Unlike hex and gear, which are round to the physics, this
+  shape is what touches the ground.
 - **Cargo:** the car carries 1 to 6 blocks, and at least one must reach the finish on the bed. During a run the
   line under the score shows how many are still on board. A block counts while it is over the bed, between the
   chassis ends and at most 1.5 m above it. When the last block has been off the bed for 1 s the run ends with "no cargo"; a car that crosses the finish empty is out at 9.
