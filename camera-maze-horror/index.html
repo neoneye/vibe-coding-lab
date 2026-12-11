@@ -1223,23 +1223,26 @@ function renderBlurred() {
   renderer.setRenderTarget(null); renderer.render(dofScene, flat);
 }
 // ---- Motion-defined form ----
-// Every picture is plain noise: each cell black or white by chance, the same everywhere, so that a still picture says
+// Every picture is plain noise: dots in any grey by chance, the same everywhere, so that a still picture says
 // nothing about walls and floor. Between two pictures every dot stays on the spot of the world it lay on: a cell asks
 // where its spot was in the picture before (from how far off it is, and how the eye moved) and takes the dot from there.
 // So the dots flow with the walls and the floor, and the maze is seen only by how it moves. A dot keeps its place within
 // its cell, so that a slow drift adds up instead of being rounded away. Where something new comes into view, and where
 // the picture grows and one dot would be asked for twice, a fresh dot is drawn.
-const MOTION = { CELL: 2, NEAR: 0.85, FAR: 1.18 };   // cell in CSS pixels; a dot is kept while its spot is as far off as before, within these
-const motion = { geo: null, a: null, b: null, key: '', n: 0, pos: new THREE.Vector3(), quat: new THREE.Quaternion() };
+// The dots come in several sizes: a ground of small grey squares, and over it three layers of round dots, each larger
+// and each in any grey from black to white. Every layer is a grid of its own that carries its dots along in the same way;
+// a round dot is drawn where it lies within its cell, so it glides instead of hopping from cell to cell.
+const MOTION = { CELLS: [2, 5, 11, 24], NEAR: 0.85, FAR: 1.18, SHARE: 0.6, SMALL: 0.22, BIG: 0.5 };   // cells in CSS pixels, the ground first; a dot is kept while its spot is as far off as before, within NEAR..FAR; the share of cells that hold a round dot, and its radius in cells
+const motion = { geo: null, layers: [], key: '', n: 0, pos: new THREE.Vector3(), quat: new THREE.Quaternion() };
 const motionOn = () => opt.vision === 'motion';
 const motionMat = new THREE.ShaderMaterial({
   uniforms: { prev: { value: null }, g: { value: null }, dep: { value: null }, fromDepth: { value: 0 }, near: { value: 0.05 }, far: { value: 220 }, fish: { value: 0 }, k: { value: 0 }, ext: { value: new THREE.Vector2(1, 1) }, res: { value: new THREE.Vector2(1, 1) },
-    turn: { value: new THREE.Matrix3() }, moved: { value: new THREE.Vector3() }, n: { value: 0 }, fresh: { value: 1 }, lo: { value: MOTION.NEAR }, hi: { value: MOTION.FAR } },
+    turn: { value: new THREE.Matrix3() }, moved: { value: new THREE.Vector3() }, n: { value: 0 }, salt: { value: 0 }, fresh: { value: 1 }, lo: { value: MOTION.NEAR }, hi: { value: MOTION.FAR } },
   depthTest: false, depthWrite: false, toneMapped: false, vertexShader: quadVS,
   fragmentShader: `
     #include <packing>
-    uniform sampler2D prev, g, dep; uniform float fromDepth, near, far, fish, k, n, fresh, lo, hi; uniform vec2 ext, res; uniform mat3 turn; uniform vec3 moved; varying vec2 vUv;
-    float hash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
+    uniform sampler2D prev, g, dep; uniform float fromDepth, near, far, fish, k, n, salt, fresh, lo, hi; uniform vec2 ext, res; uniform mat3 turn; uniform vec3 moved; varying vec2 vUv;
+    float hash(vec3 p) { p.z += salt; p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
     vec3 dirOf(vec2 uv) {   // where a pixel looks, seen from the eye
       vec2 p = (uv * 2.0 - 1.0) * ext;
       if (fish < 0.5) return normalize(vec3(p, -1.0));
@@ -1280,19 +1283,38 @@ const motionMat = new THREE.ShaderMaterial({
       gl_FragColor = o;
     }`,
 });
-const motionShowMat = new THREE.ShaderMaterial({ uniforms: { t: { value: null } }, depthTest: false, depthWrite: false, toneMapped: false, vertexShader: quadVS, fragmentShader: 'uniform sampler2D t; varying vec2 vUv; void main() { gl_FragColor = vec4(vec3(step(0.5, texture2D(t, vUv).r)), 1.0); }' });
+const motionShowMat = new THREE.ShaderMaterial({
+  uniforms: { t0: { value: null }, t1: { value: null }, t2: { value: null }, t3: { value: null }, res: { value: MOTION.CELLS.map(() => new THREE.Vector2(1, 1)) } }, depthTest: false, depthWrite: false, toneMapped: false, vertexShader: quadVS,
+  fragmentShader: `
+    uniform sampler2D t0, t1, t2, t3; uniform vec2 res[4]; varying vec2 vUv;
+    // The round dots of one layer that reach this pixel; of two that overlap, the one drawn by chance on top.
+    void dots(sampler2D t, vec2 R, inout float grey) {
+      vec2 p = vUv * R; ivec2 c0 = ivec2(floor(p)); float top = -1.0;
+      for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+        ivec2 c = c0 + ivec2(i, j); if (c.x < 0 || c.y < 0 || c.x >= int(R.x) || c.y >= int(R.y)) continue;
+        vec4 s = texelFetch(t, c, 0); float a = fract(s.r * 13.37), b = fract(s.r * 71.3), z = fract(s.r * 37.7);
+        if (a > ${MOTION.SHARE.toFixed(2)} || z < top) continue;
+        if (distance(p, vec2(c) + 0.5 + s.gb) < mix(${MOTION.SMALL.toFixed(2)}, ${MOTION.BIG.toFixed(2)}, b)) { top = z; grey = fract(s.r * 5.31); }
+      }
+    }
+    void main() {
+      float grey = texelFetch(t0, ivec2(vUv * res[0]), 0).r;
+      dots(t1, res[1], grey); dots(t2, res[2], grey); dots(t3, res[3], grey);
+      gl_FragColor = vec4(vec3(grey), 1.0);
+    }`,
+});
 const motionScene = quadScene(motionMat), motionShowScene = quadScene(motionShowMat);
 function renderMotion() {
   if (opt.fisheye && lens.stale) setupLens();
-  const nw = Math.max(8, Math.round(W / MOTION.CELL)), nh = Math.max(8, Math.round(H / MOTION.CELL)), U = motionMat.uniforms, L = lensMat.uniforms;
+  const sizes = MOTION.CELLS.map((c) => [Math.max(8, Math.round(W / c)), Math.max(8, Math.round(H / c))]), [nw, nh] = sizes[0], U = motionMat.uniforms, L = lensMat.uniforms;
   const t = Math.tan(camera.fov * DEG / 2), ex = opt.fisheye ? L.ext.value.x : t * camera.aspect, ey = opt.fisheye ? L.ext.value.y : t, k = opt.fisheye ? L.k.value : 0;
   const key = [nw, nh, opt.fisheye, ex, ey, k].join();
   if (key !== motion.key) {   // another picture size or lens: all dots anew
     if (!motion.geo || motion.geo.width !== nw || motion.geo.height !== nh) {
-      for (const r of [motion.geo, motion.a, motion.b]) r?.dispose();
+      motion.geo?.dispose(); for (const l of motion.layers) { l.a.dispose(); l.b.dispose(); }
       const near = { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
       motion.geo = new THREE.WebGLRenderTarget(nw, nh, { ...near, depthTexture: new THREE.DepthTexture(nw, nh) });
-      motion.a = new THREE.WebGLRenderTarget(nw, nh, { ...near, depthBuffer: false }); motion.b = new THREE.WebGLRenderTarget(nw, nh, { ...near, depthBuffer: false });
+      motion.layers = sizes.map(([w, h]) => ({ w, h, a: new THREE.WebGLRenderTarget(w, h, { ...near, depthBuffer: false }), b: new THREE.WebGLRenderTarget(w, h, { ...near, depthBuffer: false }) }));
     }
     motion.key = key; U.fresh.value = 1;
   }
@@ -1301,11 +1323,16 @@ function renderMotion() {
   // From this picture's eye to the one before: how it was turned, and how far it has come.
   const back = motion.quat.clone().invert(), rel = back.clone().multiply(camera.quaternion);
   U.turn.value.setFromMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(rel)); U.moved.value.copy(camera.position).sub(motion.pos).applyQuaternion(back);
-  U.prev.value = motion.a.texture; U.g.value = motion.geo.texture; U.dep.value = motion.geo.depthTexture; U.fromDepth.value = opt.fisheye ? 0 : 1; U.near.value = camera.near; U.far.value = camera.far;
-  U.fish.value = opt.fisheye ? 1 : 0; U.k.value = k; U.ext.value.set(ex, ey); U.res.value.set(nw, nh); U.n.value = motion.n = (motion.n + 1) % 4096;
-  renderer.setRenderTarget(motion.b); renderer.render(motionScene, flat);
-  [motion.a, motion.b] = [motion.b, motion.a]; U.fresh.value = 0; motion.pos.copy(camera.position); motion.quat.copy(camera.quaternion);
-  motionShowMat.uniforms.t.value = motion.a.texture; renderer.setRenderTarget(null); renderer.render(motionShowScene, flat);
+  U.g.value = motion.geo.texture; U.dep.value = motion.geo.depthTexture; U.fromDepth.value = opt.fisheye ? 0 : 1; U.near.value = camera.near; U.far.value = camera.far;
+  U.fish.value = opt.fisheye ? 1 : 0; U.k.value = k; U.ext.value.set(ex, ey); U.n.value = motion.n = (motion.n + 1) % 4096;
+  const S = motionShowMat.uniforms;
+  motion.layers.forEach((l, i) => {
+    U.prev.value = l.a.texture; U.res.value.set(l.w, l.h); U.salt.value = i * 17;
+    renderer.setRenderTarget(l.b); renderer.render(motionScene, flat);
+    [l.a, l.b] = [l.b, l.a]; S['t' + i].value = l.a.texture; S.res.value[i].set(l.w, l.h);
+  });
+  U.fresh.value = 0; motion.pos.copy(camera.position); motion.quat.copy(camera.quaternion);
+  renderer.setRenderTarget(null); renderer.render(motionShowScene, flat);
 }
 function focusWant() {   // 0..1: how near the nearest one is
   if (!opt.dof || !opt.monsters || !hunt || won || !(hunt.phase === 'hunt' || hunt.phase === 'caught') || inOob()) return 0;
