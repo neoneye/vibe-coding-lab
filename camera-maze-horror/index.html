@@ -47,6 +47,7 @@ button:disabled:hover { background: var(--btn); }
 button.active { border-color: var(--accent); color: var(--accent); }
 #modes button { flex: 1 1 auto; padding: 6px 7px; }
 #visions button { flex: 1 1 0; }
+#mixCardRow { margin-top: 8px; }
 #visionNote { margin: 8px 0 14px; min-height: 2.6em; }
 .btns { display: flex; flex-wrap: wrap; gap: 6px; }
 .row { display: grid; grid-template-columns: 92px minmax(0, 1fr) 46px; align-items: center; gap: 8px; margin-bottom: 6px; }
@@ -142,6 +143,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
           <button data-vision="illusion" title="Hedges at first, then a floor and walls in a checkerboard that seems to bulge">Optical illusion</button>
           <button data-vision="motion" title="Every picture is plain noise. The maze shows only while something moves">Motion-defined form</button>
         </div>
+        <div class="row" id="mixCardRow"><span>Mix</span><input id="mixCard" type="range" min="0" max="1" step="0.01" title="0: the optical illusion alone. 1: motion-defined form alone. In between the two pictures are mixed"><output id="mixCardOut"></output></div>
         <p class="note" id="visionNote"></p>
         <div class="btns">
           <button id="btnCamera">Use the camera</button>
@@ -164,7 +166,7 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); 
       <button id="btnFull" title="Full screen (F), leave with Esc">Full screen</button>
     </div>
     <h2>Maze</h2>
-    <div class="row wide"><span>Vision</span><select id="optVision" title="Motion-defined form: every single picture is plain noise, and the maze shows only while you or something else moves"><option value="illusion">Optical illusion</option><option value="motion">Motion-defined form</option></select></div>
+    <div class="row"><span>Vision</span><input id="optMix" type="range" min="0" max="1" step="0.01" title="0: the optical illusion alone. 1: motion-defined form alone, where every single picture is plain noise and the maze shows only while you or something else moves. In between the two pictures are mixed"><output id="optMixOut"></output></div>
     <div class="row wide"><span>Place</span><select id="optTheme"><option value="hedge">Hedge garden</option><option value="stone">Stone cellar</option><option value="grid">Wireframe</option></select></div>
     <div class="row wide"><span>Size</span><select id="optSize"><option value="5">5 × 5</option><option value="8">8 × 8</option><option value="12">12 × 12</option><option value="18">18 × 18</option></select></div>
     <div class="row wide"><span>Number</span><input id="optSeed" type="number" min="1" max="999999" step="1"></div>
@@ -1009,14 +1011,15 @@ const stage = $('stage'), video = $('video');
 
 // ---- Settings ----
 const KEY = 'camera-maze-horror.v1';
-const BASE = { ...DEFAULTS, fov: 75, fisheye: true, feFov: 150, curve: 50, circle: false, smooth: 45, hud: true, video: true, hideCam: true, minimap: false, heatmap: true, monsters: true, photos: true, music: true, monSpeed: 100 * MON_SPEED, chaseAt: 100 * CHASE, heartbeat: false, stirFile: false, dof: true, comfort: true, sound: true, theme: 'hedge', size: 8, monster: 'turns', vision: 'illusion' };
+const BASE = { ...DEFAULTS, fov: 75, fisheye: true, feFov: 150, curve: 50, circle: false, smooth: 45, hud: true, video: true, hideCam: true, minimap: false, heatmap: true, monsters: true, photos: true, music: true, monSpeed: 100 * MON_SPEED, chaseAt: 100 * CHASE, heartbeat: false, stirFile: false, dof: true, comfort: true, sound: true, theme: 'hedge', size: 8, monster: 'turns', mix: 0 };
 const opt = { ...BASE };
 try {
   const o = JSON.parse(localStorage.getItem(KEY) || '{}');
   for (const k in BASE) if (typeof o[k] === typeof BASE[k]) opt[k] = o[k];
 } catch {}
 if (['hedge', 'stone', 'grid'].includes(params.get('theme'))) opt.theme = params.get('theme');
-if (['illusion', 'motion'].includes(params.get('vision'))) opt.vision = params.get('vision');
+if (['illusion', 'motion'].includes(params.get('vision'))) opt.mix = params.get('vision') === 'motion' ? 1 : 0;
+if (params.has('mix') && isFinite(+params.get('mix'))) opt.mix = clamp(+params.get('mix'), 0, 1);
 for (const k of ['feFov', 'curve']) if (+params.get(k)) opt[k] = +params.get(k);
 if (params.has('lens')) opt.fisheye = params.get('lens') !== 'normal';
 if (params.has('monsters')) opt.monsters = params.get('monsters') !== '0';
@@ -1063,9 +1066,10 @@ for (const el of document.querySelectorAll('[data-opt]')) {
   refreshers.push(() => { el.checked = opt[k]; });
   el.onchange = () => { opt[k] = el.checked; save(); apply(); if (k === 'monsters') newMaze(seed); };
 }
-refreshers.push(() => { $('optLens').value = opt.fisheye ? 'fisheye' : 'normal'; $('optTheme').value = opt.theme; $('optSize').value = String(opt.size); $('optMonster').value = opt.monster; $('optVision').value = opt.vision;
-  for (const b of document.querySelectorAll('[data-vision]')) b.classList.toggle('active', b.dataset.vision === opt.vision);
-  $('visionNote').textContent = opt.vision === 'motion' ? 'Every single picture is plain noise. The maze shows only while you move, and what moves in it only while it moves.' : 'Hedges at first, then a floor and walls in a checkerboard that seems to bulge.'; });
+refreshers.push(() => { $('optLens').value = opt.fisheye ? 'fisheye' : 'normal'; $('optTheme').value = opt.theme; $('optSize').value = String(opt.size); $('optMonster').value = opt.monster;
+  for (const id of ['optMix', 'mixCard']) { $(id).value = String(opt.mix); $(id + 'Out').textContent = opt.mix.toFixed(2); }
+  for (const b of document.querySelectorAll('[data-vision]')) b.classList.toggle('active', opt.mix === (b.dataset.vision === 'motion' ? 1 : 0));
+  $('visionNote').textContent = opt.mix > 0 && opt.mix < 1 ? 'The two pictures mixed: the nearer to 1, the more of the maze is noise that shows it only while you move.' : opt.mix >= 1 ? 'Every single picture is plain noise. The maze shows only while you move, and what moves in it only while it moves.' : 'Hedges at first, then a floor and walls in a checkerboard that seems to bulge.'; });
 
 // ---- Renderer ----
 let W = 0, H = 0;   // stage size in CSS pixels
@@ -1234,7 +1238,7 @@ function renderBlurred() {
 // a round dot is drawn where it lies within its cell, so it glides instead of hopping from cell to cell.
 const MOTION = { CELLS: [2, 5, 11, 24], NEAR: 0.85, FAR: 1.18, SHARE: 0.6, SMALL: 0.22, BIG: 0.5 };   // cells in CSS pixels, the ground first; a dot is kept while its spot is as far off as before, within NEAR..FAR; the share of cells that hold a round dot, and its radius in cells
 const motion = { geo: null, layers: [], key: '', n: 0, pos: new THREE.Vector3(), quat: new THREE.Quaternion() };
-const motionOn = () => opt.vision === 'motion';
+const motionOn = () => opt.mix >= 1;   // noise alone; between 0 and 1 it is laid over the finished picture instead
 const motionMat = new THREE.ShaderMaterial({
   uniforms: { prev: { value: null }, g: { value: null }, dep: { value: null }, fromDepth: { value: 0 }, near: { value: 0.05 }, far: { value: 220 }, fish: { value: 0 }, k: { value: 0 }, ext: { value: new THREE.Vector2(1, 1) }, res: { value: new THREE.Vector2(1, 1) },
     turn: { value: new THREE.Matrix3() }, moved: { value: new THREE.Vector3() }, n: { value: 0 }, salt: { value: 0 }, fresh: { value: 1 }, lo: { value: MOTION.NEAR }, hi: { value: MOTION.FAR } },
@@ -1284,9 +1288,9 @@ const motionMat = new THREE.ShaderMaterial({
     }`,
 });
 const motionShowMat = new THREE.ShaderMaterial({
-  uniforms: { t0: { value: null }, t1: { value: null }, t2: { value: null }, t3: { value: null }, res: { value: MOTION.CELLS.map(() => new THREE.Vector2(1, 1)) } }, depthTest: false, depthWrite: false, toneMapped: false, vertexShader: quadVS,
+  transparent: true, uniforms: { a: { value: 1 }, t0: { value: null }, t1: { value: null }, t2: { value: null }, t3: { value: null }, res: { value: MOTION.CELLS.map(() => new THREE.Vector2(1, 1)) } }, depthTest: false, depthWrite: false, toneMapped: false, vertexShader: quadVS,
   fragmentShader: `
-    uniform sampler2D t0, t1, t2, t3; uniform vec2 res[4]; varying vec2 vUv;
+    uniform sampler2D t0, t1, t2, t3; uniform vec2 res[4]; uniform float a; varying vec2 vUv;
     // The round dots of one layer that reach this pixel; of two that overlap, the one drawn by chance on top.
     void dots(sampler2D t, vec2 R, inout float grey) {
       vec2 p = vUv * R; ivec2 c0 = ivec2(floor(p)); float top = -1.0;
@@ -1300,11 +1304,11 @@ const motionShowMat = new THREE.ShaderMaterial({
     void main() {
       float grey = texelFetch(t0, ivec2(vUv * res[0]), 0).r;
       dots(t1, res[1], grey); dots(t2, res[2], grey); dots(t3, res[3], grey);
-      gl_FragColor = vec4(vec3(grey), 1.0);
+      gl_FragColor = vec4(vec3(grey), a);
     }`,
 });
 const motionScene = quadScene(motionMat), motionShowScene = quadScene(motionShowMat);
-function renderMotion() {
+function renderMotion(over = 1) {   // over < 1: mixed into the picture that is already there
   if (opt.fisheye && lens.stale) setupLens();
   const sizes = MOTION.CELLS.map((c) => [Math.max(8, Math.round(W / c)), Math.max(8, Math.round(H / c))]), [nw, nh] = sizes[0], U = motionMat.uniforms, L = lensMat.uniforms;
   const t = Math.tan(camera.fov * DEG / 2), ex = opt.fisheye ? L.ext.value.x : t * camera.aspect, ey = opt.fisheye ? L.ext.value.y : t, k = opt.fisheye ? L.k.value : 0;
@@ -1332,7 +1336,8 @@ function renderMotion() {
     [l.a, l.b] = [l.b, l.a]; S['t' + i].value = l.a.texture; S.res.value[i].set(l.w, l.h);
   });
   U.fresh.value = 0; motion.pos.copy(camera.position); motion.quat.copy(camera.quaternion);
-  renderer.setRenderTarget(null); renderer.render(motionShowScene, flat);
+  const ac = renderer.autoClear; motionShowMat.uniforms.a.value = over; renderer.autoClear = over >= 1;
+  renderer.setRenderTarget(null); renderer.render(motionShowScene, flat); renderer.autoClear = ac;
 }
 function focusWant() {   // 0..1: how near the nearest one is
   if (!opt.dof || !opt.monsters || !hunt || won || !(hunt.phase === 'hunt' || hunt.phase === 'caught') || inOob()) return 0;
@@ -3008,9 +3013,9 @@ $('btnNightmare').onclick = () => {
   flash('That is not a rose', 'It wants its leg back. Go around it, home to the machines.');
 }; $('btnRestart').onclick = () => { resetHead(); restart(); startCentre(); };
 $('optSeed').onchange = () => newMaze(clamp(Math.round(+$('optSeed').value) || 1, 1, 999999));
-const setVision = (v) => { opt.vision = v; save(); refresh(); };
-$('optVision').onchange = () => setVision($('optVision').value);
-for (const b of document.querySelectorAll('[data-vision]')) b.onclick = () => setVision(b.dataset.vision);
+const setMix = (v) => { opt.mix = clamp(+v || 0, 0, 1); save(); refresh(); };
+for (const id of ['optMix', 'mixCard']) $(id).oninput = () => setMix($(id).value);
+for (const b of document.querySelectorAll('[data-vision]')) b.onclick = () => setMix(b.dataset.vision === 'motion' ? 1 : 0);
 $('optTheme').onchange = () => { opt.theme = $('optTheme').value; save(); build(); };
 $('optMonster').onchange = () => { opt.monster = $('optMonster').value; save(); newMaze(seed); };
 $('optLens').onchange = () => setLens($('optLens').value === 'fisheye');
@@ -3466,6 +3471,7 @@ function draw(dt, now = performance.now()) {
   }
   const fw = focusWant(); dof.s += (fw - dof.s) * (1 - Math.exp(-dt / (fw > dof.s ? 0.5 : 0.9)));
   if (xfade && !inGallery) renderFade(dt, now); else renderWorld();
+  if (opt.mix > 0 && opt.mix < 1) renderMotion(opt.mix);
   $('doorFade').style.opacity = doorDark().toFixed(3);
   const want = opt.comfort && mode !== 'none' ? clamp((Math.abs(rig.turn) / DEG - 12) / 70, 0, 1) * 0.75 : 0;
   comfort += (want - comfort) * (1 - Math.exp(-dt / 0.2)); $('comfort').style.opacity = comfort.toFixed(3);
