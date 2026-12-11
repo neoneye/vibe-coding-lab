@@ -35,6 +35,20 @@ Open `index.html` in any modern browser. That's it.
 | F | Fullscreen |
 | Esc | Leave fullscreen, else quit to menu |
 
+### On a phone or tablet
+
+The game is played with the phone on its side. Held upright (or with the screen
+rotation locked) the page turns itself a quarter, so it always fills the screen
+in landscape. Touch controls sit beside the map:
+
+- drag on the map to aim (in move mode: to pick the spot to drive to)
+- left: quit, sound, weapon list, MOVE, and ◀ ▶ to nudge the angle one degree (hold to keep turning)
+- right: the power slider with + and − for one step, and FIRE
+
+Android and iPad have a "Full screen" button on the title screen. An iPhone has
+no such thing for web pages: use Share → Add to Home Screen, and the game opens
+from there without the browser bars.
+
 The HUD buttons cover weapons, FIRE and MOVE for mouse play. To aim with a
 mouse or finger, drag on the map: the cannon points at the pointer. The bar at the bottom shows the power from weak to strong, for
 players who don't read numbers yet; tap or drag along it to set the power. A dashed line from the active tank's cannon

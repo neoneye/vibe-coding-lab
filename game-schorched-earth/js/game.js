@@ -216,6 +216,14 @@ window.SE = window.SE || {};
         });
         document.getElementById('hud').classList.toggle('hidden', id !== null);
         if (id !== null) document.getElementById('hud').classList.add('hidden');
+        showPads(id === null);
+    }
+
+    // the touch controls beside the stage, shown with the HUD
+    function showPads(on) {
+        ['padL', 'padR'].forEach(function (p) {
+            document.getElementById(p).classList.toggle('hidden', !on);
+        });
     }
 
     function showHud() {
@@ -223,6 +231,7 @@ window.SE = window.SE || {};
             document.getElementById(s).classList.add('hidden');
         });
         document.getElementById('hud').classList.remove('hidden');
+        showPads(true);
     }
 
     var bannerTimer = null;
@@ -913,6 +922,126 @@ window.SE = window.SE || {};
         host.classList.remove('hidden');
     }
 
+    // Where a pointer is on an element, as fractions of its own width and
+    // height, also when the landscape box is turned a quarter.
+    function localFrac(el, e) {
+        var r = el.getBoundingClientRect();
+        var fx = (e.clientX - r.left) / r.width;
+        var fy = (e.clientY - r.top) / r.height;
+        return rotated ? { x: fy, y: 1 - fx } : { x: fx, y: fy };
+    }
+
+    function toggleSound() {
+        var off = SE.audio.toggleMute();
+        saveSettings({ soundOff: off });
+        banner(off ? 'Sound off' : 'Sound on', 900);
+    }
+
+    // ---- touch: the pads beside the stage (a phone has no keyboard)
+
+    function bindTouchUi() {
+        var tap = function (id, fn) {
+            document.getElementById(id).addEventListener('click', fn);
+        };
+        tap('tQuit', function () {
+            if (window.confirm('Quit to menu?')) quitToTitle();
+        });
+        tap('tMute', toggleSound);
+        tap('tWeapon', togglePicker);
+        tap('tMove', function () {
+            closePicker();
+            if (isHumanAiming()) toggleMove();
+        });
+        tap('tFire', function () {
+            closePicker();
+            if (isHumanAiming()) commitTurn();
+        });
+
+        // a tap is one step; held, the button acts as its arrow key
+        var hold = function (id, key, step) {
+            var el = document.getElementById(id);
+            var timer = null;
+            var release = function () {
+                if (timer) clearTimeout(timer);
+                timer = null;
+                keys[key] = false;
+                el.classList.remove('held');
+            };
+            el.addEventListener('pointerdown', function (e) {
+                e.preventDefault();
+                if (!isHumanAiming()) return;
+                closePicker();
+                step(currentTank());
+                el.classList.add('held');
+                try { el.setPointerCapture(e.pointerId); } catch (err) { /* a synthetic pointer */ }
+                timer = setTimeout(function () { keys[key] = true; }, 350);
+            });
+            ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (n) {
+                el.addEventListener(n, release);
+            });
+            el.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+        };
+        hold('tLeft', 'ArrowLeft', function (t) {
+            if (game.move) shiftMove(-1); else t.angle = Math.min(180, Math.round(t.angle) + 1);
+        });
+        hold('tRight', 'ArrowRight', function (t) {
+            if (game.move) shiftMove(1); else t.angle = Math.max(0, Math.round(t.angle) - 1);
+        });
+        hold('tPowUp', 'ArrowUp', function (t) {
+            if (!game.move) t.power = Math.min(100, Math.round(t.power) + 1);
+        });
+        hold('tPowDown', 'ArrowDown', function (t) {
+            if (!game.move) t.power = Math.max(5, Math.round(t.power) - 1);
+        });
+
+        // the upright power slider: tap or drag, strong at the top
+        var track = document.getElementById('tPowTrack');
+        var setPower = function (e) {
+            if (!isHumanAiming() || game.move) return false;
+            var f = 1 - localFrac(track, e).y;
+            currentTank().power = Math.min(100, Math.max(5, Math.round(f * 100)));
+            return true;
+        };
+        track.addEventListener('pointerdown', function (e) {
+            e.preventDefault();
+            closePicker();
+            if (setPower(e)) track.setPointerCapture(e.pointerId);
+        });
+        track.addEventListener('pointermove', function (e) {
+            if (track.hasPointerCapture(e.pointerId)) setPower(e);
+        });
+
+        if (!touchUi) return;
+        // the weapon list is too small to tap inside the scaled stage
+        document.getElementById('app').appendChild(document.getElementById('picker'));
+        document.getElementById('picker').addEventListener('click', function (e) {
+            if (e.target === this) closePicker(); // a tap beside the buttons
+        });
+        // pinch and double-tap zoom would leave the page stuck half off screen
+        document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
+        document.addEventListener('focusout', function () { setTimeout(fitToViewport, 50); });
+
+        // Android and iPad can go full screen and hold landscape; an iPhone
+        // cannot, there the page gets the whole screen from the home screen
+        var root = document.documentElement;
+        var standalone = navigator.standalone === true ||
+            (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+        if (document.fullscreenEnabled && root.requestFullscreen) {
+            var btn = document.getElementById('btnFull');
+            btn.classList.remove('hidden');
+            btn.addEventListener('click', function () {
+                if (document.fullscreenElement) { document.exitFullscreen(); return; }
+                root.requestFullscreen().then(function () {
+                    if (screen.orientation && screen.orientation.lock) {
+                        screen.orientation.lock('landscape').catch(function () {});
+                    }
+                }).catch(function () {});
+            });
+        } else if (!standalone) {
+            document.getElementById('hintHome').classList.remove('hidden');
+        }
+    }
+
     function bindUi() {
         document.getElementById('btnToSetup').addEventListener('click', function () {
             state = 'setup';
@@ -935,9 +1064,9 @@ window.SE = window.SE || {};
         // drag picks the spot to drive to instead
         var dragAim = function (e) {
             if (!isHumanAiming()) return false;
-            var r = canvas.getBoundingClientRect();
-            var px = (e.clientX - r.left) / r.width * W;
-            var py = (e.clientY - r.top) / r.height * H;
+            var f = localFrac(canvas, e);
+            var px = f.x * W;
+            var py = f.y * H;
             var tank = currentTank();
             if (game.move) {
                 shiftMove(Math.round(px - tank.x) - game.move.offset);
@@ -963,8 +1092,7 @@ window.SE = window.SE || {};
         var powerTrack = document.getElementById('powerTrack');
         var powerFromPointer = function (e) {
             if (!isHumanAiming() || game.move) return false;
-            var r = powerTrack.getBoundingClientRect();
-            var f = (e.clientX - r.left) / r.width;
+            var f = localFrac(powerTrack, e).x;
             currentTank().power = Math.min(100, Math.max(5, Math.round(f * 100)));
             return true;
         };
@@ -992,20 +1120,20 @@ window.SE = window.SE || {};
             if (isHumanAiming()) toggleMove();
         });
 
+        bindTouchUi();
+
         window.addEventListener('keydown', onKeyDown);
         window.addEventListener('keyup', onKeyUp);
 
         // audio needs a user gesture before it may start
         window.addEventListener('mousedown', SE.audio.unlock);
+        window.addEventListener('touchend', SE.audio.unlock);
+        window.addEventListener('click', SE.audio.unlock);
         window.addEventListener('keydown', function (e) {
             SE.audio.unlock();
             // letters typed into a name box are not shortcuts
             if (e.target && e.target.tagName === 'INPUT') return;
-            if (e.key === 'm' || e.key === 'M') {
-                var off = SE.audio.toggleMute();
-                saveSettings({ soundOff: off });
-                banner(off ? 'Sound off' : 'Sound on', 900);
-            }
+            if (e.key === 'm' || e.key === 'M') toggleSound();
             // F toggles fullscreen on every screen; Escape (or the browser's
             // native handling) leaves. fitToViewport refits on resize.
             if ((e.key === 'f' || e.key === 'F') && !e.repeat) {
@@ -1399,6 +1527,25 @@ window.SE = window.SE || {};
         document.getElementById('btnMove').textContent = moving ? 'CANCEL' : 'MOVE';
         document.getElementById('btnMove').disabled = !aiming;
         document.getElementById('hudWeapon').classList.toggle('usable', aiming && !moving);
+        if (touchUi) {
+            document.getElementById('tWeaponName').textContent =
+                weapon.name + (ammo === Infinity ? '' : ' ×' + ammo);
+            document.getElementById('tWeapon').disabled = !aiming || moving;
+            document.getElementById('tMove').textContent = moving ? 'CANCEL' : 'MOVE';
+            document.getElementById('tMove').disabled = !aiming;
+            document.getElementById('tFire').textContent = moving ? 'DRIVE' : 'FIRE';
+            document.getElementById('tFire').disabled = document.getElementById('btnFire').disabled;
+            document.getElementById('tAngle').innerHTML = moving ? 'drive' :
+                'angle <b>' + Math.round(tank.angle) + '°</b>';
+            document.getElementById('tPower').innerHTML = 'power <b>' + Math.round(tank.power) + '</b>';
+            document.getElementById('tPowFill').style.clipPath = 'inset(' + (100 - tank.power) + '% 0 0 0)';
+            ['tLeft', 'tRight'].forEach(function (id) {
+                document.getElementById(id).disabled = !aiming;
+            });
+            ['tPowUp', 'tPowDown'].forEach(function (id) {
+                document.getElementById(id).disabled = !aiming || moving;
+            });
+        }
         if (!aiming) closePicker();
         drawWindsock();
     }
@@ -1558,9 +1705,45 @@ window.SE = window.SE || {};
 
     // Scale the stage to fill the viewport (preserving 960×600 aspect) and
     // raise the canvas backing resolution to match, so the upscale is crisp.
+    // On a touch screen the pads take a strip on each side, the notch and
+    // home bar are kept clear, and an upright phone gets the landscape box
+    // turned a quarter, so the game is played with the phone on its side
+    // whether or not the screen rotation is locked.
     var renderScale = 1;
+    var PAD_W = 92;
+    var touchUi = false;
+    function detectTouch() {
+        return /[?&]touch\b/.test(location.search) ||
+            !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+            (navigator.maxTouchPoints > 0 && /Android|iPhone|iPad|iPod|Mobile/.test(navigator.userAgent));
+    }
+    var rotated = false;
     function fitToViewport() {
-        var s = Math.min(window.innerWidth / W, window.innerHeight / H);
+        // the on-screen keyboard shrinks the viewport; refit when it is gone
+        var focus = document.activeElement;
+        if (touchUi && focus && focus.tagName === 'INPUT') return;
+        var vw = window.innerWidth, vh = window.innerHeight;
+        var ins = { t: 0, r: 0, b: 0, l: 0 };
+        if (touchUi) {
+            var cs = getComputedStyle(document.getElementById('safeProbe'));
+            ins = { t: parseFloat(cs.paddingTop) || 0, r: parseFloat(cs.paddingRight) || 0,
+                b: parseFloat(cs.paddingBottom) || 0, l: parseFloat(cs.paddingLeft) || 0 };
+            // nothing is tapped along the bottom of the landscape game
+            if (vw > vh) ins.b = 0;
+        }
+        var aw = vw - ins.l - ins.r, ah = vh - ins.t - ins.b;
+        rotated = touchUi && ah > aw;
+        var lw = rotated ? ah : aw, lh = rotated ? aw : ah;
+        var s = Math.max(0.1, Math.min((lw - (touchUi ? 2 * PAD_W : 0)) / W, lh / H));
+        var app = document.getElementById('app');
+        app.style.width = lw + 'px';
+        app.style.height = lh + 'px';
+        app.style.left = (ins.l + (aw - lw) / 2) + 'px';
+        app.style.top = (ins.t + (ah - lh) / 2) + 'px';
+        app.style.transform = rotated ? 'rotate(90deg)' : '';
+        var wrap = document.getElementById('stageWrap');
+        wrap.style.width = (W * s) + 'px';
+        wrap.style.height = (H * s) + 'px';
         document.getElementById('stage').style.transform = 'scale(' + s + ')';
         var dpr = window.devicePixelRatio || 1;
         canvas.width = Math.round(W * s * dpr);
@@ -1581,11 +1764,15 @@ window.SE = window.SE || {};
 
     function init() {
         canvas = document.getElementById('canvas');
+        touchUi = detectTouch();
+        if (touchUi) document.body.classList.add('touch');
         ctx = canvas.getContext('2d');
         menuTerrain = SE.terrain.generate(W, H, Math.random);
         menuStrata = menuTerrain.strata = SE.terrain.strata(menuTerrain, H, Math.random);
         fitToViewport();
         window.addEventListener('resize', fitToViewport);
+        window.addEventListener('orientationchange', function () { setTimeout(fitToViewport, 250); });
+        if (window.visualViewport) window.visualViewport.addEventListener('resize', fitToViewport);
         initClouds();
         // (guarded: a cached older audio.js has no setMuted)
         if (loadSettings().soundOff === true && SE.audio.setMuted) SE.audio.setMuted(true);
