@@ -1,6 +1,6 @@
 # Simple Car
 
-A desktop revival of an unfinished iOS car prototype from 2016 (SpriteKit), once called *Lithium* as a working title. Tune the car with
+A revival of an unfinished iOS car prototype from 2016 (SpriteKit), once called *Lithium* as a working title. Tune the car with
 sliders, press Start, and watch it drive itself. Reach 10 with at least one cargo block still on the bed to clear the track. The idea comes from the
 2016 concept deck: *it's addictive to tweak sliders over and over and see how the new vehicle behaves
 and if it passes the track.*
@@ -9,8 +9,12 @@ and if it passes the track.*
   Reuleaux triangle), motor speed and torque, leg length,
   chassis width and height, suspension, cargo, cargo type, booster fuel.
 - **Run:** Space starts; Enter or a click starts and stops. Hold Space for the booster and use ← → to tilt.
-  On a touch screen, hold a finger anywhere on the picture for the booster; Stop is
-  then a small button in the corner. In a portrait window the panel lies below the car instead of beside it.
+  On a touch screen, hold a finger anywhere on the picture for the booster, and use the two round buttons at the
+  lower left to tilt; Stop is then a small button in the corner. A phone is played on its side: held upright
+  (or with the screen rotation locked) the page turns itself a quarter, so it is always in landscape. Android and
+  iPad have a "Full screen" button in the garage; an iPhone has no such thing for web pages, there Share → Add to
+  Home Screen opens the game without the browser bars. In an upright desktop window the panel lies below the car
+  instead of beside it.
   The Music switch at the top right turns the music on or off and leaves the other sounds. M mutes sound
   and music (the help line then shows "muted"), F goes fullscreen (Esc or F leaves it), R restarts a run (also during the brief game-over
   pause), 1–7 picks a level. Stop and R keep the best score reached so far. Sound is suspended
