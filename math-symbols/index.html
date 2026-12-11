@@ -76,6 +76,7 @@
   .drill { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 22px 18px 20px;
     text-align: center; margin-top: 8px; }
   #qSym { white-space: nowrap; font-size: clamp(44px, 13vw, 104px); line-height: 1.2; min-height: 1.2em; }
+  #qCtx { color: var(--muted); min-height: 1.5em; margin-bottom: 10px; }
   #qName { min-height: 125px; display: flex; flex-direction: column; justify-content: center; }
   #qName .n { font-size: clamp(28px, 7vw, 40px); font-weight: 650; line-height: 1.2; }
   #qName .u { color: var(--muted); margin-top: 6px; }
@@ -192,6 +193,7 @@
   <div class="opts" id="groups"></div>
   <div class="drill">
     <div id="qSym" class="sym"></div>
+    <div id="qCtx"></div>
     <div id="qName"></div>
     <div class="choices" id="choices"></div>
     <form id="typeForm" autocomplete="off">
@@ -544,7 +546,7 @@ const TIPS = [
   [['perp', 'perpc'], '⊥ between two things says they are perpendicular. Raised after a space it means everything that is perpendicular to that space.'],
   [['closed', 'open', 'halfopen'], 'A square bracket holds its end point in; a round bracket lets it go. ∞ always gets a round one, because it is never reached.'],
   [['in', 'ni', 'subseteq', 'supset'], 'Turned round, a relation reads from the other side: ∋ is ∈ backwards, with the set first, and ⊇ is ⊆ backwards. The open side still faces the bigger thing.'],
-  [['abs', 'card', 'modz'], 'Bars always mean “the size of”: of a number, its distance from zero; of a set, how many elements it has; of a matrix, its determinant.'],
+  [['abs', 'card', 'modz'], 'The sign is the same; the letter inside tells you which is meant. A small x is a real number: absolute value. A small z is a complex number: modulus. A capital is a set: how many elements it has (or a matrix: its determinant).'],
   [['finv', 'inverse'], 'A raised −1 on a function or a matrix means “undo”, not “one over”: sin⁻¹ is arcsin, not 1/sin.'],
   [['exists', 'unique'], 'The ! adds “and only one”.'],
   [['func', 'mapsto'], 'f : A → B names the two sets the function goes between. x ↦ x² says what it does to one element.'],
@@ -561,7 +563,7 @@ const TIPS = [
   [['oint', 'surf', 'triple'], 'Count the ∫ signs for the dimension: curve, surface, volume. A ring means closed: a loop, or a surface with no edge.'],
   [['bdry', 'partial'], '∂ in front of a region is not a derivative: it is the boundary of the region.'],
   [['re', 'imz', 'frakR', 'frakI'], 'Re and Im are both real numbers: Im(3 + 4i) is 4, not 4i. ℜ and ℑ are the same two in old German type.'],
-  [['conj', 'xbar'], 'A bar over a complex number flips it across the real axis. A bar over data is a mean.'],
+  [['conj', 'xbar'], 'Same bar, told apart by the letter: x and y are data, so the bar is their mean. z and w are complex numbers, so the bar flips them across the real axis.'],
   [['imz', 'im'], 'Im z is the imaginary part of a number. im A is the image of a map.'],
   [['arg', 'argmax'], 'arg z is an angle. In arg max, “argument” has its other meaning: the input of a function.'],
   [['gcd', 'lcm'], 'The gcd goes down into both numbers, the lcm goes up from both. Multiplied together they give the product of the two numbers.'],
@@ -632,10 +634,27 @@ function matchTyped(item, text) {
 }
 
 // Four choices for a question: the answer, up to two look-alikes, the rest from the same group. rnd() gives [0, 1).
+// The same notation with different meanings: only the letter, and what it stands for, tells them apart.
+// These are never offered as wrong choices for each other.
+const TWINS = [['abs', 'card', 'modz'], ['hat', 'yhat', 'unit', 'nhat'], ['xbar', 'conj'], ['finv', 'inverse'], ['sigmoid', 'sigma_n'], ['times', 'cart']];
+function twinsOf(id) { return TWINS.filter(t => t.includes(id)).flat().filter(x => x !== id); }
+// What the letters in a symbol stand for, shown with the question where the meaning depends on it.
+const WHERE = {
+  abs: 'x is a real number', card: 'A is a set', modz: 'z is a complex number', det: 'A is a square matrix',
+  hat: 'p is a quantity estimated from data', yhat: 'y is the value a model predicts', unit: 'u is a vector', nhat: 'n is the normal to a surface',
+  xbar: 'x is data: a sample', xtilde: 'x is data: a sample', conj: 'z is a complex number',
+  finv: 'f is a function', inverse: 'A is a matrix', transpose: 'A is a matrix', herm: 'A is a matrix',
+  sigmoid: 'x is any real number', sigma_n: 'n is a whole number', tau_n: 'n is a whole number', mobius: 'n is a whole number',
+  totient: 'n is a whole number', primepi: 'x is a real number', cart: 'A and B are sets', open: 'a and b are numbers',
+  im: 'A is a matrix', imz: 'z is a complex number', re: 'z is a complex number', arg: 'z is a complex number', ker: 'A is a matrix',
+  prob: 'A is an event', compl: 'A is an event or a set', entropy: 'p is a probability distribution', powerset: 'A is a set',
+  norm: 'x is a vector', sup: 'A is a set of numbers', inf: 'A is a set of numbers', perpc: 'V is a space of vectors', dim: 'V is a space of vectors',
+};
 function options(item, rnd) {
   const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-  const out = shuffle(item.conf.slice()).slice(0, 2).map(id => BY[id]);
-  for (const it of shuffle(ITEMS.filter(x => x.g === item.g && x !== item))) {
+  const tw = twinsOf(item.id);
+  const out = shuffle(item.conf.filter(id => !tw.includes(id))).slice(0, 2).map(id => BY[id]);
+  for (const it of shuffle(ITEMS.filter(x => x.g === item.g && x !== item && !tw.includes(x.id)))) {
     if (out.length >= 3) break;
     if (!out.includes(it)) out.push(it);
   }
@@ -724,6 +743,8 @@ const XTests = {
       const o = options(it, rnd);
       if (o.length !== 4 || new Set(o).size !== 4 || !o.includes(it)) throw new Error('options of ' + it.id);
     }
+    for (const t of TWINS) for (const id of t) { if (!BY[id]) throw new Error('twin ' + id); for (let k = 0; k < 20; k++) if (options(BY[id], rnd).some(o => o.id !== id && t.includes(o.id))) throw new Error('twin offered for ' + id); }
+    for (const id in WHERE) if (!BY[id]) throw new Error('where ' + id);
     if (!options(BY.nu, rnd).some(o => o.id === 'upsilon' || o.id === 'mu')) throw new Error('look-alike missing');
     eq(pickWeighted(['a'], {}, 0.5, 'a'), 'a', 'single');
     for (let i = 0; i < 20; i++) if (pickWeighted(['a', 'b', 'c'], {}, i / 20, 'b') === 'b') throw new Error('avoid');
@@ -826,7 +847,7 @@ const XTests = {
   function startMode(m) {
     D.mode = m;
     $('help').innerHTML = HELP[m] + ' After a right answer the next one comes at once and the explanation stays below it; after a miss, press <kbd>Enter</kbd>. What you miss comes back more often.';
-    $('qSym').hidden = m === 'find';
+    $('qSym').hidden = m === 'find'; $('qCtx').hidden = m === 'find';
     $('qName').hidden = m !== 'find';
     $('choices').hidden = m === 'type';
     $('typeForm').hidden = m !== 'type';
@@ -846,6 +867,7 @@ const XTests = {
     const it = D.cur;
     if (m === 'find') $('qName').innerHTML = '<div class="n">' + it.name + '</div><div class="u">' + sh(/^[a-z]$/i.test(it.sym) ? it.use : it.use.split(it.sym).join('▢')) + '</div>';
     else $('qSym').innerHTML = sh(it.sym);
+    $('qCtx').textContent = m !== 'find' && WHERE[it.id] ? 'where ' + WHERE[it.id] : '';
     if (m === 'type') { $('typeIn').value = ''; $('typeIn').focus(); }
     else {
       D.opts = options(it, Math.random);
