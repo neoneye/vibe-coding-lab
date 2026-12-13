@@ -42,6 +42,7 @@ h2{font:11px var(--mono);text-transform:uppercase;letter-spacing:1.6px;color:var
 .radios input{accent-color:var(--accent);margin:0}
 .radios small{color:var(--muted);display:block;font-size:11.5px;line-height:1.3}
 .row{display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center;margin:10px 0 0}
+.row[hidden]{display:none}
 .row output{font:12px var(--mono);color:var(--muted)}
 .row input[type=range]{grid-column:1/3;width:100%;accent-color:var(--accent);margin:0}
 .check{display:flex;align-items:center;gap:8px;margin-top:10px;cursor:pointer;user-select:none}
@@ -118,6 +119,8 @@ body.full #stage canvas{cursor:none}
     <div class="meter"><span>Z · treble</span><i><b id="mz"></b></i></div>
     <div class="row"><label for="sens">Sensitivity</label><output id="sensOut"></output>
       <input type="range" id="sens" min="0.2" max="5" step="0.1" value="1.5"></div>
+    <div class="row" id="spanRow" title="Visualizer: the time from one end of the x axis to the other. The slider is logarithmic."><label for="span">Duration</label><output id="spanOut"></output>
+      <input type="range" id="span" min="0" max="1" step="0.005" value="1"></div>
   </div>
 
   <h2>Demos</h2>
@@ -324,7 +327,7 @@ const state = {
   size: 0.3, persp: params.get('persp') !== '0',
   grid: HOME_GRID.slice(), dice: I3(),
   dist: 1, pan: [0, 0],
-  levels: [0, 0, 0], fakeLevels: null, sens: 1.5, source: 'mic',
+  levels: [0, 0, 0], fakeLevels: null, sens: 1.5, source: 'mic', span: 1, // span: seconds from one end of the visualizer's x axis to the other, 0.1…1
 };
 const fitDist = () => (((state.n - 1) / 2) * Math.sqrt(3) + 0.6) / Math.sin(FOV / 2) * 1.08;
 state.dist = fitDist();
@@ -652,10 +655,9 @@ function randomKind() {
   return kinds[Math.floor(Math.random() * kinds.length)];
 }
 // The visualizer starts no waves. It keeps the last second of the three levels and lays them over the grid:
-// x is time (now at the right, VIZ_SPAN seconds ago at the left), y is pitch (bass at the bottom, mids in the
+// x is time (now at the right, state.span seconds ago at the left), y is pitch (bass at the bottom, mids in the
 // middle, treble at the top, blended in between), and along z stands a bar that is as long as the sound is loud:
 // its nodes are full size, the rest shrink to one pixel. Every die is turned by how fast its level was changing.
-const VIZ_SPAN = 1; // seconds from one end of the x axis to the other
 const viz = { t: 0, slow: [0, 0, 0], hist: [] }; // hist: [time, bass, mids, treble, change × 3]
 function vizReset() { viz.t = 0; viz.slow = [0, 0, 0]; viz.hist = []; }
 function stepViz(dt) {
@@ -667,7 +669,7 @@ function stepViz(dt) {
     row.push(Math.max(-1, Math.min(1, (state.levels[i] - viz.slow[i]) * state.sens * 1.5)) * Math.PI); // rising turns one way, falling the other
   }
   viz.hist.push(row);
-  while (viz.hist.length > 2 && viz.hist[1][0] < viz.t - VIZ_SPAN - 0.2) viz.hist.shift();
+  while (viz.hist.length > 2 && viz.hist[1][0] < viz.t - 1.2) viz.hist.shift();
   dirty = true;
 }
 function vizAt(age) { // the six values as they were `age` seconds ago
@@ -681,7 +683,7 @@ function vizAt(age) { // the six values as they were `age` seconds ago
 function vizData() { // n × n texels: [loudness, turn] for column x (time) and row y (pitch)
   const n = state.n, out = new Float32Array(n * n * 2);
   for (let x = 0; x < n; x++) {
-    const v = vizAt(n > 1 ? (n - 1 - x) / (n - 1) * VIZ_SPAN : 0);
+    const v = vizAt(n > 1 ? (n - 1 - x) / (n - 1) * state.span : 0);
     for (let y = 0; y < n; y++) {
       const f = n > 1 ? y / (n - 1) * 2 : 1, i = f < 1 ? 0 : 1, g = f < 1 ? f : f - 1, o = (y * n + x) * 2;
       out[o] = v[i] + (v[i + 1] - v[i]) * g;
@@ -897,6 +899,8 @@ function syncPanel() {
   document.querySelector(`input[name=rot][value=${state.rot}]`).checked = true;
   $('n').value = state.n; $('nOut').textContent = `${state.n} × ${state.n} × ${state.n}`;
   $('size').value = state.size; $('sizeOut').textContent = state.size.toFixed(2);
+  $('span').value = Math.log10(state.span * 10); $('spanOut').textContent = state.span < 0.9995 ? Math.round(state.span * 1000) + ' ms' : '1 s';
+  $('spanRow').hidden = state.demo !== 'viz';
   $('sens').value = state.sens; $('sensOut').textContent = state.sens.toFixed(1) + '×';
   $('mic').hidden = !usesMic();
   document.querySelector(`input[name=source][value=${state.source}]`).checked = true;
@@ -947,6 +951,7 @@ $('n').addEventListener('input', e => {
 });
 $('size').addEventListener('input', e => { stopTour(); state.size = +e.target.value; syncPanel(); dirty = true; });
 $('sens').addEventListener('input', e => { state.sens = +e.target.value; syncPanel(); });
+$('span').addEventListener('input', e => { state.span = 0.1 * Math.pow(10, +e.target.value); syncPanel(); dirty = true; }); // 0…1 on the slider is 100 ms…1 s
 $('persp').addEventListener('click', () => { stopTour(); state.persp = !state.persp; syncPanel(); dirty = true; });
 $('reset').addEventListener('click', () => {
   stopTour();
@@ -966,7 +971,7 @@ function snapshot() {
   return {
     format: '3d-grid', version: 1,
     type: state.type, rotate: state.rot, demo: state.demo,
-    nodes: state.n, size: state.size, perspective: state.persp, sensitivity: state.sens,
+    nodes: state.n, size: state.size, perspective: state.persp, sensitivity: state.sens, duration: +state.span.toFixed(4),
     dragRotatesDice: diceDrag.checked,
     gridRotation: state.grid.slice(), diceRotation: state.dice.slice(), // 3 × 3, row by row
     distance: state.dist, pan: state.pan.slice(),
@@ -984,6 +989,7 @@ function applySnapshot(o) { // throws on anything that is not a setup saved here
   if (num(o.size, 0.05, 0.7)) state.size = o.size;
   if (typeof o.perspective === 'boolean') state.persp = o.perspective;
   if (num(o.sensitivity, 0.2, 5)) state.sens = o.sensitivity;
+  if (num(o.duration, 0.1, 1)) state.span = o.duration;
   if (typeof o.dragRotatesDice === 'boolean') diceDrag.checked = o.dragRotatesDice;
   if (vec(o.gridRotation, 9, -1.001, 1.001)) state.grid = ortho3(o.gridRotation);
   if (vec(o.diceRotation, 9, -1.001, 1.001)) state.dice = ortho3(o.diceRotation);
