@@ -12,7 +12,7 @@
 <meta property="og:title" content="3D Grid of Dice">
 <meta property="og:url" content="https://neoneye.github.io/vibe-coding-lab/3d-grid/">
 <meta property="og:description" content="A 3D grid of points or D4 to D20 dice, each face in one of 20 equally bright colours. Rotate, zoom and pan, or let the microphone turn the grid.">
-<meta property="og:image" content="https://neoneye.github.io/vibe-coding-lab/3d-grid/screenshot1.jpg?v=6ed20dcd">
+<meta property="og:image" content="https://neoneye.github.io/vibe-coding-lab/3d-grid/screenshot1.jpg?v=5757adca">
 <meta property="og:image:width" content="1600">
 <meta property="og:image:height" content="1000">
 <meta property="og:image:alt" content="Screenshot of 3D Grid of Dice">
@@ -98,7 +98,6 @@ canvas.drag{cursor:grabbing}
     <input type="range" id="n" min="1" max="15" step="1" value="7"></div>
   <div class="row"><label for="size">Object size</label><output id="sizeOut"></output>
     <input type="range" id="size" min="0.05" max="0.7" step="0.01" value="0.3"></div>
-  <label class="check"><input type="checkbox" id="edges" checked>Outline the faces</label>
   <label class="check"><input type="checkbox" id="diceDrag">Drag rotates the dice (for touch)</label>
 
   <h2>Palette · one brightness</h2>
@@ -212,9 +211,9 @@ for (const [name, raw] of Object.entries(SOLID_VERTS)) {
 // Every colour sits at one OKLab lightness. A face normal is projected on to the plane across a pole
 // through one corner of the D20, and that 2D point is used directly as the (a, b) chroma pair. So the
 // colour follows the direction of the face continuously: neighbouring faces get neighbouring colours,
-// faces around the equator are vivid, faces near the two poles are softer, and opposite faces get
+// faces around the equator are as vivid as the screen can show at that lightness, faces near the two poles are softer, and opposite faces get
 // opposite hues. The 20 faces of the D20 land on 20 distinct colours; that set is the palette.
-const LIGHT = 0.75, CHROMA = 0.175, HUE0 = 0.35;
+const LIGHT = 0.74, SOFT = 0.75, HUE0 = 0.35;
 const POLE = norm([0, 1, PHI]), E1 = [1, 0, 0], E2 = cross(POLE, E1);
 function oklabToSrgb(L, a, b) {
   const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
@@ -226,17 +225,22 @@ function oklabToSrgb(L, a, b) {
     -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
   ].map(x => x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055);
 }
+function maxChroma(c, sn) { // the largest chroma sRGB can show at this lightness, for a hue direction
+  let lo = 0, hi = 0.4;
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2;
+    if (oklabToSrgb(LIGHT, c * mid, sn * mid).every(x => x >= 0 && x <= 1)) lo = mid; else hi = mid;
+  }
+  return lo;
+}
 function labOf(n) { // [a, b] for a face normal
-  const x = dot(n, E1), y = dot(n, E2), c = Math.cos(HUE0), s = Math.sin(HUE0);
-  return [CHROMA * (x * c - y * s), CHROMA * (x * s + y * c)];
+  const x = dot(n, E1), y = dot(n, E2), r = Math.hypot(x, y);
+  if (r < 1e-9) return [0, 0];
+  const h = Math.atan2(y, x) + HUE0, c = Math.cos(h), sn = Math.sin(h);
+  const k = Math.pow(Math.min(1, r), SOFT) * maxChroma(c, sn); // the equator sits on the edge of the gamut
+  return [c * k, sn * k];
 }
-function rgbOf(ab) { // keep the lightness, pull the chroma in until the colour fits sRGB
-  let lo = 0, hi = 1;
-  const ok = k => oklabToSrgb(LIGHT, ab[0] * k, ab[1] * k).every(x => x >= -1e-4 && x <= 1 + 1e-4);
-  if (!ok(1)) { for (let i = 0; i < 20; i++) { const mid = (lo + hi) / 2; if (ok(mid)) lo = mid; else hi = mid; } }
-  else lo = 1;
-  return oklabToSrgb(LIGHT, ab[0] * lo, ab[1] * lo).map(x => Math.min(1, Math.max(0, x)));
-}
+const rgbOf = ab => oklabToSrgb(LIGHT, ab[0], ab[1]).map(x => Math.min(1, Math.max(0, x)));
 const PALETTE = SOLIDS.d20.map(f => { const ab = labOf(f.normal); return { ab, rgb: rgbOf(ab) }; });
 // Each face takes the nearest palette colour that no other face of the same die has taken.
 function assignColours(faces) {
@@ -261,7 +265,7 @@ const state = {
   type: TYPES.includes(params.get('type')) ? params.get('type') : 'd20',
   rot: ['none', 'auto', 'mic'].includes(params.get('rot')) ? params.get('rot') : 'none',
   n: Math.min(15, Math.max(1, parseInt(params.get('n'), 10) || 7)),
-  size: 0.3, edges: true,
+  size: 0.3,
   grid: HOME_GRID.slice(), dice: I3(),
   dist: 1, pan: [0, 0],
   levels: [0, 0, 0], fakeLevels: null, sens: 1.5,
@@ -276,26 +280,18 @@ const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
 if (!gl) document.getElementById('fail').style.display = 'grid';
 
 const VS_DICE = `#version 300 es
-in vec3 aPos; in vec3 aCol; in float aEdge; in vec3 aOff;
+in vec3 aPos; in vec3 aCol; in vec3 aOff;
 uniform mat3 uGrid, uDice; uniform float uScale; uniform vec3 uView; uniform mat4 uProj;
-out vec3 vCol; out float vEdge;
+out vec3 vCol;
 void main(){
   vec3 w = uGrid * (aOff + uScale * (uDice * aPos)) + uView;
   gl_Position = uProj * vec4(w, 1.0);
-  vCol = aCol; vEdge = aEdge;
+  vCol = aCol;
 }`;
 const FS_DICE = `#version 300 es
 precision highp float;
-in vec3 vCol; in float vEdge;
-uniform float uEdges, uLine;
-out vec4 o;
-void main(){
-  float fw = fwidth(vEdge);
-  float lw = min(fw * uLine, 0.09);
-  float t = smoothstep(lw - fw * 0.6, lw + fw * 0.6, vEdge);
-  float k = (1.0 - t) * clamp(1.0 - fw * 4.0, 0.0, 1.0) * uEdges; // the outline fades when a die is only a few pixels
-  o = vec4(mix(vCol, vCol * 0.22, k), 1.0);
-}`;
+in vec3 vCol; out vec4 o;
+void main(){ o = vec4(vCol, 1.0); }`;
 const VS_PT = `#version 300 es
 in vec3 aOff;
 uniform mat3 uGrid; uniform vec3 uView; uniform mat4 uProj; uniform float uPx;
@@ -331,22 +327,19 @@ function buildMesh(name) {
   const faces = SOLIDS[name], colour = assignColours(faces), data = [];
   faces.forEach((f, fi) => {
     const rgb = PALETTE[colour[fi]].rgb, v = f.verts;
-    for (let i = 0; i < v.length; i++) { // a fan from the face centre; aEdge is 0 on the rim of the face
-      data.push(...f.centre, ...rgb, 1, ...v[i], ...rgb, 0, ...v[(i + 1) % v.length], ...rgb, 0);
-    }
+    for (let i = 0; i < v.length; i++) data.push(...f.centre, ...rgb, ...v[i], ...rgb, ...v[(i + 1) % v.length], ...rgb); // a fan from the face centre
   });
   const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
   const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
   const a = n => gl.getAttribLocation(progDice.p, n);
-  gl.enableVertexAttribArray(a('aPos')); gl.vertexAttribPointer(a('aPos'), 3, gl.FLOAT, false, 28, 0);
-  gl.enableVertexAttribArray(a('aCol')); gl.vertexAttribPointer(a('aCol'), 3, gl.FLOAT, false, 28, 12);
-  gl.enableVertexAttribArray(a('aEdge')); gl.vertexAttribPointer(a('aEdge'), 1, gl.FLOAT, false, 28, 24);
+  gl.enableVertexAttribArray(a('aPos')); gl.vertexAttribPointer(a('aPos'), 3, gl.FLOAT, false, 24, 0);
+  gl.enableVertexAttribArray(a('aCol')); gl.vertexAttribPointer(a('aCol'), 3, gl.FLOAT, false, 24, 12);
   gl.bindBuffer(gl.ARRAY_BUFFER, offBuf);
   gl.enableVertexAttribArray(a('aOff')); gl.vertexAttribPointer(a('aOff'), 3, gl.FLOAT, false, 0, 0);
   gl.vertexAttribDivisor(a('aOff'), 1);
   gl.bindVertexArray(null);
-  return { vao, count: data.length / 7, colour };
+  return { vao, count: data.length / 6, colour };
 }
 function buildGrid() {
   const n = state.n, h = (n - 1) / 2, off = new Float32Array(n * n * n * 3);
@@ -400,8 +393,6 @@ function render() {
     gl.uniform1f(progDice.u.uScale, state.size);
     gl.uniform3fv(progDice.u.uView, view);
     gl.uniformMatrix4fv(progDice.u.uProj, false, proj);
-    gl.uniform1f(progDice.u.uEdges, state.edges ? 1 : 0);
-    gl.uniform1f(progDice.u.uLine, 0.9 * (window.devicePixelRatio || 1));
     gl.bindVertexArray(m.vao);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, m.count, instances);
   }
@@ -541,7 +532,6 @@ function syncPanel() {
   $('n').value = state.n; $('nOut').textContent = `${state.n} × ${state.n} × ${state.n}`;
   $('size').value = state.size; $('sizeOut').textContent = state.size.toFixed(2);
   $('sens').value = state.sens; $('sensOut').textContent = state.sens.toFixed(1) + '×';
-  $('edges').checked = state.edges;
   $('mic').hidden = state.rot !== 'mic';
 }
 function setRot(mode) {
@@ -559,7 +549,6 @@ $('n').addEventListener('input', e => {
 });
 $('size').addEventListener('input', e => { state.size = +e.target.value; syncPanel(); dirty = true; });
 $('sens').addEventListener('input', e => { state.sens = +e.target.value; syncPanel(); });
-$('edges').addEventListener('change', e => { state.edges = e.target.checked; dirty = true; });
 $('reset').addEventListener('click', () => {
   state.grid = HOME_GRID.slice(); state.dice = I3(); state.pan = [0, 0]; state.dist = fitDist(); dirty = true;
 });
