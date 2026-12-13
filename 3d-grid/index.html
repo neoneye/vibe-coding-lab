@@ -55,6 +55,8 @@ h2{font:11px var(--mono);text-transform:uppercase;letter-spacing:1.6px;color:var
 #palette{display:grid;grid-template-columns:repeat(10,1fr);gap:3px}
 #palette span{aspect-ratio:1;border-radius:3px}
 .buttons{display:flex;gap:8px;margin-top:18px}
+.buttons.second{margin-top:8px}
+button[aria-pressed=true]{border-color:var(--accent);background:#2a1522}
 .buttons.demo{margin-top:0;flex-direction:column;gap:5px}
 button:disabled{opacity:.4;cursor:default;border-color:var(--edge)}
 .note{color:var(--muted);font-size:12px;margin:7px 0 0}
@@ -124,6 +126,9 @@ body.full #panel{display:none}
   <div id="palette"></div>
 
   <div class="buttons">
+    <button id="persp" aria-pressed="true" title="Switch between a perspective view and a parallel one">Perspective: on</button>
+  </div>
+  <div class="buttons second">
     <button id="reset">Reset view</button>
     <button id="save">Save PNG</button>
   </div>
@@ -287,7 +292,7 @@ const state = {
   rot: ['none', 'auto', 'mic'].includes(params.get('rot')) ? params.get('rot') : 'none',
   demo: ['none', 'demo', 'mic'].includes(params.get('demo')) ? params.get('demo') : 'none',
   n: Math.min(15, Math.max(1, parseInt(params.get('n'), 10) || 7)),
-  size: 0.3,
+  size: 0.3, persp: params.get('persp') !== '0',
   grid: HOME_GRID.slice(), dice: I3(),
   dist: 1, pan: [0, 0],
   levels: [0, 0, 0], fakeLevels: null, sens: 1.5,
@@ -338,12 +343,12 @@ vec3 spin(vec3 v, vec3 off){
 }`;
 const VS_DICE = `#version 300 es
 in vec3 aPos; in vec3 aCol; in vec3 aOff;
-uniform mat3 uGrid, uDice; uniform float uScale, uPxUnit, uMinPx; uniform vec3 uView; uniform mat4 uProj;
+uniform mat3 uGrid, uDice; uniform float uScale, uPxUnit, uMinPx, uFlat; uniform vec3 uView; uniform mat4 uProj;
 out vec3 vCol;
 ${GLSL_WAVES}
 void main(){
   vec3 at = displace(aOff);
-  float depth = max(-(uGrid * at + uView).z, 0.05);
+  float depth = uFlat > 0.0 ? uFlat : max(-(uGrid * at + uView).z, 0.05); // uFlat: the one depth of a parallel view
   float size = max(uScale * swell(aOff), 0.5 * uMinPx * depth / uPxUnit); // never under one pixel across
   vec3 w = uGrid * (at + size * spin(uDice * aPos, aOff)) + uView;
   gl_Position = uProj * vec4(w, 1.0);
@@ -355,12 +360,12 @@ in vec3 vCol; out vec4 o;
 void main(){ o = vec4(vCol, 1.0); }`;
 const VS_PT = `#version 300 es
 in vec3 aOff;
-uniform mat3 uGrid; uniform vec3 uView; uniform mat4 uProj; uniform float uPx, uMinPx;
+uniform mat3 uGrid; uniform vec3 uView; uniform mat4 uProj; uniform float uPx, uMinPx, uFlat;
 ${GLSL_WAVES}
 void main(){
   vec3 w = uGrid * displace(aOff) + uView;
   gl_Position = uProj * vec4(w, 1.0);
-  gl_PointSize = clamp(uPx * swell(aOff) / max(-w.z, 0.05), uMinPx, 256.0);
+  gl_PointSize = clamp(uPx * swell(aOff) / (uFlat > 0.0 ? uFlat : max(-w.z, 0.05)), uMinPx, 256.0);
 }`;
 const FS_PT = `#version 300 es
 precision highp float;
@@ -460,8 +465,12 @@ function setWaves(prog) {
 function render() {
   resize();
   const W = canvas.width, H = canvas.height, f = 1 / Math.tan(FOV / 2), near = 0.05, far = 400;
-  const proj = new Float32Array([f / (W / H), 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0]);
-  const view = [state.pan[0], state.pan[1], -state.dist];
+  // Without perspective the view is parallel, scaled so that the middle of the grid keeps its size.
+  const hh = state.dist / f, flat = state.persp ? 0 : state.dist;
+  const proj = new Float32Array(state.persp
+    ? [f / (W / H), 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0]
+    : [1 / (hh * W / H), 0, 0, 0, 0, 1 / hh, 0, 0, 0, 0, -2 / (far - near), 0, 0, 0, -(far + near) / (far - near), 1]);
+  const view = [state.pan[0], state.pan[1], state.persp ? -state.dist : -200];
   gl.viewport(0, 0, W, H);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   if (state.type === 'point') {
@@ -473,6 +482,7 @@ function render() {
     gl.uniform3fv(progPt.u.uCol, PINK);
     setWaves(progPt);
     gl.uniform1f(progPt.u.uMinPx, window.devicePixelRatio || 1);
+    gl.uniform1f(progPt.u.uFlat, flat);
     gl.bindVertexArray(ptVao);
     gl.drawArrays(gl.POINTS, 0, instances);
   } else {
@@ -484,6 +494,7 @@ function render() {
     setWaves(progDice);
     gl.uniform1f(progDice.u.uPxUnit, f * H / 2); // device pixels per unit at depth 1
     gl.uniform1f(progDice.u.uMinPx, window.devicePixelRatio || 1);
+    gl.uniform1f(progDice.u.uFlat, flat);
     gl.uniform3fv(progDice.u.uView, view);
     gl.uniformMatrix4fv(progDice.u.uProj, false, proj);
     gl.bindVertexArray(m.vao);
@@ -658,6 +669,7 @@ function syncPanel() {
   $('sens').value = state.sens; $('sensOut').textContent = state.sens.toFixed(1) + '×';
   $('mic').hidden = state.rot !== 'mic' && state.demo !== 'mic';
   document.querySelector(`input[name=demo][value=${state.demo}]`).checked = true;
+  $('persp').setAttribute('aria-pressed', state.persp); $('persp').textContent = 'Perspective: ' + (state.persp ? 'on' : 'off');
   $('waveRot').disabled = state.type === 'point'; // a point has no orientation to turn
 }
 function syncMic() { if (state.rot === 'mic' || state.demo === 'mic') micStart(); else micStop(); }
@@ -678,6 +690,7 @@ $('n').addEventListener('input', e => {
 });
 $('size').addEventListener('input', e => { state.size = +e.target.value; syncPanel(); dirty = true; });
 $('sens').addEventListener('input', e => { state.sens = +e.target.value; syncPanel(); });
+$('persp').addEventListener('click', () => { state.persp = !state.persp; syncPanel(); dirty = true; });
 $('reset').addEventListener('click', () => {
   state.grid = HOME_GRID.slice(); state.dice = I3(); state.pan = [0, 0]; state.dist = fitDist(); dirty = true;
 });
