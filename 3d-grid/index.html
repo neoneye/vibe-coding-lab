@@ -32,6 +32,7 @@ h2{font:11px var(--mono);text-transform:uppercase;letter-spacing:1.6px;color:var
 .radios{display:grid;gap:3px}
 .radios.cols{grid-template-columns:repeat(4,1fr);gap:5px}
 .radios.cols.three{margin-bottom:8px}
+#demos label:nth-child(5){grid-column:1/-1}
 .radios label{display:flex;align-items:center;gap:8px;padding:6px 9px;border:1px solid var(--edge);border-radius:6px;background:var(--well);cursor:pointer;user-select:none}
 .radios.cols label{justify-content:center;padding:7px 2px;font:13px var(--mono)}
 .radios.cols input{position:absolute;opacity:0;pointer-events:none}
@@ -112,6 +113,7 @@ body.full #stage canvas{cursor:none}
     <label title="Glides from one saved setup to the next"><input type="radio" name="demo" value="demo"><span>Demo</span></label>
     <label title="Waves start by themselves, one to three at a time"><input type="radio" name="demo" value="waves"><span>Waves</span></label>
     <label title="Sudden sounds start waves: bass a displacement, mids a rotation, treble a grow or shrink wave"><input type="radio" name="demo" value="mic"><span>Mic</span></label>
+    <label title="No waves: the sound of the last two seconds laid over the grid"><input type="radio" name="demo" value="viz"><span>Visualizer</span></label>
   </div>
   <div class="buttons demo">
     <button id="waveRot" title="A wave that turns every die once as it passes">Rotation wave</button>
@@ -119,7 +121,7 @@ body.full #stage canvas{cursor:none}
     <button id="waveSize" title="A wave that swells every point or die as it passes">Grow wave</button>
     <button id="waveShrink" title="A wave that shrinks every point or die as it passes, down to one pixel">Shrink wave</button>
   </div>
-  <p class="note">Demo glides between saved setups, and ends when you touch the view or the grid controls. Each wave button starts one more wave from a random node. Waves keeps one to three going; Mic starts one on every beat it hears.</p>
+  <p class="note">Demo glides between saved setups, and ends when you touch the view or the grid controls. Each wave button starts one more wave from a random node. Waves keeps one to three going; Mic starts one on every beat it hears. Visualizer starts none: it draws the sound on the grid, time along x (now at the right), bass to treble up y, loudness as a bar along z, and every die turned by how fast its level was changing.</p>
 
   <h2>Grid</h2>
   <div class="row"><label for="n">Nodes per axis</label><output id="nOut"></output>
@@ -299,11 +301,12 @@ const TYPES = ['point', 'd4', 'd6', 'd8', 'd10', 'd12', 'd20'];
 const FOV = 42 * Math.PI / 180;
 const HOME_GRID = mul3(rotX(0.42), rotY(-0.6));
 const params = new URLSearchParams(location.search);
+const DEMOS = ['none', 'demo', 'waves', 'mic', 'viz'];
 const state = {
   type: TYPES.includes(params.get('type')) ? params.get('type') : 'd20',
   rot: ['none', 'auto', 'mic'].includes(params.get('rot')) ? params.get('rot') : 'none',
   // the page opens in the demo, unless the address asks for a setup of its own
-  demo: ['none', 'demo', 'waves', 'mic'].includes(params.get('demo')) ? params.get('demo') : (['type', 'n', 'rot', 'persp'].some(k => params.has(k)) ? 'none' : 'demo'),
+  demo: DEMOS.includes(params.get('demo')) ? params.get('demo') : (['type', 'n', 'rot', 'persp'].some(k => params.has(k)) ? 'none' : 'demo'),
   n: Math.min(15, Math.max(1, parseInt(params.get('n'), 10) || 7)),
   size: 0.3, persp: params.get('persp') !== '0',
   grid: HOME_GRID.slice(), dice: I3(),
@@ -328,6 +331,9 @@ const int MAXW = ${MAXW};
 uniform vec4 uWave[MAXW];     // origin xyz, radius of the shell
 uniform vec4 uWaveAxis[MAXW]; // axis xyz, kind: 0 off, 1 rotation, 2 displacement, 3 grow, 4 shrink
 uniform float uSigma;
+// The visualizer: one texel per (x, y) column of nodes, holding the loudness 0…1 and the turn in radians.
+uniform highp sampler2D uVizTex; uniform float uViz, uHalf, uN;
+vec2 vizAt(vec3 off){ return texelFetch(uVizTex, ivec2(off.xy + uHalf + 0.5), 0).rg; }
 vec3 displace(vec3 off){
   vec3 o = off;
   for (int i = 0; i < MAXW; i++) if (uWaveAxis[i].w > 1.5 && uWaveAxis[i].w < 2.5) {
@@ -339,6 +345,7 @@ vec3 displace(vec3 off){
 }
 float swell(vec3 off){
   float s = 1.0;
+  if (uViz > 0.5) s = clamp(vizAt(off).r * uN - (off.z + uHalf), 0.0, 1.0); // a bar along z, as long as the sound is loud
   for (int i = 0; i < MAXW; i++) if (uWaveAxis[i].w > 2.5) {
     float p = (length(off - uWave[i].xyz) - uWave[i].w) / uSigma;
     s *= uWaveAxis[i].w < 3.5 ? 1.0 + 1.6 * exp(-p * p) : 1.0 - exp(-p * p); // grow, or shrink to nothing
@@ -346,6 +353,10 @@ float swell(vec3 off){
   return s;
 }
 vec3 spin(vec3 v, vec3 off){
+  if (uViz > 0.5) {
+    float a = vizAt(off).g; vec3 k = vec3(0.57735027);
+    v = v * cos(a) + cross(k, v) * sin(a) + k * dot(k, v) * (1.0 - cos(a));
+  }
   for (int i = 0; i < MAXW; i++) if (uWaveAxis[i].w > 0.5 && uWaveAxis[i].w < 1.5) {
     float p = (length(off - uWave[i].xyz) - uWave[i].w) / (uSigma * 1.6);
     float a = 6.2831853 * (1.0 - smoothstep(-1.0, 1.0, p));
@@ -400,7 +411,7 @@ function program(vs, fs) {
   return { p, u };
 }
 
-let progDice, progPt, offBuf, ptVao, instances = 0;
+let progDice, progPt, offBuf, ptVao, vizTex, instances = 0;
 const meshes = {}; // per die: { vao, count }
 
 function buildMesh(name) {
@@ -440,6 +451,10 @@ function initGL() {
   const a = gl.getAttribLocation(progPt.p, 'aOff');
   gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 3, gl.FLOAT, false, 0, 0);
   gl.bindVertexArray(null);
+  vizTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, vizTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, 1, 1, 0, gl.RG, gl.FLOAT, new Float32Array(2));
+  for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
+  for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
   gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
   gl.clearColor(0, 0, 0, 1);
 }
@@ -474,6 +489,13 @@ function setWaves(prog) {
   gl.uniform4fv(prog.u['uWave[0]'], waveA);
   gl.uniform4fv(prog.u['uWaveAxis[0]'], waveB);
   gl.uniform1f(prog.u.uSigma, SIGMA);
+  const on = state.demo === 'viz', n = state.n;
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, vizTex);
+  if (on) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, n, n, 0, gl.RG, gl.FLOAT, vizData());
+  gl.uniform1i(prog.u.uVizTex, 0);
+  gl.uniform1f(prog.u.uViz, on ? 1 : 0);
+  gl.uniform1f(prog.u.uHalf, (n - 1) / 2);
+  gl.uniform1f(prog.u.uN, n);
 }
 function render() {
   resize();
@@ -572,7 +594,47 @@ function randomKind() {
   const kinds = state.type === 'point' ? [2, 3, 4] : [1, 2, 3, 4];
   return kinds[Math.floor(Math.random() * kinds.length)];
 }
+// The visualizer starts no waves. It keeps the last few seconds of the three levels and lays them over the grid:
+// x is time (now at the right, VIZ_SPAN seconds ago at the left), y is pitch (bass at the bottom, mids in the
+// middle, treble at the top, blended in between), and along z stands a bar that is as long as the sound is loud:
+// its nodes are full size, the rest shrink to one pixel. Every die is turned by how fast its level was changing.
+const VIZ_SPAN = 2;
+const viz = { t: 0, slow: [0, 0, 0], hist: [] }; // hist: [time, bass, mids, treble, change × 3]
+function vizReset() { viz.t = 0; viz.slow = [0, 0, 0]; viz.hist = []; }
+function stepViz(dt) {
+  viz.t += dt;
+  const row = [viz.t];
+  for (let i = 0; i < 3; i++) row.push(Math.min(1, state.levels[i] * state.sens));
+  for (let i = 0; i < 3; i++) {
+    viz.slow[i] += (state.levels[i] - viz.slow[i]) * Math.min(1, dt * 4);
+    row.push(Math.max(-1, Math.min(1, (state.levels[i] - viz.slow[i]) * state.sens * 1.5)) * Math.PI); // rising turns one way, falling the other
+  }
+  viz.hist.push(row);
+  while (viz.hist.length > 2 && viz.hist[1][0] < viz.t - VIZ_SPAN - 0.2) viz.hist.shift();
+  dirty = true;
+}
+function vizAt(age) { // the six values as they were `age` seconds ago
+  const h = viz.hist, t = viz.t - age;
+  if (!h.length || t < h[0][0]) return [0, 0, 0, 0, 0, 0];
+  let k = h.length - 1;
+  while (k > 0 && h[k][0] > t) k--;
+  const a = h[k], b = h[Math.min(k + 1, h.length - 1)], f = b[0] > a[0] ? Math.min(1, (t - a[0]) / (b[0] - a[0])) : 0;
+  return [1, 2, 3, 4, 5, 6].map(i => a[i] + (b[i] - a[i]) * f);
+}
+function vizData() { // n × n texels: [loudness, turn] for column x (time) and row y (pitch)
+  const n = state.n, out = new Float32Array(n * n * 2);
+  for (let x = 0; x < n; x++) {
+    const v = vizAt(n > 1 ? (n - 1 - x) / (n - 1) * VIZ_SPAN : 0);
+    for (let y = 0; y < n; y++) {
+      const f = n > 1 ? y / (n - 1) * 2 : 1, i = f < 1 ? 0 : 1, g = f < 1 ? f : f - 1, o = (y * n + x) * 2;
+      out[o] = v[i] + (v[i + 1] - v[i]) * g;
+      out[o + 1] = v[i + 3] + (v[i + 4] - v[i + 3]) * g;
+    }
+  }
+  return out;
+}
 function stepDemo(dt, lv) {
+  if (state.demo === 'viz') stepViz(dt);
   if (state.demo === 'waves') {
     auto.wait -= dt;
     if (!waves.length || (waves.length < 3 && auto.wait <= 0)) {
@@ -692,7 +754,7 @@ function stopTour() { if (state.demo === 'demo') setDemo('none'); } // a hand on
 function step(dt) {
   stepWaves(dt);
   if (state.demo === 'demo') stepTour(dt);
-  const micOn = state.rot === 'mic' || state.demo === 'mic', lv = micOn ? micLevels() : [0, 0, 0];
+  const micOn = usesMic(), lv = micOn ? micLevels() : [0, 0, 0];
   if (micOn) {
     for (let i = 0; i < 3; i++) state.levels[i] += (lv[i] - state.levels[i]) * Math.min(1, dt * 12);
     meters.forEach((m, i) => { m.style.width = (state.levels[i] * 100).toFixed(1) + '%'; });
@@ -779,14 +841,16 @@ function syncPanel() {
   $('n').value = state.n; $('nOut').textContent = `${state.n} × ${state.n} × ${state.n}`;
   $('size').value = state.size; $('sizeOut').textContent = state.size.toFixed(2);
   $('sens').value = state.sens; $('sensOut').textContent = state.sens.toFixed(1) + '×';
-  $('mic').hidden = state.rot !== 'mic' && state.demo !== 'mic';
+  $('mic').hidden = !usesMic();
+  document.querySelectorAll('#mic .meter span').forEach((el, i) => { el.textContent = state.rot === 'mic' ? ['X · bass', 'Y · mids', 'Z · treble'][i] : ['Bass', 'Mids', 'Treble'][i]; });
   document.querySelector(`input[name=demo][value=${state.demo}]`).checked = true;
   $('persp').setAttribute('aria-pressed', state.persp); $('persp').textContent = 'Perspective: ' + (state.persp ? 'on' : 'off');
   $('waveRot').disabled = state.type === 'point'; // a point has no orientation to turn
 }
-function syncMic() { if (state.rot === 'mic' || state.demo === 'mic') micStart(); else micStop(); }
+function usesMic() { return state.rot === 'mic' || state.demo === 'mic' || state.demo === 'viz'; }
+function syncMic() { if (usesMic()) micStart(); else micStop(); }
 function setRot(mode) { state.rot = mode; syncMic(); syncPanel(); dirty = true; }
-function setDemo(mode) { state.demo = mode; if (mode === 'demo') tourStart(false); auto.wait = 0; auto.slow = [1, 1, 1]; syncMic(); syncPanel(); dirty = true; }
+function setDemo(mode) { state.demo = mode; vizReset(); if (mode === 'demo') tourStart(false); auto.wait = 0; auto.slow = [1, 1, 1]; syncMic(); syncPanel(); dirty = true; }
 $('types').addEventListener('change', e => { stopTour(); state.type = e.target.value; syncPanel(); dirty = true; });
 $('waveRot').addEventListener('click', () => launchWave(1));
 $('waveDisp').addEventListener('click', () => launchWave(2));
@@ -835,7 +899,7 @@ function applySnapshot(o) { // throws on anything that is not a setup saved here
   const vec = (v, n, lo, hi) => Array.isArray(v) && v.length === n && v.every(x => num(x, lo, hi));
   if (TYPES.includes(o.type)) state.type = o.type;
   if (['none', 'auto', 'mic'].includes(o.rotate)) state.rot = o.rotate;
-  if (['none', 'demo', 'waves', 'mic'].includes(o.demo)) state.demo = o.demo;
+  if (DEMOS.includes(o.demo)) state.demo = o.demo;
   if (num(o.nodes, 1, 15)) state.n = Math.round(o.nodes);
   if (num(o.size, 0.05, 0.7)) state.size = o.size;
   if (typeof o.perspective === 'boolean') state.persp = o.perspective;
@@ -900,7 +964,7 @@ if (gl) {
   if (state.demo === 'demo') tourStart(true);
   new ResizeObserver(() => { dirty = true; }).observe(canvas);
   requestAnimationFrame(frame);
-  window.__grid = { state, step, render, waves, launchWave, auto, tour, TOUR, snapshot, applySnapshot, PALETTE, SOLIDS, meshes, redraw() { dirty = true; } };
+  window.__grid = { state, step, render, waves, launchWave, auto, tour, TOUR, viz, vizData, snapshot, applySnapshot, PALETTE, SOLIDS, meshes, redraw() { dirty = true; } };
 }
 </script>
 </body>
