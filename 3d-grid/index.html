@@ -365,7 +365,10 @@ vec3 displace(vec3 off){
 }
 float swell(vec3 off){
   float s = 1.0;
-  if (uViz > 0.5) s = clamp(vizAt(off).r * uN - (off.z + uHalf), 0.0, 1.0); // a bar along z, as long as the sound is loud
+  if (uViz > 0.5) { // a bar along z, as long and as thick as the sound is loud
+    float lv = vizAt(off).r;
+    s = clamp(lv * uN - (off.z + uHalf), 0.0, 1.0) * (0.3 + 0.7 * lv);
+  }
   for (int i = 0; i < MAXW; i++) if (uWaveAxis[i].w > 2.5) {
     float p = (length(off - uWave[i].xyz) - uWave[i].w) / uSigma;
     s *= uWaveAxis[i].w < 3.5 ? 1.0 + 1.6 * exp(-p * p) : 1.0 - exp(-p * p); // grow, or shrink to nothing
@@ -624,7 +627,7 @@ function drawLegend(W, H, f, hh, view) {
 let PINK = [0.94, 0.2, 0.6];
 
 // ---------------------------------------------------------------- microphone
-const mic = { stream: null, el: null, ctx: null, analyser: null, bins: null, wanted: false };
+const mic = { raw: [0, 0, 0], stream: null, el: null, ctx: null, analyser: null, bins: null, wanted: false };
 const file = { url: null, name: '' }; // the audio file that the File source plays
 function fileStart() { // the file plays through an <audio> element with its own controls, and the analyser listens in
   if (!file.url) { micSay('Open an audio file, or drop one anywhere on the page.'); return; }
@@ -700,16 +703,18 @@ function micStop() {
 }
 const BANDS = [[40, 250], [250, 2000], [2000, 9000]], FLOOR = [0.12, 0.08, 0.04];
 function micLevels() { // three levels 0…1: bass, mids, treble
-  if (state.fakeLevels) return state.fakeLevels;
-  if (!mic.analyser) return [0, 0, 0];
+  if (state.fakeLevels) return (mic.raw = state.fakeLevels);
+  if (!mic.analyser) return (mic.raw = [0, 0, 0]);
+  mic.analyser.smoothingTimeConstant = state.demo === 'viz' ? 0.25 : 0.7; // the visualizer wants the sound as it is, not its afterglow
   mic.analyser.getByteFrequencyData(mic.bins);
   const hz = mic.ctx.sampleRate / mic.analyser.fftSize;
-  return BANDS.map(([lo, hi], i) => {
+  mic.raw = BANDS.map(([lo, hi], i) => { // not capped at 1: loud music goes well past it
     const a = Math.max(1, Math.round(lo / hz)), b = Math.min(mic.bins.length - 1, Math.round(hi / hz));
     let s = 0;
     for (let k = a; k <= b; k++) s += mic.bins[k];
-    return Math.min(1, Math.max(0, s / (b - a + 1) / 255 - FLOOR[i]) * 2.2);
+    return Math.max(0, s / (b - a + 1) / 255 - FLOOR[i]) * 2.2;
   });
+  return mic.raw.map(v => Math.min(1, v));
 }
 
 // ---------------------------------------------------------------- frame loop
@@ -726,15 +731,24 @@ function randomKind() {
 // x is time (now at the right, state.span seconds ago at the left), y is pitch (bass at the bottom, mids in the
 // middle, treble at the top, blended in between), and along z stands a bar that is as long as the sound is loud:
 // its nodes are full size, the rest shrink to one pixel. Every die is turned by how fast its level was changing.
-const viz = { t: 0, slow: [0, 0, 0], hist: [] }; // hist: [time, bass, mids, treble, change × 3]
-function vizReset() { viz.t = 0; viz.slow = [0, 0, 0]; viz.hist = []; }
+// Music is loud all the time, so the level of a band is measured against its own recent range: `lo` and `hi`
+// follow the quietest and the loudest it has been over the last few seconds, and the level is where it is between them.
+const viz = { t: 0, lo: [0, 0, 0], hi: [0, 0, 0], fast: [0, 0, 0], slow: [0, 0, 0], hist: [] }; // hist: [time, bass, mids, treble, change × 3]
+function vizReset() { viz.t = 0; viz.lo = [0, 0, 0]; viz.hi = [0, 0, 0]; viz.fast = [0, 0, 0]; viz.slow = [0, 0, 0]; viz.hist = []; }
 function stepViz(dt) {
   viz.t += dt;
   const row = [viz.t];
-  for (let i = 0; i < 3; i++) row.push(Math.min(1, state.levels[i] * state.sens));
   for (let i = 0; i < 3; i++) {
-    viz.slow[i] += (state.levels[i] - viz.slow[i]) * Math.min(1, dt * 4);
-    row.push(Math.max(-1, Math.min(1, (state.levels[i] - viz.slow[i]) * state.sens * 1.5)) * Math.PI); // rising turns one way, falling the other
+    const raw = mic.raw[i];
+    viz.hi[i] += (raw - viz.hi[i]) * (raw > viz.hi[i] ? 1 : Math.min(1, dt * 0.35));
+    viz.lo[i] += (raw - viz.lo[i]) * (raw < viz.lo[i] ? 1 : Math.min(1, dt * 0.35));
+    const level = Math.pow(Math.min(1, Math.max(0, (raw - viz.lo[i]) / Math.max(0.1, viz.hi[i] - viz.lo[i]))), 1.5);
+    viz.fast[i] += (level - viz.fast[i]) * Math.min(1, dt * 45);
+    row.push(Math.min(1, viz.fast[i] * state.sens / 1.5));
+  }
+  for (let i = 0; i < 3; i++) {
+    viz.slow[i] += (viz.fast[i] - viz.slow[i]) * Math.min(1, dt * 6);
+    row.push(Math.max(-1, Math.min(1, (viz.fast[i] - viz.slow[i]) * state.sens)) * Math.PI); // rising turns one way, falling the other
   }
   viz.hist.push(row);
   while (viz.hist.length > 2 && viz.hist[1][0] < viz.t - 1.2) viz.hist.shift();
@@ -1121,7 +1135,7 @@ if (gl) {
   if (state.demo === 'demo') tourStart(true);
   new ResizeObserver(() => { dirty = true; }).observe(canvas);
   requestAnimationFrame(frame);
-  window.__grid = { state, step, render, waves, launchWave, auto, tour, TOUR, viz, vizData, snapshot, applySnapshot, PALETTE, SOLIDS, meshes, redraw() { dirty = true; } };
+  window.__grid = { state, step, render, waves, launchWave, auto, tour, TOUR, viz, vizData, mic, snapshot, applySnapshot, PALETTE, SOLIDS, meshes, redraw() { dirty = true; } };
 }
 </script>
 </body>
