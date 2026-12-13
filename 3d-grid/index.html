@@ -59,6 +59,8 @@ h2{font:11px var(--mono);text-transform:uppercase;letter-spacing:1.6px;color:var
 button[aria-pressed=true]{border-color:var(--accent);background:#2a1522}
 .buttons.demo{margin-top:0;flex-direction:column;gap:5px}
 button:disabled{opacity:.4;cursor:default;border-color:var(--edge)}
+.note.err{color:#ff8f7a}
+.note:empty{display:none}
 .note{color:var(--muted);font-size:12px;margin:7px 0 0}
 button{flex:1;font:13px system-ui,sans-serif;color:var(--text);background:var(--well);border:1px solid var(--edge);border-radius:6px;padding:8px 6px;cursor:pointer}
 button:hover{border-color:var(--accent)}
@@ -132,6 +134,12 @@ body.full #panel{display:none}
     <button id="reset">Reset view</button>
     <button id="save">Save PNG</button>
   </div>
+  <div class="buttons second">
+    <button id="saveJson" title="Download the whole setup as a JSON file">Save JSON</button>
+    <button id="loadJson" title="Open a JSON file saved here">Load JSON</button>
+    <input type="file" id="jsonFile" accept=".json,application/json" hidden>
+  </div>
+  <p class="note" id="jsonMsg" role="status"></p>
 
   <h2>Controls</h2>
   <ul class="help">
@@ -703,6 +711,58 @@ $('save').addEventListener('click', () => {
   }, 'image/png');
 });
 
+// Save / load: the whole setup as one JSON object, the view and the waves in flight included.
+function snapshot() {
+  return {
+    format: '3d-grid', version: 1,
+    type: state.type, rotate: state.rot, demo: state.demo,
+    nodes: state.n, size: state.size, perspective: state.persp, sensitivity: state.sens,
+    dragRotatesDice: diceDrag.checked,
+    gridRotation: state.grid.slice(), diceRotation: state.dice.slice(), // 3 × 3, row by row
+    distance: state.dist, pan: state.pan.slice(),
+    waves: waves.map(w => ({ kind: w.kind, origin: w.origin, axis: w.axis, radius: w.r, end: w.end, speed: w.speed })),
+  };
+}
+function applySnapshot(o) { // throws on anything that is not a setup saved here; fields it does not know are left out
+  if (!o || typeof o !== 'object' || o.format !== '3d-grid') throw new Error('this is not a 3d-grid file');
+  const num = (v, lo, hi) => typeof v === 'number' && isFinite(v) && v >= lo && v <= hi;
+  const vec = (v, n, lo, hi) => Array.isArray(v) && v.length === n && v.every(x => num(x, lo, hi));
+  if (TYPES.includes(o.type)) state.type = o.type;
+  if (['none', 'auto', 'mic'].includes(o.rotate)) state.rot = o.rotate;
+  if (['none', 'demo', 'mic'].includes(o.demo)) state.demo = o.demo;
+  if (num(o.nodes, 1, 15)) state.n = Math.round(o.nodes);
+  if (num(o.size, 0.05, 0.7)) state.size = o.size;
+  if (typeof o.perspective === 'boolean') state.persp = o.perspective;
+  if (num(o.sensitivity, 0.2, 5)) state.sens = o.sensitivity;
+  if (typeof o.dragRotatesDice === 'boolean') diceDrag.checked = o.dragRotatesDice;
+  if (vec(o.gridRotation, 9, -1.001, 1.001)) state.grid = ortho3(o.gridRotation);
+  if (vec(o.diceRotation, 9, -1.001, 1.001)) state.dice = ortho3(o.diceRotation);
+  state.dist = num(o.distance, 0.3, 150) ? o.distance : fitDist();
+  if (vec(o.pan, 2, -1e3, 1e3)) state.pan = o.pan.slice();
+  waves.length = 0;
+  if (Array.isArray(o.waves)) for (const w of o.waves.slice(0, MAXW)) {
+    if (w && [1, 2, 3, 4].includes(w.kind) && vec(w.origin, 3, -8, 8) && vec(w.axis, 3, -1.001, 1.001) && num(w.radius, -10, 100) && num(w.end, 0, 100) && num(w.speed, 0.1, 50))
+      waves.push({ kind: w.kind, origin: w.origin.slice(), axis: norm(w.axis), r: w.radius, end: w.end, speed: w.speed });
+  }
+  buildGrid(); syncMic(); syncPanel(); dirty = true;
+}
+function jsonSay(text, err) { $('jsonMsg').textContent = text; $('jsonMsg').classList.toggle('err', !!err); }
+$('saveJson').addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(snapshot(), null, 2) + '\n'], { type: 'application/json' }));
+  a.download = `3d-grid-${state.type}.json`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  jsonSay('Saved as ' + a.download + '.');
+});
+$('loadJson').addEventListener('click', () => $('jsonFile').click());
+$('jsonFile').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  e.target.value = ''; // so that the same file can be loaded again
+  if (!file) return;
+  try { applySnapshot(JSON.parse(await file.text())); jsonSay('Loaded ' + file.name + '.'); }
+  catch (err) { jsonSay('Could not load ' + file.name + ': ' + err.message, true); }
+});
+
 // F: the canvas alone fills the screen. Where the browser refuses real fullscreen (an embedded frame),
 // the panel is hidden instead, so that the canvas fills the window.
 const stage = $('stage');
@@ -732,7 +792,7 @@ if (gl) {
   syncMic();
   new ResizeObserver(() => { dirty = true; }).observe(canvas);
   requestAnimationFrame(frame);
-  window.__grid = { state, step, render, waves, launchWave, auto, PALETTE, SOLIDS, meshes, redraw() { dirty = true; } };
+  window.__grid = { state, step, render, waves, launchWave, auto, snapshot, applySnapshot, PALETTE, SOLIDS, meshes, redraw() { dirty = true; } };
 }
 </script>
 </body>
