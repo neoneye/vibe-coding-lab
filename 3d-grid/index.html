@@ -99,6 +99,10 @@ body.full #stage canvas{cursor:none}
     <label><input type="radio" name="rot" value="mic"><span>Microphone<small>bass turns X, mids Y, treble Z</small></span></label>
   </div>
   <div id="mic" hidden>
+    <div class="radios cols" id="sources" style="grid-template-columns:1fr 1fr;margin-bottom:8px">
+      <label title="Listen to the microphone"><input type="radio" name="source" value="mic" checked><span>Microphone</span></label>
+      <label title="Listen to what the computer plays: the browser asks which tab or screen to share, and its sound is used"><input type="radio" name="source" value="computer"><span>Computer</span></label>
+    </div>
     <p id="micMsg">Waiting for the microphone…</p>
     <div class="meter"><span>X · bass</span><i><b id="mx"></b></i></div>
     <div class="meter"><span>Y · mids</span><i><b id="my"></b></i></div>
@@ -311,7 +315,7 @@ const state = {
   size: 0.3, persp: params.get('persp') !== '0',
   grid: HOME_GRID.slice(), dice: I3(),
   dist: 1, pan: [0, 0],
-  levels: [0, 0, 0], fakeLevels: null, sens: 1.5,
+  levels: [0, 0, 0], fakeLevels: null, sens: 1.5, source: 'mic',
 };
 const fitDist = () => (((state.n - 1) / 2) * Math.sqrt(3) + 0.6) / Math.sin(FOV / 2) * 1.08;
 state.dist = fitDist();
@@ -546,11 +550,23 @@ function micSay(text, err) { micMsg.textContent = text; micMsg.classList.toggle(
 async function micStart() {
   mic.wanted = true;
   if (mic.stream) return;
-  micSay('Waiting for the microphone…');
+  const computer = state.source === 'computer', raw = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+  micSay(computer ? 'Pick a tab or screen in the browser\'s dialog, with its audio switched on…' : 'Waiting for the microphone…');
   try {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('This page has no access to a microphone here (it needs https or localhost).');
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-    if (!mic.wanted) { stream.getTracks().forEach(t => t.stop()); return; }
+    const md = navigator.mediaDevices;
+    if (!md || !md.getUserMedia) throw new Error('This page has no access to sound here (it needs https or localhost).');
+    let stream;
+    if (computer) {
+      // The sound of the computer comes with a screen share: the picture is asked for because browsers insist, and is not used.
+      if (!md.getDisplayMedia) throw new Error('This browser cannot share the computer\'s sound.');
+      stream = await md.getDisplayMedia({ video: true, audio: raw, systemAudio: 'include' });
+      if (!stream.getAudioTracks().length) {
+        stream.getTracks().forEach(t => t.stop());
+        throw new Error('The share came without sound. Pick Computer again and switch on "share audio" in the dialog (Chrome and Edge offer it, for a tab or for the whole screen; Safari and Firefox do not).');
+      }
+      stream.getTracks().forEach(t => t.addEventListener('ended', () => { if (mic.stream === stream) { micStop(); micSay('The sharing was stopped. Pick Computer again to listen.'); } }));
+    } else stream = await md.getUserMedia({ audio: raw });
+    if (!mic.wanted || computer !== (state.source === 'computer')) { stream.getTracks().forEach(t => t.stop()); return; }
     mic.stream = stream;
     mic.ctx = new (window.AudioContext || window.webkitAudioContext)();
     await mic.ctx.resume();
@@ -558,9 +574,11 @@ async function micStart() {
     mic.analyser.fftSize = 2048; mic.analyser.smoothingTimeConstant = 0.7;
     mic.ctx.createMediaStreamSource(stream).connect(mic.analyser);
     mic.bins = new Uint8Array(mic.analyser.frequencyBinCount);
-    micSay('Listening. Make some noise: hum low, talk, hiss or clap.');
+    micSay(computer ? 'Listening to the computer. Play some music.' : 'Listening. Make some noise: hum low, talk, hiss or clap.');
   } catch (e) {
-    micSay(e && e.name === 'NotAllowedError' ? 'The microphone was not allowed. Allow it for this page and pick Microphone again.' : 'No microphone: ' + (e && e.message || e), true);
+    const denied = e && e.name === 'NotAllowedError';
+    if (computer) micSay(denied ? 'Nothing was shared. Click Computer again and pick a tab or screen with its audio.' : 'No computer sound: ' + (e && e.message || e), true);
+    else micSay(denied ? 'The microphone was not allowed. Allow it for this page and pick Microphone again.' : 'No microphone: ' + (e && e.message || e), true);
   }
 }
 function micStop() {
@@ -858,6 +876,8 @@ $('waveSize').addEventListener('click', () => launchWave(3));
 $('waveShrink').addEventListener('click', () => launchWave(4));
 $('rots').addEventListener('change', e => setRot(e.target.value));
 $('demos').addEventListener('change', e => setDemo(e.target.value));
+// a click on Computer always asks again, also when it is already picked, since a share can be cancelled or stopped
+$('sources').addEventListener('click', e => { const v = e.target.value; if (!v || (v === state.source && (v === 'mic' || mic.stream))) return; state.source = v; micStop(); syncMic(); });
 $('n').addEventListener('input', e => {
   stopTour();
   const before = fitDist();
