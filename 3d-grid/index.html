@@ -31,6 +31,7 @@ h1{font:600 19px/1.2 system-ui,sans-serif;margin:0 0 4px}
 h2{font:11px var(--mono);text-transform:uppercase;letter-spacing:1.6px;color:var(--muted);margin:20px 0 8px}
 .radios{display:grid;gap:3px}
 .radios.cols{grid-template-columns:repeat(4,1fr);gap:5px}
+.radios.cols.three{grid-template-columns:repeat(3,1fr);margin-bottom:8px}
 .radios label{display:flex;align-items:center;gap:8px;padding:6px 9px;border:1px solid var(--edge);border-radius:6px;background:var(--well);cursor:pointer;user-select:none}
 .radios.cols label{justify-content:center;padding:7px 2px;font:13px var(--mono)}
 .radios.cols input{position:absolute;opacity:0;pointer-events:none}
@@ -99,13 +100,18 @@ body.full #panel{display:none}
   </div>
 
   <h2>Demos</h2>
+  <div class="radios cols three" id="demos">
+    <label title="Waves start only when you press a button"><input type="radio" name="demo" value="none" checked><span>None</span></label>
+    <label title="Waves start by themselves, one to three at a time"><input type="radio" name="demo" value="demo"><span>Demo</span></label>
+    <label title="Sudden sounds start waves: bass a displacement, mids a rotation, treble a grow or shrink wave"><input type="radio" name="demo" value="mic"><span>Mic</span></label>
+  </div>
   <div class="buttons demo">
     <button id="waveRot" title="A wave that turns every die once as it passes">Rotation wave</button>
     <button id="waveDisp" title="A wave that pushes the nodes out of place as it passes">Displacement wave</button>
     <button id="waveSize" title="A wave that swells every point or die as it passes">Grow wave</button>
     <button id="waveShrink" title="A wave that shrinks every point or die as it passes, down to one pixel">Shrink wave</button>
   </div>
-  <p class="note">Each click starts one more wave from a random node.</p>
+  <p class="note">Each click starts one more wave from a random node. Demo keeps one to three going; Mic starts one on every beat it hears.</p>
 
   <h2>Grid</h2>
   <div class="row"><label for="n">Nodes per axis</label><output id="nOut"></output>
@@ -279,6 +285,7 @@ const params = new URLSearchParams(location.search);
 const state = {
   type: TYPES.includes(params.get('type')) ? params.get('type') : 'd20',
   rot: ['none', 'auto', 'mic'].includes(params.get('rot')) ? params.get('rot') : 'none',
+  demo: ['none', 'demo', 'mic'].includes(params.get('demo')) ? params.get('demo') : 'none',
   n: Math.min(15, Math.max(1, parseInt(params.get('n'), 10) || 7)),
   size: 0.3,
   grid: HOME_GRID.slice(), dice: I3(),
@@ -534,20 +541,50 @@ function micLevels() { // three levels 0…1: bass, mids, treble
 // ---------------------------------------------------------------- frame loop
 const meters = ['mx', 'my', 'mz'].map(id => document.getElementById(id));
 let last = performance.now();
+// Demo modes launch the waves without anyone clicking. "demo" keeps one to three of them going;
+// "mic" starts one on every sudden rise of the sound: bass a displacement, mids a rotation, treble a size wave.
+const auto = { wait: 0, slow: [0, 0, 0], cool: [0, 0, 0], flip: false };
+function randomKind() {
+  const kinds = state.type === 'point' ? [2, 3, 4] : [1, 2, 3, 4];
+  return kinds[Math.floor(Math.random() * kinds.length)];
+}
+function stepDemo(dt, lv) {
+  if (state.demo === 'demo') {
+    auto.wait -= dt;
+    if (!waves.length || (waves.length < 3 && auto.wait <= 0)) {
+      launchWave(randomKind());
+      auto.wait = 0.5 + Math.random() * 1.6;
+    }
+  } else if (state.demo === 'mic') {
+    for (let i = 0; i < 3; i++) {
+      auto.cool[i] -= dt;
+      if ((lv[i] - auto.slow[i]) * state.sens > 0.15 && auto.cool[i] <= 0) { // an onset in this band
+        auto.cool[i] = 0.3; auto.slow[i] = lv[i]; // a held note does not trigger again
+        if (i === 0) launchWave(2);
+        else if (i === 1) launchWave(state.type === 'point' ? 3 : 1);
+        else { auto.flip = !auto.flip; launchWave(auto.flip ? 3 : 4); }
+      }
+      auto.slow[i] += (lv[i] - auto.slow[i]) * Math.min(1, dt * 3);
+    }
+  }
+}
 function step(dt) {
   stepWaves(dt);
+  const micOn = state.rot === 'mic' || state.demo === 'mic', lv = micOn ? micLevels() : [0, 0, 0];
+  if (micOn) {
+    for (let i = 0; i < 3; i++) state.levels[i] += (lv[i] - state.levels[i]) * Math.min(1, dt * 12);
+    meters.forEach((m, i) => { m.style.width = (state.levels[i] * 100).toFixed(1) + '%'; });
+  }
+  stepDemo(dt, lv);
   if (state.rot === 'auto') {
     state.grid = mul3(mul3(rotY(0.22 * dt), rotX(0.07 * dt)), state.grid);
     dirty = true;
   } else if (state.rot === 'mic') {
-    const lv = micLevels();
-    for (let i = 0; i < 3; i++) state.levels[i] += (lv[i] - state.levels[i]) * Math.min(1, dt * 12);
     const w = state.levels.map(l => l * state.sens * 2.5 * dt); // up to 2.5 × sensitivity rad/s per axis
     if (w[0] + w[1] + w[2] > 1e-6) {
       state.grid = mul3(mul3(mul3(rotX(w[0]), rotY(w[1])), rotZ(w[2])), state.grid);
       dirty = true;
     }
-    meters.forEach((m, i) => { m.style.width = (state.levels[i] * 100).toFixed(1) + '%'; });
   }
 }
 function frame(now) {
@@ -619,20 +656,20 @@ function syncPanel() {
   $('n').value = state.n; $('nOut').textContent = `${state.n} × ${state.n} × ${state.n}`;
   $('size').value = state.size; $('sizeOut').textContent = state.size.toFixed(2);
   $('sens').value = state.sens; $('sensOut').textContent = state.sens.toFixed(1) + '×';
-  $('mic').hidden = state.rot !== 'mic';
+  $('mic').hidden = state.rot !== 'mic' && state.demo !== 'mic';
+  document.querySelector(`input[name=demo][value=${state.demo}]`).checked = true;
   $('waveRot').disabled = state.type === 'point'; // a point has no orientation to turn
 }
-function setRot(mode) {
-  state.rot = mode;
-  if (mode === 'mic') micStart(); else micStop();
-  syncPanel(); dirty = true;
-}
+function syncMic() { if (state.rot === 'mic' || state.demo === 'mic') micStart(); else micStop(); }
+function setRot(mode) { state.rot = mode; syncMic(); syncPanel(); dirty = true; }
+function setDemo(mode) { state.demo = mode; auto.wait = 0; auto.slow = [1, 1, 1]; syncMic(); syncPanel(); dirty = true; }
 $('types').addEventListener('change', e => { state.type = e.target.value; syncPanel(); dirty = true; });
 $('waveRot').addEventListener('click', () => launchWave(1));
 $('waveDisp').addEventListener('click', () => launchWave(2));
 $('waveSize').addEventListener('click', () => launchWave(3));
 $('waveShrink').addEventListener('click', () => launchWave(4));
 $('rots').addEventListener('change', e => setRot(e.target.value));
+$('demos').addEventListener('change', e => setDemo(e.target.value));
 $('n').addEventListener('input', e => {
   const before = fitDist();
   state.n = +e.target.value; buildGrid();
@@ -679,10 +716,10 @@ document.addEventListener('fullscreenchange', () => { dirty = true; });
 if (gl) {
   initGL();
   syncPanel();
-  if (state.rot === 'mic') micStart();
+  syncMic();
   new ResizeObserver(() => { dirty = true; }).observe(canvas);
   requestAnimationFrame(frame);
-  window.__grid = { state, step, render, waves, launchWave, PALETTE, SOLIDS, meshes, redraw() { dirty = true; } };
+  window.__grid = { state, step, render, waves, launchWave, auto, PALETTE, SOLIDS, meshes, redraw() { dirty = true; } };
 }
 </script>
 </body>
