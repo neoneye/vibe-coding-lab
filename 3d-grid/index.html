@@ -54,6 +54,9 @@ h2{font:11px var(--mono);text-transform:uppercase;letter-spacing:1.6px;color:var
 #palette{display:grid;grid-template-columns:repeat(10,1fr);gap:3px}
 #palette span{aspect-ratio:1;border-radius:3px}
 .buttons{display:flex;gap:8px;margin-top:18px}
+.buttons.demo{margin-top:0}
+button:disabled{opacity:.4;cursor:default;border-color:var(--edge)}
+.note{color:var(--muted);font-size:12px;margin:7px 0 0}
 button{flex:1;font:13px system-ui,sans-serif;color:var(--text);background:var(--well);border:1px solid var(--edge);border-radius:6px;padding:8px 6px;cursor:pointer}
 button:hover{border-color:var(--accent)}
 .help{color:var(--muted);font-size:12.5px;margin:0;padding:0;list-style:none}
@@ -92,6 +95,13 @@ canvas.drag{cursor:grabbing}
     <div class="row"><label for="sens">Sensitivity</label><output id="sensOut"></output>
       <input type="range" id="sens" min="0.2" max="5" step="0.1" value="1.5"></div>
   </div>
+
+  <h2>Demos</h2>
+  <div class="buttons demo">
+    <button id="waveRot" title="A wave that turns every die once as it passes">Rotation wave</button>
+    <button id="waveDisp" title="A wave that pushes the nodes out of place as it passes">Displacement wave</button>
+  </div>
+  <p class="note">Each click starts one more wave from a random node.</p>
 
   <h2>Grid</h2>
   <div class="row"><label for="n">Nodes per axis</label><output id="nOut"></output>
@@ -279,12 +289,39 @@ const canvas = document.getElementById('c');
 const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
 if (!gl) document.getElementById('fail').style.display = 'grid';
 
+// Waves: each is a spherical shell that grows from one node. A rotation wave turns every die once around
+// the wave's axis as the shell passes; a displacement wave pushes the nodes out and back along the radius.
+const MAXW = 8;
+const GLSL_WAVES = `
+const int MAXW = ${MAXW};
+uniform vec4 uWave[MAXW];     // origin xyz, radius of the shell
+uniform vec4 uWaveAxis[MAXW]; // axis xyz, kind: 0 off, 1 rotation, 2 displacement
+uniform float uSigma;
+vec3 displace(vec3 off){
+  vec3 o = off;
+  for (int i = 0; i < MAXW; i++) if (uWaveAxis[i].w > 1.5) {
+    vec3 r = off - uWave[i].xyz; float d = length(r);
+    float p = (d - uWave[i].w) / uSigma;
+    if (d > 1e-4) o += r / d * (0.5 * exp(-p * p) * cos(1.7 * p));
+  }
+  return o;
+}
+vec3 spin(vec3 v, vec3 off){
+  for (int i = 0; i < MAXW; i++) if (uWaveAxis[i].w > 0.5 && uWaveAxis[i].w < 1.5) {
+    float p = (length(off - uWave[i].xyz) - uWave[i].w) / (uSigma * 1.6);
+    float a = 6.2831853 * (1.0 - smoothstep(-1.0, 1.0, p));
+    vec3 k = uWaveAxis[i].xyz;
+    v = v * cos(a) + cross(k, v) * sin(a) + k * dot(k, v) * (1.0 - cos(a));
+  }
+  return v;
+}`;
 const VS_DICE = `#version 300 es
 in vec3 aPos; in vec3 aCol; in vec3 aOff;
 uniform mat3 uGrid, uDice; uniform float uScale; uniform vec3 uView; uniform mat4 uProj;
 out vec3 vCol;
+${GLSL_WAVES}
 void main(){
-  vec3 w = uGrid * (aOff + uScale * (uDice * aPos)) + uView;
+  vec3 w = uGrid * (displace(aOff) + uScale * spin(uDice * aPos, aOff)) + uView;
   gl_Position = uProj * vec4(w, 1.0);
   vCol = aCol;
 }`;
@@ -295,8 +332,9 @@ void main(){ o = vec4(vCol, 1.0); }`;
 const VS_PT = `#version 300 es
 in vec3 aOff;
 uniform mat3 uGrid; uniform vec3 uView; uniform mat4 uProj; uniform float uPx;
+${GLSL_WAVES}
 void main(){
-  vec3 w = uGrid * aOff + uView;
+  vec3 w = uGrid * displace(aOff) + uView;
   gl_Position = uProj * vec4(w, 1.0);
   gl_PointSize = clamp(uPx / max(-w.z, 0.05), 1.0, 256.0);
 }`;
@@ -369,6 +407,32 @@ function resize() {
   const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; dirty = true; }
 }
+const waves = [];
+const SIGMA = 0.9;
+function launchWave(kind) { // kind 1: rotation, 2: displacement
+  const h = (state.n - 1) / 2, node = () => Math.floor(Math.random() * state.n) - h;
+  const origin = [node(), node(), node()];
+  const far = Math.hypot(...origin.map(x => Math.abs(x) + h)); // the farthest corner of the grid
+  const axis = norm([Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5]);
+  const speed = Math.max(2.5, (state.n - 1) * Math.sqrt(3) / 2.5);
+  waves.push({ kind, origin, axis, r: -2 * SIGMA, end: far + 3 * SIGMA, speed });
+  if (waves.length > MAXW) waves.shift(); // the oldest gives way
+  dirty = true;
+}
+function stepWaves(dt) {
+  if (!waves.length) return;
+  for (const w of waves) w.r += w.speed * dt;
+  for (let i = waves.length - 1; i >= 0; i--) if (waves[i].r > waves[i].end) waves.splice(i, 1);
+  dirty = true;
+}
+const waveA = new Float32Array(MAXW * 4), waveB = new Float32Array(MAXW * 4);
+function setWaves(prog) {
+  waveA.fill(0); waveB.fill(0);
+  waves.forEach((w, i) => { waveA.set([...w.origin, w.r], i * 4); waveB.set([...w.axis, w.kind], i * 4); });
+  gl.uniform4fv(prog.u['uWave[0]'], waveA);
+  gl.uniform4fv(prog.u['uWaveAxis[0]'], waveB);
+  gl.uniform1f(prog.u.uSigma, SIGMA);
+}
 function render() {
   resize();
   const W = canvas.width, H = canvas.height, f = 1 / Math.tan(FOV / 2), near = 0.05, far = 400;
@@ -383,6 +447,7 @@ function render() {
     gl.uniformMatrix4fv(progPt.u.uProj, false, proj);
     gl.uniform1f(progPt.u.uPx, state.size * 0.45 * f * H / 2); // a square of 0.45 × size across
     gl.uniform3fv(progPt.u.uCol, PINK);
+    setWaves(progPt);
     gl.bindVertexArray(ptVao);
     gl.drawArrays(gl.POINTS, 0, instances);
   } else {
@@ -391,6 +456,7 @@ function render() {
     gl.uniformMatrix3fv(progDice.u.uGrid, true, state.grid);
     gl.uniformMatrix3fv(progDice.u.uDice, true, state.dice);
     gl.uniform1f(progDice.u.uScale, state.size);
+    setWaves(progDice);
     gl.uniform3fv(progDice.u.uView, view);
     gl.uniformMatrix4fv(progDice.u.uProj, false, proj);
     gl.bindVertexArray(m.vao);
@@ -449,6 +515,7 @@ function micLevels() { // three levels 0…1: bass, mids, treble
 const meters = ['mx', 'my', 'mz'].map(id => document.getElementById(id));
 let last = performance.now();
 function step(dt) {
+  stepWaves(dt);
   if (state.rot === 'auto') {
     state.grid = mul3(mul3(rotY(0.22 * dt), rotX(0.07 * dt)), state.grid);
     dirty = true;
@@ -533,13 +600,16 @@ function syncPanel() {
   $('size').value = state.size; $('sizeOut').textContent = state.size.toFixed(2);
   $('sens').value = state.sens; $('sensOut').textContent = state.sens.toFixed(1) + '×';
   $('mic').hidden = state.rot !== 'mic';
+  $('waveRot').disabled = state.type === 'point'; // a point has no orientation to turn
 }
 function setRot(mode) {
   state.rot = mode;
   if (mode === 'mic') micStart(); else micStop();
   syncPanel(); dirty = true;
 }
-$('types').addEventListener('change', e => { state.type = e.target.value; dirty = true; });
+$('types').addEventListener('change', e => { state.type = e.target.value; syncPanel(); dirty = true; });
+$('waveRot').addEventListener('click', () => launchWave(1));
+$('waveDisp').addEventListener('click', () => launchWave(2));
 $('rots').addEventListener('change', e => setRot(e.target.value));
 $('n').addEventListener('input', e => {
   const before = fitDist();
@@ -567,7 +637,7 @@ if (gl) {
   if (state.rot === 'mic') micStart();
   new ResizeObserver(() => { dirty = true; }).observe(canvas);
   requestAnimationFrame(frame);
-  window.__grid = { state, step, render, PALETTE, SOLIDS, meshes, redraw() { dirty = true; } };
+  window.__grid = { state, step, render, waves, launchWave, PALETTE, SOLIDS, meshes, redraw() { dirty = true; } };
 }
 </script>
 </body>
