@@ -102,7 +102,8 @@ body.full #panel{display:none}
   <div class="buttons demo">
     <button id="waveRot" title="A wave that turns every die once as it passes">Rotation wave</button>
     <button id="waveDisp" title="A wave that pushes the nodes out of place as it passes">Displacement wave</button>
-    <button id="waveSize" title="A wave that swells every point or die as it passes">Size wave</button>
+    <button id="waveSize" title="A wave that swells every point or die as it passes">Grow wave</button>
+    <button id="waveShrink" title="A wave that shrinks every point or die as it passes, down to one pixel">Shrink wave</button>
   </div>
   <p class="note">Each click starts one more wave from a random node.</p>
 
@@ -295,12 +296,12 @@ if (!gl) document.getElementById('fail').style.display = 'grid';
 
 // Waves: each is a spherical shell that grows from one node. A rotation wave turns every die once around
 // the wave's axis as the shell passes; a displacement wave pushes the nodes out and back along the radius;
-// a size wave swells every point or die while the shell is on it.
+// a grow wave swells every point or die while the shell is on it, a shrink wave shrinks it, down to one pixel.
 const MAXW = 8;
 const GLSL_WAVES = `
 const int MAXW = ${MAXW};
 uniform vec4 uWave[MAXW];     // origin xyz, radius of the shell
-uniform vec4 uWaveAxis[MAXW]; // axis xyz, kind: 0 off, 1 rotation, 2 displacement, 3 size
+uniform vec4 uWaveAxis[MAXW]; // axis xyz, kind: 0 off, 1 rotation, 2 displacement, 3 grow, 4 shrink
 uniform float uSigma;
 vec3 displace(vec3 off){
   vec3 o = off;
@@ -315,7 +316,7 @@ float swell(vec3 off){
   float s = 1.0;
   for (int i = 0; i < MAXW; i++) if (uWaveAxis[i].w > 2.5) {
     float p = (length(off - uWave[i].xyz) - uWave[i].w) / uSigma;
-    s *= 1.0 + 1.6 * exp(-p * p);
+    s *= uWaveAxis[i].w < 3.5 ? 1.0 + 1.6 * exp(-p * p) : 1.0 - exp(-p * p); // grow, or shrink to nothing
   }
   return s;
 }
@@ -330,11 +331,14 @@ vec3 spin(vec3 v, vec3 off){
 }`;
 const VS_DICE = `#version 300 es
 in vec3 aPos; in vec3 aCol; in vec3 aOff;
-uniform mat3 uGrid, uDice; uniform float uScale; uniform vec3 uView; uniform mat4 uProj;
+uniform mat3 uGrid, uDice; uniform float uScale, uPxUnit, uMinPx; uniform vec3 uView; uniform mat4 uProj;
 out vec3 vCol;
 ${GLSL_WAVES}
 void main(){
-  vec3 w = uGrid * (displace(aOff) + uScale * swell(aOff) * spin(uDice * aPos, aOff)) + uView;
+  vec3 at = displace(aOff);
+  float depth = max(-(uGrid * at + uView).z, 0.05);
+  float size = max(uScale * swell(aOff), 0.5 * uMinPx * depth / uPxUnit); // never under one pixel across
+  vec3 w = uGrid * (at + size * spin(uDice * aPos, aOff)) + uView;
   gl_Position = uProj * vec4(w, 1.0);
   vCol = aCol;
 }`;
@@ -344,12 +348,12 @@ in vec3 vCol; out vec4 o;
 void main(){ o = vec4(vCol, 1.0); }`;
 const VS_PT = `#version 300 es
 in vec3 aOff;
-uniform mat3 uGrid; uniform vec3 uView; uniform mat4 uProj; uniform float uPx;
+uniform mat3 uGrid; uniform vec3 uView; uniform mat4 uProj; uniform float uPx, uMinPx;
 ${GLSL_WAVES}
 void main(){
   vec3 w = uGrid * displace(aOff) + uView;
   gl_Position = uProj * vec4(w, 1.0);
-  gl_PointSize = clamp(uPx * swell(aOff) / max(-w.z, 0.05), 1.0, 256.0);
+  gl_PointSize = clamp(uPx * swell(aOff) / max(-w.z, 0.05), uMinPx, 256.0);
 }`;
 const FS_PT = `#version 300 es
 precision highp float;
@@ -422,7 +426,7 @@ function resize() {
 }
 const waves = [];
 const SIGMA = 0.9;
-function launchWave(kind) { // kind 1: rotation, 2: displacement, 3: size
+function launchWave(kind) { // kind 1: rotation, 2: displacement, 3: grow, 4: shrink
   const h = (state.n - 1) / 2, node = () => Math.floor(Math.random() * state.n) - h;
   const origin = [node(), node(), node()];
   const far = Math.hypot(...origin.map(x => Math.abs(x) + h)); // the farthest corner of the grid
@@ -461,6 +465,7 @@ function render() {
     gl.uniform1f(progPt.u.uPx, state.size * 0.45 * f * H / 2); // a square of 0.45 × size across
     gl.uniform3fv(progPt.u.uCol, PINK);
     setWaves(progPt);
+    gl.uniform1f(progPt.u.uMinPx, window.devicePixelRatio || 1);
     gl.bindVertexArray(ptVao);
     gl.drawArrays(gl.POINTS, 0, instances);
   } else {
@@ -470,6 +475,8 @@ function render() {
     gl.uniformMatrix3fv(progDice.u.uDice, true, state.dice);
     gl.uniform1f(progDice.u.uScale, state.size);
     setWaves(progDice);
+    gl.uniform1f(progDice.u.uPxUnit, f * H / 2); // device pixels per unit at depth 1
+    gl.uniform1f(progDice.u.uMinPx, window.devicePixelRatio || 1);
     gl.uniform3fv(progDice.u.uView, view);
     gl.uniformMatrix4fv(progDice.u.uProj, false, proj);
     gl.bindVertexArray(m.vao);
@@ -624,6 +631,7 @@ $('types').addEventListener('change', e => { state.type = e.target.value; syncPa
 $('waveRot').addEventListener('click', () => launchWave(1));
 $('waveDisp').addEventListener('click', () => launchWave(2));
 $('waveSize').addEventListener('click', () => launchWave(3));
+$('waveShrink').addEventListener('click', () => launchWave(4));
 $('rots').addEventListener('change', e => setRot(e.target.value));
 $('n').addEventListener('input', e => {
   const before = fitDist();
