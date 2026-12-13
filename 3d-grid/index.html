@@ -76,7 +76,7 @@ kbd{font:11px var(--mono);color:var(--text);background:var(--well);border:1px so
 canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;outline:none}
 canvas.drag{cursor:grabbing}
 #legend{pointer-events:none}
-#legend[hidden],#layouts[hidden]{display:none}
+#legend[hidden],#layouts[hidden],.check[hidden]{display:none}
 body.full #panel{display:none}
 #stage:fullscreen{background:#000}
 #stage:fullscreen canvas{cursor:none}
@@ -127,6 +127,7 @@ body.full #stage canvas{cursor:none}
     </div>
     <div class="row" id="turnRow" title="Visualizer: how far a die turns when its level changes fast. 100% is half a turn, 0% keeps the dice still."><label for="turn">Dice turn</label><output id="turnOut"></output>
       <input type="range" id="turn" min="0" max="1" step="0.01" value="0.2"></div>
+    <label class="check" id="holdRow" title="Visualizer: off, a die turns while its level changes and comes back to rest. On, every rise in level pushes the die a bit further round and it stays there."><input type="checkbox" id="hold">Dice stay where the music turns them</label>
     <div class="row" id="spanRow" title="Visualizer: the time from one end of the x axis to the other. The slider is logarithmic."><label for="span">Duration</label><output id="spanOut"></output>
       <input type="range" id="span" min="0" max="1" step="0.005" value="1"></div>
   </div>
@@ -337,7 +338,7 @@ const state = {
   size: 0.3, persp: params.get('persp') !== '0',
   grid: HOME_GRID.slice(), dice: I3(),
   dist: 1, pan: [0, 0],
-  levels: [0, 0, 0], fakeLevels: null, sens: 1.5, source: 'mic', legend: false, layout: 'bars', turn: 0.2, span: 0.3, // span: seconds from one end of the visualizer's x axis to the other, 0.02…1
+  levels: [0, 0, 0], fakeLevels: null, sens: 1.5, source: 'mic', legend: false, layout: 'bars', turn: 0.2, hold: false, span: 0.3, // span: seconds from one end of the visualizer's x axis to the other, 0.02…1
 };
 const fitDist = () => (((state.n - 1) / 2) * Math.sqrt(3) + 0.6) / Math.sin(FOV / 2) * 1.08;
 state.dist = fitDist();
@@ -744,8 +745,8 @@ function randomKind() {
 // Music is loud all the time, so the level of a band is measured against its own recent range: `lo` and `hi`
 // follow the quietest and the loudest it has been over the last few seconds, and the level is where it is between them.
 const NB = 32, zeros = () => new Float32Array(NB);
-const viz = { t: 0, lo: zeros(), hi: zeros(), fast: zeros(), slow: zeros(), calm: zeros(), hist: [] }; // hist rows: time, NB levels, NB turns
-function vizReset() { viz.t = 0; viz.lo = zeros(); viz.hi = zeros(); viz.fast = zeros(); viz.slow = zeros(); viz.calm = zeros(); viz.hist = []; }
+const viz = { t: 0, lo: zeros(), hi: zeros(), fast: zeros(), slow: zeros(), calm: zeros(), acc: zeros(), hist: [] }; // hist rows: time, NB levels, NB turns
+function vizReset() { viz.t = 0; viz.lo = zeros(); viz.hi = zeros(); viz.fast = zeros(); viz.slow = zeros(); viz.calm = zeros(); viz.acc = zeros(); viz.hist = []; }
 function micSpectrum() { // NB raw levels, 40 Hz … 9 kHz in equal musical steps; reads what micLevels() just fetched
   const out = zeros();
   if (state.fakeLevels) { // three test levels, spread over the bands
@@ -779,7 +780,9 @@ function stepViz(dt) {
     viz.slow[i] += (viz.fast[i] - viz.slow[i]) * Math.min(1, dt * 6);
     row[1 + i] = Math.min(1, viz.fast[i] * state.sens / 1.5);
     viz.calm[i] += (viz.fast[i] - viz.slow[i] - viz.calm[i]) * Math.min(1, dt * 14); // the change, without its jitter
-    row[1 + NB + i] = Math.max(-1, Math.min(1, viz.calm[i] * state.sens)) * Math.PI * state.turn; // rising turns one way, falling the other
+    const turn = Math.max(-1, Math.min(1, viz.calm[i] * state.sens)) * Math.PI * state.turn;
+    viz.acc[i] += Math.max(0, turn) * dt * 12; // every rise pushes the die further round
+    row[1 + NB + i] = state.hold ? viz.acc[i] : turn; // held where the music left it, or: rising turns one way, falling the other, and back to rest
   }
   viz.hist.push(row);
   while (viz.hist.length > 2 && viz.hist[1][0] < viz.t - 1.2) viz.hist.shift();
@@ -1033,7 +1036,8 @@ function syncPanel() {
   $('n').value = state.n; $('nOut').textContent = `${state.n} × ${state.n} × ${state.n}`;
   $('size').value = state.size; $('sizeOut').textContent = state.size.toFixed(2);
   $('span').value = Math.log(state.span / 0.02) / Math.log(50); $('spanOut').textContent = state.span < 0.9995 ? Math.round(state.span * 1000) + ' ms' : '1 s';
-  $('spanRow').hidden = $('turnRow').hidden = $('layouts').hidden = state.demo !== 'viz';
+  $('hold').checked = state.hold;
+  $('spanRow').hidden = $('turnRow').hidden = $('holdRow').hidden = $('layouts').hidden = state.demo !== 'viz';
   $('turn').value = state.turn; $('turnOut').textContent = Math.round(state.turn * 100) + '%';
   document.querySelector(`input[name=layout][value=${state.layout}]`).checked = true;
   $('legendOn').checked = state.legend;
@@ -1088,6 +1092,7 @@ $('n').addEventListener('input', e => {
 });
 $('size').addEventListener('input', e => { stopTour(); state.size = +e.target.value; syncPanel(); dirty = true; });
 $('sens').addEventListener('input', e => { state.sens = +e.target.value; syncPanel(); });
+$('hold').addEventListener('change', e => { state.hold = e.target.checked; viz.acc = zeros(); });
 $('turn').addEventListener('input', e => { state.turn = +e.target.value; syncPanel(); });
 $('legendOn').addEventListener('change', e => { state.legend = e.target.checked; dirty = true; });
 $('span').addEventListener('input', e => { state.span = 0.02 * Math.pow(50, +e.target.value); syncPanel(); dirty = true; }); // 0…1 on the slider is 20 ms…1 s
@@ -1111,7 +1116,7 @@ function snapshot() {
     format: '3d-grid', version: 1,
     type: state.type, rotate: state.rot, demo: state.demo,
     nodes: state.n, size: state.size, perspective: state.persp, sensitivity: state.sens, duration: +state.span.toFixed(4),
-    dragRotatesDice: diceDrag.checked, legend: state.legend, layout: state.layout, source: state.source, diceTurn: state.turn,
+    dragRotatesDice: diceDrag.checked, legend: state.legend, layout: state.layout, source: state.source, diceTurn: state.turn, diceStay: state.hold,
     gridRotation: state.grid.slice(), diceRotation: state.dice.slice(), // 3 × 3, row by row
     distance: state.dist, pan: state.pan.slice(),
     waves: waves.map(w => ({ kind: w.kind, origin: w.origin, axis: w.axis, radius: w.r, end: w.end, speed: w.speed })),
@@ -1133,6 +1138,7 @@ function applySnapshot(o) { // throws on anything that is not a setup saved here
   if (typeof o.legend === 'boolean') state.legend = o.legend;
   if (['bars', 'spiral'].includes(o.layout)) state.layout = o.layout;
   if (num(o.diceTurn, 0, 1)) state.turn = o.diceTurn;
+  if (typeof o.diceStay === 'boolean') state.hold = o.diceStay;
   if (['mic', 'computer', 'file'].includes(o.source) && o.source !== state.source) { micStop(); state.source = o.source; }
   if (vec(o.gridRotation, 9, -1.001, 1.001)) state.grid = ortho3(o.gridRotation);
   if (vec(o.diceRotation, 9, -1.001, 1.001)) state.dice = ortho3(o.diceRotation);
