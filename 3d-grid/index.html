@@ -76,7 +76,7 @@ kbd{font:11px var(--mono);color:var(--text);background:var(--well);border:1px so
 canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;outline:none}
 canvas.drag{cursor:grabbing}
 #legend{pointer-events:none}
-#legend[hidden]{display:none}
+#legend[hidden],#layouts[hidden]{display:none}
 body.full #panel{display:none}
 #stage:fullscreen{background:#000}
 #stage:fullscreen canvas{cursor:none}
@@ -121,6 +121,10 @@ body.full #stage canvas{cursor:none}
     <div class="meter"><span>Z · treble</span><i><b id="mz"></b></i></div>
     <div class="row"><label for="sens">Sensitivity</label><output id="sensOut"></output>
       <input type="range" id="sens" min="0.2" max="5" step="0.1" value="1.5"></div>
+    <div class="radios cols" id="layouts" style="grid-template-columns:1fr 1fr;margin-top:10px">
+      <label title="Visualizer: pitch up the y axis, loudness as a bar along z"><input type="radio" name="layout" value="bars" checked><span>Bars</span></label>
+      <label title="Visualizer: pitch spirals out of the middle of every slice, bass inside and treble at the rim; loudness is the size"><input type="radio" name="layout" value="spiral"><span>Spiral</span></label>
+    </div>
     <div class="row" id="spanRow" title="Visualizer: the time from one end of the x axis to the other. The slider is logarithmic."><label for="span">Duration</label><output id="spanOut"></output>
       <input type="range" id="span" min="0" max="1" step="0.005" value="1"></div>
   </div>
@@ -331,7 +335,7 @@ const state = {
   size: 0.3, persp: params.get('persp') !== '0',
   grid: HOME_GRID.slice(), dice: I3(),
   dist: 1, pan: [0, 0],
-  levels: [0, 0, 0], fakeLevels: null, sens: 1.5, source: 'mic', legend: false, span: 0.3, // span: seconds from one end of the visualizer's x axis to the other, 0.02…0.3
+  levels: [0, 0, 0], fakeLevels: null, sens: 1.5, source: 'mic', legend: false, layout: 'bars', span: 0.3, // span: seconds from one end of the visualizer's x axis to the other, 0.02…0.3
 };
 const fitDist = () => (((state.n - 1) / 2) * Math.sqrt(3) + 0.6) / Math.sin(FOV / 2) * 1.08;
 state.dist = fitDist();
@@ -351,9 +355,9 @@ const int MAXW = ${MAXW};
 uniform vec4 uWave[MAXW];     // origin xyz, radius of the shell
 uniform vec4 uWaveAxis[MAXW]; // axis xyz, kind: 0 off, 1 rotation, 2 displacement, 3 grow, 4 shrink
 uniform float uSigma;
-// The visualizer: one texel per (x, y) column of nodes, holding the loudness 0…1 and the turn in radians.
+// The visualizer: one texel per node, holding its size 0…1 and its turn in radians.
 uniform highp sampler2D uVizTex; uniform float uViz, uHalf, uN;
-vec2 vizAt(vec3 off){ return texelFetch(uVizTex, ivec2(off.xy + uHalf + 0.5), 0).rg; }
+vec2 vizAt(vec3 off){ ivec3 i = ivec3(off + uHalf + 0.5); return texelFetch(uVizTex, ivec2(i.x, i.y * int(uN) + i.z), 0).rg; }
 vec3 displace(vec3 off){
   vec3 o = off;
   for (int i = 0; i < MAXW; i++) if (uWaveAxis[i].w > 1.5 && uWaveAxis[i].w < 2.5) {
@@ -365,10 +369,7 @@ vec3 displace(vec3 off){
 }
 float swell(vec3 off){
   float s = 1.0;
-  if (uViz > 0.5) { // a bar along z, as long and as thick as the sound is loud
-    float lv = vizAt(off).r;
-    s = clamp(lv * uN - (off.z + uHalf), 0.0, 1.0) * (0.3 + 0.7 * lv);
-  }
+  if (uViz > 0.5) s = vizAt(off).r;
   for (int i = 0; i < MAXW; i++) if (uWaveAxis[i].w > 2.5) {
     float p = (length(off - uWave[i].xyz) - uWave[i].w) / uSigma;
     s *= uWaveAxis[i].w < 3.5 ? 1.0 + 1.6 * exp(-p * p) : 1.0 - exp(-p * p); // grow, or shrink to nothing
@@ -514,7 +515,7 @@ function setWaves(prog) {
   gl.uniform1f(prog.u.uSigma, SIGMA);
   const on = state.demo === 'viz', n = state.n;
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, vizTex);
-  if (on) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, n, n, 0, gl.RG, gl.FLOAT, vizData());
+  if (on) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, n, n * n, 0, gl.RG, gl.FLOAT, vizData());
   gl.uniform1i(prog.u.uVizTex, 0);
   gl.uniform1f(prog.u.uViz, on ? 1 : 0);
   gl.uniform1f(prog.u.uHalf, (n - 1) / 2);
@@ -577,12 +578,13 @@ function drawLegend(W, H, f, hh, view) {
     return [(x * k / (W / H) * 0.5 + 0.5) * W, (0.5 - y * k * 0.5) * H];
   };
   const h = (state.n - 1) / 2, lo = -h - 0.8, hi = h + 0.9, viz = state.demo === 'viz', mid = project([0, 0, 0]);
-  const ms = Math.round(state.span * 1000);
-  const axes = [
+  const ms = Math.round(state.span * 1000), spiral = viz && state.layout === 'spiral';
+  let axes = [
     { name: viz ? 'time' : 'X', ticks: viz ? [[-h, '−' + ms + ' ms'], [h, 'now']] : [] },
     { name: viz ? 'pitch' : 'Y', ticks: viz ? [[-h, 'bass'], [0, 'mids'], [h, 'treble']] : [] },
     { name: viz ? 'loudness' : 'Z', ticks: viz ? [[-h, 'quiet'], [h, 'loud']] : [] },
   ];
+  if (spiral) axes = axes.slice(0, 1); // the other two axes carry the spiral, which the notes describe
   lg.font = `${Math.round(13 * dpr)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
   lg.textAlign = 'center'; lg.textBaseline = 'middle'; lg.lineJoin = 'round';
   const placed = [];
@@ -619,9 +621,12 @@ function drawLegend(W, H, f, hh, view) {
   });
   if (viz) {
     lg.textAlign = 'left'; lg.textBaseline = 'bottom';
-    const text = 'dice turn = how fast the level changes', x = 14 * dpr, y = H - 12 * dpr;
-    lg.lineWidth = 4 * dpr; lg.strokeStyle = '#000c'; lg.strokeText(text, x, y);
-    lg.fillStyle = '#ffffffb0'; lg.fillText(text, x, y);
+    const notes = spiral ? ['pitch spirals out of the middle: bass inside, treble at the rim', 'size = loudness', 'dice turn = how fast the level changes'] : ['dice turn = how fast the level changes'];
+    notes.forEach((text, i) => {
+      const x = 14 * dpr, y = H - (12 + (notes.length - 1 - i) * 19) * dpr;
+      lg.lineWidth = 4 * dpr; lg.strokeStyle = '#000c'; lg.strokeText(text, x, y);
+      lg.fillStyle = '#ffffffb0'; lg.fillText(text, x, y);
+    });
   }
 }
 let PINK = [0.94, 0.2, 0.6];
@@ -727,49 +732,92 @@ function randomKind() {
   const kinds = state.type === 'point' ? [2, 3, 4] : [1, 2, 3, 4];
   return kinds[Math.floor(Math.random() * kinds.length)];
 }
-// The visualizer starts no waves. It keeps the last moments of the three levels and lays them over the grid:
-// x is time (now at the right, state.span seconds ago at the left), y is pitch (bass at the bottom, mids in the
-// middle, treble at the top, blended in between), and along z stands a bar that is as long as the sound is loud:
-// its nodes are full size, the rest shrink to one pixel. Every die is turned by how fast its level was changing.
+// The visualizer starts no waves. It keeps the last moments of the spectrum (NB bands from bass to treble) and
+// lays them over the grid. x is always time: now at the right, state.span seconds ago at the left.
+//   bars:   y is pitch (bass at the bottom, treble at the top) and along z stands a bar that is as long and as
+//           thick as the band is loud; the nodes beyond it shrink to one pixel.
+//   spiral: every y–z slice is a square spiral out of its middle, as in an Ulam spiral. Bass sits in the middle
+//           and the pitch rises along the spiral out to the treble at the rim; the size of a node is the loudness.
+// Every die is turned by how fast its level was changing.
 // Music is loud all the time, so the level of a band is measured against its own recent range: `lo` and `hi`
 // follow the quietest and the loudest it has been over the last few seconds, and the level is where it is between them.
-const viz = { t: 0, lo: [0, 0, 0], hi: [0, 0, 0], fast: [0, 0, 0], slow: [0, 0, 0], hist: [] }; // hist: [time, bass, mids, treble, change × 3]
-function vizReset() { viz.t = 0; viz.lo = [0, 0, 0]; viz.hi = [0, 0, 0]; viz.fast = [0, 0, 0]; viz.slow = [0, 0, 0]; viz.hist = []; }
+const NB = 32, zeros = () => new Float32Array(NB);
+const viz = { t: 0, lo: zeros(), hi: zeros(), fast: zeros(), slow: zeros(), hist: [] }; // hist rows: time, NB levels, NB turns
+function vizReset() { viz.t = 0; viz.lo = zeros(); viz.hi = zeros(); viz.fast = zeros(); viz.slow = zeros(); viz.hist = []; }
+function micSpectrum() { // NB raw levels, 40 Hz … 9 kHz in equal musical steps; reads what micLevels() just fetched
+  const out = zeros();
+  if (state.fakeLevels) { // three test levels, spread over the bands
+    for (let i = 0; i < NB; i++) { const f = i / (NB - 1) * 2, k = f < 1 ? 0 : 1, g = f - k; out[i] = state.fakeLevels[k] + (state.fakeLevels[k + 1] - state.fakeLevels[k]) * g; }
+    return out;
+  }
+  if (!mic.analyser) return out;
+  const hz = mic.ctx.sampleRate / mic.analyser.fftSize, bins = mic.bins, top = bins.length - 1;
+  for (let i = 0; i < NB; i++) {
+    const a = 40 * Math.pow(225, i / NB) / hz, b = 40 * Math.pow(225, (i + 1) / NB) / hz;
+    if (b - a < 1.5) { // narrower than a bin: read between the two nearest
+      const c = Math.min(top - 1, (a + b) / 2), k = Math.floor(c);
+      out[i] = (bins[k] + (bins[k + 1] - bins[k]) * (c - k)) / 255;
+    } else {
+      let sum = 0, cnt = 0;
+      for (let k = Math.round(a); k <= Math.min(top, Math.round(b)); k++) { sum += bins[k]; cnt++; }
+      out[i] = cnt ? sum / cnt / 255 : 0;
+    }
+  }
+  return out;
+}
 function stepViz(dt) {
   viz.t += dt;
-  const row = [viz.t];
-  for (let i = 0; i < 3; i++) {
-    const raw = mic.raw[i];
-    viz.hi[i] += (raw - viz.hi[i]) * (raw > viz.hi[i] ? 1 : Math.min(1, dt * 0.35));
-    viz.lo[i] += (raw - viz.lo[i]) * (raw < viz.lo[i] ? 1 : Math.min(1, dt * 0.35));
-    const level = Math.pow(Math.min(1, Math.max(0, (raw - viz.lo[i]) / Math.max(0.1, viz.hi[i] - viz.lo[i]))), 1.5);
+  const raw = micSpectrum(), row = new Float32Array(1 + 2 * NB);
+  row[0] = viz.t;
+  for (let i = 0; i < NB; i++) {
+    viz.hi[i] += (raw[i] - viz.hi[i]) * (raw[i] > viz.hi[i] ? 1 : Math.min(1, dt * 0.35));
+    viz.lo[i] += (raw[i] - viz.lo[i]) * (raw[i] < viz.lo[i] ? 1 : Math.min(1, dt * 0.35));
+    const level = Math.pow(Math.min(1, Math.max(0, (raw[i] - viz.lo[i]) / Math.max(0.1, viz.hi[i] - viz.lo[i]))), 1.5);
     viz.fast[i] += (level - viz.fast[i]) * Math.min(1, dt * 45);
-    row.push(Math.min(1, viz.fast[i] * state.sens / 1.5));
-  }
-  for (let i = 0; i < 3; i++) {
     viz.slow[i] += (viz.fast[i] - viz.slow[i]) * Math.min(1, dt * 6);
-    row.push(Math.max(-1, Math.min(1, (viz.fast[i] - viz.slow[i]) * state.sens)) * Math.PI); // rising turns one way, falling the other
+    row[1 + i] = Math.min(1, viz.fast[i] * state.sens / 1.5);
+    row[1 + NB + i] = Math.max(-1, Math.min(1, (viz.fast[i] - viz.slow[i]) * state.sens)) * Math.PI; // rising turns one way, falling the other
   }
   viz.hist.push(row);
-  while (viz.hist.length > 2 && viz.hist[1][0] < viz.t - 1.2) viz.hist.shift();
+  while (viz.hist.length > 2 && viz.hist[1][0] < viz.t - 0.5) viz.hist.shift();
   dirty = true;
 }
-function vizAt(age) { // the six values as they were `age` seconds ago
-  const h = viz.hist, t = viz.t - age;
-  if (!h.length || t < h[0][0]) return [0, 0, 0, 0, 0, 0];
+function vizAt(age) { // the NB levels and NB turns as they were `age` seconds ago
+  const h = viz.hist, t = viz.t - age, out = new Float32Array(2 * NB);
+  if (!h.length || t < h[0][0]) return out;
   let k = h.length - 1;
   while (k > 0 && h[k][0] > t) k--;
   const a = h[k], b = h[Math.min(k + 1, h.length - 1)], f = b[0] > a[0] ? Math.min(1, (t - a[0]) / (b[0] - a[0])) : 0;
-  return [1, 2, 3, 4, 5, 6].map(i => a[i] + (b[i] - a[i]) * f);
+  for (let i = 0; i < 2 * NB; i++) out[i] = a[i + 1] + (b[i + 1] - a[i + 1]) * f;
+  return out;
 }
-function vizData() { // n × n texels: [loudness, turn] for column x (time) and row y (pitch)
-  const n = state.n, out = new Float32Array(n * n * 2);
+const spirals = {};
+function spiralRank(n) { // for cell y * n + z of a slice: its place 0 … n² − 1 along a square spiral out of the middle
+  if (spirals[n]) return spirals[n];
+  const rank = new Int32Array(n * n), dirs = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+  let y = Math.floor((n - 1) / 2), z = y, k = 0, d = 0, len = 1;
+  const visit = () => { if (y >= 0 && y < n && z >= 0 && z < n) rank[y * n + z] = k++; };
+  visit();
+  while (k < n * n) { // runs of 1, 1, 2, 2, 3, 3 … steps, a quarter turn after each
+    for (let rep = 0; rep < 2; rep++) {
+      for (let i = 0; i < len; i++) { y += dirs[d][0]; z += dirs[d][1]; visit(); }
+      d = (d + 1) % 4;
+    }
+    len++;
+  }
+  return (spirals[n] = rank);
+}
+function vizData() { // n × n² texels, [size, turn] of node (x, y, z) at column x, row y * n + z
+  const n = state.n, out = new Float32Array(n * n * n * 2), spiral = state.layout === 'spiral', rank = spiral ? spiralRank(n) : null;
   for (let x = 0; x < n; x++) {
     const v = vizAt(n > 1 ? (n - 1 - x) / (n - 1) * state.span : 0);
-    for (let y = 0; y < n; y++) {
-      const f = n > 1 ? y / (n - 1) * 2 : 1, i = f < 1 ? 0 : 1, g = f < 1 ? f : f - 1, o = (y * n + x) * 2;
-      out[o] = v[i] + (v[i + 1] - v[i]) * g;
-      out[o + 1] = v[i + 3] + (v[i + 4] - v[i + 3]) * g;
+    for (let y = 0; y < n; y++) for (let z = 0; z < n; z++) {
+      // where the node sits between bass (0) and treble (1): up the y axis, or out along the spiral (by distance, so that bass, mids and treble get rings of the same width)
+      const pitch = n < 2 ? 0.5 : spiral ? Math.sqrt(rank[y * n + z] / (n * n - 1)) : y / (n - 1);
+      const p = pitch * (NB - 1), i = Math.min(NB - 2, Math.floor(p)), g = p - i, o = ((y * n + z) * n + x) * 2;
+      const lv = v[i] + (v[i + 1] - v[i]) * g;
+      out[o] = spiral ? lv : Math.min(1, Math.max(0, lv * n - z)) * (0.3 + 0.7 * lv);
+      out[o + 1] = v[NB + i] + (v[NB + i + 1] - v[NB + i]) * g;
     }
   }
   return out;
@@ -982,7 +1030,8 @@ function syncPanel() {
   $('n').value = state.n; $('nOut').textContent = `${state.n} × ${state.n} × ${state.n}`;
   $('size').value = state.size; $('sizeOut').textContent = state.size.toFixed(2);
   $('span').value = Math.log(state.span / 0.02) / Math.log(15); $('spanOut').textContent = Math.round(state.span * 1000) + ' ms';
-  $('spanRow').hidden = state.demo !== 'viz';
+  $('spanRow').hidden = $('layouts').hidden = state.demo !== 'viz';
+  document.querySelector(`input[name=layout][value=${state.layout}]`).checked = true;
   $('legendOn').checked = state.legend;
   $('sens').value = state.sens; $('sensOut').textContent = state.sens.toFixed(1) + '×';
   $('mic').hidden = !usesMic();
@@ -1005,6 +1054,7 @@ $('waveShrink').addEventListener('click', () => launchWave(4));
 $('rots').addEventListener('change', e => setRot(e.target.value));
 $('demos').addEventListener('change', e => setDemo(e.target.value));
 // a click on Computer always asks again, also when it is already picked, since a share can be cancelled or stopped
+$('layouts').addEventListener('change', e => { state.layout = e.target.value; dirty = true; });
 $('sources').addEventListener('click', e => {
   const v = e.target.value;
   if (!v) return;
@@ -1056,7 +1106,7 @@ function snapshot() {
     format: '3d-grid', version: 1,
     type: state.type, rotate: state.rot, demo: state.demo,
     nodes: state.n, size: state.size, perspective: state.persp, sensitivity: state.sens, duration: +state.span.toFixed(4),
-    dragRotatesDice: diceDrag.checked, legend: state.legend,
+    dragRotatesDice: diceDrag.checked, legend: state.legend, layout: state.layout, source: state.source,
     gridRotation: state.grid.slice(), diceRotation: state.dice.slice(), // 3 × 3, row by row
     distance: state.dist, pan: state.pan.slice(),
     waves: waves.map(w => ({ kind: w.kind, origin: w.origin, axis: w.axis, radius: w.r, end: w.end, speed: w.speed })),
@@ -1076,6 +1126,8 @@ function applySnapshot(o) { // throws on anything that is not a setup saved here
   if (num(o.duration, 0.02, 0.3)) state.span = o.duration;
   if (typeof o.dragRotatesDice === 'boolean') diceDrag.checked = o.dragRotatesDice;
   if (typeof o.legend === 'boolean') state.legend = o.legend;
+  if (['bars', 'spiral'].includes(o.layout)) state.layout = o.layout;
+  if (['mic', 'computer', 'file'].includes(o.source) && o.source !== state.source) { micStop(); state.source = o.source; }
   if (vec(o.gridRotation, 9, -1.001, 1.001)) state.grid = ortho3(o.gridRotation);
   if (vec(o.diceRotation, 9, -1.001, 1.001)) state.dice = ortho3(o.diceRotation);
   state.dist = num(o.distance, 0.3, 150) ? o.distance : fitDist();
@@ -1128,14 +1180,39 @@ window.addEventListener('keydown', e => {
 });
 document.addEventListener('fullscreenchange', () => { dirty = true; });
 
+// The choices are remembered in this browser. While the demo runs, the setup it glides through is left out, so
+// that what comes back is what was chosen by hand. An address with parameters of its own is not overruled.
+const STORE = '3d-grid';
+let stored = '';
+function storeChoices() {
+  const o = snapshot();
+  delete o.waves;
+  if (state.demo === 'demo') for (const k of ['type', 'nodes', 'size', 'perspective', 'gridRotation', 'diceRotation', 'distance', 'pan']) delete o[k];
+  const text = JSON.stringify(o);
+  if (text === stored) return;
+  stored = text;
+  try { localStorage.setItem(STORE, text); } catch (e) { /* private window, storage switched off: nothing is remembered */ }
+}
+function restoreChoices() {
+  if (location.search.length > 1) return;
+  try {
+    const o = JSON.parse(localStorage.getItem(STORE));
+    if (!o) return;
+    if (o.distance === undefined) o.distance = state.dist;
+    applySnapshot(o);
+  } catch (e) { /* nothing stored, or not readable */ }
+}
 if (gl) {
   initGL();
+  restoreChoices();
   syncPanel();
   syncMic();
   if (state.demo === 'demo') tourStart(true);
+  setInterval(storeChoices, 1000);
+  window.addEventListener('pagehide', storeChoices);
   new ResizeObserver(() => { dirty = true; }).observe(canvas);
   requestAnimationFrame(frame);
-  window.__grid = { state, step, render, waves, launchWave, auto, tour, TOUR, viz, vizData, mic, snapshot, applySnapshot, PALETTE, SOLIDS, meshes, redraw() { dirty = true; } };
+  window.__grid = { state, step, render, waves, launchWave, auto, tour, TOUR, viz, vizData, spiralRank, mic, storeChoices, snapshot, applySnapshot, PALETTE, SOLIDS, meshes, redraw() { dirty = true; } };
 }
 </script>
 </body>
