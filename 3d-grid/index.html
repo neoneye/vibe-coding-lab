@@ -75,6 +75,8 @@ kbd{font:11px var(--mono);color:var(--text);background:var(--well);border:1px so
 #stage{flex:1;min-width:0;position:relative;height:100%}
 canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;outline:none}
 canvas.drag{cursor:grabbing}
+#legend{pointer-events:none}
+#legend[hidden]{display:none}
 body.full #panel{display:none}
 #stage:fullscreen{background:#000}
 #stage:fullscreen canvas{cursor:none}
@@ -145,6 +147,7 @@ body.full #stage canvas{cursor:none}
   <div class="row"><label for="size">Object size</label><output id="sizeOut"></output>
     <input type="range" id="size" min="0.05" max="0.7" step="0.01" value="0.3"></div>
   <label class="check"><input type="checkbox" id="diceDrag">Drag rotates the dice (for touch)</label>
+  <label class="check" title="Draws the three axes over the picture and names them. In the visualizer it says what each axis shows."><input type="checkbox" id="legendOn">Legend: name the axes</label>
 
   <h2>Palette · one brightness</h2>
   <div id="palette"></div>
@@ -174,6 +177,7 @@ body.full #stage canvas{cursor:none}
 </aside>
 <div id="stage">
   <canvas id="c" tabindex="0" aria-label="3D grid"></canvas>
+  <canvas id="legend" aria-hidden="true" hidden></canvas>
   <div id="fail">This page needs WebGL2, which this browser does not offer.</div>
 </div>
 
@@ -327,7 +331,7 @@ const state = {
   size: 0.3, persp: params.get('persp') !== '0',
   grid: HOME_GRID.slice(), dice: I3(),
   dist: 1, pan: [0, 0],
-  levels: [0, 0, 0], fakeLevels: null, sens: 1.5, source: 'mic', span: 0.3, // span: seconds from one end of the visualizer's x axis to the other, 0.02…0.3
+  levels: [0, 0, 0], fakeLevels: null, sens: 1.5, source: 'mic', legend: false, span: 0.3, // span: seconds from one end of the visualizer's x axis to the other, 0.02…0.3
 };
 const fitDist = () => (((state.n - 1) / 2) * Math.sqrt(3) + 0.6) / Math.sin(FOV / 2) * 1.08;
 state.dist = fitDist();
@@ -552,6 +556,70 @@ function render() {
     gl.drawArraysInstanced(gl.TRIANGLES, 0, m.count, instances);
   }
   gl.bindVertexArray(null);
+  drawLegend(W, H, f, hh, view);
+}
+// The legend is drawn on a canvas of its own over the picture, so a saved image stays clean. Three axes run
+// from the corner of least x, y and z, a little outside the grid; in the visualizer they say what they show.
+const legendCanvas = document.getElementById('legend'), lg = legendCanvas.getContext('2d');
+function drawLegend(W, H, f, hh, view) {
+  legendCanvas.hidden = !state.legend;
+  if (!state.legend) return;
+  if (legendCanvas.width !== W || legendCanvas.height !== H) { legendCanvas.width = W; legendCanvas.height = H; }
+  lg.clearRect(0, 0, W, H);
+  const g = state.grid, dpr = window.devicePixelRatio || 1;
+  const project = p => { // grid coordinates → canvas pixels, the same way as the shaders; null behind the eye
+    const x = g[0] * p[0] + g[1] * p[1] + g[2] * p[2] + view[0], y = g[3] * p[0] + g[4] * p[1] + g[5] * p[2] + view[1], z = g[6] * p[0] + g[7] * p[1] + g[8] * p[2] + view[2];
+    if (state.persp && z > -0.05) return null;
+    const k = state.persp ? f / -z : 1 / hh;
+    return [(x * k / (W / H) * 0.5 + 0.5) * W, (0.5 - y * k * 0.5) * H];
+  };
+  const h = (state.n - 1) / 2, lo = -h - 0.8, hi = h + 0.9, viz = state.demo === 'viz', mid = project([0, 0, 0]);
+  const ms = Math.round(state.span * 1000);
+  const axes = [
+    { name: viz ? 'time' : 'X', ticks: viz ? [[-h, '−' + ms + ' ms'], [h, 'now']] : [] },
+    { name: viz ? 'pitch' : 'Y', ticks: viz ? [[-h, 'bass'], [0, 'mids'], [h, 'treble']] : [] },
+    { name: viz ? 'loudness' : 'Z', ticks: viz ? [[-h, 'quiet'], [h, 'loud']] : [] },
+  ];
+  lg.font = `${Math.round(13 * dpr)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+  lg.textAlign = 'center'; lg.textBaseline = 'middle'; lg.lineJoin = 'round';
+  const placed = [];
+  const label = (text, p, away, strong) => { // set off from the axis, on the side that faces away from the grid
+    const dx = p[0] - away[0], dy = p[1] - away[1], d = Math.hypot(dx, dy) || 1, tw = lg.measureText(text).width / 2 + 5 * dpr, th = 10 * dpr;
+    let x, y;
+    for (let k = 0; k < 8; k++) { // a step further out for as long as it lies on a label that is already there
+      x = p[0] + dx / d * (tw + (4 + k * 14) * dpr); y = p[1] + dy / d * (16 + k * 14) * dpr;
+      x = Math.min(W - tw, Math.max(tw, x)); y = Math.min(H - th, Math.max(th, y)); // and never off the picture
+      if (!placed.some(b => Math.abs(b[0] - x) < b[2] + tw && Math.abs(b[1] - y) < b[3] + th)) break;
+    }
+    placed.push([x, y, tw, th]);
+    lg.lineWidth = 4 * dpr; lg.strokeStyle = '#000c'; lg.strokeText(text, x, y);
+    lg.fillStyle = strong ? '#fff' : '#ffffffb0'; lg.fillText(text, x, y);
+  };
+  axes.forEach((ax, i) => {
+    const at = v => { const p = [lo, lo, lo]; p[i] = v; return project(p); };
+    const a = at(lo), b = at(hi);
+    if (!a || !b || !mid) return;
+    lg.strokeStyle = '#ffffffb0'; lg.fillStyle = '#ffffffb0'; lg.lineWidth = 1.5 * dpr;
+    lg.beginPath(); lg.moveTo(a[0], a[1]); lg.lineTo(b[0], b[1]); lg.stroke();
+    const dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy);
+    if (d > 1) { // an arrow head at the far end
+      const ux = dx / d, uy = dy / d, s = 9 * dpr;
+      lg.beginPath(); lg.moveTo(b[0] + ux * s, b[1] + uy * s);
+      lg.lineTo(b[0] - uy * s * 0.45, b[1] + ux * s * 0.45); lg.lineTo(b[0] + uy * s * 0.45, b[1] - ux * s * 0.45); lg.fill();
+    }
+    for (const [v, text] of ax.ticks) {
+      const t = at(v); if (!t) continue;
+      lg.beginPath(); lg.arc(t[0], t[1], 2.5 * dpr, 0, 7); lg.fill();
+      label(text, t, mid, false);
+    }
+    label(ax.name, b, a, true);
+  });
+  if (viz) {
+    lg.textAlign = 'left'; lg.textBaseline = 'bottom';
+    const text = 'dice turn = how fast the level changes', x = 14 * dpr, y = H - 12 * dpr;
+    lg.lineWidth = 4 * dpr; lg.strokeStyle = '#000c'; lg.strokeText(text, x, y);
+    lg.fillStyle = '#ffffffb0'; lg.fillText(text, x, y);
+  }
 }
 let PINK = [0.94, 0.2, 0.6];
 
@@ -901,6 +969,7 @@ function syncPanel() {
   $('size').value = state.size; $('sizeOut').textContent = state.size.toFixed(2);
   $('span').value = Math.log(state.span / 0.02) / Math.log(15); $('spanOut').textContent = Math.round(state.span * 1000) + ' ms';
   $('spanRow').hidden = state.demo !== 'viz';
+  $('legendOn').checked = state.legend;
   $('sens').value = state.sens; $('sensOut').textContent = state.sens.toFixed(1) + '×';
   $('mic').hidden = !usesMic();
   document.querySelector(`input[name=source][value=${state.source}]`).checked = true;
@@ -951,6 +1020,7 @@ $('n').addEventListener('input', e => {
 });
 $('size').addEventListener('input', e => { stopTour(); state.size = +e.target.value; syncPanel(); dirty = true; });
 $('sens').addEventListener('input', e => { state.sens = +e.target.value; syncPanel(); });
+$('legendOn').addEventListener('change', e => { state.legend = e.target.checked; dirty = true; });
 $('span').addEventListener('input', e => { state.span = 0.02 * Math.pow(15, +e.target.value); syncPanel(); dirty = true; }); // 0…1 on the slider is 20 ms…300 ms
 $('persp').addEventListener('click', () => { stopTour(); state.persp = !state.persp; syncPanel(); dirty = true; });
 $('reset').addEventListener('click', () => {
@@ -972,7 +1042,7 @@ function snapshot() {
     format: '3d-grid', version: 1,
     type: state.type, rotate: state.rot, demo: state.demo,
     nodes: state.n, size: state.size, perspective: state.persp, sensitivity: state.sens, duration: +state.span.toFixed(4),
-    dragRotatesDice: diceDrag.checked,
+    dragRotatesDice: diceDrag.checked, legend: state.legend,
     gridRotation: state.grid.slice(), diceRotation: state.dice.slice(), // 3 × 3, row by row
     distance: state.dist, pan: state.pan.slice(),
     waves: waves.map(w => ({ kind: w.kind, origin: w.origin, axis: w.axis, radius: w.r, end: w.end, speed: w.speed })),
@@ -991,6 +1061,7 @@ function applySnapshot(o) { // throws on anything that is not a setup saved here
   if (num(o.sensitivity, 0.2, 5)) state.sens = o.sensitivity;
   if (num(o.duration, 0.02, 0.3)) state.span = o.duration;
   if (typeof o.dragRotatesDice === 'boolean') diceDrag.checked = o.dragRotatesDice;
+  if (typeof o.legend === 'boolean') state.legend = o.legend;
   if (vec(o.gridRotation, 9, -1.001, 1.001)) state.grid = ortho3(o.gridRotation);
   if (vec(o.diceRotation, 9, -1.001, 1.001)) state.dice = ortho3(o.diceRotation);
   state.dist = num(o.distance, 0.3, 150) ? o.distance : fitDist();
