@@ -2079,7 +2079,7 @@ function makePallet(pos, q, drop, k = P.btype) {
   newPart('pallet', [1.0, 0.13, 0.82], new V3(0, 0.065, 0), new Q4(), c, { mesh: palletMesh(), density: 235, friction: 0.42, quality: 1 });
   const nBricks = nx * nz * layers;
   const st = newPart('stack', [W, Hs, D], new V3(0, 0.13 + Hs / 2, 0), new Q4(), c, { mesh: strapMesh(W, Hs, D), density: nBricks * T.density * L * BH * Dd / (W * Hs * D), friction: 0.6, quality: 1 });
-  st.btype = k;
+  st.btype = k; st.per = nx * nz; st.layerH = BH;
   const r = BB.rng(S.nextId * 3 + 1);
   st.visualBricks = [];
   for (let l = 0; l < layers; l++) for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
@@ -2114,6 +2114,86 @@ function cutStraps(c) {
   partWorld([...c.parts][0], _a, _qa);
   sfx('twang', 1, _a);
   toast('Straps cut: ' + made.length + ' loose ' + (made.length && made[0].btype === 'common' ? 'bricks' : BB.brickType(made[0] && made[0].btype).name.toLowerCase() + 's'));
+  return true;
+}
+
+// Taking bricks off a strapped pallet, a course at a time: the top course comes out of the straps as loose bricks
+// (they sit there, get shoved, and mortar lands on them), and the strapped block below loses that course.
+const PAL_HALF = [0.55, 0.47];
+function palletLoose(c) {
+  if (!c || !c.loose) return [];
+  const pal = [...c.parts].find(p => p.kind === 'pallet');
+  if (!pal) { c.loose = []; return c.loose; }
+  partWorld(pal, _a, _qa); _qb.copy(_qa).invert();
+  c.loose = c.loose.filter(p => {
+    if (!S.parts.has(p) || p.cluster.kind !== 'masonry' || p.cluster.parts.size !== 1) return false;
+    const l = _b.copy(p.wc).sub(_a).applyQuaternion(_qb);
+    return Math.abs(l.x) < PAL_HALF[0] && Math.abs(l.z) < PAL_HALF[1] && l.y > 0.1 && l.y < 1.0;
+  });
+  return c.loose;
+}
+function palletStock(c) {
+  if (!c || !S.clusters.has(c)) return 0;
+  const st = [...c.parts].find(p => p.kind === 'stack');
+  return (st ? st.visualBricks.length : 0) + palletLoose(c).length;
+}
+function palletOpen(c) {
+  const st = [...c.parts].find(p => p.kind === 'stack');
+  if (!st || !st.visualBricks.length) return 0;
+  readPose(c);
+  const lv = c.body.linvel();
+  const BH = st.layerH, n = Math.min(st.per || st.visualBricks.length, st.visualBricks.length);
+  const top = st.visualBricks.splice(-n);
+  const sm = partMatrix(st, new M4());
+  // the block below: one course shorter, same bottom
+  removePartCollider(st);
+  const left = st.visualBricks.length > 0;
+  if (left) {
+    st.size[1] -= BH; st.lp.y -= BH / 2;
+    for (const vb of st.visualBricks) vb.m.elements[13] += BH / 2;
+    st.mass = st.density * st.size[0] * st.size[1] * st.size[2];
+    partWorld(st, st.wc, st.wq);
+    addPartCollider(st);
+    if (st.mesh) { scene.remove(st.mesh); st.mesh = strapMesh(st.size[0], st.size[1], st.size[2]); st.mesh.matrixAutoUpdate = false; scene.add(st.mesh); }
+  }
+  c.loose = palletLoose(c);
+  for (const vb of top) {
+    _m.multiplyMatrices(sm, vb.m);
+    const pos = new V3(), q = new Q4();
+    _m.decompose(pos, q, _s);
+    // a millimetre above the block it came off (which keeps 3 mm of slack over its top course), not into it
+    pos.add(new V3(0, Math.max(0, 0.004 - (BH - vb.size[1]) / 2), 0).applyQuaternion(q));
+    const bc = makeCluster(false, pos, q, { kind: 'masonry', linvel: new V3(lv.x, lv.y, lv.z) });
+    const p = newPart('brick', vb.size, new V3(), new Q4(), bc, { color: vb.color, btype: st.btype });
+    addPartCollider(p);
+    c.loose.push(p);
+  }
+  // mortar someone put on the top course goes with the brick under it
+  for (const pt of [...st.patches]) {
+    patchFrame(pt, _a, _qa);
+    let best = null, bd = 0.08;
+    for (const b of c.loose) { const d = Math.hypot(b.wc.x - _a.x, b.wc.z - _a.z); if (d < bd) { bd = d; best = b; } }
+    if (!best || pt.n.y < 0.9) { removePatch(pt); continue; }
+    for (const b of [...pt.bonds]) deleteBond(b);
+    removePatchCollider(pt);
+    st.patches.delete(pt);
+    pt.host = best; best.patches.add(pt);
+    pt.o.copy(_a).sub(best.wc).applyQuaternion(_qb.copy(best.wq).invert()); pt.o.y = best.size[1] / 2;
+    addPatchCollider(pt);
+  }
+  if (!left) removePart(st);
+  return top.length;
+}
+// the robot takes the top loose brick, opening the next course when there is none
+function palletTake(c) {
+  if (!c || !S.clusters.has(c)) return false;
+  if (!palletLoose(c).length) palletOpen(c);
+  const loose = palletLoose(c);
+  if (!loose.length) return false;
+  let b = loose[0];
+  for (const p of loose) if (p.wc.y > b.wc.y) b = p;
+  c.loose.splice(c.loose.indexOf(b), 1);
+  removePart(b);
   return true;
 }
 
@@ -3422,12 +3502,8 @@ function robotEnsure() {
   return RB.rb;
 }
 function robotSay(text) { RB.say = text; RB.sayT = 2.2 + text.length * 0.05; }
-function robotStack() {
-  const c = RB.src;
-  if (!c || !S.clusters.has(c)) return null;
-  return [...c.parts].find(p => p.kind === 'stack') || null;
-}
-function robotStock() { const st = robotStack(); return st && st.visualBricks ? st.visualBricks.length : 0; }
+function robotSrc() { const c = RB.src; return c && S.clusters.has(c) && palletStock(c) > 0 ? c : null; }
+function robotStock() { return palletStock(RB.src); }
 function robotPlaceSource() {
   const h = topHit(SRC_AT.x, SRC_AT.z);
   RB.needSrc = !h;   // a world built this instant cannot be ray-cast yet: try again on the next step
@@ -3491,9 +3567,8 @@ const step = {
 };
 // fetch a brick from wherever the stock is
 function robotFetch() {
-  const st = robotStack();
-  if (!st) return false;
-  const c = st.cluster;
+  const c = robotSrc();
+  if (!c) return false;
   const sp = c.body.translation();
   const onPlank = sp.y > 0.5 && sp.x < -1.6;
   if (!onPlank && !(sp.y < 1.2 && sp.z < -0.9 && sp.x > -1.7 && sp.x < 1.2)) return false;   // fell off the plank, or out front: order another
@@ -3501,11 +3576,8 @@ function robotFetch() {
   RB.q.push(step.walk(at, false));
   RB.q.push(step.face(Math.atan2(sp.x - at.x, sp.z - at.z)));
   RB.q.push(step.pose(onPlank ? 'point' : 'place', 0.8, () => {
-    const s2 = robotStack();
-    if (s2 && s2.visualBricks.length) {
-      s2.visualBricks.pop(); RB.carrying = true;
-      if (!s2.visualBricks.length) removePart(s2);   // the last one: an empty pallet weighs what the wood weighs
-    }
+    // off the top: the straps come off a course at a time, and an empty pallet weighs what the wood weighs
+    if (robotNoUndo(() => palletTake(RB.src))) RB.carrying = true;
   }));
   if (onPlank) RB.q.push(step.walk(new V3(-1.75, 0, STAND_Z), true));   // round the end of the wall, not through it
   return true;
@@ -3889,7 +3961,7 @@ requestAnimationFrame(frame);
 // a handle for tests and screenshots: step the world synchronously, look at the state
 window.__bb = {
   P, get S() { return S; }, BB, world: () => world, cams, setView, setTool, setSliders, runDemo, buildWorld, undo, cutStraps, makePallet, palletPose,
-  topHit, layBrick, addMortar, shove: (x, y, z, dx, dy, dz) => { const h = castFrom(new V3(x, y, z), new V3(dx, dy, dz).normalize()); if (h) shove(h, new V3(dx, dy, dz).normalize()); return !!h; },
+  topHit, layBrick, addMortar, palletTake, palletStock, palletOpen, shove: (x, y, z, dx, dy, dz) => { const h = castFrom(new V3(x, y, z), new V3(dx, dy, dz).normalize()); if (h) shove(h, new V3(dx, dy, dz).normalize()); return !!h; },
   step(n = 1) { for (let i = 0; i < n; i++) tick(SIM_DT, 1); syncVisuals(); render(); return S.frame; },
   render() { syncVisuals(); render(); },
   get robot() { return RB.rb; }, RB, robotStart, robotStop, robotSurvey, robotPose, robotApply, makeRobot,
