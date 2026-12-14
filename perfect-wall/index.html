@@ -709,11 +709,50 @@ const BB = (() => {
     return { parts, beds, footings };
   }
 
+  // ---- the robot bricklayer. After each brick it steps back, looks at what is really there, and picks what to do
+  // next. s: { tilt (rad), sliding, fell, wetBed, gap (m), stock, kinds, wetness 0..1, mistakes, last, topY (null:
+  // nothing to build on) }. Remedies are chosen by weight, worst situation first, so one mistake sets up the next.
+  const ROBOT_LINES = {
+    lay: ['Next.', 'Lovely.', 'Straight as you like.', 'That will do.', 'Keep going.', 'Nobody checks the middle.', 'By eye is fine.', 'Nearly level.'],
+    mortarOnTop: ['A bit more mortar will level that.', 'Mortar fixes everything.', 'Fill it up, nobody will know.', 'The next one will sit flat on this.'],
+    copyTilt: ['Match the one below.', 'Keep the line. Whatever the line is.', 'It is a feature now.', 'Consistency.'],
+    tapHarder: ['Give it a tap.', 'Persuade it.', 'Down you go.', 'Firmly.'],
+    relay: ['Again.', 'It slipped. Same place.', 'Second time lucky.', 'The bed is still good.', 'That one was faulty.'],
+    brickOnEnd: ['A gap. One on end will fill it.', 'Plug it.', 'Creative bond.', 'Nobody looks at the end.'],
+    orderPallet: ['More bricks! Up on the plank.', 'Pallet up top, please.', 'Stack them on the scaffold, it is closer.'],
+    switchKind: ['These will do.', 'Whatever is closest.', 'A brick is a brick.', 'Mix and match.'],
+    thinMortar: ['Too stiff. More water.', 'Spreads easier wet.', 'Loosen it up.'],
+    lean: ['Hold on.', 'Let me think.', 'Solid.', 'Taking a breather.'],
+    look: ['Hmm.', 'It will settle.', 'Give it a minute.', 'Looks fine from here.'],
+    getup: ['Nobody saw that.', 'Meant to do that.', 'Health and safety is a state of mind.', 'Back to it.'],
+  };
+  function robotPick(weights, r) {
+    let tot = 0;
+    for (const k in weights) tot += Math.max(0, weights[k]);
+    let x = r() * tot;
+    for (const k in weights) { x -= Math.max(0, weights[k]); if (x < 0) return k; }
+    return Object.keys(weights)[0];
+  }
+  function robotPlan(s, r) {
+    let w;
+    if (s.stock <= 0) w = { orderPallet: 1 };
+    else if (s.topY == null) w = { relay: 0.5, look: 0.5 };
+    else if (s.fell) w = { relay: 0.7, lay: 0.2, look: 0.1 };
+    else if (s.sliding) w = { tapHarder: 0.4, mortarOnTop: 0.3, look: 0.3 };
+    else if (s.tilt > 0.08) w = { mortarOnTop: 0.35, copyTilt: 0.35, tapHarder: 0.2, lay: 0.1 };
+    else if (s.gap > 0.03) w = { brickOnEnd: 0.5, lay: 0.5 };
+    else w = { lay: 0.8, lean: s.last === 'lean' ? 0 : 0.06, thinMortar: s.wetness < 0.95 ? 0.06 : 0, switchKind: s.kinds > 1 ? 0.05 : 0, look: 0.03 };
+    const act = robotPick(w, r);
+    const lines = ROBOT_LINES[act];
+    return { act, caption: lines[Math.floor(r() * lines.length)] };
+  }
+  const robotSloppiness = (mistakes) => Math.min(0.9, 0.35 + 0.06 * mistakes);
+
   return {
     BRICK, MORTAR, PLANK, LEGS, FOOTINGS, rng, add, sub, mul, dot, cross, len, norm, qAxis, qMul, qConj, qRot,
     toLocal, toWorld, nearestAxis, polyArea, polyCentroid, clipConvex, hull2D, rect, mortarFriction, mortarFluidity,
     mortarTensile, setSeconds, squeezeStep, brickMoR, brickCrush, BRICK_TYPES, brickType, jointBond, suckRate, beamMoment, analyze, rectCorners, rectVRange,
-    footingTop, footingPose, generateFoundation,
+    footingTop, footingPose, generateFoundation, ROBOT_LINES, robotPlan, robotSloppiness,
   };
 })();
 
@@ -820,6 +859,20 @@ const BBTests = {
     ok(B.suckRate(T.aircrete.suction, 0.5) > 2 * B.suckRate(T.common.suction, 0.5) && B.suckRate(T.glass.suction, 0.5) === 0, 'aircrete drinks the bed, glass does not');
     ok(B.brickType('nonsense') === T.common, 'unknown kinds are common bricks');
     for (const k in T) ok(T[k].size.length === 3 && T[k].mor(0.5) > 1e5 && T[k].crush(0.5) > T[k].mor(0.5), k + ' is a sane brick');
+    // the robot bricklayer's planner
+    const plans = (st, n, seed = 5) => { const r = B.rng(seed); return Array.from({ length: n }, () => B.robotPlan(st, r)); };
+    const calm = { tilt: 0.01, sliding: false, fell: false, wetBed: false, gap: 0, stock: 40, kinds: 7, wetness: 0.5, mistakes: 0, last: 'lay', topY: 0.5 };
+    ok(B.robotPlan({ ...calm, stock: 0 }, B.rng(1)).act === 'orderPallet', 'out of bricks: it orders a pallet');
+    ok(plans({ ...calm, fell: true }, 200).filter(x => x.act === 'relay').length >= 120, 'a brick that fell is laid again on the same bed');
+    ok(plans({ ...calm, tilt: 0.2 }, 200).filter(x => ['mortarOnTop', 'copyTilt', 'tapHarder'].includes(x.act)).length >= 160, 'a tilted brick gets a bad fix');
+    ok(plans({ ...calm, gap: 0.06 }, 200).some(x => x.act === 'brickOnEnd'), 'a gap gets a brick on end');
+    ok(plans({ ...calm, topY: null }, 100).every(x => x.act === 'look' || x.act === 'relay'), 'nowhere to build: it looks or tries again, never lays blind');
+    const idle = plans(calm, 500);
+    ok(idle.filter(x => x.act === 'lay').length >= 350, 'with nothing wrong it mostly lays the next brick');
+    ok(['lean', 'thinMortar', 'switchKind'].every(a => idle.some(x => x.act === a)), 'and now and then leans, thins the mortar or swaps the kind of brick');
+    ok(idle.concat(plans({ ...calm, tilt: 0.2 }, 50)).every(x => typeof x.caption === 'string' && x.caption && B.ROBOT_LINES[x.act].includes(x.caption)), 'every act comes with one of its lines');
+    ok(JSON.stringify(plans(calm, 30, 9)) === JSON.stringify(plans(calm, 30, 9)), 'the same seed gives the same day on site');
+    ok(B.robotSloppiness(0) === 0.35 && B.robotSloppiness(100) === 0.9 && B.robotSloppiness(3) > B.robotSloppiness(1), 'it gets sloppier with every mistake');
     // a brick resting on two bricks, centred between them, on mortar with no strength: it does not tip
     const span = B.analyze(bridge.map(p => ({ ...p, ext: [] })), [
       { a: 0, b: 2, c: [-0.07, H / 2, 0], n: [0, 1, 0], poly: bpoly(-0.1075, -0.0325), area: 0.0075, sigT: 1, mu: 0.7 },
