@@ -1377,6 +1377,7 @@ function newState() {
     extParts: new Set(), crackQueue: [], nextId: 1, simT: 0, cureT: 0, frame: 0, step: 0,
     stats: { laid: 0, cracked: 0, mortarL: 0, broken: 0, planks: 0, pallets: 0 },
     undo: [], ground: null, scaffold: null, script: null, driving: false, log: [], ops: [],
+    gobs: [], splats: [],
   };
 }
 
@@ -1647,10 +1648,87 @@ function depositBeads(pt, poly, dV) {
       continue;
     }
     const sx = rad * (0.75 + r() * 0.2), sz = rad * (1.3 + r() * 0.4), sy = rad * sag * (0.85 + r() * 0.3);
+    // squeezed out past the edge of the brick below, with nothing under it: it drops
+    if (over && beadFalls(pt, bx, bz, sx, sy, sz, Math.atan2(nz, nx), nx, nz)) continue;
     if (over) pt.beads.push({ x: bx, y: pt.h * 0.6 - sy * 0.8, z: bz, sx, sy, sz, ry: Math.atan2(nz, nx) });
     else pt.beads.push({ x: bx, y: pt.h * 0.5, z: bz, sx: sx * 1.2, sy, sz, ry: Math.atan2(nz, nx) });
   }
   pt.dirty = true;
+}
+
+// A bead that came out beyond the host's face by more than its own size is held only if something solid is right
+// under it (the next brick of the course, say; not its own mortar slab hanging over the edge). Otherwise it falls,
+// from where it is, and lands as a splat on whatever is below (the ground, a brick, the footing). Beads are checked
+// again now and then, so one left behind when the brick under it goes, goes too.
+const _bp = new V3();
+function solidUnder(p, d) {
+  const ray = new RAPIER.Ray({ x: p.x, y: p.y, z: p.z }, { x: 0, y: -1, z: 0 });
+  const skip = ROBOT_BODY && ROBOT_BODY.S === S ? ROBOT_BODY.body : undefined;
+  return !!world.castRay(ray, d, true, undefined, undefined, undefined, skip, (col) => { const i = S.colMap.get(col.handle); return !(i && i.patch); });
+}
+function beadOut(pt, b) {
+  const [fx0, fx1, fz0, fz1] = pt.fb;
+  return Math.hypot(Math.max(fx0 - b.x, 0, b.x - fx1), Math.max(fz0 - b.z, 0, b.z - fz1)) >= Math.min(b.sx, b.sz) * 0.8;
+}
+function beadDrops(pt, b, vx = 0, vz = 0) {
+  patchFrame(pt, _a, _qa);
+  const p = new V3(b.x, b.y, b.z).applyQuaternion(_qa).add(_a);
+  if (solidUnder(_bp.copy(p).setY(p.y - b.sy * 0.9), 0.006)) return false;
+  if (S.gobs.length < 400) {
+    const v = new V3(vx, 0, vz).applyQuaternion(_qa).setY(0).multiplyScalar(0.04);
+    S.gobs.push({ p, v, sx: b.sx, sy: b.sy, sz: b.sz, ry: b.ry, pt });
+  }
+  return true;
+}
+function beadFalls(pt, bx, bz, sx, sy, sz, ry, nx, nz) {
+  const b = { x: bx, y: pt.h * 0.6 - sy * 0.8, z: bz, sx, sy, sz, ry };
+  return beadOut(pt, b) && beadDrops(pt, b, nx, nz);
+}
+function checkBeads() {
+  for (const pt of S.patches) {
+    if (!pt.beads.length || pt.foundation) continue;
+    let gone = false;
+    pt.beads = pt.beads.filter(b => { if (beadOut(pt, b) && beadDrops(pt, b)) { gone = true; return false; } return true; });
+    if (gone) pt.dirty = true;
+  }
+}
+const _gd = new V3(), _gq = new Q4(), _gu = new V3(0, 1, 0);
+function stepGobs(dt) {
+  if (!S.gobs.length) return;
+  const keep = [];
+  for (const g of S.gobs) {
+    g.v.y -= 9.81 * dt;
+    const len = g.v.length() * dt;
+    const h = castFrom(g.p, _gd.copy(g.v).normalize(), len + g.sy);
+    if (h) { landGob(g, h); continue; }
+    g.p.addScaledVector(g.v, dt);
+    if (g.p.y > -1) keep.push(g);
+  }
+  S.gobs = keep;
+}
+function landGob(g, h) {
+  const info = h.info || {};
+  const part = info.part || (info.patch && info.patch.host) || null;
+  const n = h.normal.y > 0.2 ? h.normal : _gu;
+  // it flattens where it lands
+  const s = { sx: g.sx * 1.6, sy: Math.max(g.sy * 0.4, 0.0018), sz: g.sz * 1.4, pt: g.pt, col: null };
+  const pos = h.point.clone().addScaledVector(n, s.sy * 0.5);
+  const q = new Q4().setFromUnitVectors(_gu, n).multiply(_gq.setFromAxisAngle(_gu, g.ry));
+  if (part && !part.cluster.fixed) {
+    const inv = part.wq.clone().invert();
+    s.part = part; s.lp = pos.sub(part.wc).applyQuaternion(inv); s.lq = inv.multiply(q);
+  } else { s.wp = pos; s.wq = q; }
+  // landing on a splat already there makes it a bigger puddle
+  const at = s.part ? s.lp : s.wp;
+  for (let i = S.splats.length - 1; i >= 0; i--) {
+    const o = S.splats[i];
+    if (o.part !== s.part || (o.part ? o.lp : o.wp).distanceToSquared(at) > (o.sx + s.sx) ** 2) continue;
+    const g = Math.cbrt(1 + (s.sx * s.sy * s.sz) / (o.sx * o.sy * o.sz));
+    o.sx = Math.min(o.sx * g, 0.05); o.sz = Math.min(o.sz * g, 0.05); o.sy = Math.min(o.sy * Math.sqrt(g), 0.008);
+    return;
+  }
+  S.splats.push(s);
+  if (S.splats.length > 3000) S.splats.shift();
 }
 
 // Where an upper part sits on a patch: the convex footprint of its corners that are within a centimetre of the
@@ -2554,6 +2632,8 @@ function simulate() {
   updateExt();
   if (S.frame % 3 === 0) analyzeAll();
   checkPlanks();
+  stepGobs(DT * SUB);
+  if (S.frame % 20 === 7) checkBeads();
   if (S.frame % 120 === 0) for (const [k, pr] of S.pairs) if (S.frame - pr.seen > 120) S.pairs.delete(k);
   // anything that fell off the world
   if (S.frame % 30 === 0) for (const c of [...S.clusters]) if (!c.fixed && c.wp.y < -5) { for (const p of [...c.parts]) removePart(p); removeCluster(c); }
@@ -2632,6 +2712,28 @@ function syncVisuals() {
       if (wet) nw++; else ns++;
     }
     pt.colorKey = ck;
+  }
+  // mortar that fell: in flight, and where it landed (it sets with the joint it came from)
+  const blob = (m, pt, cache, seed) => {
+    if (pt && S.patches.has(pt)) {
+      const t = clamp(pt.s * 1.25, 0, 1);
+      cache.col = (cache.col || new THREE.Color()).copy(WET).multiplyScalar(1 - 0.12 * pt.w).lerp(SET, t * t * (3 - 2 * t)); cache.wet = pt.s < 0.45;
+    } else if (!cache.col) { cache.col = SET.clone(); cache.wet = false; }
+    const wet = cache.wet, k = wet ? nw : ns;
+    if (k >= MAX_BLOBS) return;
+    const im = wet ? wetIM : setIM;
+    im.setMatrixAt(k, m);
+    const shade = 0.93 + 0.14 * ((seed % 11) / 10);
+    im.setColorAt(k, _shade.setRGB(cache.col.r * shade, cache.col.g * shade, cache.col.b * shade));
+    if (wet) nw++; else ns++;
+  };
+  let gi = 0;
+  for (const g of S.gobs) { _bm.compose(g.p, _gq.setFromAxisAngle(_gu, g.ry), _s.set(g.sx, g.sy * 1.3, g.sz * 0.8)); blob(_bm, g.pt, g, gi++); }
+  if (S.splats.some(sp => sp.part && !S.parts.has(sp.part))) S.splats = S.splats.filter(sp => !sp.part || S.parts.has(sp.part));
+  for (const sp of S.splats) {
+    if (sp.part) _bm.compose(_a.copy(sp.lp).applyQuaternion(sp.part.wq).add(sp.part.wc), _qa.copy(sp.part.wq).multiply(sp.lq), _s.set(sp.sx, sp.sy, sp.sz));
+    else _bm.compose(sp.wp, sp.wq, _s.set(sp.sx, sp.sy, sp.sz));
+    blob(_bm, sp.pt, sp, gi++);
   }
   wetIM.count = nw; setIM.count = ns;
   for (const im of [wetIM, setIM]) { im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; }
@@ -3961,7 +4063,7 @@ requestAnimationFrame(frame);
 // a handle for tests and screenshots: step the world synchronously, look at the state
 window.__bb = {
   P, get S() { return S; }, BB, world: () => world, cams, setView, setTool, setSliders, runDemo, buildWorld, undo, cutStraps, makePallet, palletPose,
-  topHit, layBrick, addMortar, palletTake, palletStock, palletOpen, shove: (x, y, z, dx, dy, dz) => { const h = castFrom(new V3(x, y, z), new V3(dx, dy, dz).normalize()); if (h) shove(h, new V3(dx, dy, dz).normalize()); return !!h; },
+  topHit, layBrick, addMortar, patchFrame, solidHit: (x, y, z, d) => { const ray = new RAPIER.Ray({ x, y, z }, { x: 0, y: -1, z: 0 }); const h = world.castRay(ray, d, true, undefined, undefined, undefined, undefined, (col) => { const i = S.colMap.get(col.handle); return !(i && i.patch); }); if (!h) return null; const i = S.colMap.get(h.collider.handle) || {}; return { toi: h.timeOfImpact ?? h.toi, kind: i.ground ? 'ground' : i.part ? i.part.kind + (i.part.cluster.fixed ? '(fixed)' : '') : i.patch ? 'patch' : 'other' }; }, palletTake, palletStock, palletOpen, shove: (x, y, z, dx, dy, dz) => { const h = castFrom(new V3(x, y, z), new V3(dx, dy, dz).normalize()); if (h) shove(h, new V3(dx, dy, dz).normalize()); return !!h; },
   step(n = 1) { for (let i = 0; i < n; i++) tick(SIM_DT, 1); syncVisuals(); render(); return S.frame; },
   render() { syncVisuals(); render(); },
   get robot() { return RB.rb; }, RB, robotStart, robotStop, robotSurvey, robotPose, robotApply, makeRobot,
