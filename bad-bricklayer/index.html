@@ -41,6 +41,8 @@
   .grid2, .grid3 { display: grid; gap: 6px; margin-top: 6px; }
   .grid2 { grid-template-columns: 1fr 1fr; }
   .grid3 { grid-template-columns: 1fr 1fr 1fr; }
+  #btypes button { font-size: 11px; padding-left: 2px; padding-right: 2px; }
+  #typeNote { margin: 4px 0 2px; }
   .grid2 button, .grid3 button { width: 100%; }
   .tools button { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 5px 4px; }
   .tools button kbd { font: 10px ui-monospace, Menlo, monospace; color: #8f8a80; }
@@ -92,6 +94,11 @@
         <button data-tool="poke">Shove<kbd>5</kbd></button>
         <button data-tool="look">Look<kbd>6</kbd></button>
       </div>
+      <div id="typeOpts">
+        <label>What is to hand <span class="val" id="vType"></span></label>
+        <div class="grid3" id="btypes"></div>
+        <div class="note" id="typeNote"></div>
+      </div>
       <div id="brickOpts">
         <div class="grid3" id="orients">
           <button data-orient="flat" class="on">Flat</button>
@@ -141,7 +148,7 @@
     <div class="body">
       <label>Brick quality <span class="val" id="vQual"></span></label>
       <input type="range" id="sQual" min="0" max="100" value="30">
-      <div class="ends"><span>under-fired seconds</span><span>engineering brick</span></div>
+      <div class="ends"><span>seconds, crumbly</span><span>the best of its kind</span></div>
       <label>Scaffold plank slope <span class="val" id="vSlope"></span></label>
       <input type="range" id="sSlope" min="0" max="26" value="13">
       <div class="ends"><span>level</span><span>a ski jump</span></div>
@@ -200,6 +207,7 @@
       <b>Q / E</b><span>turn the brick (shift: finer)</span>
       <b>W / S</b><span>tilt it</span>
       <b>R</b><span>flat, on edge, on end</span>
+      <b>T</b><span>next kind of brick (shift: previous)</span>
       <b>1 to 6</b><span>tools</span>
       <b>V</b><span>next view</span>
       <b>Z, P</b><span>undo, pause</span>
@@ -228,7 +236,8 @@
       <p><b>Mortar</b> is a bed with a thickness, a wetness and how far it has set. Squeezed under a brick it thins like a squeeze film, faster the wetter it is, and the volume that leaves goes out of the joint as beads that sag over the edge and set where they hang, because nobody strikes them off. Wet mortar is a lubricant: friction drops from about 0.6 for a stiff mix to 0.04 for soup, so a brick on a sloping bed slides, and an off-centre brick is pushed further off by the mortar it squeezes out. As it sets the joint grips. Fresh stiff mortar has some tack; how strong the joint finally gets is the set-strength setting, from sand (almost nothing) to a proper mix (about 0.3 MPa in tension).</p>
       <p><b>Joints let go</b> when the load from above leaves the footprint of the joint and the mortar cannot hold the rest in tension, when the load slides along a tilted joint faster than friction and cohesion allow, or when it pulls off. Loads are carried top down through each piece of wall. A brick resting on several joints tips only when its load leaves all of them together, and they share it like a bed pressure, more on the side it leans to. The courses you inherit have stood for years: their joints hold their own weight and someone leaning on them, and not much more.</p>
       <p><b>Bricks crack</b> in bending (a brick bridging a gap, or overhanging what it rests on, with weight on it), by crushing at a small contact (a corner carrying a course), or by impact, though a falling piece of wall on weak mortar comes apart at the joints first. Strength comes from the brick-quality setting: under-fired bricks break at a modulus of rupture near 0.4 MPa, hard ones at 8 MPa.</p>
-      <p><b>The scaffold</b> is one frame standing on the ground, the planks are boards resting on its ledgers, and the pallet is 168 bricks strapped to a pallet, one body until you cut the straps. A plank breaks when the bending in it passes about 26 MPa.</p>
+      <p><b>The kinds of brick</b> differ in size, weight, strength, grip and thirst. Engineering bricks are dense and hard but smooth and barely porous, so mortar grips them badly and stays wet under them. Perforated bricks are lighter and the mortar keys into the holes. Reclaimed imperial bricks are bigger, uneven, weak and bone dry. Concrete and aircrete blocks are 440 mm long; aircrete weighs under 6 kg and is weak. Glass blocks barely bond at all. A thirsty brick drinks water out of a fresh bed: the joint stiffens and sets sooner, but ends weaker, because the cement had no water left to set with. The quality setting moves each kind within its own range. The colliders are solid boxes, so mortar does not fall into the holes.</p>
+      <p><b>The scaffold</b> is one frame standing on the ground, the planks are boards resting on its ledgers, and the pallet is a load of bricks (168 common ones) strapped to a pallet, one body until you cut the straps. A plank breaks when the bending in it passes about 26 MPa.</p>
       <p><b>Not modelled:</b> the slow creep, shrinkage and weathering of the years afterwards, water in the bricks, head joints (the vertical ones: here nobody fills those either), and the bricklayer.</p>
     </div>
   </div>
@@ -375,6 +384,34 @@ const BB = (() => {
   const brickMoR = (q) => 0.35e6 + 8e6 * q * q;        // modulus of rupture (bending), Pa
   const brickCrush = (q) => 1.5e6 + 25e6 * q;          // crushing strength over the contact, Pa
   const PLANK = { MoR: 2.6e7 };                        // an old scaffold board, knots and all
+  // ---- what the bricklayer has to hand. size: L (along the wall) x H x D in m. density: kg/m3 of the outside box
+  // (holes and cores counted as empty). q is the brick-quality setting, 0 .. 1, and each kind maps it onto its own
+  // range of strengths. bond: how well sand-and-cement grips the face, relative to a common brick (smooth faces and
+  // dust grip worse, mortar keyed into holes better). suction: how fast the brick drinks the water out of a fresh bed,
+  // relative to a common brick: a thirsty brick stiffens the joint before it is laid on and weakens what it sets to;
+  // one that drinks nothing leaves the bed wet, so the brick floats on it. friction: dry, brick on brick.
+  const BRICK_TYPES = {
+    common:      { name: 'Common', size: [0.215, 0.065, 0.1025], density: 1800, friction: 0.62, bond: 1, suction: 1,
+                   mor: brickMoR, crush: brickCrush },
+    engineering: { name: 'Engineering', size: [0.215, 0.065, 0.1025], density: 2250, friction: 0.5, bond: 0.45, suction: 0.15,
+                   mor: (q) => brickMoR(0.7 + 0.3 * q), crush: (q) => brickCrush(0.8 + 0.6 * q) },
+    perforated:  { name: 'Perforated', size: [0.215, 0.065, 0.1025], density: 1450, friction: 0.6, bond: 1.5, suction: 1,
+                   mor: (q) => 0.75 * brickMoR(q), crush: (q) => 0.8 * brickCrush(q), holes: 3 },
+    reclaimed:   { name: 'Reclaimed', size: [0.229, 0.073, 0.111], jitter: 0.004, density: 1700, friction: 0.7, bond: 0.6, suction: 2.2,
+                   mor: (q) => brickMoR(0.55 * q), crush: (q) => brickCrush(0.6 * q) },
+    block:       { name: 'Concrete block', size: [0.44, 0.215, 0.1], density: 1550, friction: 0.7, bond: 1.1, suction: 1.3,
+                   mor: (q) => 1.0e6 + 1.6e6 * q, crush: (q) => 6e6 + 8e6 * q, cores: 2 },
+    aircrete:    { name: 'Aircrete', size: [0.44, 0.215, 0.1], density: 600, friction: 0.75, bond: 0.9, suction: 2.6,
+                   mor: (q) => 0.4e6 + 0.35e6 * q, crush: (q) => 2.5e6 + 1.5e6 * q },
+    glass:       { name: 'Glass block', size: [0.19, 0.19, 0.08], density: 870, friction: 0.42, bond: 0.25, suction: 0,
+                   mor: (q) => 2.5e6 + 2e6 * q, crush: (q) => 9e6 + 6e6 * q },
+  };
+  const brickType = (k) => BRICK_TYPES[k] || BRICK_TYPES.common;
+  // Strength factor of a joint between two faces: the worse face decides. Joints whose mortar was drunk dry before
+  // it set end weaker (lost: 0 .. 1 of the water it started with).
+  const jointBond = (bLo, bHi, lost = 0) => Math.min(bLo, bHi) * (1 - 0.6 * Math.min(1, Math.max(0, lost)));
+  // Water drawn out of a bed per (mortar-clock) second by the faces it touches.
+  const suckRate = (suction, w) => 0.0012 * suction * w;                        // an old scaffold board, knots and all
 
   // ---- beams. Supports are intervals along the beam, loads are point forces (already the component across the
   // beam). Returns the largest bending moment and where it acts: an overhang beyond the outer supports is a
@@ -675,7 +712,7 @@ const BB = (() => {
   return {
     BRICK, MORTAR, PLANK, LEGS, FOOTINGS, rng, add, sub, mul, dot, cross, len, norm, qAxis, qMul, qConj, qRot,
     toLocal, toWorld, nearestAxis, polyArea, polyCentroid, clipConvex, hull2D, rect, mortarFriction, mortarFluidity,
-    mortarTensile, setSeconds, squeezeStep, brickMoR, brickCrush, beamMoment, analyze, rectCorners, rectVRange,
+    mortarTensile, setSeconds, squeezeStep, brickMoR, brickCrush, BRICK_TYPES, brickType, jointBond, suckRate, beamMoment, analyze, rectCorners, rectVRange,
     footingTop, footingPose, generateFoundation,
   };
 })();
@@ -772,6 +809,17 @@ const BBTests = {
     ok(bb.bend[2].sigma > B.brickMoR(0.2), 'a loaded brick over a gap cracks when under-fired');
     ok(bb.bend[2].sigma < B.brickMoR(1), 'but not when it is a hard brick');
     ok(bb.bend[2].axis === 0, 'it bends along its length');
+    // the kinds of brick
+    const T = B.BRICK_TYPES;
+    ok(T.engineering.mor(0) > T.common.mor(0.6), 'an engineering brick is strong even at the bottom of the scale');
+    ok(T.aircrete.mor(1) < T.common.mor(0.4), 'aircrete is weak in bending whatever the quality');
+    ok(T.aircrete.density * 0.44 * 0.215 * 0.1 < 7 && T.block.density * 0.44 * 0.215 * 0.1 > 13, 'an aircrete block weighs about 6 kg, a concrete one about 15');
+    ok(T.perforated.density < T.common.density && T.perforated.bond > T.common.bond, 'holes make a brick lighter and key the mortar');
+    ok(B.jointBond(T.glass.bond, T.common.bond) < 0.3, 'mortar barely grips glass');
+    ok(B.jointBond(1, 1, 1) < B.jointBond(1, 1, 0), 'a bed drunk dry before it set is weaker');
+    ok(B.suckRate(T.aircrete.suction, 0.5) > 2 * B.suckRate(T.common.suction, 0.5) && B.suckRate(T.glass.suction, 0.5) === 0, 'aircrete drinks the bed, glass does not');
+    ok(B.brickType('nonsense') === T.common, 'unknown kinds are common bricks');
+    for (const k in T) ok(T[k].size.length === 3 && T[k].mor(0.5) > 1e5 && T[k].crush(0.5) > T[k].mor(0.5), k + ' is a sane brick');
     // a brick resting on two bricks, centred between them, on mortar with no strength: it does not tip
     const span = B.analyze(bridge.map(p => ({ ...p, ext: [] })), [
       { a: 0, b: 2, c: [-0.07, H / 2, 0], n: [0, 1, 0], poly: bpoly(-0.1075, -0.0325), area: 0.0075, sigT: 1, mu: 0.7 },
@@ -861,7 +909,7 @@ $('loading').style.display = 'none';
 
 // ------------------------------------------------------------------ settings
 const P = {
-  tool: 'brick', orient: 'flat', yaw: 0, tilt: 0,
+  tool: 'brick', btype: 'common', orient: 'flat', yaw: 0, tilt: 0,
   sloppy: 0.35, dollop: 0.3, wet: 0.62, setV: 55, strength: 0.3, clock: 10, quality: 0.3, slope: 13,
   paused: false, insets: true, sound: true, seed: 3, view: 'orbit',
 };
@@ -991,7 +1039,52 @@ function instanced(geo, mat, n) {
   scene.add(m);
   return m;
 }
-const bricksIM = instanced(brickGeo, brickMat, MAX_BRICKS);
+// one instanced mesh per kind of brick, each with its own shape
+const blockMat = new THREE.MeshStandardMaterial({ map: concreteTex, bumpMap: brickBump, bumpScale: 2.5, roughness: 0.97 });
+// aircrete: bright, fine and full of small round pores
+const aircreteTex = canvasTex(256, 256, (g, w, h) => {
+  g.fillStyle = '#f2f0ea'; g.fillRect(0, 0, w, h);
+  speckle(g, w, h, 2600, ['rgba(150,145,135,0.35)', 'rgba(120,115,105,0.3)'], 0.4, 1.3);
+  speckle(g, w, h, 260, ['rgba(95,90,82,0.4)'], 0.8, 2.2);
+});
+const aircreteMat = new THREE.MeshStandardMaterial({ map: aircreteTex, bumpMap: aircreteTex, bumpScale: 1.5, roughness: 1 });
+const glassMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.08, metalness: 0, transparent: true, opacity: 0.5, depthWrite: false });
+// A prism with holes through it, top to bottom: outline and holes as [x, z] in the brick's plan.
+function holedGeometry(L, H, D, holes) {
+  const bv = 0.0025;
+  const sh = new THREE.Shape();
+  const x0 = -L / 2 + bv, x1 = L / 2 - bv, z0 = -D / 2 + bv, z1 = D / 2 - bv;
+  sh.moveTo(x0, z0); sh.lineTo(x1, z0); sh.lineTo(x1, z1); sh.lineTo(x0, z1); sh.lineTo(x0, z0);
+  for (const h of holes) {
+    const p = new THREE.Path();
+    if (h.r) p.absarc(h.x, h.z, h.r + bv, 0, Math.PI * 2, true);
+    else { const a = h.ex + bv, b = h.ez + bv; p.moveTo(h.x - a, h.z - b); p.lineTo(h.x - a, h.z + b); p.lineTo(h.x + a, h.z + b); p.lineTo(h.x + a, h.z - b); p.lineTo(h.x - a, h.z - b); }
+    sh.holes.push(p);
+  }
+  const g = new THREE.ExtrudeGeometry(sh, { depth: H - 2 * bv, bevelEnabled: true, bevelThickness: bv, bevelSize: bv, bevelSegments: 1, curveSegments: 14 });
+  g.rotateX(Math.PI / 2); g.translate(0, H / 2 - bv, 0);
+  // the extruder's UVs are in metres: spread the texture over the brick about once
+  const uv = g.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / L + 0.5, uv.getY(i) / L + 0.5);
+  g.computeVertexNormals();
+  return g;
+}
+const TYPE_LOOK = {
+  common: {}, engineering: { radius: 0.002 }, reclaimed: { radius: 0.008 },
+  perforated: { holes: [-0.062, 0, 0.062].map(x => ({ x, z: 0, r: 0.016 })) },
+  block: { holes: [-0.105, 0.105].map(x => ({ x, z: 0, ex: 0.07, ez: 0.026 })), mat: blockMat },
+  aircrete: { radius: 0.0015, mat: aircreteMat }, glass: { radius: 0.012, mat: glassMat, noShadow: true },
+};
+const VIS = {};
+for (const [k, T] of Object.entries(BB.BRICK_TYPES)) {
+  const look = TYPE_LOOK[k] || {};
+  const [L, H, D] = T.size;
+  const geo = look.holes ? holedGeometry(L, H, D, look.holes) : new RoundedBoxGeometry(L, H, D, 2, look.radius ?? 0.0035);
+  const mat = look.mat || brickMat;
+  const im = instanced(geo, mat, MAX_BRICKS);
+  if (look.noShadow) { im.castShadow = false; im.renderOrder = 2; }
+  VIS[k] = { geo, mat, im, n: 0 };
+}
 const wetIM = instanced(blobGeo, mortarWetMat, MAX_BLOBS);
 const setIM = instanced(blobGeo, mortarSetMat, MAX_BLOBS);
 
@@ -1043,11 +1136,42 @@ function brickColor(r) {
   return new THREE.Color().setRGB(c[0] * j, c[1] * j * (0.96 + r() * 0.08), c[2] * j, THREE.SRGBColorSpace);
 }
 
+// Each kind of brick in its own colours (the instance colour tints a pale texture).
+function typeColor(k, r) {
+  const sr = (c, j = 0.08) => { const f = 1 - j + r() * 2 * j; return new THREE.Color().setRGB(c[0] * f, c[1] * f, c[2] * f, THREE.SRGBColorSpace); };
+  const pick = (pal) => pal[Math.floor(r() * pal.length)];
+  switch (k) {
+    case 'engineering': return sr(pick([[0.27, 0.25, 0.31], [0.22, 0.21, 0.27], [0.33, 0.27, 0.3], [0.25, 0.26, 0.33]]), 0.1);
+    case 'perforated': return sr(pick([[0.82, 0.38, 0.22], [0.78, 0.34, 0.2], [0.85, 0.43, 0.26]]), 0.04);
+    case 'reclaimed': {
+      const x = r();
+      if (x < 0.3) return sr([0.8, 0.67, 0.45], 0.1);                  // yellow stock
+      if (x < 0.4) return sr([0.3, 0.24, 0.22], 0.15);                 // sooty, from a chimney
+      return sr(pick([[0.6, 0.32, 0.22], [0.52, 0.28, 0.2], [0.66, 0.4, 0.3]]), 0.12);
+    }
+    case 'block': return sr([0.72, 0.72, 0.7], 0.05);
+    case 'aircrete': return sr([1, 1, 0.98], 0.02);
+    case 'glass': return sr([0.72, 0.9, 0.92], 0.03);
+    default: return brickColor(r);
+  }
+}
+const btypeOf = (p) => BB.brickType(p.btype);
+// strength of a part in bending and crushing
+const partMoR = (p) => p.kind === 'plank' ? BB.PLANK.MoR : btypeOf(p).mor(p.quality);
+const partCrush = (p) => btypeOf(p).crush(p.quality);
+const faceBond = (p) => p.kind === 'brick' ? btypeOf(p).bond : 1;
+const faceSuction = (p) => p.kind === 'brick' ? btypeOf(p).suction : 1;
+function brickSize(k, r = gaussSeed) {
+  const T = BB.brickType(k);
+  const j = T.jitter || 0;
+  return T.size.map(v => v + (r() - 0.5) * 2 * j);
+}
 function newPart(kind, size, lp, lq, cluster, o = {}) {
+  const T = BB.brickType(o.btype);
   const p = {
     id: S.nextId++, kind, size: size.slice(), lp: lp.clone(), lq: lq.clone(), cluster, collider: null,
     anchor: !!o.anchor, piece: !!o.piece, noCollider: !!o.noCollider, mesh: o.mesh || null,
-    density: o.density ?? BR.density, friction: o.friction ?? 0.62,
+    btype: o.btype || 'common', density: o.density ?? T.density, friction: o.friction ?? T.friction,
     quality: o.quality ?? clamp(P.quality + gaussR() * 0.07, 0, 1), color: o.color || null,
     patches: new Set(), bondsUp: new Set(), ext: new Map(), pokes: [], placed: !!o.placed, born: S.simT,
     wc: new V3(), wq: new Q4(), visualBricks: null,
@@ -1104,7 +1228,12 @@ function patchFrame(pt, outP, outQ) {
   outP.add(_c.copy(pt.o).applyQuaternion(outQ));
   outQ.multiply(pt.qf);
 }
-function patchTensile(pt) { return BB.mortarTensile(pt.w, pt.s, pt.Sfix ?? P.strength); }
+// A joint's strength: the mortar, times how well it grips the two faces (the worse one decides), less what the
+// bricks drank out of it before it set. Without an upper part, only the face it was spread on counts.
+function patchTensile(pt, up) {
+  const f = pt.foundation ? 1 : BB.jointBond(faceBond(pt.host), up ? faceBond(up) : faceBond(pt.host), pt.drunk || 0);
+  return f * BB.mortarTensile(pt.w, pt.s, pt.Sfix ?? P.strength);
+}
 function addPatchCollider(pt) {
   if (pt.collider) return;
   patchLocalPose(pt, _a, _qa);
@@ -1155,7 +1284,7 @@ function makePatch(host, o, t1, n, t2, e1, e2, h, w, s, opt = {}) {
   const pt = {
     id: S.nextId++, host, o: o.clone(), t1: t1.clone(), n: n.clone(), t2: t2.clone(),
     qf: new Q4().setFromRotationMatrix(new M4().makeBasis(t1, n, t2)),
-    e1, e2, h, h0: h, V: 4 * e1 * e2 * h, Vout: 0, pending: 0, w, s, Sfix: opt.Sfix ?? null, foundation: !!opt.foundation,
+    e1, e2, h, h0: h, V: 4 * e1 * e2 * h, Vout: 0, pending: 0, w, w0: w, drunk: 0, s, Sfix: opt.Sfix ?? null, foundation: !!opt.foundation,
     lumps: [], beads: [], contact: new Map(), bonds: new Set(), brokenWith: new Set(), collider: null,
     rng: BB.rng(S.nextId * 7919 + 13), dirty: true, inst: null, colorKey: -1, wc: new V3(), lastFoot: '',
   };
@@ -1437,14 +1566,14 @@ function crackPart(p, k, xc, ka) {
   sizeA[k] = Math.max(0.01, lo - gap + Sk / 2); sizeB[k] = Math.max(0.01, Sk / 2 - hi - gap);
   const cA = -Sk / 2 + sizeA[k] / 2, cB = Sk / 2 - sizeB[k] / 2;
   const axis = new V3().setComponent(k, 1);
-  const mat = (p.kind === 'plank' ? woodMat : brickMat).clone();
+  const mat = (p.kind === 'plank' ? woodMat : VIS[BB.brickType(p.btype) === BB.BRICK_TYPES[p.btype] ? p.btype : 'common'].mat).clone();
   if (p.color) mat.color.copy(p.color);
   const mk = (size, cc, side, shift) => {
     const lp = p.lp.clone().add(axis.clone().multiplyScalar(cc).applyQuaternion(p.lq));
     const geo = pieceGeometry(p.size, k, ka, xc, pts, side, shift, cc);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.castShadow = true; mesh.receiveShadow = true;
-    return newPart(p.kind, size, lp, p.lq, p.cluster, { piece: true, quality: p.quality, color: p.color, mesh, density: p.density, friction: p.friction, placed: p.placed });
+    return newPart(p.kind, size, lp, p.lq, p.cluster, { piece: true, quality: p.quality, color: p.color, mesh, density: p.density, friction: p.friction, placed: p.placed, btype: p.btype });
   };
   const A = mk(sizeA, cA, -1, -gap), B = mk(sizeB, cB, 1, gap);
   // the mortar on it goes with whichever piece it is on
@@ -1486,7 +1615,7 @@ function crackPart(p, k, xc, ka) {
 function critForce(p) {
   const s = p.size.slice().sort((a, b) => b - a);
   if (s[0] < 0.07) return Infinity;
-  const MoR = p.kind === 'plank' ? BB.PLANK.MoR : BB.brickMoR(p.quality);
+  const MoR = partMoR(p);
   return MoR * (s[1] * s[2] * s[2] / 6) / (s[0] / 4);
 }
 
@@ -1531,7 +1660,15 @@ function buildWorld(seed) {
     return newPart('footing', fp.size, new V3(...fp.p), new Q4(...fp.q), g, { anchor: true, mesh, quality: 1, friction: 0.7 });
   });
   const cr = BB.rng(seed * 31 + 5);
-  const bricks = f.parts.map(bp => newPart('brick', bp.size, new V3(...bp.p), new Q4(...bp.q), g, { color: brickColor(cr), quality: clamp(0.35 + gaussR() * 0.08, 0, 1) }));
+  // whoever laid it used whatever was to hand: now and then an engineering brick or a perforated one
+  const mixR = BB.rng(seed * 7 + 11);
+  const bricks = f.parts.map(bp => {
+    const full = Math.abs(bp.size[0] - BR.L) < 0.002 && Math.abs(bp.size[1] - BR.H) < 0.002;
+    const x = mixR();
+    const btype = full && x < 0.07 ? 'engineering' : full && x < 0.13 ? 'perforated' : 'common';
+    const col = btype === 'common' ? brickColor(cr) : typeColor(btype, cr);
+    return newPart('brick', bp.size, new V3(...bp.p), new Q4(...bp.q), g, { btype, color: col, quality: clamp(0.35 + gaussR() * 0.08, 0, 1) });
+  });
   for (const p of [...foot, ...bricks]) addPartCollider(p);
   readPose(g);
   const pr = BB.rng(seed * 17 + 3);
@@ -1649,22 +1786,27 @@ function strapMesh(W, H, D) {
   }
   return g;
 }
-const PALLET = { nx: 4, nz: 7, layers: 6 };
-function palletDims() {
-  const W = PALLET.nx * BR.L + 0.008, D = PALLET.nz * BR.D + 0.008, Hs = PALLET.layers * BR.H + 0.003;
-  return { W, D, Hs, total: 0.13 + Hs };
+// A pallet holds as many of the chosen kind as fit on it, up to 0.45 m high: 168 common bricks, 32 blocks.
+function palletDims(k = P.btype) {
+  const [L, H, Dd] = BB.brickType(k).size;
+  const nx = Math.max(1, Math.floor(0.99 / L)), nz = Math.max(1, Math.floor(0.84 / Dd)), layers = Math.max(1, Math.floor(0.45 / H));
+  const W = nx * L + 0.008, D = nz * Dd + 0.008, Hs = layers * H + 0.003;
+  return { W, D, Hs, nx, nz, layers, L, H, Dd, total: 0.13 + Hs };
 }
-function makePallet(pos, q, drop) {
-  const { W, D, Hs } = palletDims();
+function makePallet(pos, q, drop, k = P.btype) {
+  const T = BB.brickType(k);
+  const { W, D, Hs, nx, nz, layers, L, H: BH, Dd } = palletDims(k);
   const c = makeCluster(false, pos, q, { kind: 'pallet' });
   newPart('pallet', [1.0, 0.13, 0.82], new V3(0, 0.065, 0), new Q4(), c, { mesh: palletMesh(), density: 235, friction: 0.42, quality: 1 });
-  const nBricks = PALLET.nx * PALLET.nz * PALLET.layers;
-  const st = newPart('stack', [W, Hs, D], new V3(0, 0.13 + Hs / 2, 0), new Q4(), c, { mesh: strapMesh(W, Hs, D), density: nBricks * BR.density * BR.L * BR.H * BR.D / (W * Hs * D), friction: 0.6, quality: 1 });
+  const nBricks = nx * nz * layers;
+  const st = newPart('stack', [W, Hs, D], new V3(0, 0.13 + Hs / 2, 0), new Q4(), c, { mesh: strapMesh(W, Hs, D), density: nBricks * T.density * L * BH * Dd / (W * Hs * D), friction: 0.6, quality: 1 });
+  st.btype = k;
   const r = BB.rng(S.nextId * 3 + 1);
   st.visualBricks = [];
-  for (let l = 0; l < PALLET.layers; l++) for (let i = 0; i < PALLET.nx; i++) for (let j = 0; j < PALLET.nz; j++) {
-    const m = new M4().compose(new V3(-W / 2 + 0.004 + (i + 0.5) * BR.L + (r() - 0.5) * 0.002, -Hs / 2 + (l + 0.5) * BR.H, -D / 2 + 0.004 + (j + 0.5) * BR.D + (r() - 0.5) * 0.002), new Q4(), new V3(1, 1, 1));
-    st.visualBricks.push({ m, color: brickColor(r) });
+  for (let l = 0; l < layers; l++) for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+    const size = brickSize(k, r);
+    const m = new M4().compose(new V3(-W / 2 + 0.004 + (i + 0.5) * L + (r() - 0.5) * 0.002, -Hs / 2 + (l + 0.5) * BH, -D / 2 + 0.004 + (j + 0.5) * Dd + (r() - 0.5) * 0.002), new Q4(), new V3(size[0] / L, size[1] / BH, size[2] / Dd));
+    st.visualBricks.push({ m, color: typeColor(k, r), size });
   }
   for (const p of c.parts) addPartCollider(p);
   if (!drop) { c.lowering = { t: 0 }; c.body.setGravityScale(0, true); }
@@ -1683,7 +1825,7 @@ function cutStraps(c) {
     const pos = new V3(), q = new Q4();
     _m.decompose(pos, q, _s);
     const bc = makeCluster(false, pos, q, { kind: 'masonry', linvel: new V3(lv.x, lv.y, lv.z) });
-    const p = newPart('brick', [BR.L, BR.H, BR.D], new V3(), new Q4(), bc, { color: vb.color });
+    const p = newPart('brick', vb.size, new V3(), new Q4(), bc, { color: vb.color, btype: st.btype });
     addPartCollider(p);
     made.push(p);
   }
@@ -1692,7 +1834,7 @@ function cutStraps(c) {
   S.parts.delete(st); c.parts.delete(st);
   partWorld([...c.parts][0], _a, _qa);
   sfx('twang', 1, _a);
-  toast('Straps cut: ' + made.length + ' loose bricks');
+  toast('Straps cut: ' + made.length + ' loose ' + (made.length && made[0].btype === 'common' ? 'bricks' : BB.brickType(made[0] && made[0].btype).name.toLowerCase() + 's'));
   return true;
 }
 
@@ -1782,13 +1924,21 @@ function updatePatches(dt) {
   const setMin = setMinutes(P.setV);
   for (const pt of S.patches) {
     if (!pt.foundation && pt.s < 1) {
+      // the faces it touches drink from it: a thirsty brick stiffens the bed and it sets sooner but weaker,
+      // one that drinks nothing leaves it wet and slow
+      let suc = faceSuction(pt.host), nTop = 0, sTop = 0;
+      for (const [p, e] of pt.contact) if (S.frame - e.last < 30 && S.parts.has(p)) { nTop++; sTop += faceSuction(p); }
+      if (nTop) suc = (suc + sTop / nTop) / 2;
+      if (suc > 1 && pt.s < 0.6) {
+        const dw = Math.min(pt.w - 0.02, BB.suckRate(suc - 1, pt.w) * cure);
+        if (dw > 0) { pt.w -= dw; pt.drunk = (pt.drunk || 0) + dw / Math.max(pt.w0 ?? 0.3, 0.05); }
+      }
       const ss = BB.setSeconds(setMin, pt.w);
-      if (ss !== Infinity) pt.s = Math.min(1, pt.s + cure / ss);
+      if (ss !== Infinity) pt.s = Math.min(1, pt.s + cure * (0.6 + 0.4 * Math.min(suc, 2)) / ss);
     }
     const fluid = BB.mortarFluidity(pt.w, pt.s);
     patchFrame(pt, pt.wc, _fQ);
     pt.wc.addScaledVector(_c.set(0, 1, 0).applyQuaternion(_fQ), pt.h);
-    const sig = patchTensile(pt);
     for (const [p, e] of pt.contact) {
       if (!S.parts.has(p) || p.cluster === pt.host.cluster) { pt.contact.delete(p); continue; }
       const touching = e.frame === S.frame;
@@ -1829,7 +1979,7 @@ function updatePatches(dt) {
       const still = Math.hypot(lv.x - hv.x, lv.y - hv.y, lv.z - hv.z) < 0.02 && Math.hypot(av.x, av.y, av.z) < 0.25;
       e.rest = still ? e.rest + dt : 0;
       const bondable = (pt.host.kind === 'brick' || pt.host.kind === 'footing') && p.kind === 'brick' && !pt.brokenWith.has(p);
-      if (bondable && sig >= 1000 && e.rest > 0.6 && e.area > 1e-4) { bondAndMerge(pt, p, poly); continue; }
+      if (bondable && patchTensile(pt, p) >= 1000 && e.rest > 0.6 && e.area > 1e-4) { bondAndMerge(pt, p, poly); continue; }
       const key = poly.map(q => (q[0] * 200 | 0) + ',' + (q[1] * 200 | 0)).join(';');
       if (key !== pt.lastFoot) { pt.lastFoot = key; pt.dirty = true; }
     }
@@ -1886,7 +2036,7 @@ function analyzeCluster(c, collectAll, margin = 1) {
     patchFrame(pt, _fP, _fQ);
     const toW = (x, z) => { _cv.set(x, pt.h, z).applyQuaternion(_fQ).add(_fP); return [_cv.x, _cv.y, _cv.z]; };
     const n = _c.set(0, 1, 0).applyQuaternion(_fQ);
-    bonds.push({ a: idx.get(h), b: idx.get(p), c: toW(b.c2[0], b.c2[1]), n: [n.x, n.y, n.z], poly: b.poly2.map(q => toW(q[0], q[1])), area: b.area, sigT: patchTensile(pt), mu: BB.mortarFriction(pt.w, pt.s) });
+    bonds.push({ a: idx.get(h), b: idx.get(p), c: toW(b.c2[0], b.c2[1]), n: [n.x, n.y, n.z], poly: b.poly2.map(q => toW(q[0], q[1])), area: b.area, sigT: patchTensile(pt, p), mu: BB.mortarFriction(pt.w, pt.s) });
     bl.push(b);
   }
   if (!bonds.length) return collectAll ? [] : null;
@@ -1896,7 +2046,7 @@ function analyzeCluster(c, collectAll, margin = 1) {
     if (o.ratio * margin > 1) fails.push({ r: o.ratio * margin, b: bl[j], mode: o.mode });
     const lower = parts[o.lower];
     if (lower && lower.kind === 'brick' && o.crush > 0) {
-      const r = margin * o.crush / BB.brickCrush(lower.quality);
+      const r = margin * o.crush / partCrush(lower);
       if (r > 1) fails.push({ r, part: lower, crush: true, at: o.at, n: o.n });
     }
   });
@@ -1904,7 +2054,7 @@ function analyzeCluster(c, collectAll, margin = 1) {
     if (!bd) return;
     const p = parts[i];
     if (p.kind !== 'brick') return;
-    const r = margin * bd.sigma / BB.brickMoR(p.quality);
+    const r = margin * bd.sigma / partMoR(p);
     if (r > 1) fails.push({ r, part: p, bd });
   });
   if (collectAll) return fails;
@@ -2027,7 +2177,7 @@ function simulate() {
     if (!S.parts.has(p)) continue;
     const joints = [...p.bondsUp];
     for (const pt of p.patches) for (const b of pt.bonds) joints.push(b);
-    const weak = joints.filter(b => patchTensile(b.patch) < 0.25 * BB.brickMoR(p.quality));
+    const weak = joints.filter(b => patchTensile(b.patch, b.up) < 0.25 * partMoR(p));
     if (weak.length && !p.cluster.fixed) {
       readPose(p.cluster);
       for (const b of weak) if (S.bonds.has(b)) breakBond(b);
@@ -2080,25 +2230,30 @@ function patchInstances(pt) {
   return out;
 }
 function syncVisuals() {
-  let n = 0;
+  for (const k in VIS) VIS[k].n = 0;
   for (const p of S.parts) {
     if (p.kind === 'brick' && !p.piece) {
-      if (n >= MAX_BRICKS) continue;
-      _bm.compose(p.wc, p.wq, _s.set(p.size[0] / BR.L, p.size[1] / BR.H, p.size[2] / BR.D));
-      bricksIM.setMatrixAt(n, _bm); bricksIM.setColorAt(n, p.color); n++;
+      const v = VIS[p.btype] || VIS.common, T = BB.brickType(p.btype);
+      if (v.n >= MAX_BRICKS) continue;
+      _bm.compose(p.wc, p.wq, _s.set(p.size[0] / T.size[0], p.size[1] / T.size[1], p.size[2] / T.size[2]));
+      v.im.setMatrixAt(v.n, _bm); v.im.setColorAt(v.n, p.color); v.n++;
     } else if (p.visualBricks) {
+      const v = VIS[p.btype] || VIS.common;
       _pm.compose(p.wc, p.wq, _s.set(1, 1, 1));
       for (const vb of p.visualBricks) {
-        if (n >= MAX_BRICKS) break;
+        if (v.n >= MAX_BRICKS) break;
         _bm.multiplyMatrices(_pm, vb.m);
-        bricksIM.setMatrixAt(n, _bm); bricksIM.setColorAt(n, vb.color); n++;
+        v.im.setMatrixAt(v.n, _bm); v.im.setColorAt(v.n, vb.color); v.n++;
       }
     }
     if (p.mesh) { p.mesh.matrix.compose(p.wc, p.wq, _s.set(1, 1, 1)); p.mesh.matrixWorldNeedsUpdate = true; }
   }
-  bricksIM.count = n;
-  bricksIM.instanceMatrix.needsUpdate = true;
-  if (bricksIM.instanceColor) bricksIM.instanceColor.needsUpdate = true;
+  for (const k in VIS) {
+    const v = VIS[k];
+    v.im.count = v.n;
+    v.im.instanceMatrix.needsUpdate = true;
+    if (v.im.instanceColor) v.im.instanceColor.needsUpdate = true;
+  }
   let nw = 0, ns = 0;
   for (const pt of S.patches) {
     if (pt.dirty || !pt.inst) { pt.inst = patchInstances(pt); pt.dirty = false; pt.drawnH = pt.h; }
@@ -2277,25 +2432,28 @@ function liftClear(pos, q, half, center) {
   }
   return false;
 }
-function brickPose(hit, yawOff = P.yaw, tilt = P.tilt, orient = P.orient) {
+function brickPose(hit, yawOff = P.yaw, tilt = P.tilt, orient = P.orient, size = BB.brickType(P.btype).size) {
   const q = new Q4().setFromAxisAngle(UP, baseYaw(hit) + yawOff)
     .multiply(new Q4().setFromAxisAngle(new V3(0, 0, 1), tilt)).multiply(orientQ(orient));
+  const [L, H, D] = size;
   let minY = Infinity;
-  for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) minY = Math.min(minY, new V3(sx * BR.L / 2, sy * BR.H / 2, sz * BR.D / 2).applyQuaternion(q).y);
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) minY = Math.min(minY, new V3(sx * L / 2, sy * H / 2, sz * D / 2).applyQuaternion(q).y);
   const pos = hit.point.clone();
   pos.y += -minY + 0.012;
-  liftClear(pos, q, new V3(BR.L / 2 - 0.001, BR.H / 2 - 0.001, BR.D / 2 - 0.001));
+  liftClear(pos, q, new V3(L / 2 - 0.001, H / 2 - 0.001, D / 2 - 0.001));
   return { pos, q };
 }
 function layBrick(hit, opts = {}) {
   const s = opts.sloppy ?? P.sloppy;
   const yaw = (opts.yaw ?? P.yaw) + gaussR() * 0.2 * s;
   const tilt = (opts.tilt ?? P.tilt) + gaussR() * 0.13 * s;
-  const { pos, q } = brickPose(hit, yaw, tilt, opts.orient ?? P.orient);
+  const btype = opts.btype ?? P.btype;
+  const size = brickSize(btype);
+  const { pos, q } = brickPose(hit, yaw, tilt, opts.orient ?? P.orient, size);
   pos.x += gaussR() * 0.02 * s; pos.z += gaussR() * 0.02 * s; pos.y += Math.abs(gaussR()) * 0.03 * s + (opts.lift || 0);
-  liftClear(pos, q, new V3(BR.L / 2 - 0.001, BR.H / 2 - 0.001, BR.D / 2 - 0.001));
+  liftClear(pos, q, new V3(size[0] / 2 - 0.001, size[1] / 2 - 0.001, size[2] / 2 - 0.001));
   const c = makeCluster(false, pos, q, { kind: 'masonry', linvel: new V3(gaussR() * 0.05 * s, -0.25, gaussR() * 0.05 * s) });
-  const p = newPart('brick', [BR.L, BR.H, BR.D], new V3(), new Q4(), c, { color: brickColor(gaussSeed), placed: true });
+  const p = newPart('brick', size, new V3(), new Q4(), c, { color: typeColor(btype, gaussSeed), placed: true, btype });
   addPartCollider(p);
   p.pressT = opts.press ? 0.45 : 0;
   S.stats.laid++;
@@ -2391,7 +2549,7 @@ function shove(hit, dir) {
 
 // ghosts: where the brick, the mortar or the pallet would go
 const ghostMat = new THREE.MeshStandardMaterial({ color: 0xff8a50, transparent: true, opacity: 0.42, depthWrite: false, roughness: 0.6 });
-const ghost = new THREE.Mesh(brickGeo, ghostMat);
+const ghost = new THREE.Mesh(VIS.common.geo, ghostMat);
 ghost.visible = false;
 scene.add(ghost);
 const dropLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new V3(), new V3()]), new THREE.LineBasicMaterial({ color: 0xffb080, transparent: true, opacity: 0.7 }));
@@ -2428,7 +2586,7 @@ function updateGhost() {
     palletGhost.position.copy(new V3(0, d.total / 2, 0).applyQuaternion(q).add(pos));
     palletGhost.quaternion.copy(q);
     ghostState.pallet = true;
-    hint = 'Click to have a pallet of 168 bricks lowered here, shift+click to drop it off the forks.';
+    hint = `Click to have a pallet of ${d.nx * d.nz * d.layers} ${P.btype === 'common' ? 'bricks' : BB.brickType(P.btype).name.toLowerCase() + 's'} lowered here, shift+click to drop it off the forks.`;
   } else if (P.tool === 'cut') {
     const c = clusterOfHit(hit);
     hint = c && c.kind === 'pallet' && [...c.parts].some(p => p.kind === 'stack') ? 'Click to cut the straps.' : 'Point at a strapped pallet.';
@@ -2614,7 +2772,7 @@ function runDemo(name) {
   stopScript();
   // every demo starts from the page's own settings, whatever the last one left
   for (const [id, v] of Object.entries(DEFAULTS)) { $(id).value = v; sliders[id](v); }
-  setClock(10); setOrient('flat'); setTool('brick'); P.yaw = 0; showTurn();
+  setClock(10); setOrient('flat'); setType('common'); setTool('brick'); P.yaw = 0; showTurn();
   buildWorld(P.seed);
   const steps = demoSteps[name]();
   S.script = { steps, i: 0, wait: 0.6, name };
@@ -2651,7 +2809,7 @@ const sliders = {
   sWet: (v) => { P.wet = v / 100; $('vWet').textContent = v < 20 ? 'stiff' : v < 45 ? 'workable' : v < 70 ? 'wet' : v < 88 ? 'sloppy' : 'soup'; },
   sSet: (v) => { P.setV = v; $('vSet').textContent = fmtMin(setMinutes(v)); },
   sStr: (v) => { P.strength = v / 100; $('vStr').textContent = (BB.mortarTensile(0.5, 1, v / 100) / 1000).toFixed(v < 10 ? 1 : 0) + ' kPa'; },
-  sQual: (v) => { P.quality = v / 100; $('vQual').textContent = (BB.brickMoR(v / 100) / 1e6).toFixed(1) + ' MPa'; },
+  sQual: (v) => { P.quality = v / 100; updateQualLabel(); },
   sSlope: (v) => { P.slope = v; $('vSlope').textContent = v + '°'; },
 };
 for (const [id, fn] of Object.entries(sliders)) {
@@ -2679,13 +2837,44 @@ function setOrient(o) {
   showTurn();
 }
 for (const b of document.querySelectorAll('#orients button')) b.addEventListener('click', () => setOrient(b.dataset.orient));
+// ---- the kinds of brick
+const TYPE_NOTES = {
+  common: 'Wire-cut clay, 2.6 kg. Strength is the quality setting below.',
+  engineering: 'Dense blue clay, 3.0 kg, hard as iron. Smooth and barely porous: the mortar grips it badly and stays wet under it.',
+  perforated: 'Three holes through it, 2.0 kg. The mortar keys into the holes, but the brick is weaker in bending.',
+  reclaimed: 'Old imperial size off a demolition, 3.1 kg, no two alike, crusted with lime and frost-damaged. Bone dry: it drinks the water out of the bed.',
+  block: 'Hollow dense concrete, 440 mm and about 15 kg. Nothing lines up with a brick course.',
+  aircrete: 'Aerated concrete, 440 mm and under 6 kg. Weak, and so thirsty it dries a sand-and-cement bed before it can set properly.',
+  glass: 'Hollow glass, 190 mm square. Mortar hardly sticks to it, and it slides on anything wet.',
+};
+const TYPE_KEYS = Object.keys(BB.BRICK_TYPES);
+function updateQualLabel() {
+  const T = BB.brickType(P.btype);
+  $('vQual').textContent = (T.mor(P.quality) / 1e6).toFixed(1) + ' MPa';
+}
+function setType(k) {
+  if (!BB.BRICK_TYPES[k]) k = 'common';
+  P.btype = k;
+  for (const b of document.querySelectorAll('#btypes button')) b.classList.toggle('on', b.dataset.btype === k);
+  const T = BB.brickType(k);
+  $('vType').textContent = T.size.map(v => Math.round(v * 1000)).join(' × ') + ' mm';
+  $('typeNote').textContent = TYPE_NOTES[k] || '';
+  ghost.geometry = VIS[k].geo;
+  updateQualLabel();
+}
+for (const k of TYPE_KEYS) {
+  const b = document.createElement('button');
+  b.dataset.btype = k; b.textContent = BB.BRICK_TYPES[k].name.replace('Concrete block', 'Block').replace('Glass block', 'Glass');
+  b.addEventListener('click', () => { setType(k); if (P.tool !== 'brick' && P.tool !== 'pallet') setTool('brick'); });
+  $('btypes').appendChild(b);
+}
 function showTurn() { $('vTurn').textContent = `${Math.round(P.yaw / DEG)}° / ${Math.round(P.tilt / DEG)}°`; }
 showTurn();
 const TOOL_NOTES = {
   brick: 'A brick goes where you point, give or take the sloppiness, and drops the last centimetre. It keeps the line of the brick under it, crooked or not.',
   mortar: 'Mortar goes on the face you point at, in the mix set below. It sets on the mortar clock; until then it is a lubricant.',
-  pallet: 'A strapped pallet of 168 bricks, about 450 kg. The scaffold planks are rated for rather less when it is dropped.',
-  cut: 'Cut the straps of a pallet and it becomes 168 loose bricks.',
+  pallet: 'A strapped pallet of whatever kind is picked above: 168 common bricks (about 450 kg), 32 concrete blocks (nearer 500). The scaffold planks are rated for rather less when it is dropped.',
+  cut: 'Cut the straps of a pallet and it becomes a heap of loose bricks.',
   poke: 'Shove whatever you click, in the direction you are looking.',
   look: 'Only moves the camera: clicks do nothing, so you cannot lay a brick by accident. Every tool orbits on a drag.',
 };
@@ -2693,11 +2882,13 @@ function setTool(t) {
   P.tool = t;
   for (const b of document.querySelectorAll('#tools button')) b.classList.toggle('on', b.dataset.tool === t);
   $('brickOpts').hidden = t !== 'brick';
+  $('typeOpts').hidden = t !== 'brick' && t !== 'pallet';
   $('mortarOpts').hidden = t !== 'mortar';
   $('toolNote').textContent = TOOL_NOTES[t];
   applyLookButtons();
 }
 for (const b of document.querySelectorAll('#tools button')) b.addEventListener('click', () => setTool(b.dataset.tool));
+setType('common');
 setTool('brick');
 for (const b of document.querySelectorAll('#demos button')) b.addEventListener('click', () => runDemo(b.dataset.demo));
 for (const b of document.querySelectorAll('#views button')) b.addEventListener('click', () => setView(b.dataset.view));
@@ -2726,6 +2917,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'w') { P.tilt = clamp(P.tilt + (e.shiftKey ? 3 : 10) * DEG, -80 * DEG, 80 * DEG); showTurn(); }
   else if (k === 's') { P.tilt = clamp(P.tilt - (e.shiftKey ? 3 : 10) * DEG, -80 * DEG, 80 * DEG); showTurn(); }
   else if (k === 'r') setOrient({ flat: 'edge', edge: 'end', end: 'flat' }[P.orient]);
+  else if (k === 't') setType(TYPE_KEYS[(TYPE_KEYS.indexOf(P.btype) + (e.shiftKey ? TYPE_KEYS.length - 1 : 1)) % TYPE_KEYS.length]);
   else if (k === 'z') { stopScript(); undo(); }
   else if (k === 'p' || k === ' ') { e.preventDefault(); setPaused(!P.paused); }
   else if (k === 'v') setView(VIEWS[(VIEWS.indexOf(P.view) + 1) % 4]);
