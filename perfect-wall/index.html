@@ -2653,9 +2653,10 @@ function render() {
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 let pointer = { x: 0, y: 0, in: false, down: false, shift: false, hit: null, lastMortar: 0 };
+let ROBOT_BODY = null;   // rays look through the robot: it is not something to build on
 function castFrom(origin, dir, maxD = 60) {
   const ray = new RAPIER.Ray({ x: origin.x, y: origin.y, z: origin.z }, { x: dir.x, y: dir.y, z: dir.z });
-  const h = world.castRayAndGetNormal(ray, maxD, true);
+  const h = world.castRayAndGetNormal(ray, maxD, true, undefined, undefined, undefined, ROBOT_BODY && ROBOT_BODY.S === S ? ROBOT_BODY.body : undefined);
   if (!h) return null;
   const toi = h.timeOfImpact ?? h.toi;
   const point = origin.clone().addScaledVector(dir, toi);
@@ -3609,14 +3610,114 @@ function robotThink() {
     }
   }
 }
+// ---- its body: a kinematic capsule while it stands, a dynamic one when something knocks it over
+const ROBOT_R = 0.22, ROBOT_HH = 0.58, ROBOT_CY = ROBOT_HH + ROBOT_R + 0.02, ROBOT_KNOCK = 30;   // N s within ~0.1 s
+const _rq = new Q4(), _rp = new V3();
+function robotBody() {
+  if (ROBOT_BODY && ROBOT_BODY.S === S) return ROBOT_BODY;
+  const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(RB.pos.x, ROBOT_CY, RB.pos.z));
+  const col = world.createCollider(RAPIER.ColliderDesc.capsule(ROBOT_HH, ROBOT_R).setDensity(380).setFriction(0.7).setRestitution(0.05), body);
+  ROBOT_BODY = { S, body, col };
+  RB.down = null; RB.jWin = 0;
+  return ROBOT_BODY;
+}
+function robotFeel(rbd, dt) {
+  let J = 0;
+  const me = rbd.body.translation(), away = new V3();
+  world.contactPairsWith(rbd.col, safe((other) => {
+    const ob = other.parent();
+    if (!ob || !ob.isDynamic()) return;
+    world.contactPair(rbd.col, other, safe((man) => {
+      let j = 0;
+      for (let i = 0; i < man.numContacts(); i++) j += man.contactImpulse(i);
+      if (j > 0) { const t = ob.translation(); away.add(new V3(me.x - t.x, 0, me.z - t.z).normalize().multiplyScalar(j)); J += j; }
+    }));
+  }));
+  RB.jWin = RB.jWin * Math.exp(-dt / 0.1) + J;
+  RB.immune = Math.max(0, (RB.immune || 0) - dt);
+  if (RB.jWin > ROBOT_KNOCK && !RB.immune) robotKnock(rbd, away.lengthSq() > 1e-9 ? away.normalize() : new V3(0, 0, -1));
+}
+function robotKnock(rbd, dir) {
+  RB.down = { t: 0, rest: 0, getup: null };
+  RB.q = []; RB.cur = null; RB.next = null;
+  if (RB.carrying) {
+    // the brick in its hand goes flying too
+    RB.carrying = false;
+    RB.rb.brick.getWorldPosition(_rp);
+    const c = makeCluster(false, _rp.clone().add(new V3(0, 0.05, 0)), new Q4(), { kind: 'masonry', linvel: dir.clone().multiplyScalar(1.5) });
+    const p = newPart('brick', brickSize(RB.kind), new V3(), new Q4(), c, { color: typeColor(RB.kind, gaussSeed), btype: RB.kind, placed: true });
+    addPartCollider(p);
+  }
+  rbd.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
+  const t = rbd.body.translation();
+  rbd.body.applyImpulseAtPoint({ x: dir.x * 60, y: 0, z: dir.z * 60 }, { x: t.x, y: t.y + 0.6, z: t.z }, true);
+  RB.log.push({ act: 'knockedDown', t: +S.simT.toFixed(1) });
+  sfx('thud', 1, new V3(t.x, t.y, t.z));
+  robotSay(['Oof.', 'Whoa!', 'Not again.'][Math.floor(RB.rng() * 3)]);
+}
+// lying there; once it has come to rest it gets up where it fell, on its own side of the wall
+function robotDown(rbd, dt) {
+  const D = RB.down, b = rbd.body;
+  D.t += dt;
+  if (!D.getup) {
+    const lv = b.linvel(), av = b.angvel();
+    D.rest = Math.hypot(lv.x, lv.y, lv.z) < 0.08 && Math.hypot(av.x, av.y, av.z) < 0.2 ? D.rest + dt : 0;
+    const r = b.rotation(), t = b.translation();
+    _rq.set(r.x, r.y, r.z, r.w);
+    RB.rb.g.quaternion.copy(_rq);
+    RB.rb.g.position.set(t.x, t.y, t.z).add(new V3(0, -ROBOT_CY, 0).applyQuaternion(_rq));
+    // the capsule is fatter than its limbs: lying down, the figure sinks onto the ground
+    RB.rb.g.position.y -= 0.13 * (1 - Math.abs(new V3(0, 1, 0).applyQuaternion(_rq).y));
+    robotPose(RB.rb, 'down', D.t); robotApply(RB.rb, 1 - Math.exp(-dt * 6));
+    if (D.rest > 1.2 || D.t > 8) {
+      // where its feet will be: under the middle of the capsule, out of the wall
+      const x = clamp(t.x, -3, 2.6);
+      let z = t.z;
+      if (x > -1.6 && x < 1.75 && Math.abs(z) < 0.45) z = z < 0.1 ? -0.62 : 0.62;
+      const fwd = new V3(0, 0, 1).applyQuaternion(_rq);
+      D.getup = { u: 0, q0: _rq.clone(), p0: RB.rb.g.position.clone(), p1: new V3(x, 0, z), yaw: Math.atan2(fwd.x, fwd.z) };
+      b.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true);
+    }
+    return;
+  }
+  const G = D.getup;
+  G.u = Math.min(1, G.u + dt / 1.4);
+  const e = G.u * G.u * (3 - 2 * G.u);
+  const qUp = new Q4().setFromAxisAngle(new V3(0, 1, 0), G.yaw);
+  _rq.copy(G.q0).slerp(qUp, e);
+  RB.rb.g.quaternion.copy(_rq);
+  RB.rb.g.position.lerpVectors(G.p0, G.p1, e);
+  _rp.copy(RB.rb.g.position).add(new V3(0, ROBOT_CY, 0).applyQuaternion(_rq));
+  b.setNextKinematicTranslation({ x: _rp.x, y: _rp.y, z: _rp.z });
+  b.setNextKinematicRotation({ x: _rq.x, y: _rq.y, z: _rq.z, w: _rq.w });
+  robotPose(RB.rb, G.u < 0.6 ? 'place' : 'stand', 0); robotApply(RB.rb, 1 - Math.exp(-dt * 6));
+  if (G.u >= 1) {
+    RB.down = null; RB.immune = 4; RB.jWin = 0;
+    RB.pos.copy(G.p1); RB.yaw = RB.yawT = G.yaw;
+    RB.rb.g.rotation.set(0, G.yaw, 0);
+    robotSay(BB.ROBOT_LINES.getup[Math.floor(RB.rng() * BB.ROBOT_LINES.getup.length)]);
+    RB.log.push({ act: 'getup', t: +S.simT.toFixed(1) });
+  }
+}
 function robotUpdate(dt) {
   const rb = RB.rb;
   if (!rb) return;
+  const rbd = rb.g.visible ? robotBody() : null;
+  if (rbd && RB.down) { robotDown(rbd, dt); RB.sayT -= dt; return; }
+  if (rbd) robotFeel(rbd, dt);
+  if (RB.down) return;
   if (RB.on) {
     if (RB.S !== S) robotReset();   // the world was rebuilt under its feet
     if (RB.needSrc) robotPlaceSource();
     const d = dt * RB.speed;
-    if (!RB.cur) { if (!RB.q.length) robotThink(); RB.cur = RB.q.shift() || null; RB.t = 0; }
+    if (!RB.cur) {
+      if (!RB.q.length) {
+        // on the wrong side of the wall (knocked over it): round the far end of the return wall and back
+        if (RB.pos.z > 0.15) RB.q.push(step.walk(new V3(2.05, 0, RB.pos.z), RB.carrying), step.walk(new V3(2.05, 0, -1.35), RB.carrying), step.walk(new V3(1.1, 0, -1.35), RB.carrying));
+        else robotThink();
+      }
+      RB.cur = RB.q.shift() || null; RB.t = 0;
+    }
     const c = RB.cur;
     let pose = RB.carrying ? 'carry' : 'stand', walking = 0;
     if (c) {
@@ -3645,7 +3746,12 @@ function robotUpdate(dt) {
     robotApply(rb, 1 - Math.exp(-d * 9));
   }
   rb.g.position.copy(RB.pos);
-  rb.g.rotation.y = RB.yaw;
+  rb.g.rotation.set(0, RB.yaw, 0);
+  if (rbd) {
+    _rq.setFromAxisAngle(new V3(0, 1, 0), RB.yaw);
+    rbd.body.setNextKinematicTranslation({ x: RB.pos.x, y: ROBOT_CY, z: RB.pos.z });
+    rbd.body.setNextKinematicRotation({ x: _rq.x, y: _rq.y, z: _rq.z, w: _rq.w });
+  }
   rb.brick.visible = RB.carrying;
   if (RB.carrying && rb.brick.userData.kind !== RB.kind) {
     rb.brick.userData.kind = RB.kind;
@@ -3661,8 +3767,8 @@ function robotSayUpdate() {
   const el = $('robotSay');
   if (!el) return;
   if (!RB.rb || !RB.rb.g.visible || RB.sayT <= 0 || !RB.say) { el.style.opacity = 0; return; }
-  RB.rb.g.updateWorldMatrix(true, false);
-  _say.copy(RB.pos); _say.y += RB.rb.height + 0.18;
+  RB.rb.f.pivot.updateWorldMatrix(true, false);
+  RB.rb.f.pivot.getWorldPosition(_say); _say.y += 0.42;
   _say.project(cams[P.view]);
   if (_say.z > 1 || Math.abs(_say.x) > 1.1 || Math.abs(_say.y) > 1.1) { el.style.opacity = 0; return; }
   el.textContent = RB.say;
