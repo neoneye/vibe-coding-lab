@@ -192,10 +192,11 @@
   <div class="card collapsed" id="cKeys">
     <h2>Mouse and keys <span class="chev">&#9662;</span></h2>
     <div class="body keys">
-      <b>click</b><span>use the tool (hold for more mortar)</span>
+      <b>click</b><span>use the tool (hold still for more mortar)</span>
       <b>shift+click</b><span>brick: tap it down hard; pallet: drop it off the forks</span>
-      <b>right drag</b><span>orbit (pan in Front, Back, Top)</span>
-      <b>wheel</b><span>zoom</span>
+      <b>drag</b><span>orbit, with any tool (pan in Front, Back, Top)</span>
+      <b>shift+drag</b><span>pan (right drag does too, if you have one)</span>
+      <b>scroll, pinch</b><span>zoom</span>
       <b>Q / E</b><span>turn the brick (shift: finer)</span>
       <b>W / S</b><span>tilt it</span>
       <b>R</b><span>flat, on edge, on end</span>
@@ -2170,8 +2171,10 @@ function setView(v) {
   for (const b of document.querySelectorAll('#views button')) b.classList.toggle('on', b.dataset.view === v);
   layoutInsets();
 }
+// A left drag always moves the camera (orbit, or pan in the flat views; shift+drag pans in Orbit too), whatever
+// the tool: a trackpad has no comfortable right drag. A click that does not move uses the tool.
 function applyLookButtons() {
-  for (const k of VIEWS) ctrls[k].mouseButtons.LEFT = P.tool === 'look' ? (k === 'orbit' ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN) : null;
+  for (const k of VIEWS) ctrls[k].mouseButtons.LEFT = k === 'orbit' ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
 }
 let insetRects = [];
 function layoutInsets() {
@@ -2404,7 +2407,7 @@ let ghostState = { ghost: false, line: false, disc: false, pallet: false };
 function restoreGhosts() { ghost.visible = ghostState.ghost; dropLine.visible = ghostState.line; disc.visible = ghostState.disc; palletGhost.visible = ghostState.pallet; }
 function updateGhost() {
   ghostState = { ghost: false, line: false, disc: false, pallet: false };
-  const hit = pointer.in ? pickAt(pointer.x, pointer.y) : null;
+  const hit = pointer.in && !pointer.dragging ? pickAt(pointer.x, pointer.y) : null;
   pointer.hit = hit;
   let hint = '';
   if (hit && P.tool === 'brick') {
@@ -2412,7 +2415,7 @@ function updateGhost() {
     ghost.position.copy(pos); ghost.quaternion.copy(q);
     dropLine.geometry.setFromPoints([pos, hit.point]);
     ghostState.ghost = true; ghostState.line = true;
-    hint = 'Click to lay it' + (P.sloppy > 0.05 ? ' (roughly there)' : '') + ', shift+click to tap it down. Q/E turn, W/S tilt, R flat/edge/end.';
+    hint = 'Click to lay it' + (P.sloppy > 0.05 ? ' (roughly there)' : '') + ', shift+click to tap it down, drag to look around. Q/E turn, W/S tilt, R flat/edge/end.';
   } else if (hit && P.tool === 'mortar') {
     disc.position.copy(hit.point).addScaledVector(hit.normal, 0.003);
     disc.quaternion.setFromUnitVectors(new V3(0, 0, 1), hit.normal);
@@ -2432,7 +2435,7 @@ function updateGhost() {
   } else if (P.tool === 'poke') {
     hint = hit ? 'Click to shove it (about 40 kg of push).' : '';
   } else if (P.tool === 'look') {
-    hint = 'Drag to ' + (P.view === 'orbit' ? 'orbit' : 'pan') + ', wheel to zoom.';
+    hint = 'Drag to ' + (P.view === 'orbit' ? 'orbit (shift+drag pans)' : 'pan') + ', scroll or pinch to zoom. Clicks do nothing with this tool.';
   }
   restoreGhosts();
   setHint(hint);
@@ -2463,17 +2466,25 @@ function useTool(e) {
 }
 const cv = renderer.domElement;
 cv.addEventListener('contextmenu', (e) => e.preventDefault());
-cv.addEventListener('pointermove', (e) => { pointer.x = e.clientX; pointer.y = e.clientY; pointer.in = true; pointer.shift = e.shiftKey; });
-cv.addEventListener('pointerleave', () => { pointer.in = false; pointer.down = false; });
+const DRAG_PX = 5;
+cv.addEventListener('pointermove', (e) => {
+  pointer.x = e.clientX; pointer.y = e.clientY; pointer.in = true; pointer.shift = e.shiftKey;
+  if (pointer.down && Math.hypot(e.clientX - pointer.dx, e.clientY - pointer.dy) > DRAG_PX) pointer.dragging = true;
+});
+cv.addEventListener('pointerleave', () => { pointer.in = false; });
 cv.addEventListener('pointerdown', (e) => {
   ensureAudio();
   stopScript();
-  if (e.button !== 0 || P.tool === 'look') return;
-  pointer.x = e.clientX; pointer.y = e.clientY; pointer.in = true;
-  pointer.down = true;
-  useTool(e);
+  if (e.button !== 0) return;
+  pointer.x = pointer.dx = e.clientX; pointer.y = pointer.dy = e.clientY; pointer.in = true;
+  pointer.down = true; pointer.dragging = false; pointer.downT = performance.now(); pointer.held = false;
 });
-window.addEventListener('pointerup', () => { pointer.down = false; });
+window.addEventListener('pointerup', (e) => {
+  const wasClick = pointer.down && !pointer.dragging && e.button === 0;
+  pointer.down = false; pointer.dragging = false;
+  // a press that did not move is a click: use the tool where it was pressed (unless held mortar already went on)
+  if (wasClick && !pointer.held && P.tool !== 'look' && e.target === cv) useTool({ clientX: pointer.dx, clientY: pointer.dy, shiftKey: e.shiftKey });
+});
 
 // ------------------------------------------------------------------ undo, reset
 function undo() {
@@ -2676,7 +2687,7 @@ const TOOL_NOTES = {
   pallet: 'A strapped pallet of 168 bricks, about 450 kg. The scaffold planks are rated for rather less when it is dropped.',
   cut: 'Cut the straps of a pallet and it becomes 168 loose bricks.',
   poke: 'Shove whatever you click, in the direction you are looking.',
-  look: 'Left drag orbits or pans; the other tools leave that to the right button.',
+  look: 'Only moves the camera: clicks do nothing, so you cannot lay a brick by accident. Every tool orbits on a drag.',
 };
 function setTool(t) {
   P.tool = t;
@@ -2790,10 +2801,13 @@ function tick(dtReal, steps) {
       if (acc > SIM_DT) acc = 0;
     }
     for (let i = 0; i < n; i++) { simulate(); runScript(SIM_DT); }
-    if (pointer.down && P.tool === 'mortar' && performance.now() - pointer.lastMortar > 140) {
-      const hit = pickAt(pointer.x, pointer.y);
-      if (hit) addMortar(hit, P.dollop * 0.5);
-      pointer.lastMortar = performance.now();
+    // holding still with the trowel keeps slapping it on
+    const now = performance.now();
+    if (pointer.down && !pointer.dragging && P.tool === 'mortar' && now - pointer.downT > 350 && now - pointer.lastMortar > 140) {
+      const hit = pickAt(pointer.dx, pointer.dy);
+      if (hit) addMortar(hit, P.dollop * (pointer.held ? 0.5 : 1));
+      pointer.held = true;
+      pointer.lastMortar = now;
     }
   } else {
     for (const c of S.clusters) readPose(c);
