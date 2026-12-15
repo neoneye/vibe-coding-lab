@@ -173,3 +173,17 @@ with dark gaps. The figures on the barrels are black wax in full metal. Grooves 
   cutter ripple on tooth flanks, filed unevenness, scattered scratches, knocks, rubbed edges, tarnish that spares the edges.
   Each mark fades out when a pixel can no longer hold it. Reflections use the `quick` version.
 - `Run` starts its first turn at once (it used to wait out one whole turn).
+
+## Revision: an imagined Engine No. 3 (2026-12-15)
+
+Asked to speculate about a third engine with other mechanics. Tab 4 keeps the chain of columns but lets it flow: differences become
+slopes, and y'' = c + ky·y + kv·v is solved by rolling. The page says plainly that it is imagined.
+
+- **Mechanics** (each one real): ball and disc integrators (James Thomson), rope torque amplifiers and the whole idea of a
+  differential analyser (1920s, 1931), change wheels of 1/4 to 2 with an idler for the sign, a bevel differential as adder, pen on a
+  lead screw, counter with Geneva carries. The feedback is Babbage's "engine eating its own tail".
+- **Core** `ROLL` in the shared code: small-step integration with slip, shaft angles as pure functions of the state (`turns`), tested
+  against exact solutions, against meshing rates, and for the counter. The engine stops when a ball reaches the rim or the pen its edge.
+- **Slip** starts at 0.1 % (0 to 3 %), so the error column is never empty: the loss of exactness is the point of the comparison.
+- **Tracer**: textures with `userData.live` (the chart paper) are copied into the atlas again at each stop.
+- Not modelled: scuffing of a single ball, rope tension, how starting values are set.
