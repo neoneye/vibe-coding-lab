@@ -34,6 +34,7 @@ select,input{padding:8px}input[type=range]{accent-color:var(--brass);padding:0}
 #view{position:absolute;inset:0}#view canvas{display:block;width:100%;height:100%;touch-action:none}
 .hud{position:absolute;left:12px;bottom:12px;right:12px;font:12px var(--mono);color:var(--muted);pointer-events:none;background:#110d08b0;padding:8px 10px;border-radius:6px}
 .hud:empty{display:none}
+.tip{position:absolute;z-index:5;pointer-events:none;background:#0f0b07f2;border:1px solid var(--brass2);border-radius:6px;padding:5px 9px;font:12px var(--mono);color:var(--text);display:none;white-space:nowrap}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
 .field{display:grid;grid-template-columns:70px minmax(0,1fr) auto;gap:8px;align-items:center;margin-bottom:10px;font-size:12px;color:var(--muted)}
 .field select{width:100%}
@@ -479,6 +480,9 @@ DETests.add('printWindow', () => {
 </template>
 
 <script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 // ============================================================ app: tabs, controls, the animation queue
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -725,8 +729,280 @@ registerTab(1, (() => {
   }
 })());
 
-// ============================================================ tabs 2 and 3 (filled in by the next tasks)
-for (const n of [2, 3]) registerTab(n, {
+// ============================================================ shared 3D: renderer, materials, figure wheels, carry levers
+let R3 = null;
+function three() {
+  if (R3) return R3;
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+  renderer.setClearColor(0x000000, 0);
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const env = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+  const mats = {
+    brass: new THREE.MeshStandardMaterial({ color: 0xc9994f, metalness: 0.9, roughness: 0.32, envMapIntensity: 1.0 }),
+    brassDark: new THREE.MeshStandardMaterial({ color: 0x8a6436, metalness: 0.85, roughness: 0.45 }),
+    steel: new THREE.MeshStandardMaterial({ color: 0xb7c0c8, metalness: 0.95, roughness: 0.28 }),
+    steelDark: new THREE.MeshStandardMaterial({ color: 0x6d757c, metalness: 0.9, roughness: 0.4 }),
+    wood: new THREE.MeshStandardMaterial({ color: 0x3a2516, metalness: 0, roughness: 0.75 }),
+    lever: new THREE.MeshStandardMaterial({ color: 0xb7c0c8, metalness: 0.9, roughness: 0.3 }),
+    leverOn: new THREE.MeshStandardMaterial({ color: 0xffb02e, metalness: 0.3, roughness: 0.35, emissive: 0xff7a00, emissiveIntensity: 1.2 }),
+    wheelFace: new THREE.MeshStandardMaterial({ color: 0xb98d48, metalness: 0.9, roughness: 0.38 }),
+  };
+  R3 = { renderer, env, mats, rimTex: makeRimTexture() };
+  return R3;
+}
+// numerals 0 to 9 round the rim, digit d centred at u = d/10 (so turning the wheel by -d·36° shows d at the front)
+function makeRimTexture() {
+  const W = 1280, H = 160, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const grad = g.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#a8803f'); grad.addColorStop(0.5, '#e7c27a'); grad.addColorStop(1, '#a8803f');
+  g.fillStyle = grad; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#1b1208'; g.font = `600 ${H * 0.72}px Georgia, serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (let d = 0; d < 10; d++) for (const off of [0, W]) g.fillText(String(d), (d / 10) * W + off - (d === 0 ? 0 : 0), H * 0.54);
+  g.fillText('0', W, H * 0.54);
+  g.strokeStyle = '#6b4c22'; g.lineWidth = 3;
+  for (let d = 0; d < 10; d++) { const x = ((d + 0.5) / 10) * W; g.beginPath(); g.moveTo(x, H * 0.12); g.lineTo(x, H * 0.88); g.stroke(); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.wrapS = THREE.RepeatWrapping;
+  return t;
+}
+const TAB_U = 6.5 / 10;                            // the carry tab sits between 6 and 7 on the rim
+const LEVER_ANGLE = (TAB_U - 9.5 / 10) * Math.PI * 2;   // where the tab is as the wheel passes from 9 to 0
+// A figure wheel turning on a vertical axis; setDigit(d) takes a fractional digit while it rolls.
+function makeFigureWheel(radius, thickness) {
+  const { mats, rimTex } = three();
+  const group = new THREE.Group(), spin = new THREE.Group(); group.add(spin);
+  const rimMat = new THREE.MeshStandardMaterial({ map: rimTex, metalness: 0.55, roughness: 0.42 });
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, thickness, 60, 1), [rimMat, mats.wheelFace, mats.wheelFace]);
+  body.castShadow = true; body.receiveShadow = true;
+  spin.add(body);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.3, radius * 0.3, thickness * 1.15, 20), mats.brassDark);
+  spin.add(hub);
+  const tab = new THREE.Mesh(new THREE.BoxGeometry(radius * 0.16, thickness * 0.35, radius * 0.12), mats.steel);
+  const ta = TAB_U * Math.PI * 2;
+  tab.position.set(Math.sin(ta) * radius * 1.06, -thickness * 0.32, Math.cos(ta) * radius * 1.06);
+  tab.rotation.y = ta;
+  spin.add(tab);
+  return { group, body, setDigit(d) { spin.rotation.y = -d * Math.PI * 2 / 10; } };
+}
+// A carry lever on its own post beside a wheel; set(on) swings it out as the warning that a carry is owed.
+function makeCarryLever(len) {
+  const { mats } = three();
+  const group = new THREE.Group(), arm = new THREE.Group(); group.add(arm);
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(len * 0.07, len * 0.07, len * 0.5, 10), mats.steelDark);
+  group.add(post);
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(len, len * 0.16, len * 0.18), mats.lever);
+  bar.position.x = len / 2; arm.add(bar);
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(len * 0.17, 14, 10), mats.lever);
+  tip.position.x = len; arm.add(tip);
+  let state = -1;
+  return { group, set(on) {
+    const v = Math.max(0, Math.min(1, +on));
+    arm.rotation.y = -0.15 - v * 0.7;
+    const hot = v > 0.5 ? 1 : 0;
+    if (hot !== state) { state = hot; bar.material = tip.material = hot ? mats.leverOn : mats.lever; }
+  } };
+}
+function labelPlane(text, w, h, color = '#f1c75b') {
+  const c = document.createElement('canvas'); c.width = 512; c.height = Math.round(512 * h / w);
+  const g = c.getContext('2d'); g.fillStyle = color; g.font = `500 ${c.height * 0.62}px Georgia, serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(text, c.width / 2, c.height / 2);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false }));
+}
+// A 3D stage that mounts the shared renderer into the view, with orbit controls (left-drag orbits, shift-drag pans).
+function makeStage({ target, camPos, fov = 32, near = 0.01, far = 50 }) {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(fov, 1, near, far);
+  camera.position.copy(camPos);
+  const key = new THREE.DirectionalLight(0xfff1dc, 2.2); key.position.set(2, 4, 3); key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -0.0004;
+  scene.add(key, new THREE.HemisphereLight(0xfff4e0, 0x2a1d10, 0.5));
+  let controls = null;
+  return {
+    scene, camera, key,
+    mount(el) {
+      const R = three();
+      scene.environment = R.env;
+      el.append(R.renderer.domElement);
+      controls = new OrbitControls(camera, R.renderer.domElement);
+      controls.target.copy(target); controls.enableDamping = true; controls.dampingFactor = 0.12;
+      controls.screenSpacePanning = true; controls.autoRotate = false;
+      controls.update();
+    },
+    unmount() { if (controls) { controls.dispose(); controls = null; } },
+    resize(w, h) { if (!w || !h) return; three().renderer.setSize(w, h, true); camera.aspect = w / h; camera.updateProjectionMatrix(); },
+    render() { if (controls) controls.update(); three().renderer.render(scene, camera); },
+  };
+}
+function hoverTip(el, stage, meshes, text) {
+  const tip = document.createElement('div'); tip.className = 'tip'; el.append(tip);
+  const ray = new THREE.Raycaster(), p = new THREE.Vector2();
+  const cv = three().renderer.domElement;
+  const move = e => {
+    const r = cv.getBoundingClientRect();
+    p.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(p, stage.camera);
+    const hit = ray.intersectObjects(meshes(), false)[0];
+    if (!hit || e.buttons) { tip.style.display = 'none'; return; }
+    tip.textContent = text(hit.object.userData);
+    tip.style.display = 'block';
+    tip.style.left = Math.min(r.width - tip.offsetWidth - 6, e.clientX - r.left + 14) + 'px';
+    tip.style.top = (e.clientY - r.top + 14) + 'px';
+  };
+  const leave = () => { tip.style.display = 'none'; };
+  cv.addEventListener('pointermove', move); cv.addEventListener('pointerleave', leave);
+  return () => { cv.removeEventListener('pointermove', move); cv.removeEventListener('pointerleave', leave); tip.remove(); };
+}
+
+// The pose of every wheel and lever at fraction u of a turn, worked out from the turn's events alone.
+// cols: the digits of every column before the turn. Returns { d: [[fractional digit]], lev: [[0..1]] }.
+function turnPose(events, before, digits, u) {
+  const d = before.map(w => w.slice()), lev = before.map(w => w.map(() => 0));
+  const parts = events.filter(e => e.kind === 'add' || e.kind === 'carry')
+    .map(e => ({ e, w: e.kind === 'add' ? 1 : 0.18 * Math.max(1, e.seq.length + (e.overflow ? 1 : 0)) }));
+  const total = parts.reduce((a, q) => a + q.w, 0) || 1;
+  let t0 = 0;
+  for (const { e, w } of parts) {
+    const s = clamp((u * total - t0) / w, 0, 1); t0 += w;
+    if (e.kind === 'add') {
+      const r = ease(s);
+      for (let k = 0; k < digits; k++) {
+        const v = e.before[k] + e.addend[k] * r;
+        d[e.to][k] = v;
+        if (v >= 9.5) lev[e.to][k] = 1;
+      }
+      if (s >= 1) for (let k = 0; k < digits; k++) d[e.to][k] = e.after[k];
+    } else {
+      // each tripped lever in turn, from the units up: it pushes the wheel above it on by one and falls back
+      const steps = e.seq.map(q => ({ lever: q.k - 1, wheel: q.k, before: q.before }));
+      if (e.overflow) steps.push({ lever: digits - 1, wheel: -1 });
+      const n = steps.length;
+      steps.forEach((q, i) => {
+        const si = clamp(s * n - i, 0, 1);
+        if (si <= 0) return;
+        lev[e.col][q.lever] = 1 - clamp(si * 1.6 - 0.4, 0, 1);
+        if (q.wheel >= 0) {
+          const v = q.before + ease(si);
+          d[e.col][q.wheel] = si >= 1 ? (q.before + 1) % 10 : v;
+          if (v >= 9.5) lev[e.col][q.wheel] = Math.max(lev[e.col][q.wheel], 1);
+        }
+      });
+    }
+  }
+  return { d, lev };
+}
+function columnsBefore(events, eng) {
+  // a column's digits before the turn are those of its first event, or the engine's own if the turn left it alone
+  const out = eng.v.map(v => DE.wheels(v, eng.digits));
+  const seen = new Set();
+  for (const e of events) {
+    if (e.kind === 'add' && !seen.has(e.to)) { out[e.to] = e.before.slice(); seen.add(e.to); }
+    else if (e.kind === 'carry' && !seen.has(e.col)) { seen.add(e.col); }
+  }
+  // a carry with no add before it (No. 2's steps 2 and 4) starts from the digits before the carry
+  for (const e of events) if (e.kind === 'carry' && !events.some(q => q.kind === 'add' && q.to === e.col)) {
+    const w = DE.wheels(eng.v[e.col], eng.digits);
+    for (let i = e.seq.length - 1; i >= 0; i--) w[e.seq[i].k] = e.seq[i].before;
+    out[e.col] = w;
+  }
+  return out;
+}
+
+// ============================================================ tab 2: the 1832 fragment (three.js)
+registerTab(2, (() => {
+  const R = 0.052, TH = 0.03, PITCH = 0.074, Y0 = 0.115, COLX = [-0.2, 0, 0.2];
+  let shown = [], stage = null, wheels = [], levers = [], handle = null, built = false, unhover = null, readout = null, lastRead = '', handleTurns = 0;
+  function build() {
+    if (built) return; built = true;
+    stage = makeStage({ target: new THREE.Vector3(0, 0.31, 0), camPos: new THREE.Vector3(-0.26, 0.6, 1.45) });
+    const { scene } = stage, { mats } = three();
+    // the frame: 620 wide, 500 deep, 708 high
+    const W = 0.62, D = 0.5, H = 0.708;
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(1.4, 64), new THREE.ShadowMaterial({ opacity: 0.45 }));
+    floor.rotation.x = -Math.PI / 2; floor.position.y = -0.002; floor.receiveShadow = true; scene.add(floor);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(W, 0.04, D), mats.wood); base.position.y = 0.02; base.castShadow = base.receiveShadow = true; scene.add(base);
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(W - 0.03, 0.012, D - 0.03), mats.brass); plate.position.y = 0.046; plate.receiveShadow = true; scene.add(plate);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(W - 0.03, 0.014, D - 0.03), mats.brass); top.position.y = 0.57; top.castShadow = top.receiveShadow = true; scene.add(top);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const pil = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.52, 14), mats.brass);
+      pil.position.set(sx * (W / 2 - 0.016), 0.31, sz * (D / 2 - 0.016)); pil.castShadow = true; scene.add(pil);
+    }
+    // three columns, column 1 (the table) on the left, units at the bottom
+    wheels = []; levers = [];
+    COLX.forEach((x, c) => {
+      const axis = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.53, 10), mats.steel); axis.position.set(x, 0.31, 0); scene.add(axis);
+      const lpost = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.53, 8), mats.steelDark);
+      const lr = R * 1.42;
+      lpost.position.set(x + Math.sin(LEVER_ANGLE) * lr, 0.31, Math.cos(LEVER_ANGLE) * lr); scene.add(lpost);
+      wheels[c] = []; levers[c] = [];
+      for (let k = 0; k < 6; k++) {
+        const w = makeFigureWheel(R, TH);
+        w.group.position.set(x, Y0 + k * PITCH, 0);
+        w.body.userData = { c, k };
+        scene.add(w.group); wheels[c][k] = w;
+        const lv = makeCarryLever(0.05);
+        // the lever's post stands outside the rim where the tab passes; its arm reaches in toward the next wheel up
+        lv.group.position.set(x + Math.sin(LEVER_ANGLE) * lr, Y0 + k * PITCH + PITCH * 0.5, Math.cos(LEVER_ANGLE) * lr);
+        lv.group.rotation.y = LEVER_ANGLE + Math.PI / 2;
+        scene.add(lv.group); levers[c][k] = lv;
+      }
+      const lab = labelPlane(c === 0 ? '1 · table' : c === 1 ? '2 · 1st difference' : '3 · 2nd difference', 0.19, 0.03);
+      lab.position.set(x, 0.0412, D / 2 + 0.0005); scene.add(lab);
+    });
+    // the handle on top: a vertical shaft and a crank arm, one turn per step
+    handle = new THREE.Group(); handle.position.set(0, 0.577, 0);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.09, 14), mats.steel); shaft.position.y = 0.045; handle.add(shaft);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.012, 0.024), mats.steel); arm.position.set(0.08, 0.09, 0); handle.add(arm);
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.04, 12), mats.wood); grip.position.set(0.155, 0.115, 0); handle.add(grip);
+    scene.add(handle);
+    stage.key.position.set(1.5, 3, 2.2);
+    stage.key.shadow.camera.left = -0.6; stage.key.shadow.camera.right = 0.6; stage.key.shadow.camera.top = 0.8; stage.key.shadow.camera.bottom = -0.4;
+  }
+  function pose(T, a) {
+    const eng = T.eng;
+    if (a && a.item.events.length) {
+      const before = columnsBefore(a.item.events, eng);
+      const P = turnPose(a.item.events, before, eng.digits, a.u);
+      for (let c = 0; c < 3; c++) for (let k = 0; k < 6; k++) { wheels[c][k].setDigit(P.d[c][k]); levers[c][k].set(P.lev[c][k]); }
+      handle.rotation.y = -(handleTurns - 1 + ease(a.u)) * Math.PI * 2;
+      // what the wheels read right now: the digit nearest the front
+      shown = P.d.map(w => w.map(x => Math.round(x) % 10));
+      return a.u < 1;
+    }
+    shown = eng.v.map(v => DE.wheels(v, eng.digits));
+    for (let c = 0; c < 3; c++) for (let k = 0; k < 6; k++) { wheels[c][k].setDigit(shown[c][k]); levers[c][k].set(0); }
+    handle.rotation.y = -handleTurns * Math.PI * 2;
+    return false;
+  }
+  return {
+    mount(el, side, T) {
+      build(); stage.mount(el);
+      side.innerHTML = '<div class="panel-head"><h2>The columns</h2><span class="badge">6 wheels each</span></div><div class="panel-body"><div class="cols" id="cols2"></div><p class="small" style="margin:10px 0 0">Hover a wheel to read it. A negative number shows as its ten\'s complement: −1 is 999999.</p></div>';
+      readout = side.querySelector('#cols2'); lastRead = '';
+      unhover = hoverTip(el, stage, () => wheels.flat().map(w => w.body), ({ c, k }) => {
+        return `column ${c + 1}, wheel ${k + 1} (${['units', 'tens', 'hundreds', 'thousands', 'ten thousands', 'hundred thousands'][k]}): ${shown[c][k]}`;
+      });
+    },
+    unmount() { if (unhover) unhover(); unhover = null; stage.unmount(); readout = null; },
+    resize(w, h) { stage && stage.resize(w, h); },
+    onReset() { handleTurns = 0; },
+    onTurn() { handleTurns++; },
+    frame(dt, a, T) {
+      if (!stage) return;
+      const live = pose(T, a);
+      stage.render();
+      const txt = shown.map((w, c) => { const v = w.reduceRight((acc, d) => acc * 10n + BigInt(d), 0n);
+        return `<div><b>column ${c + 1}</b><span>${fmt(DE.signed(v, 6))}<em>${w.slice().reverse().join(' ')}</em></span></div>`; }).join('');
+      if (readout && txt !== lastRead) { readout.innerHTML = txt; lastRead = txt; }
+      $('hud').textContent = live ? 'Column 2 adds into column 1, the carries ripple up, then column 3 adds into column 2.' : '';
+    },
+  };
+})());
+
+// ============================================================ tab 3 (filled in by the next task)
+for (const n of [3]) registerTab(n, {
   mount(el) { el.innerHTML = '<div style="display:grid;place-items:center;height:100%;color:#b3a58d">coming next</div>'; },
   unmount() {}, resize() {}, frame() {},
 });
