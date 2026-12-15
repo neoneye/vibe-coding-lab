@@ -48,12 +48,21 @@ table.tbl tr.new td{color:var(--gold)}td.ok{color:var(--green)}td.bad{color:var(
 .cols{display:grid;gap:4px;font:12px var(--mono)}.cols div{display:grid;grid-template-columns:62px minmax(0,1fr);gap:8px;background:var(--well);border:1px solid #33291b;border-radius:5px;padding:5px 8px}
 .cols b{color:var(--muted);font-weight:400}.cols span{color:var(--gold);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
 .cols em{display:block;color:var(--muted);font-style:normal;font-size:10.5px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.printout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin-top:4px}.printout>div{min-width:0}
+.paper,.mould{display:grid;grid-auto-flow:column;column-gap:14px;justify-content:start;padding:8px 10px;border-radius:4px;min-height:120px;font:12px/1.35 'Courier New',ui-monospace,monospace;overflow:hidden}
+.paper{background:#efe6cf;color:#1d1a16;box-shadow:inset 0 0 12px #b8a98a;text-shadow:0 0 .6px #000a}
+.mould{background:#cfcac0;color:#cfcac0;box-shadow:inset 0 2px 8px #0006;text-shadow:-1px -1px 0 #8f897d,1px 1px 0 #f4f1ea}
+.paper span.bad{color:#b0281c}.mould span.bad{text-decoration:underline #b0281c}
+.paper .empty,.mould .empty{grid-row:1/-1;color:#8f897d;text-shadow:none;font-style:italic}
+.logbox{display:grid;gap:6px;margin-top:10px}.logbox div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 10px;align-items:baseline;background:var(--well);border:1px solid #33291b;border-radius:5px;padding:6px 9px;font-size:12px;color:var(--muted)}
+.logbox b{font:12px var(--mono);color:var(--gold);font-weight:400}.logbox b.bad{color:var(--red)}
 .prose{max-width:900px;color:#e6dcc8;line-height:1.7}.prose h3{font:500 22px Georgia,serif;color:var(--text);margin:26px 0 8px}
 .prose p{margin:0 0 12px}.prose b{color:var(--gold);font-weight:500}.prose code{font:12.5px var(--mono);color:var(--brass)}
 .prose .recon{border-left:3px solid var(--brass2);padding:4px 12px;color:var(--muted);font-size:13px}
 .specs{display:flex;gap:20px;font:11px var(--mono);color:var(--muted);flex-wrap:wrap}.specs strong{display:block;font-size:20px;color:var(--text);margin-bottom:3px}
 footer{margin-top:30px;color:var(--muted);font-size:12px}
 footer a{color:var(--brass)}
+@media(max-width:560px){.printout{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:900px){main{padding:18px 12px}.layout{grid-template-columns:1fr}.stage{height:460px}}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
@@ -499,7 +508,7 @@ class AnimQueue {
   step(dt) {
     if (!this.cur) return null;
     this.cur.t += dt;
-    const out = { item: this.cur.item, u: Math.min(1, this.cur.t / this.cur.dur) };
+    const out = { item: this.cur.item, u: Math.min(1, this.cur.t / this.cur.dur), dur: this.cur.dur };
     if (out.u >= 1) this.cur = null;
     return out;
   }
@@ -770,16 +779,19 @@ function makeRimTexture() {
 const TAB_U = 6.5 / 10;                            // the carry tab sits between 6 and 7 on the rim
 const LEVER_ANGLE = (TAB_U - 9.5 / 10) * Math.PI * 2;   // where the tab is as the wheel passes from 9 to 0
 // A figure wheel turning on a vertical axis; setDigit(d) takes a fractional digit while it rolls.
-function makeFigureWheel(radius, thickness) {
+const GEO = new Map();
+const geo = (key, make) => GEO.get(key) || (GEO.set(key, make()), GEO.get(key));
+let rimMat = null;
+function makeFigureWheel(radius, thickness, { shadows = true } = {}) {
   const { mats, rimTex } = three();
   const group = new THREE.Group(), spin = new THREE.Group(); group.add(spin);
-  const rimMat = new THREE.MeshStandardMaterial({ map: rimTex, metalness: 0.55, roughness: 0.42 });
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, thickness, 60, 1), [rimMat, mats.wheelFace, mats.wheelFace]);
-  body.castShadow = true; body.receiveShadow = true;
+  rimMat = rimMat || new THREE.MeshStandardMaterial({ map: rimTex, metalness: 0.55, roughness: 0.42 });
+  const body = new THREE.Mesh(geo(`wheel${radius},${thickness}`, () => new THREE.CylinderGeometry(radius, radius, thickness, 60, 1)), [rimMat, mats.wheelFace, mats.wheelFace]);
+  body.castShadow = shadows; body.receiveShadow = shadows;
   spin.add(body);
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.3, radius * 0.3, thickness * 1.15, 20), mats.brassDark);
+  const hub = new THREE.Mesh(geo(`hub${radius},${thickness}`, () => new THREE.CylinderGeometry(radius * 0.3, radius * 0.3, thickness * 1.15, 20)), mats.brassDark);
   spin.add(hub);
-  const tab = new THREE.Mesh(new THREE.BoxGeometry(radius * 0.16, thickness * 0.35, radius * 0.12), mats.steel);
+  const tab = new THREE.Mesh(geo(`tab${radius},${thickness}`, () => new THREE.BoxGeometry(radius * 0.16, thickness * 0.35, radius * 0.12)), mats.steel);
   const ta = TAB_U * Math.PI * 2;
   tab.position.set(Math.sin(ta) * radius * 1.06, -thickness * 0.32, Math.cos(ta) * radius * 1.06);
   tab.rotation.y = ta;
@@ -787,14 +799,13 @@ function makeFigureWheel(radius, thickness) {
   return { group, body, setDigit(d) { spin.rotation.y = -d * Math.PI * 2 / 10; } };
 }
 // A carry lever on its own post beside a wheel; set(on) swings it out as the warning that a carry is owed.
-function makeCarryLever(len) {
+function makeCarryLever(len, { post = true } = {}) {
   const { mats } = three();
   const group = new THREE.Group(), arm = new THREE.Group(); group.add(arm);
-  const post = new THREE.Mesh(new THREE.CylinderGeometry(len * 0.07, len * 0.07, len * 0.5, 10), mats.steelDark);
-  group.add(post);
-  const bar = new THREE.Mesh(new THREE.BoxGeometry(len, len * 0.16, len * 0.18), mats.lever);
+  if (post) group.add(new THREE.Mesh(geo(`lpost${len}`, () => new THREE.CylinderGeometry(len * 0.07, len * 0.07, len * 0.5, 10)), mats.steelDark));
+  const bar = new THREE.Mesh(geo(`lbar${len}`, () => new THREE.BoxGeometry(len, len * 0.16, len * 0.18)), mats.lever);
   bar.position.x = len / 2; arm.add(bar);
-  const tip = new THREE.Mesh(new THREE.SphereGeometry(len * 0.17, 14, 10), mats.lever);
+  const tip = new THREE.Mesh(geo(`ltip${len}`, () => new THREE.SphereGeometry(len * 0.17, 14, 10)), mats.lever);
   tip.position.x = len; arm.add(tip);
   let state = -1;
   return { group, set(on) {
@@ -812,7 +823,8 @@ function labelPlane(text, w, h, color = '#f1c75b') {
   return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false }));
 }
 // A 3D stage that mounts the shared renderer into the view, with orbit controls (left-drag orbits, shift-drag pans).
-function makeStage({ target, camPos, fov = 32, near = 0.01, far = 50 }) {
+function makeStage({ target, camPos, fov = 32, near = 0.01, far = 50, fitWidth = 0 }) {
+  const baseDist = camPos.distanceTo(target);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(fov, 1, near, far);
   camera.position.copy(camPos);
@@ -832,7 +844,16 @@ function makeStage({ target, camPos, fov = 32, near = 0.01, far = 50 }) {
       controls.update();
     },
     unmount() { if (controls) { controls.dispose(); controls = null; } },
-    resize(w, h) { if (!w || !h) return; three().renderer.setSize(w, h, true); camera.aspect = w / h; camera.updateProjectionMatrix(); },
+    resize(w, h) {
+      if (!w || !h) return;
+      three().renderer.setSize(w, h, true); camera.aspect = w / h; camera.updateProjectionMatrix();
+      // a narrow view backs the camera off until the machine's width fits
+      if (fitWidth) {
+        const need = Math.max(baseDist, (fitWidth / 2) / (Math.tan(THREE.MathUtils.degToRad(fov / 2)) * camera.aspect) * 1.08);
+        const t = controls ? controls.target : target;
+        camera.position.sub(t).setLength(need).add(t);
+      }
+    },
     render() { if (controls) controls.update(); three().renderer.render(scene, camera); },
   };
 }
@@ -857,41 +878,66 @@ function hoverTip(el, stage, meshes, text) {
 }
 
 // The pose of every wheel and lever at fraction u of a turn, worked out from the turn's events alone.
-// cols: the digits of every column before the turn. Returns { d: [[fractional digit]], lev: [[0..1]] }.
+// before: every column's digits before the turn. Events of one kind in a row happen together (No. 2 adds
+// four columns at once); an add is followed by its carries. Returns { d: [[fractional digit]], lev: [[0..1]] }.
 function turnPose(events, before, digits, u) {
-  const d = before.map(w => w.slice()), lev = before.map(w => w.map(() => 0));
-  const parts = events.filter(e => e.kind === 'add' || e.kind === 'carry')
-    .map(e => ({ e, w: e.kind === 'add' ? 1 : 0.18 * Math.max(1, e.seq.length + (e.overflow ? 1 : 0)) }));
-  const total = parts.reduce((a, q) => a + q.w, 0) || 1;
+  const d = before.map(w => w.slice()), lev = before.map(w => w.map(() => 0)), arm = before.map(() => -1);
+  const groups = [];
+  for (const e of events) {
+    if (e.kind !== 'add' && e.kind !== 'carry') continue;
+    const g = groups[groups.length - 1];
+    if (g && g.kind === e.kind) g.list.push(e); else groups.push({ kind: e.kind, list: [e] });
+  }
+  for (const g of groups) {
+    g.steps = g.kind === 'add' ? 1 : Math.max(1, ...g.list.map(e => e.seq.length + (e.overflow ? 1 : 0)));
+    g.w = g.kind === 'add' ? 1 : 0.2 * Math.min(g.steps, 12) + 0.04 * Math.max(0, g.steps - 12);
+  }
+  // a carry turn with no add before it starts with the levers the last turn tripped
+  if (groups.length && groups[0].kind === 'carry') for (const e of groups[0].list) {
+    const rippled = new Set(e.seq.map(q => q.k));
+    for (const q of e.seq) if (!rippled.has(q.k - 1)) lev[e.col][q.k - 1] = 1;
+    if (e.overflow && !rippled.has(digits - 1)) lev[e.col][digits - 1] = 1;
+  }
+  const total = groups.reduce((a, g) => a + g.w, 0) || 1;
   let t0 = 0;
-  for (const { e, w } of parts) {
-    const s = clamp((u * total - t0) / w, 0, 1); t0 += w;
-    if (e.kind === 'add') {
-      const r = ease(s);
-      for (let k = 0; k < digits; k++) {
-        const v = e.before[k] + e.addend[k] * r;
-        d[e.to][k] = v;
-        if (v >= 9.5) lev[e.to][k] = 1;
+  for (const g of groups) {
+    const s = clamp((u * total - t0) / g.w, 0, 1); t0 += g.w;
+    for (const e of g.list) {
+      if (e.kind === 'add') {
+        const r = ease(s);
+        for (let k = 0; k < digits; k++) {
+          const v = e.before[k] + e.addend[k] * r;
+          d[e.to][k] = s >= 1 ? e.after[k] : v;
+          if (v >= 9.5) lev[e.to][k] = 1;
+        }
+        continue;
       }
-      if (s >= 1) for (let k = 0; k < digits; k++) d[e.to][k] = e.after[k];
-    } else {
       // each tripped lever in turn, from the units up: it pushes the wheel above it on by one and falls back
       const steps = e.seq.map(q => ({ lever: q.k - 1, wheel: q.k, before: q.before }));
       if (e.overflow) steps.push({ lever: digits - 1, wheel: -1 });
-      const n = steps.length;
       steps.forEach((q, i) => {
-        const si = clamp(s * n - i, 0, 1);
+        const si = clamp(s * g.steps - i, 0, 1);
         if (si <= 0) return;
-        lev[e.col][q.lever] = 1 - clamp(si * 1.6 - 0.4, 0, 1);
+        if (si < 1 || (i === steps.length - 1 && s < 1)) arm[e.col] = q.lever + ease(si);   // the carry arm, climbing
+        lev[e.col][q.lever] = Math.min(lev[e.col][q.lever], 1 - clamp(si * 1.6 - 0.4, 0, 1));
         if (q.wheel >= 0) {
           const v = q.before + ease(si);
           d[e.col][q.wheel] = si >= 1 ? (q.before + 1) % 10 : v;
-          if (v >= 9.5) lev[e.col][q.wheel] = Math.max(lev[e.col][q.wheel], 1);
+          if (v >= 9.5) lev[e.col][q.wheel] = 1;
         }
       });
     }
   }
-  return { d, lev };
+  return { d, lev, arm };
+}
+// every lever a turn touches, for the fast mode where only the carries are highlighted
+function turnLevers(events, cols, digits) {
+  const lev = Array.from({ length: cols }, () => new Array(digits).fill(0));
+  for (const e of events) {
+    if (e.kind === 'add') for (const k of e.levers) lev[e.to][k] = 1;
+    if (e.kind === 'carry') { for (const q of e.seq) lev[e.col][q.k - 1] = 1; if (e.overflow) lev[e.col][digits - 1] = 1; }
+  }
+  return lev;
 }
 function columnsBefore(events, eng) {
   // a column's digits before the turn are those of its first event, or the engine's own if the turn left it alone
@@ -916,7 +962,7 @@ registerTab(2, (() => {
   let shown = [], stage = null, wheels = [], levers = [], handle = null, built = false, unhover = null, readout = null, lastRead = '', handleTurns = 0;
   function build() {
     if (built) return; built = true;
-    stage = makeStage({ target: new THREE.Vector3(0, 0.31, 0), camPos: new THREE.Vector3(-0.26, 0.6, 1.45) });
+    stage = makeStage({ target: new THREE.Vector3(0, 0.31, 0), camPos: new THREE.Vector3(-0.26, 0.6, 1.45), fitWidth: 0.72 });
     const { scene } = stage, { mats } = three();
     // the frame: 620 wide, 500 deep, 708 high
     const W = 0.62, D = 0.5, H = 0.708;
@@ -972,7 +1018,7 @@ registerTab(2, (() => {
       return a.u < 1;
     }
     shown = eng.v.map(v => DE.wheels(v, eng.digits));
-    for (let c = 0; c < 3; c++) for (let k = 0; k < 6; k++) { wheels[c][k].setDigit(shown[c][k]); levers[c][k].set(0); }
+    for (let c = 0; c < 3; c++) for (let k = 0; k < 6; k++) { wheels[c][k].setDigit(shown[c][k]); levers[c][k].set(eng.levers[c].includes(k) ? 1 : 0); }
     handle.rotation.y = -handleTurns * Math.PI * 2;
     return false;
   }
@@ -1001,11 +1047,234 @@ registerTab(2, (() => {
   };
 })());
 
-// ============================================================ tab 3 (filled in by the next task)
-for (const n of [3]) registerTab(n, {
-  mount(el) { el.innerHTML = '<div style="display:grid;place-items:center;height:100%;color:#b3a58d">coming next</div>'; },
-  unmount() {}, resize() {}, frame() {},
-});
+// ============================================================ tab 3: Difference Engine No. 2 (three.js)
+const STEP_NAME = [
+  'Step 1 of 4: the even columns add into the odd ones (2→1, 4→3, 6→5, 8→7)',
+  'Step 2 of 4: the carries in the odd columns ripple up',
+  'Step 3 of 4: the odd columns add into the even ones (3→2, 5→4, 7→6), and column 1 goes to the printer',
+  'Step 4 of 4: the carries in the even columns ripple up',
+];
+const FAST = 0.12;   // a turn shorter than this snaps the wheels and only flashes the carries
+registerTab(3, (() => {
+  const N = 8, DIG = 31, R = 0.062, TH = 0.026, PITCH = 0.04, Y0 = 0.42, X0 = -0.86, DX = 0.29;
+  const colX = c => X0 + c * DX;
+  let stage = null, wheels = [], levers = [], arms = [], crank = null, hammer = null, tray = null, built = false, unhover = null;
+  let shown = [], els = null, lastRead = '', crankTurns = 0, lastPaper = '';
+  function build() {
+    if (built) return; built = true;
+    stage = makeStage({ target: new THREE.Vector3(-0.05, 0.9, 0), camPos: new THREE.Vector3(-1.0, 1.5, 4.1), far: 80, fitWidth: 3.7 });
+    const { scene } = stage, { mats } = three();
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(5, 64), new THREE.ShadowMaterial({ opacity: 0.45 }));
+    floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+    // the frame: about 3.35 m long and 2.13 m high on a dark plinth
+    const iron = new THREE.MeshStandardMaterial({ color: 0x2b2a28, metalness: 0.6, roughness: 0.55 });
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(3.62, 0.3, 0.75), iron); plinth.position.set(-0.03, 0.15, 0); plinth.castShadow = plinth.receiveShadow = true; scene.add(plinth);
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(3.57, 0.03, 0.7), mats.brass); bed.position.set(-0.03, 0.315, 0); bed.receiveShadow = true; scene.add(bed);
+    const xL = colX(0) - 0.2, xR = colX(N - 1) + 0.2, topY = Y0 + DIG * PITCH + 0.06;
+    for (const x of [xL, xR]) for (const z of [-0.3, 0.3]) {
+      const pil = new THREE.Mesh(new THREE.BoxGeometry(0.05, topY - 0.33, 0.05), iron); pil.position.set(x, (topY + 0.33) / 2, z); pil.castShadow = true; scene.add(pil);
+    }
+    for (const z of [-0.3, 0.3]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(xR - xL + 0.05, 0.05, 0.05), iron); rail.position.set((xL + xR) / 2, topY, z); rail.castShadow = true; scene.add(rail);
+    }
+    const lr = R * 1.4;
+    wheels = []; levers = [];
+    for (let c = 0; c < N; c++) {
+      const x = colX(c);
+      const axis = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, topY - 0.33, 10), mats.steel); axis.position.set(x, (topY + 0.33) / 2, 0); scene.add(axis);
+      const lpost = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, topY - 0.33, 8), mats.steelDark);
+      lpost.position.set(x + Math.sin(LEVER_ANGLE) * lr, (topY + 0.33) / 2, Math.cos(LEVER_ANGLE) * lr); scene.add(lpost);
+      wheels[c] = []; levers[c] = [];
+      for (let k = 0; k < DIG; k++) {
+        const w = makeFigureWheel(R, TH, { shadows: false });
+        w.group.position.set(x, Y0 + k * PITCH, 0);
+        w.body.userData = { c, k };
+        scene.add(w.group); wheels[c][k] = w;
+        const lv = makeCarryLever(0.05, { post: false });
+        lv.group.position.set(x + Math.sin(LEVER_ANGLE) * lr, Y0 + k * PITCH + PITCH * 0.5, Math.cos(LEVER_ANGLE) * lr);
+        lv.group.rotation.y = LEVER_ANGLE + Math.PI / 2;
+        scene.add(lv.group); levers[c][k] = lv;
+      }
+      const armMesh = new THREE.Mesh(geo('carryarm', () => new THREE.BoxGeometry(0.2, 0.014, 0.03)), mats.leverOn);
+      armMesh.position.set(x - 0.02, Y0, R + 0.03); armMesh.visible = false; scene.add(armMesh); arms[c] = armMesh;
+      const lab = labelPlane(c ? String(c + 1) : '1 · table', 0.24, 0.08); lab.position.set(x, 0.2, 0.376); scene.add(lab);
+    }
+    // the crank at the right end, on a horizontal shaft
+    const cx = xR + 0.32;
+    const stand = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.75, 0.3), iron); stand.position.set(cx - 0.06, 0.675, 0); stand.castShadow = true; scene.add(stand);
+    crank = new THREE.Group(); crank.position.set(cx + 0.02, 1.0, 0);
+    const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.16, 16), mats.steel); sh.rotation.z = Math.PI / 2; crank.add(sh);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.34, 0.05), mats.steel); arm.position.set(0.08, 0.17, 0); crank.add(arm);
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.14, 14), mats.wood); grip.rotation.z = Math.PI / 2; grip.position.set(0.15, 0.33, 0); crank.add(grip);
+    crank.traverse(o => { o.castShadow = true; });
+    scene.add(crank);
+    const shaftRun = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, cx - xR, 12), mats.steelDark); shaftRun.rotation.z = Math.PI / 2; shaftRun.position.set((cx + xR) / 2, 1.0, 0); scene.add(shaftRun);
+    // the printer and stereotype apparatus at the left end: housing, type wheels, paper roll, plaster tray
+    const px = xL - 0.42;
+    const house = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.6, 0.62), iron); house.position.set(px, 0.6, 0); house.castShadow = house.receiveShadow = true; scene.add(house);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.06, 0.5), mats.brass); head.position.set(px, 0.93, 0); scene.add(head);
+    for (let i = 0; i < 8; i++) {
+      const tw = new THREE.Mesh(geo('typewheel', () => new THREE.CylinderGeometry(0.045, 0.045, 0.022, 24)), mats.brass);
+      tw.rotation.z = Math.PI / 2; tw.position.set(px - 0.19 + i * 0.054, 1.04, 0.08); scene.add(tw);
+    }
+    hammer = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.05, 0.06), mats.steel); hammer.position.set(px, 1.12, 0.08); scene.add(hammer);
+    const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.42, 24), new THREE.MeshStandardMaterial({ color: 0xf3ead6, roughness: 0.9 }));
+    roll.rotation.z = Math.PI / 2; roll.position.set(px, 1.03, -0.16); scene.add(roll);
+    tray = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.03, 0.3), new THREE.MeshStandardMaterial({ color: 0xd9d4c8, roughness: 0.95 }));
+    tray.position.set(px, 0.975, 0.2); scene.add(tray);
+    const plab = labelPlane('printer and stereotype mould', 0.62, 0.06, '#b3a58d'); plab.position.set(px, 0.36, 0.312); scene.add(plab);
+    // a long shadow camera over the whole machine
+    const k = stage.key; k.position.set(2.5, 6, 4);
+    Object.assign(k.shadow.camera, { left: -3, right: 3, top: 3, bottom: -1.5, near: 0.5, far: 20 });
+    k.shadow.camera.updateProjectionMatrix();
+  }
+  function pose(T, a) {
+    const eng = T.eng;
+    let live = false, armsShown = false;
+    if (a && a.item.events.length) {
+      if (a.dur < FAST) {
+        shown = eng.v.map(v => DE.wheels(v, DIG));
+        const L = turnLevers(a.item.events, N, DIG);
+        for (let c = 0; c < N; c++) for (let k = 0; k < DIG; k++) { wheels[c][k].setDigit(shown[c][k]); levers[c][k].set(L[c][k] * (1 - a.u)); }
+      } else {
+        const P = turnPose(a.item.events, columnsBefore(a.item.events, eng), DIG, a.u);
+        shown = P.d.map(w => w.map(x => Math.round(x) % 10));
+        for (let c = 0; c < N; c++) for (let k = 0; k < DIG; k++) { wheels[c][k].setDigit(P.d[c][k]); levers[c][k].set(P.lev[c][k]); }
+        for (let c = 0; c < N; c++) { arms[c].visible = P.arm[c] >= 0; if (P.arm[c] >= 0) arms[c].position.y = Y0 + (P.arm[c] + 0.5) * PITCH; }
+        armsShown = true;
+      }
+      crank.rotation.x = -(crankTurns - 1 + ease(a.u)) * Math.PI * 2;
+      const printing = a.item.phase === 2;
+      hammer.position.y = 1.12 - (printing ? Math.sin(Math.PI * clamp((a.u - 0.6) / 0.4, 0, 1)) * 0.05 : 0);
+      live = a.u < 1;
+    } else {
+      shown = eng.v.map(v => DE.wheels(v, DIG));
+      for (let c = 0; c < N; c++) for (let k = 0; k < DIG; k++) { wheels[c][k].setDigit(shown[c][k]); levers[c][k].set(eng.levers[c].includes(k) ? 1 : 0); }
+      crank.rotation.x = -crankTurns * Math.PI * 2;
+      hammer.position.y = 1.12;
+    }
+    if (!armsShown) for (const m of arms) m.visible = false;
+    tray.position.z = 0.2 - ((T.prints ? T.prints.length : 0) % 12) * 0.006;
+    return live;
+  }
+  // ---- the printer: each cycle's column 1, on paper and pressed into the mould
+  function printSettings(T) {
+    const p = T.preset, dec = T.log ? T.log.decimals : 0;
+    if (!T.pr) T.pr = { digits: T.log ? T.log.print : p.print || 16, cols: 2, blank: 5 };
+    return { point: T.log ? T.log.point : p.point || 0, digits: T.pr.digits, decimals: Math.min(dec, T.pr.digits - 1), cols: T.pr.cols, blank: T.pr.blank };
+  }
+  function addPrint(T, value, x) {
+    const st = printSettings(T);
+    const text = DE.printWindow(value, st.point, st.digits, st.decimals);
+    let bad = false;
+    if (T.log) {
+      const want = DE.printWindow(T.log.trueLog(x) + T.log.half, st.point, st.digits, st.decimals);
+      bad = want !== text;
+      if (bad && T.firstBad == null) T.firstBad = x;
+    }
+    T.prints.push({ x, text, bad });
+    if (T.prints.length > 2000) T.prints.splice(0, T.prints.length - 2000);
+  }
+  function pageLines(T) {
+    // lay the lines out as the printer would: down a column of 12, then the next column, a blank every N lines
+    const st = printSettings(T), ROWS = 12, slots = [];
+    T.prints.forEach((q, i) => { if (st.blank && i && i % st.blank === 0) slots.push(null); slots.push(q); });
+    const per = ROWS * st.cols, page = Math.max(0, Math.ceil(slots.length / per) - 1);
+    return { st, ROWS, slots: slots.slice(page * per, page * per + per) };
+  }
+  function renderPaper(T) {
+    if (!els) return;
+    const { st, ROWS, slots } = pageLines(T);
+    const key = st.digits + '|' + st.cols + '|' + st.blank + '|' + T.prints.length + '|' + T.preset.id;
+    if (key === lastPaper) return; lastPaper = key;
+    const cells = slots.map(q => q ? `<span class="${q.bad ? 'bad' : ''}" title="x = ${q.x}${q.bad ? ' · the true log prints differently' : ''}">${q.text.replace(/ /g, '&nbsp;')}</span>` : '<span>&nbsp;</span>').join('');
+    for (const box of [els.paper, els.mould]) { box.style.gridTemplateRows = `repeat(${ROWS}, 1.35em)`; box.style.gridTemplateColumns = `repeat(${st.cols}, max-content)`; box.innerHTML = cells || '<span class="empty">nothing printed yet</span>'; }
+    if (T.log) {
+      els.log.style.display = '';
+      const x = T.x0 + BigInt(T.eng.cycle);
+      const err = DE.tableValue(T.eng) - (T.log.trueLog(x) + T.log.half);       // in units of 10^-(guard+decimals)
+      const unit = 10n ** BigInt(T.log.point - 0);                                // one unit of the last printed decimal
+      const e = Number(err) / Number(unit);
+      els.logFirst.textContent = T.firstBad == null ? `none yet (x up to ${T.x0 + BigInt(Math.max(0, T.eng.cycle - 1))})` : `x = ${T.firstBad}, after ${T.firstBad - T.x0} steps`;
+      els.logErr.textContent = `${e === 0 ? '0' : e.toExponential(2)} of the last printed decimal`;
+      els.logErr.className = Math.abs(e) >= 0.5 ? 'bad' : '';
+    } else els.log.style.display = 'none';
+  }
+  return {
+    mount(el, side, T) {
+      build(); stage.mount(el);
+      side.innerHTML = `
+        <div class="panel-head"><h2>The columns</h2><span class="badge">31 digits each</span></div>
+        <div class="panel-body"><div class="cols" id="cols3"></div>
+          <p class="small" style="margin:10px 0 0">A negative number shows as its ten's complement, so 9s run along the top of its column.</p></div>
+        <div class="panel-head" style="border-top:1px solid var(--edge)"><h2>The printer</h2><span class="badge" id="nprint"></span></div>
+        <div class="panel-body">
+          <div class="row small">
+            <label>Digits <select id="prDigits">${Array.from({ length: 13 }, (_, i) => `<option>${i + 4}</option>`).join('')}</select></label>
+            <label>Columns <select id="prCols"><option>1</option><option>2</option><option>3</option></select></label>
+            <label>Blank every <select id="prBlank"><option value="0">never</option><option>3</option><option>5</option><option>10</option></select></label>
+          </div>
+          <div class="printout"><div><div class="small">Paper</div><div class="paper" id="paper"></div></div><div><div class="small">Stereotype mould</div><div class="mould" id="mould"></div></div></div>
+          <div id="logBox" class="logbox">
+            <div><span>First line where the print differs from the true log</span><b id="logFirst"></b></div>
+            <div><span>Engine minus true log, now</span><b id="logErr"></b></div>
+          </div>
+        </div>`;
+      els = { cols: side.querySelector('#cols3'), paper: side.querySelector('#paper'), mould: side.querySelector('#mould'), log: side.querySelector('#logBox'),
+        logFirst: side.querySelector('#logFirst'), logErr: side.querySelector('#logErr'), n: side.querySelector('#nprint') };
+      lastRead = ''; lastPaper = '';
+      const st = printSettings(T);
+      side.querySelector('#prDigits').value = st.digits; side.querySelector('#prCols').value = st.cols; side.querySelector('#prBlank').value = st.blank;
+      side.querySelector('#prDigits').addEventListener('change', e => { T.pr.digits = +e.target.value; reprint(T); });
+      side.querySelector('#prCols').addEventListener('change', e => { T.pr.cols = +e.target.value; lastPaper = ''; });
+      side.querySelector('#prBlank').addEventListener('change', e => { T.pr.blank = +e.target.value; lastPaper = ''; });
+      unhover = hoverTip(el, stage, () => wheels.flat().map(w => w.body), ({ c, k }) => `column ${c + 1}, wheel ${k + 1} (10^${k}): ${shown[c] ? shown[c][k] : ''}`);
+    },
+    unmount() { if (unhover) unhover(); unhover = null; stage.unmount(); els = null; },
+    resize(w, h) { stage && stage.resize(w, h); },
+    onReset(T) {
+      crankTurns = 0; T.prints = []; T.firstBad = null; T.pr = null; lastPaper = '';
+      addPrint(T, DE.tableValue(T.eng), T.x0);   // the first line is the value the engine was set up with
+      syncPrinterControls(T);
+    },
+    onTurn(T, res) {
+      crankTurns++;
+      // step 3 prints column 1 after step 1 has moved it on: the next x, before the cycle count goes up in step 4
+      for (const e of res.events) if (e.kind === 'print') addPrint(T, e.value, T.x0 + BigInt(T.eng.cycle + 1));
+    },
+    frame(dt, a, T) {
+      if (!stage) return;
+      const live = pose(T, a);
+      stage.render();
+      const txt = shown.map((w, c) => {
+        const v = w.reduceRight((acc, d) => acc * 10n + BigInt(d), 0n);
+        return `<div><b>column ${c + 1}</b><span>${fmt(DE.signed(v, DIG))}<em>${w.slice().reverse().join('')}</em></span></div>`;
+      }).join('');
+      if (els && txt !== lastRead) { els.cols.innerHTML = txt; lastRead = txt; }
+      renderPaper(T);
+      if (els) els.n.textContent = `${T.prints.length} line${T.prints.length === 1 ? '' : 's'}`;
+      const ph = a && live ? a.item.phase : T.eng.phase;
+      $('hud').textContent = (a && live ? '' : 'Next: ') + STEP_NAME[ph];
+    },
+  };
+  function reprint(T) {
+    // a new digit setting reprints the table so far from the values the engine produced
+    const st = printSettings(T);
+    T.firstBad = null;
+    for (const q of T.prints) {
+      const v = T.history.find(h => h.x === q.x);
+      if (!v) continue;
+      q.text = DE.printWindow(v.v, st.point, st.digits, st.decimals);
+      if (T.log) { q.bad = q.text !== DE.printWindow(T.log.trueLog(q.x) + T.log.half, st.point, st.digits, st.decimals); if (q.bad && T.firstBad == null) T.firstBad = q.x; }
+    }
+    lastPaper = '';
+  }
+  function syncPrinterControls(T) {
+    if (!els) return;
+    const st = printSettings(T), sd = document.getElementById('prDigits');
+    if (sd) { sd.value = st.digits; document.getElementById('prCols').value = st.cols; document.getElementById('prBlank').value = st.blank; }
+  }
+})());
 
 // ============================================================ start
 for (const n of [1, 2, 3]) setPreset(n, (params.get('v') == n && params.get('preset')) || presetList(n)[0].id);
