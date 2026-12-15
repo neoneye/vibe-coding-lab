@@ -137,3 +137,12 @@ The page opens on tab 1. `?v=1|2|3` opens a given tab, and `?shot` is the galler
 - **How the user's own polynomial is typed in.**
 - **Which tab-3 parts get labels or hover notes.**
 - **The order of work, and how to split the page's code into sections.**
+
+## Revision: the gear trains are shown (2026-12-15)
+
+The owner found the 3D models hard to follow because they showed no gears. This replaces the non-goal "they leave out the cams, gearing and locks", the 1832 layout under "Gaps in the sources", and the plain carry arms of No. 2.
+
+- **1832 piece.** Sources: Lardner, Edinburgh Review, July 1834 (full mechanism); Babbage, Passages (1864), chapter V and its engraving. The table column is on the right. Figure wheel, unbolting wheel with wedge, bolt, adding wheel, bolting finger; ratchet, claw, spiral carry fingers. Each column stands 0.42 of a wheel pitch above the one on its left: the adding wheel must be level with the next column's unbolting wheel, and the engraving measures the same. Neighbouring columns turn opposite ways, as the engraving's numerals show.
+- **Engine No. 2.** Source: the Science Museum's technical description on ed-thelen.org. 40-tooth figure wheels with four runs of 0 to 9, sectors between columns with three lift positions, drive arms and nibs, carry levers (unwarned, warned, carried), 30 carry arms at 22.5 degrees with one double gap (two turns a carry), locks, racks, bevel drive, cam stack, 4 to 1 reduction. At rest after steps 1 and 3 the giving columns really stand at 0.
+- **Kinematics** are pure functions in the shared core (`MECH`), tested for continuity and for wheel plus sector always holding the digit.
+- **Views:** whole machine, two digits close up, from above, the carry (No. 2), from behind; parts named on request and on hover.
