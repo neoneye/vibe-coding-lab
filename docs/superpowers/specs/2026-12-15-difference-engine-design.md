@@ -153,3 +153,14 @@ The metal read as tan plastic. It is now a `metal()` material (MeshPhysicalMater
 an Engine No. 2 wheel at the Computer History Museum: anisotropic lathe grooves round each part's own axis (straight grain on
 plates), patchy tarnish with a per-copy `seed`, chamfered edges from `slab()`, and a `studio()` environment of bright panels
 with dark gaps. The figures on the barrels are black wax in full metal. Grooves fade out before they alias, and are weaker on rods.
+
+## Revision: path tracing, zoom, fullscreen (2026-12-15)
+
+- **Path tracer** (`pathTracer()`, own WebGL2 code): starts about 0.2 s after the last change in `stage.render()`. Two-level BVH: one tree per
+  shape (built once), one over the placed copies (rebuilt at each stop). Same lamps (`LAMPS`, key light as a 5.5° disc), lathe
+  grooves and tarnish as the raster picture; lamp sampling with MIS, anisotropic GGX, scrambled Sobol. An edge-aware filter hides
+  the grain until about 700 samples; it stops at 1024. It fades in from 12 samples. Work is cut in rows paced by GL fences. `?nopt` turns it off.
+- **While moving**: raster, with the key light split in four for soft shadow edges and a lit table instead of a flat shadow.
+- **Zoom** was broken because OrbitControls moves the camera inside the wheel event, so the draw-on-change check missed it; the stage now listens to `change`.
+- **F** fullscreen on `.stage`, Esc leaves; where the browser refuses, the view fills the page instead.
+- Checks: `?trace=N` draws N samples at once, `__de.pt` shows state and sample count.
