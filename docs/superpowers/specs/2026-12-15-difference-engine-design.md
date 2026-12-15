@@ -164,3 +164,12 @@ with dark gaps. The figures on the barrels are black wax in full metal. Grooves 
 - **Zoom** was broken because OrbitControls moves the camera inside the wheel event, so the draw-on-change check missed it; the stage now listens to `change`.
 - **F** fullscreen on `.stage`, Esc leaves; where the browser refuses, the view fills the page instead.
 - Checks: `?trace=N` draws N samples at once, `__de.pt` shows state and sample count.
+
+## Revision: made and used metal (2026-12-15)
+
+- **Shapes**: `slab()` rounds its edges (2 to 3 steps) and `soften()` gives flats a flat normal right up to the edge. `gearGeo`
+  varies each tooth a little in place, height, width, lean and root depth (looks only; the gearing is computed, not collided).
+- **Surface**: one GLSL function, `wear()`, shared by the raster and the traced picture: turning grooves with deeper tool bites,
+  cutter ripple on tooth flanks, filed unevenness, scattered scratches, knocks, rubbed edges, tarnish that spares the edges.
+  Each mark fades out when a pixel can no longer hold it. Reflections use the `quick` version.
+- `Run` starts its first turn at once (it used to wait out one whole turn).

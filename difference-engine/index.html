@@ -12,7 +12,7 @@
 <meta property="og:title" content="Difference Engine">
 <meta property="og:url" content="https://neoneye.github.io/vibe-coding-lab/difference-engine/">
 <meta property="og:description" content="Turn the handle of Babbage&#x27;s difference engines: the method of differences, the 1832 brass fragment, and Engine No. 2 printing its tables, to 31 digits.">
-<meta property="og:image" content="https://neoneye.github.io/vibe-coding-lab/difference-engine/screenshot1.jpg?v=6e44fd23">
+<meta property="og:image" content="https://neoneye.github.io/vibe-coding-lab/difference-engine/screenshot1.jpg?v=5e459a4d">
 <meta property="og:image:width" content="1600">
 <meta property="og:image:height" content="1000">
 <meta property="og:image:alt" content="Screenshot of Difference Engine">
@@ -706,7 +706,7 @@ DETests.add('printWindow', () => {
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // ============================================================ app: tabs, controls, the animation queue
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -817,7 +817,7 @@ function setTab(n) {
   resize();
   const u = new URL(location.href); u.searchParams.set('v', n); history.replaceState(null, '', u);
 }
-function setRunning(on) { running = on; turnDebt = 0; $('bRun').textContent = on ? 'Stop' : 'Run'; $('bRun').classList.toggle('primary', on); }
+function setRunning(on) { running = on; turnDebt = on ? 1 : 0; $('bRun').textContent = on ? 'Stop' : 'Run'; $('bRun').classList.toggle('primary', on); }
 
 $('bTurn').addEventListener('click', () => { setRunning(false); doTurn(clamp(0.95 / speedOf(), 0.15, 20)); });
 $('bRun').addEventListener('click', () => setRunning(!running));
@@ -999,6 +999,58 @@ const METAL_NOISE = `
                    mix(mix(mHash(i + vec3(0, 0, 1)), mHash(i + vec3(1, 0, 1)), f.x), mix(mHash(i + vec3(0, 1, 1)), mHash(i + vec3(1, 1, 1)), f.x), f.y), f.z); }
       // one set of grooves; it fades out before it is too fine for the pixels
       float mGroove(float s, float px, float pitch, float k) { return (mNoise(vec3(s / pitch, k, vMSeed * 37.0)) - 0.5) * (1.0 - smoothstep(0.3, 0.8, px / pitch)); }
+
+      vec3 mNoise3(vec3 p) { return vec3(mNoise(p), mNoise(p + 31.7), mNoise(p + 67.3)) - 0.5; }
+      // fine scratches, at most one to a cell, each lying its own way: how far the surface leans, and how deep
+      vec3 mScratch(vec2 p, float cell, float wide, float often, float foot, float seed) {
+        vec2 u = p / cell, id = floor(u); if (mHash(vec3(id, seed)) > often) return vec3(0);
+        float a = 6.2832 * mHash(vec3(id, seed + 3.1)), len = 0.16 + 0.26 * mHash(vec3(id, seed + 5.3)), bend = (mHash(vec3(id, seed + 7.7)) - 0.5) * 0.9;
+        vec2 o = u - id - 0.5 - (0.48 - len) * (2.0 * vec2(mHash(vec3(id, seed + 8.9)), mHash(vec3(id, seed + 9.7))) - 1.0), d = vec2(cos(a), sin(a));
+        float x = dot(o, d), w = max(wide, foot * 0.8), y = (dot(o, vec2(-d.y, d.x)) - bend * (x * x - len * len * 0.5)) * cell / w;
+        float k = (wide / w) * (0.4 + 0.6 * mHash(vec3(id, seed + 1.3))) * (1.0 - smoothstep(len * 0.3, len, abs(x))) * exp(-y * y);
+        return vec3(vec2(-d.y, d.x) * y * k * 2.3, k);
+      }
+      struct Worn { vec3 n, along; float g, patchy, rough, bright; };
+      // What making and use have done to the metal at P (in the part's own frame, metres), where the true surface faces N.
+      // fw is how much of the part one pixel covers; anything finer is left out.
+      Worn wear(vec3 P, vec3 N, vec3 fw, float seed, float tarnish, bool drawn, bool quick) {
+        Worn w; float r = length(P.xz), up = abs(N.y), foot = max(fw.x, max(fw.y, fw.z));
+        vec3 rad = r > 1e-5 ? vec3(P.x, 0.0, P.z) / r : vec3(1, 0, 0), ring = vec3(rad.z, 0.0, -rad.x), T = up < 0.999 ? normalize(vec3(N.z, 0.0, -N.x)) : ring;
+        bool face = up > 0.7, turned = abs(dot(N.xz, rad.xz)) > 0.95 * length(N.xz); float pr = dot(abs(rad), fw), s, px; vec2 uv; vec3 e1, e2; float flank = 0.0;
+        if (face) { w.along = drawn ? vec3(1, 0, 0) : ring; s = drawn ? P.z : r; px = drawn ? fw.z : pr; uv = P.xz; e1 = vec3(1, 0, 0); e2 = vec3(0, 0, 1); }
+        else if (turned || drawn) { w.along = T; s = P.y; px = fw.y; uv = vec2(drawn ? P.x + P.z : atan(P.x, P.z) * r, P.y); e1 = T; e2 = vec3(0, 1, 0); }
+        else { w.along = vec3(0, 1, 0); s = r; px = pr; uv = vec2(r, P.y); e1 = T; e2 = vec3(0, 1, 0); flank = 1.0; }          // the side of a tooth: the cutter ran along it
+        vec3 across = cross(w.along, N); float l = length(across); across = l > 0.05 ? across / l : T; w.along = normalize(cross(N, across));
+        if (quick) { w.n = N; w.g = 0.0; w.bright = 0.97; w.patchy = smoothstep(0.42, 0.78, mNoise(P * 34.0 + seed * 61.0)) * tarnish; w.rough = w.patchy * 0.2 + 0.02; return w; }      // seen only in a reflection
+        float uneven = 0.45 + 1.1 * mNoise(P * 70.0 + seed * 19.0), g = mGroove(s, px, 0.0004, 9.0);
+        vec3 tilt = vec3(0); w.rough = 0.0; w.bright = 1.0;
+        if (face) {
+          g += mGroove(s, px, 0.0035, 1.0) * 0.5 + mGroove(s, px, 0.0012, 5.0) * 0.8;
+          float deep = smoothstep(0.74, 0.93, mNoise(vec3(s / 0.0008, 21.0 + floor(mNoise(P * 25.0) * 3.0), seed * 37.0))) * (1.0 - smoothstep(0.3, 0.8, px / 0.0008)); g -= deep * 1.1;      // where the tool dug in
+        } else if (flank > 0.5) {
+          g = g * 1.3 + mGroove(s, px, 0.0011, 5.0) * 1.2;
+          tilt.y += mGroove(P.y, fw.y, 0.0008, 3.0) * 0.16;                                                             // and left a ripple at every bite
+        } else g *= drawn ? 0.6 : 0.5 + 0.4 * uneven;
+        g *= uneven; tilt += across * g * (face ? 0.2 : 0.15);
+        float near = 1.0 - smoothstep(0.0003, 0.0009, foot), flat_ = face || flank > 0.5 ? 1.0 : 0.22, edge = smoothstep(0.1, 0.35, up) * (1.0 - smoothstep(0.93, 0.995, up));
+        if (near > 0.0) {
+          tilt += (mNoise3(P * 150.0 + seed * 11.0) * 0.07 + mNoise3(P * 420.0 + seed * 5.0) * 0.05) * near * flat_;            // filed flat by eye, not ground
+          vec3 q = mScratch(uv, 0.026, 0.00008, 0.55, foot, seed + 1.0) + mScratch(uv + 0.011, 0.015, 0.00005, 0.6, foot, seed + 2.0)
+            + mScratch(uv + 0.004, 0.009, 0.00004, 0.5, foot, seed + 3.0) * 0.8 + mScratch(uv + 0.002, 0.0048, 0.00003, 0.4, foot, seed + 4.0) * 0.7;
+          q *= 0.5 + 0.5 * flat_; tilt += (e1 * q.x + e2 * q.y) * 0.26 * near; w.rough += q.z * 0.12 * near; w.bright += q.z * 0.3 * near;
+          vec2 c = uv / 0.011, id = floor(c), o = c - id - 0.25 - 0.5 * vec2(mHash(vec3(id, seed + 8.0)), mHash(vec3(id, seed + 9.0)));      // knocks
+          float size = 0.02 + 0.07 * pow(mHash(vec3(id, seed + 10.0)), 2.0), d = length(o * vec2(1.0, 1.35)) / size, on = step(0.72, mHash(vec3(id, seed + 12.0))) * near;
+          if (d < 2.2) { float k = exp(-d * d * 1.6) * on; tilt -= (e1 * o.x + e2 * o.y) / size * k * 0.55; w.bright -= k * 0.28; w.rough += k * 0.12; }
+          if (edge > 0.0) { vec3 e = mNoise3(P * 260.0 + seed * 3.0) * 1.0 + mNoise3(P * 900.0) * 0.6; tilt += e * edge * (1.0 - smoothstep(0.00006, 0.00028, foot)); }            // no edge is straight, and all are rubbed
+        }
+        w.n = normalize(N + tilt); w.g = g;
+        vec3 q = P * 34.0 + seed * 61.0;
+        w.patchy = smoothstep(0.42, 0.78, mNoise(q) * 0.6 + mNoise(q * 2.7) * 0.28 + mNoise(q * 7.0) * 0.12) * tarnish * (1.0 - 0.8 * edge);
+        w.bright = (w.bright + edge * 0.12) * (1.0 + clamp(g, -1.5, 1.0) * (face ? 0.34 : 0.22));
+        w.rough += w.patchy * 0.2 + g * 0.05 + (mNoise(P * 95.0 + seed * 7.0) - 0.4) * 0.12;                            // handled here, wiped there
+        return w;
+      }
+      vec3 wornColour(vec3 base, Worn w, float seed, float tarnish) { return base * w.bright * mix(vec3(1.0), vec3(0.94, 0.86, 0.74), seed * tarnish) * mix(vec3(1.0), vec3(0.66, 0.53, 0.41), w.patchy); }
 `;
 // Machined metal. Wheels, hubs and rods were turned on a lathe, so fine grooves run round the part's own axis and draw
 // every reflection out across them: the fan of light on a turned disc. A plate is drawn: its grain runs straight.
@@ -1009,37 +1061,29 @@ function metal({ tarnish = 0.5, grain = 0.75, ...o }, drawn = false) {
   if (drawn) m.defines.DRAWN = 1;
   m.onBeforeCompile = sh => {
     sh.uniforms.uTarnish = m.userData.tarnish;
-    const VARY = 'varying vec3 vMAxis, vMRad, vMLong, vMPos; varying float vMSeed;\n';
+    const VARY = 'varying vec3 vMAxis, vMLong, vMPos; varying float vMSeed;\n';
     sh.vertexShader = 'attribute float seed;\n' + VARY + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
       mat3 mB = mat3(modelViewMatrix);
       #ifdef USE_INSTANCING
         mB = mB * mat3(instanceMatrix);
       #endif
-      vMAxis = mB[1]; vMLong = mB[0]; vMRad = mB * vec3(position.x, 0.0, position.z);
+      vMAxis = mB[1]; vMLong = mB[0];
       vMPos = vec3(position.x, position.y * length(mB[1]), position.z); vMSeed = seed;`);
     sh.fragmentShader = VARY + `uniform float uTarnish;
 ${METAL_NOISE}      ` + sh.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       {
-        vec3 ax = normalize(vMAxis), along = cross(ax, vMRad);
-        float rad = length(along), pr = fwidth(rad), py = fwidth(vMPos.y), pz = fwidth(vMPos.z);
-        bool face = abs(dot(normal, ax)) > 0.7;
-        float s = face ? rad : vMPos.y, px = face ? pr : py;
+        vec3 ax = normalize(vMAxis), lx = normalize(vMLong), lz = cross(lx, ax);
         #ifdef DRAWN
-          along = normalize(vMLong); if (face) { s = vMPos.z; px = pz; }
+          const bool drawn = true;
         #else
-          along = rad > 1e-5 ? along / rad : normalize(vMLong);
+          const bool drawn = false;
         #endif
-        vec3 across = cross(along, normal); float l = length(across);
-        across = l > 0.05 ? across / l : ax;
-        along = normalize(cross(normal, across));
-        float g = mGroove(s, px, 0.0004, 9.0);
-        g = face ? g + mGroove(s, px, 0.0035, 1.0) * 0.5 + mGroove(s, px, 0.0012, 5.0) * 0.8 : g * 0.5;   // a rod is finished smoother than a disc
-        normal = normalize(normal + across * g * 0.16);
+        Worn w = wear(vMPos, normalize(vec3(dot(normal, lx), dot(normal, ax), dot(normal, lz))), fwidth(vMPos), vMSeed, uTarnish, drawn, false);
+        normal = normalize(lx * w.n.x + ax * w.n.y + lz * w.n.z);
+        vec3 along = lx * w.along.x + ax * w.along.y + lz * w.along.z, across = normalize(cross(along, normal)); along = cross(normal, across);
         tbn = mat3(across, along, normal);
-        vec3 q = vMPos * 34.0 + vMSeed * 61.0;
-        float patchy = smoothstep(0.42, 0.78, mNoise(q) * 0.6 + mNoise(q * 2.7) * 0.28 + mNoise(q * 7.0) * 0.12) * uTarnish;
-        diffuseColor.rgb *= (1.0 + g * 0.22) * mix(vec3(1.0), vec3(0.94, 0.86, 0.74), vMSeed * uTarnish) * mix(vec3(1.0), vec3(0.56, 0.43, 0.32), patchy);
-        roughnessFactor = clamp(roughnessFactor + patchy * 0.2 + g * 0.06, 0.05, 1.0);
+        diffuseColor.rgb = wornColour(diffuseColor.rgb, w, vMSeed, uTarnish);
+        roughnessFactor = clamp(roughnessFactor + w.rough, 0.05, 1.0);
       }`);
   };
   return m;
@@ -1093,20 +1137,50 @@ function barrelMetal(dir, cellAspect, sets) {
 // ---- geometry. Every part turns about a vertical axis; a direction φ is measured from the front (+z) toward the right (+x).
 const TAU = Math.PI * 2, DEG = Math.PI / 180;
 const polar = (r, a) => [r * Math.sin(a), r * Math.cos(a)];
-function slab(shape, h, b = Math.min(0.0006, h * 0.14)) {   // an outline in the (x, z) plane, h thick, centred on y = 0, its edges broken by b
-  const g = new THREE.ExtrudeGeometry(shape, { depth: h - 2 * b, bevelEnabled: true, bevelThickness: b, bevelSize: b, bevelOffset: -b, bevelSegments: 1, curveSegments: 20 });
+function slab(shape, h, b = Math.min(0.0009, h * 0.16), steps = 3) {   // an outline in the (x, z) plane, h thick, centred on y = 0, its edges rounded over by b
+  const g = new THREE.ExtrudeGeometry(shape, { depth: h - 2 * b, bevelEnabled: true, bevelThickness: b, bevelSize: b, bevelOffset: -b, bevelSegments: steps, curveSegments: 20 });
   g.rotateX(Math.PI / 2); g.translate(0, h / 2 - b, 0);
-  return toCreasedNormals(g, 0.35);   // round where it is round, sharp at teeth and edges
+  return soften(g);
+}
+// Normals for a slab: the flats stay flat right up to the edge, and only the narrow band between two flats turns the light round.
+function soften(g) {
+  const p = g.attributes.position.array, n = p.length / 9, F = new Float32Array(n * 3), at = new Map(), out = new Float32Array(p.length), keys = new Float64Array(n * 3);
+  for (let t = 0; t < n; t++) {
+    const o = t * 9, ax = p[o + 3] - p[o], ay = p[o + 4] - p[o + 1], az = p[o + 5] - p[o + 2], bx = p[o + 6] - p[o], by = p[o + 7] - p[o + 1], bz = p[o + 8] - p[o + 2];
+    const x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx, l = Math.hypot(x, y, z) || 1; F[t * 3] = x / l; F[t * 3 + 1] = y / l; F[t * 3 + 2] = z / l;
+    for (let k = 0; k < 3; k++) {
+      const v = o + k * 3, key = keys[t * 3 + k] = ((Math.round(p[v] * 1e5) + 262144) * 524288 + Math.round(p[v + 2] * 1e5) + 262144) * 32768 + ((Math.round(p[v + 1] * 5e4) + 1048576) % 32768);
+      const list = at.get(key); if (list) list.push(t); else at.set(key, [t]);
+    }
+  }
+  const rank = y => Math.abs(y) > 0.999 ? 2 : Math.abs(y) < 0.02 ? 1 : 0;
+  for (let t = 0; t < n; t++) for (let k = 0; k < 3; k++) {
+    const a = t * 3, list = at.get(keys[a + k]); let best = rank(F[a + 1]), x = 0, y = 0, z = 0;
+    const near = u => F[a] * F[u * 3] + F[a + 1] * F[u * 3 + 1] + F[a + 2] * F[u * 3 + 2] > 0.8;
+    if (best < 2) for (const u of list) if (near(u)) best = Math.max(best, rank(F[u * 3 + 1]));
+    for (const u of list) if (rank(F[u * 3 + 1]) === best && near(u)) { x += F[u * 3]; y += F[u * 3 + 1]; z += F[u * 3 + 2]; }
+    const l = Math.hypot(x, y, z) || 1, o = t * 9 + k * 3; out[o] = x / l; out[o + 1] = y / l; out[o + 2] = z / l;
+  }
+  g.setAttribute('normal', new THREE.BufferAttribute(out, 3)); return g;
 }
 // A spur gear of N teeth, pitch radius r, one tooth centred at φ = 0. from/to (radians) keep only an arc of it: a sector.
 function gearGeo({ N, r, h, bore = 0, holes = 0, from = null, to = null, hub = 0, plain = false }) {
   const m = 2 * r / N, ra = r + 0.85 * m, rd = r - 1.0 * m, p = TAU / N, pts = [], s = new THREE.Shape();
-  const tooth = a => plain ? pts.push(polar(rd, a - p * 0.3), polar(ra, a - p * 0.13), polar(ra, a + p * 0.13), polar(rd, a + p * 0.3)) : pts.push(polar(rd, a - p * 0.31), polar(r, a - p * 0.23), polar(ra, a - p * 0.11), polar(ra, a + p * 0.11), polar(r, a + p * 0.23), polar(rd, a + p * 0.31));
-  if (from == null) for (let i = 0; i < N; i++) tooth(i * p);
+  // Teeth were cut one at a time and dressed with a file: none is quite the size, shape or place of the next.
+  const odd = (i, k) => { const v = Math.sin((i + 1) * 127.1 + k * 311.7 + N * 74.7) * 43758.5453; return (v - Math.floor(v)) * 2 - 1; };
+  const tooth = (a, i) => {
+    a += odd(i, 0) * p * 0.012; const ta = ra + odd(i, 1) * m * 0.06, w = 1 + odd(i, 2) * 0.035, lean = odd(i, 3) * p * 0.01, R0 = rd + odd(i, 4) * m * 0.05;
+    const side = plain ? [[R0, 0.33], [rd + 0.3 * m, 0.265], [ta - 0.22 * m, 0.155], [ta, 0.085]]
+      : [[R0, 0.375], [rd + 0.06 * m, 0.32], [rd + 0.28 * m, 0.275], [r, 0.232], [ta - 0.34 * m, 0.172], [ta - 0.1 * m, 0.132], [ta, 0.072]];
+    const q = side.length;
+    for (let k = 0; k < q; k++) pts.push(polar(side[k][0] + odd(i, 5 + k) * m * 0.012, a - p * side[k][1] * w + lean * k / q));
+    for (let k = q - 1; k >= 0; k--) pts.push(polar(side[k][0] + odd(i, 15 + k) * m * 0.012, a + p * side[k][1] * w + lean * k / q));
+  };
+  if (from == null) for (let i = 0; i < N; i++) tooth(i * p, i);
   else {
     const a = Math.ceil(from / p), b = Math.floor(to / p);
     pts.push(polar(rd, from - p * 0.5));
-    for (let i = a; i <= b; i++) tooth(i * p);
+    for (let i = a; i <= b; i++) tooth(i * p, i + N);
     pts.push(polar(rd, to + p * 0.5));
     const end = to + p * 0.5, back = from - p * 0.5 + TAU;
     for (let i = 0; i <= 16; i++) pts.push(polar(hub, end + (back - end) * i / 16));
@@ -1116,7 +1190,7 @@ function gearGeo({ N, r, h, bore = 0, holes = 0, from = null, to = null, hub = 0
   if (bore) hole(0, 0, bore);
   const rh = (rd + Math.max(bore, hub)) / 2;
   for (let i = 0; i < holes; i++) { const [x, y] = polar(rh, (i + 0.5) / holes * TAU); hole(x, y, (rd - Math.max(bore, hub)) * 0.3); }
-  return slab(s, h);
+  return slab(s, h, undefined, plain ? 2 : 3);
 }
 function ratchetGeo(N, r, h, dir) {
   const s = new THREE.Shape(), p = TAU / N;
@@ -1127,8 +1201,15 @@ function ratchetGeo(N, r, h, dir) {
   }
   s.closePath(); return slab(s, h);
 }
-const box = (w, h, d, x = 0, y = 0, z = 0, rot = 0) => { const o = new THREE.Shape([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => new THREE.Vector2(i * w / 2, j * d / 2))), g = slab(o, h, Math.min(0.0006, w * 0.14, h * 0.14, d * 0.14)); g.translate(x, y, z); if (rot) g.rotateY(rot); return g; };
-const cyl = (r, h, y = 0, seg = 18) => { const g = new THREE.CylinderGeometry(r, r, h, seg); g.translate(0, y, 0); return g; };
+const box = (w, h, d, x = 0, y = 0, z = 0, rot = 0) => {
+  const c = Math.min(0.0009, Math.min(w, d) * 0.16), o = [];
+  for (const [i, j, a] of [[1, 1, 0], [-1, 1, 1], [-1, -1, 2], [1, -1, 3]]) for (let k = 0; k <= 2; k++) { const t = (a + k / 2) * Math.PI / 2; o.push(new THREE.Vector2(i * (w / 2 - c) + c * Math.cos(t), j * (d / 2 - c) + c * Math.sin(t))); }
+  const g = slab(new THREE.Shape(o), h, Math.min(0.0008, w * 0.16, h * 0.16, d * 0.16), 2); g.translate(x, y, z); if (rot) g.rotateY(rot); return g;
+};
+const cyl = (r, h, y = 0, seg = 18) => {
+  const o = [], n = Math.max(24, seg); for (let i = 0; i < n; i++) o.push(new THREE.Vector2(r * Math.cos(i / n * TAU), r * Math.sin(i / n * TAU)));
+  return slab(new THREE.Shape(o), h, Math.min(0.0008, h * 0.16, r * 0.12), 2).translate(0, y, 0);
+};
 const merge = list => mergeGeometries(list.map(g => { const q = g.index ? g.toNonIndexed() : g; q.clearGroups(); return q; }));
 function bevelGeo(N, r, h) {   // a bevel gear: a spur gear drawn in toward its top
   const g = gearGeo({ N, r, h, bore: r * 0.25 }), p = g.attributes.position;
@@ -1378,20 +1459,15 @@ vec3 path(vec2 px, out float alpha) {
       float al = rough * rough; s.ax = s.ay = max(al, 0.012);
       if (m1.z > 0.5) {
         // the same lathe grooves and tarnish as metal() draws, here as real tilts of the surface
-        float sy = 1.0 / length(r1.xyz); vec3 P = vec3(q.x, q.y * sy, q.z), ax = normalize(r1.xyz), lx = normalize(r0.xyz), rad3 = normalize(r0.xyz) * q.x + normalize(r2.xyz) * q.z, along = cross(ax, rad3);
-        float rad = length(along), foot = cone * run; bool face = abs(dot(n, ax)) > 0.7, drawn = m1.z > 1.5;
-        float g0 = face ? (drawn ? P.z : rad) : P.y;
-        along = drawn || rad < 1e-5 ? lx : along / rad;
-        vec3 across = cross(along, n); float l = length(across); across = l > 0.05 ? across / l : ax;
-        vMSeed = tint.a;
-        float g = mGroove(g0, foot, 0.0004, 9.0); g = face ? g + mGroove(g0, foot, 0.0035, 1.0) * 0.5 + mGroove(g0, foot, 0.0012, 5.0) * 0.8 : g * 0.5;
-        n = normalize(n + across * g * 0.1);
-        vec3 k = P * 34.0 + tint.a * 61.0; float patchy = smoothstep(0.42, 0.78, mNoise(k) * 0.6 + mNoise(k * 2.7) * 0.28 + mNoise(k * 7.0) * 0.12) * m1.y;
-        s.base *= (1.0 + g * 0.22) * mix(vec3(1), vec3(0.94, 0.86, 0.74), tint.a * m1.y) * mix(vec3(1), vec3(0.56, 0.43, 0.32), patchy);
-        rough = clamp(rough + patchy * 0.2 + g * 0.06, 0.05, 1.0); al = max(rough * rough, 0.012);
-        bool cut = s.metal > 0.3; s.ay = cut ? al * 0.4 : al; s.ax = cut ? mix(al, 1.0, face ? 0.45 : 0.12) : al;
+        vec3 P = vec3(q.x, q.y / length(r1.xyz), q.z), ax = normalize(r1.xyz), lx = normalize(r0.xyz), lz = normalize(r2.xyz), N = normalize(vec3(dot(n, lx), dot(n, ax), dot(n, lz)));
+        vMSeed = tint.a; Worn w = wear(P, N, vec3(cone * run), tint.a, m1.y, m1.z > 1.5, bounce > 0);
+        n = normalize(lx * w.n.x + ax * w.n.y + lz * w.n.z); vec3 along = lx * w.along.x + ax * w.along.y + lz * w.along.z;
+        if (bounce == 0) guide.xyz = n * (0.35 + 0.65 * s.metal) * w.bright;      // so the filter keeps the marks
+        s.base = wornColour(s.base, w, tint.a, m1.y);
+        rough = clamp(rough + w.rough, 0.05, 1.0); al = max(rough * rough, 0.012);
+        bool cut = s.metal > 0.3; s.ay = cut ? al * 0.45 : al; s.ax = cut ? mix(al, 1.0, abs(N.y) > 0.7 ? mix(0.36, 0.42, smoothstep(0.00008, 0.0005, cone * run)) : 0.14) : al;
         if (dot(n, rd) > -0.02) n = normalize(n - rd * (dot(n, rd) + 0.04));
-        s.n = n; s.t = normalize(across - n * dot(across, n)); s.b = cross(n, s.t);
+        s.n = n; s.t = normalize(cross(along, n)); s.b = cross(n, s.t);
       } else { if (dot(n, rd) > -0.02) n = normalize(n - rd * (dot(n, rd) + 0.04)); s.n = n; basis(n, s.t, s.b); }
       if (bounce == 0) alpha = 1.0;
       L += T * s.emit;
