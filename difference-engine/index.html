@@ -66,7 +66,7 @@ table.tbl tr.new td{color:var(--gold)}td.ok{color:var(--green)}td.bad{color:var(
 .paper,.mould{display:grid;grid-auto-flow:column;column-gap:14px;justify-content:start;padding:8px 10px;border-radius:4px;min-height:120px;font:12px/1.35 'Courier New',ui-monospace,monospace;overflow:hidden}
 .paper{background:#efe6cf;color:#1d1a16;box-shadow:inset 0 0 12px #b8a98a;text-shadow:0 0 .6px #000a}
 .mould{background:#cfcac0;color:#cfcac0;box-shadow:inset 0 2px 8px #0006;text-shadow:-1px -1px 0 #8f897d,1px 1px 0 #f4f1ea}
-.paper span.bad{color:#b0281c}.mould span.bad{text-decoration:underline #b0281c}
+.paper span.bad{color:#b0281c}.paper span.clip,.mould span.clip{box-shadow:inset 3px 0 0 #b0281c;padding-left:5px}.mould span.bad{text-decoration:underline #b0281c}
 .paper .empty,.mould .empty{grid-row:1/-1;color:#8f897d;text-shadow:none;font-style:italic}
 .logbox{display:grid;gap:6px;margin-top:10px}.logbox div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 10px;align-items:baseline;background:var(--well);border:1px solid #33291b;border-radius:5px;padding:6px 9px;font-size:12px;color:var(--muted)}
 .logbox b{font:12px var(--mono);color:var(--gold);font-weight:400}.logbox b.bad{color:var(--red)}
@@ -292,6 +292,17 @@ const DE = (() => {
     return ((neg ? '-' : '') + s).padStart(print + (decimals ? 1 : 0), ' ');
   }
 
+  // The printer's window for a table: a fixed decimal point never gives up its decimals, so a log table
+  // printed with fewer digits than its decimals need keeps the whole fraction.
+  function printSpec({ point = 0, decimals = 0 }, digits) {
+    return { point, print: Math.max(digits, decimals + 1), decimals };
+  }
+  // One printed line, and whether the value had figures above the window that did not reach the paper.
+  function printLine(value, { point, print, decimals }) {
+    const neg = value < 0n, a = neg ? -value : value;
+    return { text: printWindow(value, point, print, decimals), clipped: a / P10(point) >= P10(print - (neg ? 1 : 0)) };
+  }
+
   // ---- logarithms in fixed point, for the log-table preset (60 working digits)
   const WORK = 60n, ONE = 10n ** WORK;
   function atanhFix(p, q) {   // atanh(p/q) * ONE
@@ -335,7 +346,7 @@ const DE = (() => {
     ],
   };
 
-  return { makeEngine, turn, tableValue, setup, setupValues, encode, signed, wheels, parsePoly, printWindow, logPreset, PRESETS, polyAt };
+  return { makeEngine, turn, tableValue, setup, setupValues, encode, signed, wheels, parsePoly, printWindow, printSpec, printLine, logPreset, PRESETS, polyAt };
 })();
 
 // ============================================================ tests
@@ -471,6 +482,27 @@ DETests.add('log preset', () => {
     else if (printed !== want && mismatch < 0) mismatch = t;
   }
   assert(mismatch > 8, 'the table never drifts from the true log in 300 steps');
+});
+DETests.add('printSpec keeps the log table whole below 9 digits', () => {
+  const L = DE.logPreset({ x0: 1000n });
+  for (const digits of [4, 6, 8, 9, 12]) {
+    const sp = DE.printSpec({ point: L.point, decimals: L.decimals }, digits);
+    const t = DE.printWindow(L.trueLog(1001n) + L.half, sp.point, sp.print, sp.decimals).trim();
+    assertEq(t, '3.00043408', 'digits ' + digits);
+  }
+  const sp = DE.printSpec({ point: 0, decimals: 0 }, 6);
+  assertEq(sp.print, 6, 'integer tables print what is asked');
+});
+DETests.add('printLine flags a value too wide for the window', () => {
+  const sp = { point: 0, print: 16, decimals: 0 };
+  assert(!DE.printLine(193n ** 7n, sp).clipped, '193^7 fits in 16 digits');
+  const big = DE.printLine(194n ** 7n, sp);
+  assert(big.clipped, '194^7 has 17 digits');
+  assertEq(big.text, DE.printWindow(194n ** 7n, 0, 16, 0), 'text is the window');
+  assert(DE.printLine(-(10n ** 15n), sp).clipped, 'a minus sign needs a place too');
+  assert(!DE.printLine(-(10n ** 14n), sp).clipped, '15 digits and a sign fit');
+  const L = DE.logPreset({ x0: 1000n });
+  assert(!DE.printLine(L.values[0], { point: L.point, print: 9, decimals: 8 }).clipped, 'the log value fits');
 });
 DETests.add('printWindow', () => {
   assertEq(DE.printWindow(12345n, 0, 8, 0), '   12345', 'integer, blanked leading zeros');
@@ -633,6 +665,7 @@ $('own').addEventListener('keydown', e => { if (e.key === 'Enter') setOwn(); });
 for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => { setRunning(false); setTab(+b.dataset.tab); });
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if ((e.key === ' ' || e.key === 'Enter') && (e.target.tagName === 'BUTTON' || e.target.tagName === 'A')) return;
   if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); $('bTurn').click(); }
   else if (e.key === 'r' || e.key === 'R') $('bRun').click();
   else if (e.key >= '1' && e.key <= '3') { setRunning(false); setTab(+e.key); }
@@ -743,8 +776,9 @@ registerTab(1, (() => {
   };
   function roundRect(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); }
   function drawTable(T) {
-    if (!tbl || lastRows === T.history.length) return;
-    lastRows = T.history.length;
+    const key = T.history.length + ':' + T.history[T.history.length - 1].x;
+    if (!tbl || lastRows === key) return;
+    lastRows = key;
     const rows = T.history.slice(-14).reverse();
     tbl.innerHTML = rows.map((r, i) => {
       const direct = T.f(r.x), ok = direct === r.v;
@@ -1075,7 +1109,8 @@ registerTab(3, (() => {
   const N = 8, DIG = 31, R = 0.062, TH = 0.026, PITCH = 0.04, Y0 = 0.42, X0 = -0.86, DX = 0.29;
   const colX = c => X0 + c * DX;
   let stage = null, wheels = [], levers = [], arms = [], crank = null, hammer = null, tray = null, built = false, unhover = null;
-  let shown = [], els = null, lastRead = '', crankTurns = 0, lastPaper = '';
+  let shown = [], els = null, lastRead = '', crankTurns = 0, lastPaper = '', flash = null, flashFrom = null;
+  window.__de3 = { leverFlash: () => flash ? Math.max(...flash.flat()) : 0 };
   function build() {
     if (built) return; built = true;
     stage = makeStage({ target: new THREE.Vector3(-0.05, 0.9, 0), camPos: new THREE.Vector3(-1.0, 1.5, 4.1), far: 80, fitWidth: 3.7 });
@@ -1144,14 +1179,16 @@ registerTab(3, (() => {
     Object.assign(k.shadow.camera, { left: -3, right: 3, top: 3, bottom: -1.5, near: 0.5, far: 20 });
     k.shadow.camera.updateProjectionMatrix();
   }
-  function pose(T, a) {
+  function pose(T, a, dt) {
     const eng = T.eng;
     let live = false, armsShown = false;
+    if (flash) for (const w of flash) for (let k = 0; k < w.length; k++) w[k] = Math.max(0, w[k] - dt / 0.25);
     if (a && a.item.events.length) {
       if (a.dur < FAST) {
         shown = eng.v.map(v => DE.wheels(v, DIG));
         const L = turnLevers(a.item.events, N, DIG);
-        for (let c = 0; c < N; c++) for (let k = 0; k < DIG; k++) { wheels[c][k].setDigit(shown[c][k]); levers[c][k].set(L[c][k] * (1 - a.u)); }
+        if (a.item !== flashFrom) { flashFrom = a.item; flash = flash || L.map(w => w.map(() => 0)); for (let c = 0; c < N; c++) for (let k = 0; k < DIG; k++) if (L[c][k]) flash[c][k] = 1; }
+        for (let c = 0; c < N; c++) for (let k = 0; k < DIG; k++) { wheels[c][k].setDigit(shown[c][k]); levers[c][k].set(flash[c][k]); }
       } else {
         const P = turnPose(a.item.events, columnsBefore(a.item.events, eng), DIG, a.u);
         shown = P.d.map(w => w.map(x => Math.round(x) % 10));
@@ -1165,7 +1202,7 @@ registerTab(3, (() => {
       live = a.u < 1;
     } else {
       shown = eng.v.map(v => DE.wheels(v, DIG));
-      for (let c = 0; c < N; c++) for (let k = 0; k < DIG; k++) { wheels[c][k].setDigit(shown[c][k]); levers[c][k].set(eng.levers[c].includes(k) ? 1 : 0); }
+      for (let c = 0; c < N; c++) for (let k = 0; k < DIG; k++) { wheels[c][k].setDigit(shown[c][k]); levers[c][k].set(Math.max(eng.levers[c].includes(k) ? 1 : 0, flash ? flash[c][k] : 0)); }
       crank.rotation.x = -crankTurns * Math.PI * 2;
       hammer.position.y = 1.12;
     }
@@ -1175,20 +1212,22 @@ registerTab(3, (() => {
   }
   // ---- the printer: each cycle's column 1, on paper and pressed into the mould
   function printSettings(T) {
-    const p = T.preset, dec = T.log ? T.log.decimals : 0;
+    const p = T.preset;
     if (!T.pr) T.pr = { digits: T.log ? T.log.print : p.print || 16, cols: 2, blank: 5 };
-    return { point: T.log ? T.log.point : p.point || 0, digits: T.pr.digits, decimals: Math.min(dec, T.pr.digits - 1), cols: T.pr.cols, blank: T.pr.blank };
+    const sp = DE.printSpec({ point: T.log ? T.log.point : p.point || 0, decimals: T.log ? T.log.decimals : 0 }, T.pr.digits);
+    return { point: sp.point, digits: sp.print, decimals: sp.decimals, cols: T.pr.cols, blank: T.pr.blank };
   }
   function addPrint(T, value, x) {
     const st = printSettings(T);
-    const text = DE.printWindow(value, st.point, st.digits, st.decimals);
+    const { text, clipped } = DE.printLine(value, { point: st.point, print: st.digits, decimals: st.decimals });
     let bad = false;
     if (T.log) {
       const want = DE.printWindow(T.log.trueLog(x) + T.log.half, st.point, st.digits, st.decimals);
       bad = want !== text;
       if (bad && T.firstBad == null) T.firstBad = x;
     }
-    T.prints.push({ x, text, bad });
+    T.prints.push({ x, value, text, bad, clipped });
+    T.printCount = (T.printCount || 0) + 1;
     if (T.prints.length > 2000) T.prints.splice(0, T.prints.length - 2000);
   }
   function pageLines(T) {
@@ -1201,17 +1240,17 @@ registerTab(3, (() => {
   function renderPaper(T) {
     if (!els) return;
     const { st, ROWS, slots } = pageLines(T);
-    const key = st.digits + '|' + st.cols + '|' + st.blank + '|' + T.prints.length + '|' + T.preset.id;
+    const key = st.digits + '|' + st.cols + '|' + st.blank + '|' + T.printCount + '|' + T.preset.id;
     if (key === lastPaper) return; lastPaper = key;
-    const cells = slots.map(q => q ? `<span class="${q.bad ? 'bad' : ''}" title="x = ${q.x}${q.bad ? ' · the true log prints differently' : ''}">${q.text.replace(/ /g, '&nbsp;')}</span>` : '<span>&nbsp;</span>').join('');
+    const cells = slots.map(q => q ? `<span class="${q.bad ? 'bad' : ''}${q.clipped ? ' clip' : ''}" title="x = ${q.x}${q.bad ? ' · the true log prints differently' : ''}${q.clipped ? ' · the top figures did not fit the printed digits' : ''}">${q.text.replace(/ /g, '&nbsp;')}</span>` : '<span>&nbsp;</span>').join('');
     for (const box of [els.paper, els.mould]) { box.style.gridTemplateRows = `repeat(${ROWS}, 1.35em)`; box.style.gridTemplateColumns = `repeat(${st.cols}, max-content)`; box.innerHTML = cells || '<span class="empty">nothing printed yet</span>'; }
     if (T.log) {
       els.log.style.display = '';
-      const x = T.x0 + BigInt(T.eng.cycle);
-      const err = DE.tableValue(T.eng) - (T.log.trueLog(x) + T.log.half);       // in units of 10^-(guard+decimals)
-      const unit = 10n ** BigInt(T.log.point - 0);                                // one unit of the last printed decimal
-      const e = Number(err) / Number(unit);
-      els.logFirst.textContent = T.firstBad == null ? `none yet (x up to ${T.x0 + BigInt(Math.max(0, T.eng.cycle - 1))})` : `x = ${T.firstBad}, after ${T.firstBad - T.x0} steps`;
+      // both readouts are about the newest printed line: its value against the true log at its own x
+      const q = T.prints[T.prints.length - 1];
+      const err = q.value - (T.log.trueLog(q.x) + T.log.half);                  // in units of 10^-(guard+decimals)
+      const e = Number(err) / Number(10n ** BigInt(T.log.point));                 // in units of the last printed decimal
+      els.logFirst.textContent = T.firstBad == null ? `none yet (x up to ${q.x})` : `x = ${T.firstBad}, after ${T.firstBad - T.x0} steps`;
       els.logErr.textContent = `${e === 0 ? '0' : e.toExponential(2)} of the last printed decimal`;
       els.logErr.className = Math.abs(e) >= 0.5 ? 'bad' : '';
     } else els.log.style.display = 'none';
@@ -1226,7 +1265,7 @@ registerTab(3, (() => {
         <div class="panel-head" style="border-top:1px solid var(--edge)"><h2>The printer</h2><span class="badge" id="nprint"></span></div>
         <div class="panel-body">
           <div class="row small">
-            <label>Digits <select id="prDigits">${Array.from({ length: 13 }, (_, i) => `<option>${i + 4}</option>`).join('')}</select></label>
+            <label>Digits <select id="prDigits">${Array.from({ length: 21 }, (_, i) => `<option>${i + 4}</option>`).join('')}</select></label>
             <label>Columns <select id="prCols"><option>1</option><option>2</option><option>3</option></select></label>
             <label>Blank every <select id="prBlank"><option value="0">never</option><option>3</option><option>5</option><option>10</option></select></label>
           </div>
@@ -1241,7 +1280,7 @@ registerTab(3, (() => {
       lastRead = ''; lastPaper = '';
       const st = printSettings(T);
       side.querySelector('#prDigits').value = st.digits; side.querySelector('#prCols').value = st.cols; side.querySelector('#prBlank').value = st.blank;
-      side.querySelector('#prDigits').addEventListener('change', e => { T.pr.digits = +e.target.value; reprint(T); });
+      side.querySelector('#prDigits').addEventListener('change', e => { T.pr.digits = +e.target.value; reprint(T); syncPrinterControls(T); });
       side.querySelector('#prCols').addEventListener('change', e => { T.pr.cols = +e.target.value; lastPaper = ''; });
       side.querySelector('#prBlank').addEventListener('change', e => { T.pr.blank = +e.target.value; lastPaper = ''; });
       unhover = hoverTip(el, stage, () => wheels.flat().map(w => w.body), ({ c, k }) => `column ${c + 1}, wheel ${k + 1} (10^${k}): ${shown[c] ? shown[c][k] : ''}`);
@@ -1250,7 +1289,7 @@ registerTab(3, (() => {
     shot() { stage.setView(new THREE.Vector3(-0.55, 1.2, 4.85), new THREE.Vector3(-0.04, 0.88, 0)); },
     resize(w, h) { stage && stage.resize(w, h); },
     onReset(T) {
-      crankTurns = 0; T.prints = []; T.firstBad = null; T.pr = null; lastPaper = '';
+      crankTurns = 0; T.prints = []; T.printCount = 0; T.firstBad = null; T.pr = null; lastPaper = ''; flash = null;
       addPrint(T, DE.tableValue(T.eng), T.x0);   // the first line is the value the engine was set up with
       syncPrinterControls(T);
     },
@@ -1261,7 +1300,7 @@ registerTab(3, (() => {
     },
     frame(dt, a, T) {
       if (!stage) return;
-      const live = pose(T, a);
+      const live = pose(T, a, dt);
       stage.render();
       const txt = shown.map((w, c) => {
         const v = w.reduceRight((acc, d) => acc * 10n + BigInt(d), 0n);
@@ -1269,7 +1308,7 @@ registerTab(3, (() => {
       }).join('');
       if (els && txt !== lastRead) { els.cols.innerHTML = txt; lastRead = txt; }
       renderPaper(T);
-      if (els) els.n.textContent = `${T.prints.length} line${T.prints.length === 1 ? '' : 's'}`;
+      if (els) els.n.textContent = `${T.printCount} line${T.printCount === 1 ? '' : 's'}`;
       const ph = a && live ? a.item.phase : T.eng.phase;
       $('hud').textContent = (a && live ? '' : 'Next: ') + STEP_NAME[ph];
     },
@@ -1281,7 +1320,7 @@ registerTab(3, (() => {
     for (const q of T.prints) {
       const v = T.history.find(h => h.x === q.x);
       if (!v) continue;
-      q.text = DE.printWindow(v.v, st.point, st.digits, st.decimals);
+      Object.assign(q, DE.printLine(v.v, { point: st.point, print: st.digits, decimals: st.decimals }));
       if (T.log) { q.bad = q.text !== DE.printWindow(T.log.trueLog(q.x) + T.log.half, st.point, st.digits, st.decimals); if (q.bad && T.firstBad == null) T.firstBad = q.x; }
     }
     lastPaper = '';
@@ -1298,7 +1337,7 @@ for (const n of [1, 2, 3]) setPreset(n, (params.get('v') == n && params.get('pre
 showSpeed();
 setTab(clamp(+params.get('v') || 1, 1, 3));
 window.__de = {
-  get tab() { return cur; }, tabs, DE,
+  get tab() { return cur; }, tabs, DE, leverFlash: () => window.__de3 ? window.__de3.leverFlash() : 0,
   turn(n = 1) { for (let i = 0; i < n; i++) doTurn(0.0001); tabs[cur].anim.snap(); return this.state(); },
   setPreset(id) { setPreset(cur, id); return this.state(); },
   setTab,
