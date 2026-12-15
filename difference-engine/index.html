@@ -12,7 +12,7 @@
 <meta property="og:title" content="Difference Engine">
 <meta property="og:url" content="https://neoneye.github.io/vibe-coding-lab/difference-engine/">
 <meta property="og:description" content="Turn the handle of Babbage&#x27;s difference engines: the method of differences, the 1832 brass fragment, and Engine No. 2 printing its tables, to 31 digits.">
-<meta property="og:image" content="https://neoneye.github.io/vibe-coding-lab/difference-engine/screenshot1.jpg?v=46548536">
+<meta property="og:image" content="https://neoneye.github.io/vibe-coding-lab/difference-engine/screenshot1.jpg?v=18b8bfb1">
 <meta property="og:image:width" content="1600">
 <meta property="og:image:height" content="1000">
 <meta property="og:image:alt" content="Screenshot of Difference Engine">
@@ -704,8 +704,7 @@ DETests.add('printWindow', () => {
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 // ============================================================ app: tabs, controls, the animation queue
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -959,6 +958,72 @@ registerTab(1, (() => {
 
 // ============================================================ shared 3D: renderer, materials, figure wheels, carry levers
 let R3 = null;
+// What the metal reflects. Polished metal has no colour of its own to show, only its surroundings: bright panels with
+// dark gaps between them give it the hard light and dark of a photographed machine.
+function studio() {
+  const s = new THREE.Scene();
+  const panel = (w, h, x, y, z, r, g, b) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(r, g, b), side: THREE.DoubleSide })); m.position.set(x, y, z); m.lookAt(0, 0, 0); s.add(m); };
+  s.add(new THREE.Mesh(new THREE.BoxGeometry(24, 16, 24), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.075, 0.06, 0.048), side: THREE.BackSide })));
+  panel(3.2, 9, -7, 3, 6, 7, 6.4, 5.4);        // tall window, front left
+  panel(1.1, 9, -3.2, 3, 9, 3.2, 2.9, 2.4);    // its second, narrower light
+  panel(1.6, 8, 8, 2.5, 5, 5, 4.7, 4.3);       // strip, front right
+  panel(7, 2.2, 0.5, 8, 2.5, 6.5, 6, 5.2);     // softbox overhead
+  panel(6, 1, 0, 7.5, -4, 4, 3.8, 3.5);        // and a strip behind it
+  panel(2, 7, -8, 3, -6, 3.5, 3.5, 3.7);       // two behind the machine, for the rims and the view from the back
+  panel(1.6, 7, 6, 3, -8, 4.5, 4.2, 3.6);
+  panel(14, 14, 0, -7.5, 0, 0.16, 0.11, 0.06); // light thrown back by the bench
+  return s;
+}
+// Machined metal. Wheels, hubs and rods were turned on a lathe, so fine grooves run round the part's own axis and draw
+// every reflection out across them: the fan of light on a turned disc. A plate is drawn: its grain runs straight.
+// Tarnish gathers in patches, and no two wheels have quite the same colour.
+function metal({ tarnish = 0.5, grain = 0.75, ...o }, drawn = false) {
+  const m = new THREE.MeshPhysicalMaterial({ metalness: 1, anisotropy: grain, ...o });
+  m.userData.tarnish = { value: tarnish };
+  if (drawn) m.defines.DRAWN = 1;
+  m.onBeforeCompile = sh => {
+    sh.uniforms.uTarnish = m.userData.tarnish;
+    const VARY = 'varying vec3 vMAxis, vMRad, vMLong, vMPos; varying float vMSeed;\n';
+    sh.vertexShader = 'attribute float seed;\n' + VARY + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      mat3 mB = mat3(modelViewMatrix);
+      #ifdef USE_INSTANCING
+        mB = mB * mat3(instanceMatrix);
+      #endif
+      vMAxis = mB[1]; vMLong = mB[0]; vMRad = mB * vec3(position.x, 0.0, position.z);
+      vMPos = vec3(position.x, position.y * length(mB[1]), position.z); vMSeed = seed;`);
+    sh.fragmentShader = VARY + `uniform float uTarnish;
+      float mHash(vec3 p) { p = fract(p * 0.3183099 + vec3(0.71, 0.113, 0.419)); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+      float mNoise(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(mix(mHash(i), mHash(i + vec3(1, 0, 0)), f.x), mix(mHash(i + vec3(0, 1, 0)), mHash(i + vec3(1, 1, 0)), f.x), f.y),
+                   mix(mix(mHash(i + vec3(0, 0, 1)), mHash(i + vec3(1, 0, 1)), f.x), mix(mHash(i + vec3(0, 1, 1)), mHash(i + vec3(1, 1, 1)), f.x), f.y), f.z); }
+      // one set of grooves; it fades out before it is too fine for the pixels
+      float mGroove(float s, float px, float pitch, float k) { return (mNoise(vec3(s / pitch, k, vMSeed * 37.0)) - 0.5) * (1.0 - smoothstep(0.3, 0.8, px / pitch)); }
+      ` + sh.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      {
+        vec3 ax = normalize(vMAxis), along = cross(ax, vMRad);
+        float rad = length(along), pr = fwidth(rad), py = fwidth(vMPos.y), pz = fwidth(vMPos.z);
+        bool face = abs(dot(normal, ax)) > 0.7;
+        float s = face ? rad : vMPos.y, px = face ? pr : py;
+        #ifdef DRAWN
+          along = normalize(vMLong); if (face) { s = vMPos.z; px = pz; }
+        #else
+          along = rad > 1e-5 ? along / rad : normalize(vMLong);
+        #endif
+        vec3 across = cross(along, normal); float l = length(across);
+        across = l > 0.05 ? across / l : ax;
+        along = normalize(cross(normal, across));
+        float g = mGroove(s, px, 0.0004, 9.0);
+        g = face ? g + mGroove(s, px, 0.0035, 1.0) * 0.5 + mGroove(s, px, 0.0012, 5.0) * 0.8 : g * 0.5;   // a rod is finished smoother than a disc
+        normal = normalize(normal + across * g * 0.16);
+        tbn = mat3(across, along, normal);
+        vec3 q = vMPos * 34.0 + vMSeed * 61.0;
+        float patchy = smoothstep(0.42, 0.78, mNoise(q) * 0.6 + mNoise(q * 2.7) * 0.28 + mNoise(q * 7.0) * 0.12) * uTarnish;
+        diffuseColor.rgb *= (1.0 + g * 0.22) * mix(vec3(1.0), vec3(0.94, 0.86, 0.74), vMSeed * uTarnish) * mix(vec3(1.0), vec3(0.56, 0.43, 0.32), patchy);
+        roughnessFactor = clamp(roughnessFactor + patchy * 0.2 + g * 0.06, 0.05, 1.0);
+      }`);
+  };
+  return m;
+}
 function three() {
   if (R3) return R3;
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
@@ -966,17 +1031,17 @@ function three() {
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  const env = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+  const env = new THREE.PMREMGenerator(renderer).fromScene(studio(), 0.008, 0.1, 60).texture;
   const mats = {
-    brass: new THREE.MeshStandardMaterial({ color: 0xc9994f, metalness: 0.9, roughness: 0.34 }),
-    plate: new THREE.MeshStandardMaterial({ color: 0x9c7638, metalness: 0.85, roughness: 0.5 }),
-    brassDark: new THREE.MeshStandardMaterial({ color: 0x8a6436, metalness: 0.85, roughness: 0.45 }),
-    bronze: new THREE.MeshStandardMaterial({ color: 0x94703f, metalness: 0.9, roughness: 0.4 }),
-    red: new THREE.MeshStandardMaterial({ color: 0xb0603a, metalness: 0.88, roughness: 0.38 }),   // the wheels that do the adding, tinted copper
-    steel: new THREE.MeshStandardMaterial({ color: 0xb7c0c8, metalness: 0.95, roughness: 0.28 }),
-    steelDark: new THREE.MeshStandardMaterial({ color: 0x6d757c, metalness: 0.9, roughness: 0.4 }),
-    claw: new THREE.MeshStandardMaterial({ color: 0xb7c0c8, metalness: 0.55, roughness: 0.4 }),
-    wedge: new THREE.MeshStandardMaterial({ color: 0x3f7fa8, metalness: 0.5, roughness: 0.4 }),   // blued steel
+    brass: metal({ color: 0xdfae5e, roughness: 0.27 }),
+    plate: metal({ color: 0x9c7236, roughness: 0.36, tarnish: 0.3 }, true),
+    brassDark: metal({ color: 0xb07f42, roughness: 0.36, tarnish: 0.8 }),
+    bronze: metal({ color: 0xc08a4c, roughness: 0.31 }),
+    red: metal({ color: 0xd27a50, roughness: 0.29 }),   // the wheels that do the adding, tinted copper
+    steel: metal({ color: 0xa3a9b0, roughness: 0.25, tarnish: 0.2 }),
+    steelDark: metal({ color: 0x828a92, roughness: 0.33, tarnish: 0.25 }),
+    claw: metal({ color: 0xaab0b6, metalness: 0.7, roughness: 0.36, tarnish: 0 }),
+    wedge: metal({ color: 0x4a90c0, metalness: 0.75, roughness: 0.32, tarnish: 0 }),   // blued steel
     wood: new THREE.MeshStandardMaterial({ color: 0x4a2f1b, metalness: 0, roughness: 0.7 }),
     leverOn: new THREE.MeshStandardMaterial({ color: 0xffb02e, metalness: 0.3, roughness: 0.35, emissive: 0xff7a00, emissiveIntensity: 1.2 }),
   };
@@ -988,21 +1053,30 @@ function three() {
 function makeBarrelTexture(dir, cellAspect, sets) {
   const H = 160, cw = Math.round(H * cellAspect), W = cw * 10, c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d');
-  const grad = g.createLinearGradient(0, 0, 0, H);
-  grad.addColorStop(0, '#c9a158'); grad.addColorStop(0.5, '#f0d391'); grad.addColorStop(1, '#c9a158');
-  g.fillStyle = grad; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
   g.fillStyle = '#171006'; g.font = `600 ${Math.min(H * 0.92, cw * 1.5)}px "Times New Roman", Times, serif`; g.textAlign = 'center'; g.textBaseline = 'middle';   // Georgia's figures hang below the line
   for (let d = 0; d <= 10; d++) g.fillText(String(d % 10), (dir < 0 ? d : 10 - d) * cw, H * 0.53);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.wrapS = THREE.RepeatWrapping; t.repeat.x = sets;
   return t;
 }
+// The figures are cut into the metal and filled with black wax, which does not shine: where the map is dark there is no metal.
+function barrelMetal(dir, cellAspect, sets) {
+  const m = metal({ color: 0xe9c070, roughness: 0.4, tarnish: 0.25, map: makeBarrelTexture(dir, cellAspect, sets) }), cut = m.onBeforeCompile;
+  m.onBeforeCompile = sh => {
+    cut(sh);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+      { float wax = 1.0 - smoothstep(0.15, 0.7, texture2D(map, vMapUv).g); metalnessFactor *= 1.0 - wax; roughnessFactor = mix(roughnessFactor, 0.85, wax); }`);
+  };
+  m.customProgramCacheKey = () => 'barrel';
+  return m;
+}
 // ---- geometry. Every part turns about a vertical axis; a direction φ is measured from the front (+z) toward the right (+x).
 const TAU = Math.PI * 2, DEG = Math.PI / 180;
 const polar = (r, a) => [r * Math.sin(a), r * Math.cos(a)];
-function slab(shape, h) {   // an outline in the (x, z) plane, h thick, centred on y = 0
-  const g = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false, curveSegments: 20 });
-  g.rotateX(Math.PI / 2); g.translate(0, h / 2, 0);
-  return g;
+function slab(shape, h, b = Math.min(0.0006, h * 0.14)) {   // an outline in the (x, z) plane, h thick, centred on y = 0, its edges broken by b
+  const g = new THREE.ExtrudeGeometry(shape, { depth: h - 2 * b, bevelEnabled: true, bevelThickness: b, bevelSize: b, bevelOffset: -b, bevelSegments: 1, curveSegments: 20 });
+  g.rotateX(Math.PI / 2); g.translate(0, h / 2 - b, 0);
+  return toCreasedNormals(g, 0.35);   // round where it is round, sharp at teeth and edges
 }
 // A spur gear of N teeth, pitch radius r, one tooth centred at φ = 0. from/to (radians) keep only an arc of it: a sector.
 function gearGeo({ N, r, h, bore = 0, holes = 0, from = null, to = null, hub = 0, plain = false }) {
@@ -1033,7 +1107,7 @@ function ratchetGeo(N, r, h, dir) {
   }
   s.closePath(); return slab(s, h);
 }
-const box = (w, h, d, x = 0, y = 0, z = 0, rot = 0) => { const g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); if (rot) g.rotateY(rot); return g; };
+const box = (w, h, d, x = 0, y = 0, z = 0, rot = 0) => { const o = new THREE.Shape([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => new THREE.Vector2(i * w / 2, j * d / 2))), g = slab(o, h, Math.min(0.0006, w * 0.14, h * 0.14, d * 0.14)); g.translate(x, y, z); if (rot) g.rotateY(rot); return g; };
 const cyl = (r, h, y = 0, seg = 18) => { const g = new THREE.CylinderGeometry(r, r, h, seg); g.translate(0, y, 0); return g; };
 const merge = list => mergeGeometries(list.map(g => { const q = g.index ? g.toNonIndexed() : g; q.clearGroups(); return q; }));
 function bevelGeo(N, r, h) {   // a bevel gear: a spur gear drawn in toward its top
@@ -1050,6 +1124,7 @@ class Parts {
     m.castShadow = cast; m.receiveShadow = cast; m.frustumCulled = false; m.count = 0;
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3).fill(1), 3);
+    this.seed = new THREE.InstancedBufferAttribute(new Float32Array(n), 1); geo.setAttribute('seed', this.seed);   // makes each copy's metal its own
     m.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5);
     m.userData = { name, what, owner: this };
     this.a = m.instanceMatrix.array; this.col = m.instanceColor.array;
@@ -1070,7 +1145,7 @@ class Parts {
     if (e !== q) { this.a.copyWithin(q * 16, e * 16, e * 16 + 16); this.id[q] = j; this.slot[j] = q; this.paint(q, this.tints[j]); }
     this.slot[i] = -1; this.mesh.instanceMatrix.needsUpdate = true;
   }
-  paint(q, col) { this.col[q * 3] = col.r; this.col[q * 3 + 1] = col.g; this.col[q * 3 + 2] = col.b; this.mesh.instanceColor.needsUpdate = true; }
+  paint(q, col) { this.seed.array[q] = (this.id[q] * 0.618034 + 0.31) % 1; this.seed.needsUpdate = true; this.col[q * 3] = col.r; this.col[q * 3 + 1] = col.g; this.col[q * 3 + 2] = col.b; this.mesh.instanceColor.needsUpdate = true; }
   tint(i, col) { if (this.tints[i] === col) return; this.tints[i] = col; if (this.slot[i] >= 0) this.paint(this.slot[i], col); }
 }
 function labelPlane(text, w, h, color = '#f1c75b') {
@@ -1228,7 +1303,7 @@ registerTab(2, (() => {
     front: { label: 'Whole machine', tiers: D, pos: [0.25, 0.56, 1.78], at: [0, 0.325, 0], fit: 0.74 },
     close: { label: 'Two digits, close up', tiers: 2, pos: [0.18, 0.62, 0.74], at: [0.0, 0.165, -0.02], fit: 0.6 },
     above: { label: 'From above', tiers: 1, pos: [0, 1.0, 0.14], at: [0, 0.13, -0.04], fit: 0.56, light: 0.62 },
-    shot: { tiers: D, pos: [0.3, 0.7, 1.5], at: [0, 0.335, 0], fit: 0.74 },
+    shot: { tiers: D, pos: [0.3, 0.7, 1.6], at: [0, 0.315, 0], fit: 0.74 },
     back: { label: 'From behind', tiers: D, pos: [-0.5, 0.6, -1.45], at: [0, 0.35, -0.05], fit: 0.74 },
   };
   function build() {
@@ -1265,8 +1340,8 @@ registerTab(2, (() => {
     G.figure = part(gearBody, mats.brass, 3 * D, 'Figure wheel', 'one digit of the number: ten figures round its barrel, 36° and four teeth for each');
     const bh = 0.028, by = 0.0325;
     const aspect = (TAU * RB / 10) / bh;
-    G.barrel = [-1, 1].map(dir => part(new THREE.CylinderGeometry(RB, RB, bh, 60, 1, true).translate(0, by, 0), new THREE.MeshStandardMaterial({ map: makeBarrelTexture(dir, aspect, 1), metalness: 0.35, roughness: 0.5 }), 3 * D, 'Figure wheel', 'one digit of the number: ten figures round its barrel, 36° and four teeth for each'));
-    const ring = new THREE.Shape(); ring.absarc(0, 0, RB, 0, TAU); const inner = new THREE.Path(); inner.absarc(0, 0, RB * 0.84, 0, TAU, true); ring.holes.push(inner);
+    G.barrel = [-1, 1].map(dir => part(new THREE.CylinderGeometry(RB, RB, bh, 60, 1, true).translate(0, by, 0), barrelMetal(dir, aspect, 1), 3 * D, 'Figure wheel', 'one digit of the number: ten figures round its barrel, 36° and four teeth for each'));
+    const ring = new THREE.Shape(); ring.absarc(0, 0, RB - 0.0005, 0, TAU); const inner = new THREE.Path(); inner.absarc(0, 0, RB * 0.84, 0, TAU, true); ring.holes.push(inner);
     G.core = part(merge([slab(ring, bh).translate(0, by, 0), cyl(0.012, bh, by), box(RB * 1.7, 0.004, 0.008, 0, by - 0.01), box(0.008, 0.004, RB * 1.7, 0, by - 0.01)]), mats.brassDark, 3 * D, 'Figure wheel', 'the barrel that carries the figures');
     G.thumb = part(box(0.005, 0.006, 0.012, 0, by + bh / 2 - 0.003, RB + 0.005), mats.steel, 2 * D, 'Thumb', 'as the wheel passes from 9 to 0 it trips the hook, and the claw above drops back one tooth');
     G.index = part(merge([cyl(RB * 1.02, 0.008, 0.0125, 48)]), mats.brassDark, 3 * D, 'Index plate', 'stands still; its mark shows which figure counts');
@@ -1284,7 +1359,7 @@ registerTab(2, (() => {
     const crown = []; for (let i = 0; i < N; i += 1) crown.push(box(0.0045, 0.005, 0.007, 0, -0.0055, 0.062, i * TAU / N));
     G.unbolt = part(merge([gearGeo({ N, r: R, h: 0.0065, bore: 0.0062, holes: 6, hub: 0.018 }), cyl(0.013, 0.010, 0)]), mats.bronze, 3 * D, 'Unbolting wheel', 'geared to the figure wheel in front, so it stands at the same digit; its wedge draws the bolt after that many steps');
     G.wedge = part(merge([box(0.013, 0.006, 0.009, 0, 0.005, 0.047), box(0.006, 0.011, 0.009, 0.0035, 0.0075, 0.047)]), mats.wedge, 3 * D, 'Unbolting wedge', 'its place round the wheel is the digit: when the bolt reaches it, the bolt is drawn and the adding stops');
-    G.adder = part(merge([gearGeo({ N, r: R, h: 0.0065, bore: 0.0062, holes: 5, hub: 0.016 }), cyl(0.013, 0.010, 0.001), ...crown]), mats.red.clone(), 2 * D, 'Adding wheel', 'turned by the bolt as long as the bolt is in its lower teeth; it gears with the next column\'s wheel and so adds to it');
+    G.adder = part(merge([gearGeo({ N, r: R, h: 0.0065, bore: 0.0062, holes: 5, hub: 0.016 }), cyl(0.013, 0.010, 0.001), ...crown]), metal({ color: 0xd27a50, roughness: 0.29 }), 2 * D, 'Adding wheel', 'turned by the bolt as long as the bolt is in its lower teeth; it gears with the next column\'s wheel and so adds to it');
     G.bolt = part(merge([cyl(0.0105, 0.006, 0), box(0.009, 0.0045, 0.07, 0, 0, 0.035), box(0.0035, 0.010, 0.006, 0, 0.006, 0.062), box(0.004, 0.007, 0.005, 0, -0.0045, 0.047), box(0.013, 0.006, 0.006, 0, 0, 0.071)]), mats.steel, 2 * D, 'Bolt', 'goes round with the adding axis; up, its tooth drives the adding wheel, down, it passes under it');
     G.shooter = part(merge([cyl(0.009, 0.006, 0), box(0.007, 0.0045, 0.046, 0, 0, 0.023)]), mats.steelDark, 2 * D, 'Bolting finger', 'pushes the bolt up again, unless the figure is 0 and there is nothing to add');
     // everything that never moves is placed by layout(), as it depends on how many wheels the view shows
@@ -1473,7 +1548,7 @@ registerTab(3, (() => {
     const nibsIn = [0, 1, 2, 3].map(i => box(0.005, 0.02, 0.009, 0, 0.012, RB - 0.0085, i * Math.PI / 2));
     G.figure = part(merge([gearGeo({ N: NT, r: R, h: 0.009, bore: RB - 0.005, plain: true }), slab(ring, 0.0225).translate(0, 0.0157, 0), ...nibsIn]), mats.brass, N * DIG, ...FIG);
     const aspect = (TAU * RB / 40) / 0.0215;
-    G.barrel = [1, -1].map(dir => part(new THREE.CylinderGeometry(RB + 0.0002, RB + 0.0002, 0.0215, 72, 1, true).translate(0, 0.0155, 0), new THREE.MeshStandardMaterial({ map: makeBarrelTexture(dir, aspect, 4), metalness: 0.35, roughness: 0.5 }), N * DIG, ...FIG));
+    G.barrel = [1, -1].map(dir => part(new THREE.CylinderGeometry(RB + 0.0002, RB + 0.0002, 0.0215, 72, 1, true).translate(0, 0.0155, 0), barrelMetal(dir, aspect, 4), N * DIG, ...FIG));
     G.nibs = part(merge([0, 1, 2, 3].map(i => box(0.0045, 0.006, 0.006, 0, 0.0085, RB + 0.0025, i * Math.PI / 2))), mats.brassDark, N * DIG, 'Outer nib', 'pushes the warning limb of the carry lever aside as the wheel passes from 9 to 0');
     G.arm = part(merge([cyl(0.012, 0.007), box(0.007, 0.005, 2 * (RB - 0.0065)), box(2 * (RB - 0.0065), 0.005, 0.007)]), mats.steel, N * DIG, 'Drive arms', 'fixed on the figure axis; lowered, they catch the nibs inside the wheel and bring it back to zero');
     // the reading line: a thin wire on each side of the figure that counts

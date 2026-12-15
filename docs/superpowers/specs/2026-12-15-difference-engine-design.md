@@ -146,3 +146,10 @@ The owner found the 3D models hard to follow because they showed no gears. This 
 - **Engine No. 2.** Source: the Science Museum's technical description on ed-thelen.org. 40-tooth figure wheels with four runs of 0 to 9, sectors between columns with three lift positions, drive arms and nibs, carry levers (unwarned, warned, carried), 30 carry arms at 22.5 degrees with one double gap (two turns a carry), locks, racks, bevel drive, cam stack, 4 to 1 reduction. At rest after steps 1 and 3 the giving columns really stand at 0.
 - **Kinematics** are pure functions in the shared core (`MECH`), tested for continuity and for wheel plus sector always holding the digit.
 - **Views:** whole machine, two digits close up, from above, the carry (No. 2), from behind; parts named on request and on hover.
+
+## Revision: real brass (2026-12-15)
+
+The metal read as tan plastic. It is now a `metal()` material (MeshPhysicalMaterial plus a shader patch), after a photo of
+an Engine No. 2 wheel at the Computer History Museum: anisotropic lathe grooves round each part's own axis (straight grain on
+plates), patchy tarnish with a per-copy `seed`, chamfered edges from `slab()`, and a `studio()` environment of bright panels
+with dark gaps. The figures on the barrels are black wax in full metal. Grooves fade out before they alias, and are weaker on rods.
