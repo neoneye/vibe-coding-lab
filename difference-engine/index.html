@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Difference Engine</title>
+</head>
+<body>
+<script id="shared-code">
+// ============================================================ test harness
+const DETests = {
+  cases: [],
+  add(name, fn) { this.cases.push([name, fn]); },
+  run() {
+    let pass = 0, fail = 0;
+    for (const [name, fn] of this.cases) {
+      try { fn(); pass++; console.log('ok   ' + name); }
+      catch (e) { fail++; console.log('FAIL ' + name + ': ' + e.message); }
+    }
+    console.log(`${pass} passed, ${fail} failed`);
+    return fail === 0;
+  },
+};
+function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
+function assertEq(a, b, m) { if (a !== b) throw new Error(`${m || 'not equal'}: ${a} vs ${b}`); }
+
+// ============================================================ the adding core
+// A column is a stack of decimal figure wheels; Babbage's column 1 (index 0) holds the table, each column adds
+// into the one before it. Values are BigInt, kept modulo 10^digits as the wheels hold them: a negative number is
+// its ten's complement. digits null means an unbounded column (the paper method, tab 1).
+const DE = (() => {
+  const P10 = d => 10n ** BigInt(d);
+  const encode = (v, d) => { if (d == null) return v; const m = P10(d); return ((v % m) + m) % m; };
+  // the top half of the range reads as negative: -1 is all nines
+  const signed = (v, d) => d == null ? v : (v >= P10(d) / 2n ? v - P10(d) : v);
+  function wheels(v, d) {
+    const out = new Array(d);
+    for (let k = 0; k < d; k++) { out[k] = Number(v % 10n); v /= 10n; }
+    return out;
+  }
+  function fromWheels(w) { let v = 0n; for (let k = w.length - 1; k >= 0; k--) v = v * 10n + BigInt(w[k]); return v; }
+
+  function makeEngine({ cols, digits, schedule }) {
+    return { v: new Array(cols).fill(0n), digits, schedule, phase: 0, cycle: 0, levers: Array.from({ length: cols }, () => []) };
+  }
+  // Add column `from` into column `to`, wheel by wheel with no carry: a wheel that passes 9 to 0 sets its lever.
+  function addInto(eng, to, from) {
+    const d = eng.digits, beforeV = eng.v[to], addendV = eng.v[from];
+    if (d == null) {
+      eng.v[to] = beforeV + addendV;
+      return { kind: 'add', to, from, beforeV, addendV, afterV: eng.v[to], levers: [] };
+    }
+    const a = wheels(beforeV, d), b = wheels(addendV, d), after = new Array(d), levers = [];
+    for (let k = 0; k < d; k++) { const s = a[k] + b[k]; after[k] = s % 10; if (s >= 10) levers.push(k); }
+    eng.v[to] = fromWheels(after);
+    eng.levers[to] = levers;
+    return { kind: 'add', to, from, before: a, addend: b, after, levers, beforeV, addendV, afterV: eng.v[to] };
+  }
+  // Carry: each set lever moves the wheel above it on by one, from the units up; a wheel that rolls 9 to 0 that
+  // way sets its own lever, so a carry ripples. A carry out of the top wheel is lost.
+  function carry(eng, col) {
+    const d = eng.digits, seq = [];
+    let overflow = false;
+    if (d == null) return { kind: 'carry', col, seq, overflow };
+    const w = wheels(eng.v[col], d), lv = new Uint8Array(d);
+    for (const k of eng.levers[col]) lv[k] = 1;
+    for (let k = 0; k < d; k++) {
+      if (!lv[k]) continue;
+      if (k + 1 >= d) { overflow = true; continue; }
+      const before = w[k + 1];
+      w[k + 1] = (before + 1) % 10;
+      if (w[k + 1] === 0) lv[k + 1] = 1;
+      seq.push({ k: k + 1, before, after: w[k + 1] });
+    }
+    eng.v[col] = fromWheels(w);
+    eng.levers[col] = [];
+    return { kind: 'carry', col, seq, overflow };
+  }
+  // One turn of the handle.
+  //  sequential (paper): every column adds into the one before it, using the old values.
+  //  fragment (1832, reconstructed): column 2 into 1, carry, then column 3 into 2, carry.
+  //  no2 (Engine No. 2): four turns a cycle: even into odd, carry odd, odd into even (and print column 1), carry even.
+  function turn(eng) {
+    const n = eng.v.length, events = [];
+    if (eng.schedule === 'sequential') {
+      for (let i = 0; i < n - 1; i++) events.push(addInto(eng, i, i + 1));
+      eng.cycle++;
+      return { phase: 0, events };
+    }
+    if (eng.schedule === 'fragment') {
+      for (let i = 0; i < n - 1; i++) { events.push(addInto(eng, i, i + 1)); events.push(carry(eng, i)); }
+      eng.cycle++;
+      return { phase: 0, events };
+    }
+    const p = eng.phase;
+    if (p === 0) for (let i = 0; i < n - 1; i += 2) events.push(addInto(eng, i, i + 1));
+    else if (p === 1) for (let i = 0; i < n; i += 2) events.push(carry(eng, i));
+    else if (p === 2) {
+      for (let i = 1; i < n - 1; i += 2) events.push(addInto(eng, i, i + 1));
+      events.push({ kind: 'print', value: signed(eng.v[0], eng.digits) });
+    } else { for (let i = 1; i < n; i += 2) events.push(carry(eng, i)); eng.cycle++; }
+    eng.phase = (p + 1) % 4;
+    return { phase: p, events };
+  }
+  const tableValue = eng => signed(eng.v[0], eng.digits);
+
+  // ---- setting the engine up: the columns that make column 1 run through the given table values
+  // exact rationals, for the No. 2 solve
+  const gcd = (a, b) => { a = a < 0n ? -a : a; b = b < 0n ? -b : b; while (b) [a, b] = [b, a % b]; return a; };
+  const Q = (n, d = 1n) => { if (d < 0n) { n = -n; d = -d; } const g = gcd(n, d) || 1n; return [n / g, d / g]; };
+  const qsub = (a, b) => Q(a[0] * b[1] - b[0] * a[1], a[1] * b[1]);
+  const qmul = (a, b) => Q(a[0] * b[0], a[1] * b[1]);
+  const qdiv = (a, b) => Q(a[0] * b[1], a[1] * b[0]);
+  // one No. 2 cycle on unbounded integers: odd columns take the even ones, then even take the (new) odd ones
+  function no2Cycle(v) {
+    const n = v.length;
+    for (let i = 0; i < n - 1; i += 2) v[i] += v[i + 1];
+    for (let i = 1; i < n - 1; i += 2) v[i] += v[i + 1];
+  }
+  function setupValues(eng, ys) {
+    const n = eng.v.length;
+    if (ys.length < n) throw new Error('need ' + n + ' table values');
+    let v;
+    if (eng.schedule !== 'no2') {
+      // forward differences: column k holds the k-th difference at the first value
+      v = ys.slice(0, n);
+      for (let k = 1; k < n; k++) for (let i = n - 1; i >= k; i--) v[i] -= v[i - 1];
+    } else {
+      // The even half-step reads odd columns already moved on, so the forward differences would be wrong.
+      // Column 1 after t cycles is a fixed integer combination of the start columns: A v = y, solved exactly.
+      const A = [];
+      for (let t = 0; t < n; t++) A.push(new Array(n));
+      for (let j = 0; j < n; j++) {
+        const e = new Array(n).fill(0n); e[j] = 1n;
+        for (let t = 0; t < n; t++) { A[t][j] = Q(e[0]); no2Cycle(e); }
+      }
+      const b = ys.slice(0, n).map(y => Q(y));
+      for (let c = 0; c < n; c++) {
+        let r = c; while (A[r][c][0] === 0n) r++;
+        [A[c], A[r]] = [A[r], A[c]]; [b[c], b[r]] = [b[r], b[c]];
+        for (let i = 0; i < n; i++) {
+          if (i === c || A[i][c][0] === 0n) continue;
+          const f = qdiv(A[i][c], A[c][c]);
+          for (let j = c; j < n; j++) A[i][j] = qsub(A[i][j], qmul(f, A[c][j]));
+          b[i] = qsub(b[i], qmul(f, b[c]));
+        }
+      }
+      v = b.map((q, c) => { const x = qdiv(q, A[c][c]); if (x[1] !== 1n) throw new Error('set-up not whole'); return x[0]; });
+    }
+    eng.v = v.map(x => encode(x, eng.digits));
+    eng.phase = 0; eng.cycle = 0; eng.levers = Array.from({ length: n }, () => []);
+  }
+  const polyAt = (coeffs, x) => coeffs.reduceRight((acc, c) => acc * x + c, 0n);
+  function setup(eng, coeffs, x0) {
+    setupValues(eng, Array.from({ length: eng.v.length }, (_, k) => polyAt(coeffs, x0 + BigInt(k))));
+  }
+
+  // ---- your own polynomial: whole coefficients only, as the wheels hold whole numbers
+  function parsePoly(text, maxDegree) {
+    const s = String(text).replace(/\s+/g, '').replace(/[−–]/g, '-').replace(/²/g, '^2').replace(/³/g, '^3').toLowerCase();
+    if (!s) return { error: 'Type a polynomial, like x^2 + x + 41.' };
+    const coeffs = new Array(maxDegree + 1).fill(0n);
+    let i = 0;
+    while (i < s.length) {
+      const m = /^([+-])?(\d+)?(?:\*?(x)(?:\^(\d+))?)?/.exec(s.slice(i));
+      if (!m || !m[0] || (!m[2] && !m[3]) || (i > 0 && !m[1])) return { error: `Cannot read "${s.slice(i)}". Use whole numbers, x and ^, like 3x^2 - 2x + 7.` };
+      const pw = m[3] ? (m[4] ? Number(m[4]) : 1) : 0;
+      if (pw > maxDegree) return { error: `This engine goes up to x^${maxDegree}.` };
+      coeffs[pw] += (m[1] === '-' ? -1n : 1n) * (m[2] ? BigInt(m[2]) : 1n);
+      i += m[0].length;
+    }
+    let top = maxDegree; while (top > 0 && coeffs[top] === 0n) top--;
+    return { coeffs: coeffs.slice(0, top + 1) };
+  }
+
+  // ---- what No. 2's printer prints: the wheels from `point` up, `print` of them, decimals marked, zeros blanked
+  function printWindow(value, point, print, decimals = 0) {
+    const neg = value < 0n, a = neg ? -value : value;
+    let s = ((a / P10(point)) % P10(print)).toString();
+    if (s.length < decimals + 1) s = s.padStart(decimals + 1, '0');
+    if (decimals) s = s.slice(0, s.length - decimals) + '.' + s.slice(s.length - decimals);
+    return ((neg ? '-' : '') + s).padStart(print + (decimals ? 1 : 0), ' ');
+  }
+
+  // ---- logarithms in fixed point, for the log-table preset (60 working digits)
+  const WORK = 60n, ONE = 10n ** WORK;
+  function atanhFix(p, q) {   // atanh(p/q) * ONE
+    let term = ONE * p / q, sum = 0n;
+    const pp = p * p, qq = q * q;
+    for (let k = 1n; term !== 0n; k += 2n) { sum += term / k; term = term * pp / qq; }
+    return sum;
+  }
+  function lnFix(x) {   // x a positive BigInt
+    let k = 0n; while (1n << (k + 1n) <= x) k++;
+    const two = 1n << k;
+    return k * LN2 + 2n * atanhFix(x - two, x + two);
+  }
+  const LN2 = 2n * atanhFix(1n, 3n), LN10 = lnFix(10n);
+  function logPreset({ x0 = 1000n, nodes = 8, guard = 15, decimals = 8 } = {}) {
+    const S = P10(guard + decimals);
+    const trueLog = x => (2n * lnFix(x) * S + LN10) / (2n * LN10);   // log10 x, rounded to guard+decimals places
+    // half a printed unit is added once, so the printer's plain cut-off gives correctly rounded figures
+    const half = 5n * P10(guard - 1);
+    const values = Array.from({ length: nodes }, (_, k) => trueLog(x0 + BigInt(k)) + half);
+    return { values, point: guard, print: decimals + 1, decimals, half, trueLog, x0 };
+  }
+
+  // ---- presets: f gives the true table; degree sets how many differences
+  const sq = { id: 'squares', name: 'Squares, x²', f: x => x * x, degree: 2, x0: 1n };
+  const cub = { id: 'cubes', name: 'Cubes, x³', f: x => x * x * x, degree: 3, x0: 1n };
+  const tri = { id: 'triangular', name: 'Triangular numbers, x(x+1)/2', f: x => x * (x + 1n) / 2n, degree: 2, x0: 1n };
+  const eul = { id: 'euler', name: 'x² + x + 41 (Euler)', f: x => x * x + x + 41n, degree: 2, x0: 0n };
+  const MIXED = [5n, -3n, 0n, 2n, 0n, 0n, -1n, 1n];
+  const PRESETS = {
+    1: [sq, cub, tri, eul, { id: 'own', name: 'Your own polynomial', maxDegree: 4 }],
+    2: [sq, tri, eul, { id: 'negquad', name: '−x² + 50x', f: x => -x * x + 50n * x, degree: 2, x0: 0n }, { id: 'own', name: 'Your own polynomial', maxDegree: 2 }],
+    3: [
+      { ...sq, point: 0, print: 10, decimals: 0 },
+      { ...cub, point: 0, print: 12, decimals: 0 },
+      { id: 'seventh', name: 'x⁷', f: x => x ** 7n, degree: 7, x0: 1n, point: 0, print: 16, decimals: 0 },
+      { id: 'mixed', name: 'x⁷ − x⁶ + 2x³ − 3x + 5', f: x => polyAt(MIXED, x), degree: 7, x0: -20n, point: 0, print: 16, decimals: 0 },
+      { ...eul, point: 0, print: 8, decimals: 0 },
+      { id: 'log', name: 'Logarithms, log₁₀ x from 1000', log: true },
+      { id: 'own', name: 'Your own polynomial', maxDegree: 7, point: 0, print: 16, decimals: 0 },
+    ],
+  };
+
+  return { makeEngine, turn, tableValue, setup, setupValues, encode, signed, wheels, parsePoly, printWindow, logPreset, PRESETS, polyAt };
+})();
+
+// ============================================================ tests
+const SCHED = { 1: 'sequential', 2: 'fragment', 3: 'no2' };
+const SIZE = { 1: null, 2: { cols: 3, digits: 6 }, 3: { cols: 8, digits: 31 } };
+const polyAt = (coeffs, x) => coeffs.reduceRight((acc, c) => acc * x + c, 0n);
+// what a column of `digits` wheels shows for a true value: wrapped, read back as signed
+const wrapSigned = (v, digits) => digits == null ? v : DE.signed(((v % 10n ** BigInt(digits)) + 10n ** BigInt(digits)) % 10n ** BigInt(digits), digits);
+function engineFor(tab, degree) {
+  const s = SIZE[tab];
+  return DE.makeEngine({ cols: s ? s.cols : degree + 1, digits: s ? s.digits : null, schedule: SCHED[tab] });
+}
+// run `cycles` cycles, checking the table column against f after each one
+function checkRun(eng, f, x0, cycles, label) {
+  assertEq(DE.tableValue(eng), wrapSigned(f(x0), eng.digits), label + ' start');
+  const per = eng.schedule === 'no2' ? 4 : 1;
+  for (let c = 1; c <= cycles; c++) {
+    for (let k = 0; k < per; k++) DE.turn(eng);
+    assertEq(DE.tableValue(eng), wrapSigned(f(x0 + BigInt(c)), eng.digits), `${label} x=${x0 + BigInt(c)}`);
+  }
+}
+
+DETests.add('sequential squares', () => {
+  const eng = DE.makeEngine({ cols: 3, digits: null, schedule: 'sequential' });
+  DE.setup(eng, [0n, 0n, 1n], 0n);
+  checkRun(eng, x => x * x, 0n, 50, 'squares');
+});
+DETests.add('every preset, every schedule', () => {
+  for (const tab of [1, 2, 3]) for (const p of DE.PRESETS[tab]) {
+    if (!p.f) continue;   // own polynomial, log table: tested on their own
+    const eng = engineFor(tab, p.degree);
+    DE.setupValues(eng, Array.from({ length: eng.v.length }, (_, k) => p.f(p.x0 + BigInt(k))));
+    checkRun(eng, p.f, p.x0, 200, `tab ${tab} ${p.id}`);
+  }
+});
+DETests.add('no2 seventh order with mixed signs', () => {
+  const c = [5n, -3n, 0n, 2n, 0n, 0n, -1n, 1n];
+  const eng = DE.makeEngine({ cols: 8, digits: 31, schedule: 'no2' });
+  DE.setup(eng, c, -20n);
+  checkRun(eng, x => polyAt(c, x), -20n, 500, 'seventh');
+});
+DETests.add('no2 starting values differ from plain differences', () => {
+  // the even phase uses odd columns already updated, so the set-up is not the forward differences
+  const seq = DE.makeEngine({ cols: 4, digits: 31, schedule: 'fragment' });
+  const no2 = DE.makeEngine({ cols: 4, digits: 31, schedule: 'no2' });
+  DE.setup(seq, [0n, 0n, 0n, 1n], 1n); DE.setup(no2, [0n, 0n, 0n, 1n], 1n);
+  assert(seq.v.some((v, i) => v !== no2.v[i]), 'same set-up');
+});
+DETests.add('complement round trip', () => {
+  assertEq(DE.wheels(DE.encode(-1n, 6), 6).join(''), '999999', 'wheels of -1');
+  for (const v of [0n, -1n, 99999n, -100000n, 12345n])
+    assertEq(DE.signed(DE.encode(v, 6), 6), v, 'round trip ' + v);
+});
+DETests.add('fragment negative quadratic shows complements', () => {
+  const f = x => -x * x + 50n * x;
+  const eng = DE.makeEngine({ cols: 3, digits: 6, schedule: 'fragment' });
+  DE.setup(eng, [0n, 50n, -1n], 0n);
+  checkRun(eng, f, 0n, 60, 'neg quad');
+  assert(DE.tableValue(eng) < 0n, 'ends negative');
+  assertEq(DE.wheels(eng.v[0], 6)[5], 9, 'top wheel of a negative value is 9');
+});
+DETests.add('overflow wraps and the carry out is lost', () => {
+  const eng = DE.makeEngine({ cols: 3, digits: 6, schedule: 'fragment' });
+  eng.v = [999999n, 1n, 0n];
+  const { events } = DE.turn(eng);
+  assertEq(eng.v[0], 0n, 'wrapped');
+  const carry = events.find(e => e.kind === 'carry' && e.col === 0);
+  assert(carry && carry.overflow, 'overflow flagged');
+  const big = DE.makeEngine({ cols: 8, digits: 31, schedule: 'no2' });
+  big.v = [10n ** 31n - 1n, 1n, 0n, 0n, 0n, 0n, 0n, 0n];
+  DE.turn(big); DE.turn(big);
+  assertEq(big.v[0], 0n, '31 digits wrap');
+});
+DETests.add('ripple through nines', () => {
+  const eng = DE.makeEngine({ cols: 8, digits: 31, schedule: 'no2' });
+  eng.v = [10n ** 30n - 1n, 1n, 0n, 0n, 0n, 0n, 0n, 0n];
+  DE.turn(eng);
+  const { events } = DE.turn(eng);
+  const carry = events.find(e => e.kind === 'carry' && e.col === 0);
+  assertEq(carry.seq.length, 30, 'ripple length');
+  carry.seq.forEach((s, i) => { assertEq(s.k, i + 1, 'ripple order'); assertEq(s.after, 0 + (i === 29 ? 1 : 0), 'wheel ' + s.k); });
+  assertEq(eng.v[0], 10n ** 30n, 'result');
+});
+DETests.add('levers only on 9 to 0', () => {
+  const eng = DE.makeEngine({ cols: 3, digits: 6, schedule: 'fragment' });
+  eng.v = [123456n, 0n, 0n];
+  let add = DE.turn(eng).events.find(e => e.kind === 'add' && e.to === 0);
+  assertEq(add.levers.length, 0, 'adding 0');
+  eng.v = [123456n, 7n, 0n];   // 6 + 7 passes 9 to 0 on the units wheel only
+  add = DE.turn(eng).events.find(e => e.kind === 'add' && e.to === 0);
+  assertEq(add.levers.join(','), '0', 'units lever');
+  assertEq(eng.v[0], 123463n, 'sum');
+});
+DETests.add('no2 phases and print', () => {
+  const eng = DE.makeEngine({ cols: 8, digits: 31, schedule: 'no2' });
+  DE.setup(eng, [41n, 1n, 1n], 0n);
+  const kinds = [];
+  for (let k = 0; k < 4; k++) {
+    const { phase, events } = DE.turn(eng);
+    assertEq(phase, k, 'phase');
+    kinds.push(events.map(e => e.kind + (e.to !== undefined ? e.to : e.col !== undefined ? e.col : '')).join(' '));
+  }
+  assert(/add0 add2 add4 add6/.test(kinds[0]), 'step 1 adds into odd columns: ' + kinds[0]);
+  assert(!/add/.test(kinds[1]) && !/add/.test(kinds[3]), 'steps 2 and 4 only carry');
+  assert(/add1 add3 add5/.test(kinds[2]) && /print/.test(kinds[2]), 'step 3 adds into even columns and prints: ' + kinds[2]);
+  assertEq(eng.cycle, 1, 'one cycle');
+});
+DETests.add('parsePoly', () => {
+  const eq = (t, want) => { const r = DE.parsePoly(t, 7); assert(r.coeffs, t + ': ' + r.error); assertEq(r.coeffs.join(','), want, t); };
+  eq('x^2+x+41', '41,1,1');
+  eq('-x^2 + 50x', '0,50,-1');
+  eq('3x^3-2x+7', '7,-2,0,3');
+  eq('2*x^2 - 3*x + 2', '2,-3,2');
+  for (const bad of ['x^8', '1/2x', 'abc', '', 'x^', '2.5x']) assert(DE.parsePoly(bad, 7).error, 'accepted ' + JSON.stringify(bad));
+});
+DETests.add('log preset', () => {
+  const L = DE.logPreset({ x0: 1000n, nodes: 8, guard: 15, decimals: 8 });
+  const eng = DE.makeEngine({ cols: 8, digits: 31, schedule: 'no2' });
+  DE.setupValues(eng, L.values);
+  for (let k = 0; k < 8; k++) assertEq(L.values[k], L.trueLog(1000n + BigInt(k)) + L.half, 'node ' + k);
+  // the column follows the interpolating polynomial exactly: check against a sequential engine on the same nodes
+  const ref = DE.makeEngine({ cols: 8, digits: null, schedule: 'sequential' });
+  DE.setupValues(ref, L.values);
+  assertEq(DE.printWindow(DE.tableValue(eng), L.point, L.print, L.decimals), '3.00000000', 'first line');
+  let mismatch = -1;
+  for (let t = 1; t <= 300; t++) {
+    for (let k = 0; k < 4; k++) DE.turn(eng);
+    DE.turn(ref);
+    assertEq(DE.tableValue(eng), DE.tableValue(ref), 'exact at ' + t);
+    const printed = DE.printWindow(DE.tableValue(eng), L.point, L.print, L.decimals);
+    const want = DE.printWindow(L.trueLog(1000n + BigInt(t)) + L.half, L.point, L.print, L.decimals);
+    if (t < 8) assertEq(printed, want, 'node print ' + t);
+    else if (printed !== want && mismatch < 0) mismatch = t;
+  }
+  assert(mismatch > 8, 'the table never drifts from the true log in 300 steps');
+});
+DETests.add('printWindow', () => {
+  assertEq(DE.printWindow(12345n, 0, 8, 0), '   12345', 'integer, blanked leading zeros');
+  assertEq(DE.printWindow(-42n, 0, 6, 0), '   -42', 'negative');
+  assertEq(DE.printWindow(314159265n * 10n ** 15n, 15, 9, 8), '3.14159265', 'fixed point');
+});
+</script>
+</body>
+</html>
