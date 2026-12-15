@@ -54,7 +54,7 @@ input[type=range]{accent-color:var(--blue);width:100%;margin:3px 0 0;height:20px
 h3{font:600 13px system-ui,sans-serif;color:var(--muted);margin:16px 0 2px;border-top:1px solid var(--edge);padding-top:13px}h3:first-child{border:0;padding:0;margin-top:0}
 details{margin-top:12px;font-size:13.5px}summary{cursor:pointer;color:var(--lite)}
 .wide{width:100%;margin-top:10px}
-.warn{color:#ffb98a;font-size:13.5px;margin:12px 0 0}.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px}
+.warn{color:#ffb98a;font-size:13.5px;margin:12px 0 0}#loadP{margin:8px 0 0}.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px}
 .bars{display:grid;grid-template-columns:auto 1fr auto;gap:7px 12px;align-items:center;font-size:13.5px}.bars i{display:block;height:14px;border-radius:0 4px 4px 0;background:#5d7078;min-width:2px}.bars i.s{background:var(--blue)}.bars b{font-weight:600;font-variant-numeric:tabular-nums;text-align:right}
 canvas.ch{display:block;width:100%;height:270px;touch-action:pan-y}
 #cut{display:block;width:100%;height:215px}
@@ -105,7 +105,7 @@ body.shot main{padding:0;max-width:none}body.shot .stage{position:fixed;inset:0;
   <section class="panel"><div class="head"><h2>Spoons</h2></div><div class="body">
     <div class="shapes" id="shapes"></div>
     <div id="cSpoon"></div>
-    <details id="more"><summary>All shape settings</summary><div id="cMore"></div></details><button class="wide" id="bSave">Download this design (JSON)</button>
+    <details id="more"><summary>All shape settings</summary><div id="cMore"></div></details><button class="wide" id="bSave">Download this design (JSON)</button><button class="wide" id="bLoad">Load a design (JSON)</button><input type="file" id="fLoad" accept=".json,application/json" hidden><p class="small" id="loadP" role="status" hidden></p>
   </div></section>
   <section class="panel"><div class="head"><h2>Wheel and liquid</h2></div><div class="body">
     <div id="cWheel"></div><button class="wide" id="bBest">Find the best speed</button>
@@ -373,6 +373,13 @@ var W = (() => {
       settings: Object.fromEntries(KEYS.map((k) => [k, r(g[k], 5)])),
     };
   };
+  // and back again: the settings from a saved design, or an error that says what is wrong with the file
+  const readDesign = (text) => {
+    let d; try { d = JSON.parse(text); } catch { throw new Error('This file is not valid JSON.'); }
+    const s = d && d.settings; if (!s || typeof s !== 'object' || d.format !== 'scoop-wheel design') throw new Error('This JSON file is not a scoop wheel design.');
+    const bad = KEYS.filter((k) => (s[k] === undefined ? GENES[k][3] !== 'rim' : typeof s[k] !== 'number' || !Number.isFinite(s[k]))); if (bad.length) throw new Error(`The design is incomplete. Missing or wrong: ${bad.join(', ')}.`);
+    const g = full(s); return { g, changed: KEYS.filter((k) => Math.abs(g[k] - (s[k] ?? 0)) > 1e-6), eff: typeof d.efficiency === 'number' ? d.efficiency : null, liquid: typeof d.liquid === 'string' ? d.liquid : '' };
+  };
   // ---------- evolution ----------
   const rng = (a) => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
   // how different two wheels are: mean gene difference, as a share of each gene's range
@@ -420,7 +427,7 @@ var W = (() => {
   // Speed ripple inside one spoon passage, as a share of the mean speed (peak to peak)
   const ripple = (J, T0, om, torque, N) => { const n = torque.length, mean = torque.reduce((a, b) => a + b) / n; let w = 0, lo = 0, hi = 0; const tp = TAU / (N * om); for (const v of torque) { w += (v / mean - 1) * T0 / J * tp / n / om; lo = Math.min(lo, w); hi = Math.max(hi, w); } return hi - lo; };
   const swing = (t) => { const m = t.reduce((a, b) => a + b) / t.length; return (Math.max(...t) - Math.min(...t)) / m; };
-  return { rng, dist, design, Evo, phys, inertia, spin, ripple, swing, GENES, KEYS, PRESETS, TH, CV, full, section, spoon, rise, fits, Sim, run, best, clamp, TAU, DEG };
+  return { rng, dist, design, readDesign, Evo, phys, inertia, spin, ripple, swing, GENES, KEYS, PRESETS, TH, CV, full, section, spoon, rise, fits, Sim, run, best, clamp, TAU, DEG };
 })();
 
 var WTests = { run() {
@@ -435,6 +442,9 @@ var WTests = { run() {
   const rim = W.spoon(W.full(P.rim[1])), flat0 = W.spoon(W.full(P.modern[1])); t('the rim rises near the hub and near the tip, and nowhere else', Math.abs(flat0.pt(1, -0.52)[1] - rim.pt(1, -0.52)[1] - 0.25 * rim.depth * rim.ct) < 1e-6 && rim.up(-1) < 1e-9 && rim.up(1) < 1e-9 && rim.up(0.1) < 1e-9 && rim.up(0.6) > 0.1 * rim.depth, [rim.up(-0.52), rim.up(0.6)]);
   { const s = new W.Sim(P.rim[1]), o = {}; let bad = 0; for (let i = 1; i < 20; i++) for (let j = 1; j < 20; j++) { const p = rim.pt(i / 20, j / 10 - 1); if (s.over(p[0], p[1], p[2], o) && Math.abs(o.d) > 0.03) bad++; } t('the water meets the raised rim where it is drawn', bad === 0, bad); }
   { const r = W.run(P.rim[1], { fine: true }); t('energy adds up with a raised rim', Math.abs(r.err) < 0.01, r.err); t('a design file from before the raised rim still loads', W.full({ ...P.modern[1], hr: undefined, hf: undefined }).hr === 0, 0); }
+  const fail = (x) => { try { W.readDesign(typeof x === 'string' ? x : JSON.stringify(x)); return ''; } catch (e) { return e.message; } }, file = W.design(P.evolved[1], { eff: 0.894, liquid: 'water' }), rd = W.readDesign(JSON.stringify(file)), v1 = { ...file, version: 1, settings: { ...file.settings, hr: undefined, hf: undefined } };
+  t('a design survives saving and loading', rd.changed.length === 0 && rd.eff === 0.894 && rd.liquid === 'water' && W.KEYS.every((k) => Math.abs(rd.g[k] - P.evolved[1][k]) < 1e-5), rd); t('older files without the rim load', fail(v1) === '', fail(v1));
+  t('wrong files are refused with a reason', /valid JSON/.test(fail('hello')) && /not a scoop/.test(fail('[]')) && /not a scoop/.test(fail('null')) && /not a scoop/.test(fail({ a: 1 })) && /B, N/.test(fail({ ...file, settings: { ...file.settings, B: undefined, N: 'x' } })), fail({ a: 1 })); t('settings outside the range are pulled in and reported', W.readDesign(JSON.stringify({ ...file, settings: { ...file.settings, N: 900 } })).changed.join() === 'N', 0);
   t('the evolved wheel reaches 89 %', Math.abs(e(P.evolved[1], { fine: true }) - 0.894) < 0.004, e(P.evolved[1], { fine: true }));
   t('thick liquids lose more', e(m, { re: 2000 }) < e(m, { re: 1e6 }) - 0.02); t('same answer twice', e(m) === e(m));
   const u = { d: 20, bar: 20, rho: 1000, mu: 1 }, p = W.phys(u, m); t('20 bar of water is 62 m/s', Math.abs(p.V - 62) < 0.1, p.V); t('four times the pressure, eight times the power', Math.abs(W.phys({ ...u, bar: 80 }, m).P / p.P - 8) < 1e-9); t('four times the density, half the power', Math.abs(W.phys({ ...u, rho: 4000 }, m).P / p.P - 0.5) < 1e-9);
@@ -569,6 +579,15 @@ const App = (() => {
   const evoGo = (on) => { if (on && !EV.e && !newEvo()) { $('evS').textContent = 'Tick at least one thing that may change.'; return; } EV.on = on; $('bEvo').textContent = on ? 'Pause' : EV.e ? 'Continue' : 'Start'; for (const c of document.querySelectorAll('#evo select,[data-grp]')) c.disabled = !!EV.e; if (on) { for (let i = 0; i < Pool.n; i++) lane(); EV.last = performance.now(); } drawEvo(true); };
   const save = (g, eff, liquid, name) => { const a = document.createElement('a'), u = URL.createObjectURL(new Blob([JSON.stringify(W.design(g, { eff, liquid }), null, 2).replace(/\[\s+(-?[\d.e-]+),\s+(-?[\d.e-]+)\s+\]/g, '[$1, $2]') + '\n'], { type: 'application/json' })); a.href = u; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); };
   $('bSave').onclick = async () => { const g = { ...S.g }, l = LIQ[S.liq][0].toLowerCase(), r = await Pool.run(g, { ...par(), fine: true }, null, true); save(g, r.eff, l, `scoop-wheel-${(r.eff * 100).toFixed(1)}.json`); };
+  $('bLoad').onclick = () => $('fLoad').click();
+  $('fLoad').onchange = async () => {
+    const f = $('fLoad').files[0], say = (m, bad) => { $('loadP').textContent = m; $('loadP').className = bad ? 'warn' : 'small'; $('loadP').hidden = false; }; if (!f) return;
+    try {
+      if (f.size > 1e6) throw new Error('This file is too big to be a scoop wheel design.'); const d = W.readDesign(await f.text()), l = Object.keys(LIQ).find((k) => LIQ[k][0].toLowerCase() === d.liquid);
+      if (l && l !== S.liq) { S.liq = l; S.u.rho = LIQ[l][1]; S.u.mu = LIQ[l][2]; } S.back = null; setG(d.g); sync();
+      say(`Loaded ${f.name}.${d.eff === null ? '' : ` It was saved with ${pct(d.eff)}${l ? ` in ${d.liquid}` : ''}.`}${d.changed.length ? ' Some settings were outside the range of this page and were adjusted.' : ''}`);
+    } catch (e) { say(e.message, true); } finally { $('fLoad').value = ''; }
+  };
   $('bSaveBest').onclick = () => { const c = EV.e?.top[0]; if (c) save(c.g, c.eff, EV.liq, `scoop-wheel-best-${(c.eff * 100).toFixed(1)}.json`); };
   $('bEvo').onclick = () => evoGo(!EV.on); $('bReset').onclick = () => { EV.on = false; EV.e = null; EV.sel = -1; evoGo(false); };
   for (let i = 0; i < 10; i++) { const b = document.createElement('button'); b.className = 'card none'; b.disabled = true; b.innerHTML = `<div class="e"><b>${i + 1}</b><span></span></div><canvas></canvas><p></p>`; b.onclick = () => { const c = EV.e?.top[i]; if (!c) return; S.shape = ''; setG(c.g, true); sync(); EV.pick = c.g; drawEvo(true); $('stage').scrollIntoView({ behavior: 'smooth', block: 'center' }); }; $('cards').append(b); }
