@@ -84,7 +84,8 @@
     </div>
     <div class="keys">
       <b>drag</b><span>clip on the animal, orbit elsewhere</span>
-      <b>1–4</b><span>clippers, scissors, regrow, fluff</span>
+      <b>1–5</b><span>clippers, scissors, regrow, fluff, cut line</span>
+      <b>cut line</b><span>drag a line across the fleece and let go; shift+drag starts it off the animal</span>
       <b>[ ]</b><span>brush size</span>
       <b>B</b><span>hold for before</span>
       <b>⌘Z</b><span>undo a stroke</span>
@@ -533,7 +534,7 @@ Object.assign(HC, (() => {
 // ============================================================ part 3: pose, pick, brush, cuts
 Object.assign(HC, (() => {
   const { REGIONS, NR, MIN_LEN, smoothstep } = HC;
-  const TOOLS = ['clippers', 'scissors', 'regrow', 'fluff'];
+  const TOOLS = ['clippers', 'scissors', 'regrow', 'fluff', 'line'];
   const makePose = () => ({ R: [1, 0, 0, 0, 1, 0, 0, 0, 1], pivot: [0, 0, 0], breath: 0, droop: 0 });
   // Same maths as the fur vertex shader (minus wind): breathing, shell offset, droop, head rotation.
   function deform(mesh, attrs, i, L, h, pose, out) {
@@ -645,12 +646,75 @@ Object.assign(HC, (() => {
     }
     return out;
   }
+  // A straight cut, the way a groomer squares off a hem: the plane through the eye (o) and a line dragged on
+  // screen (the rays d0, d1). Every strand the eye can see that crosses that plane inside the line's wedge is
+  // cut back to the plane, never below the guard. Strands on the far side of the body, or hidden behind nearer
+  // skin along the line (a far leg behind a near one), keep their length. Returns per-vertex target lengths
+  // T (NaN where untouched) and U, where along the line (0..1) each cut falls, for a sweep from start to end.
+  const LBINS = 96, lbMin = new Float64Array(LBINS);
+  function lineCut(mesh, attrs, st, pose, o, d0, d1, guard, slack) {
+    const nv = mesh.nv, T = new Float32Array(nv).fill(NaN), U = new Float32Array(nv);
+    let Nx = d0[1] * d1[2] - d0[2] * d1[1], Ny = d0[2] * d1[0] - d0[0] * d1[2], Nz = d0[0] * d1[1] - d0[1] * d1[0];
+    const nl = Math.hypot(Nx, Ny, Nz);
+    if (nl < 1e-6) return { T, U, n: 0 };
+    Nx /= nl; Ny /= nl; Nz /= nl;
+    let mx = d0[0] + d1[0], my = d0[1] + d1[1], mz = d0[2] + d1[2];
+    const ml = Math.hypot(mx, my, mz); mx /= ml; my /= ml; mz /= ml;
+    const g = Math.max(guard, MIN_LEN);
+    const side = (i, L) => { deform(mesh, attrs, i, L, 1, pose, tmp); return (tmp[0] - o[0]) * Nx + (tmp[1] - o[1]) * Ny + (tmp[2] - o[2]) * Nz; };
+    lbMin.fill(Infinity);
+    const hits = [];
+    for (let i = 0; i < nv; i++) {
+      const L = st.len[i];
+      if (L <= g) continue;
+      deform(mesh, attrs, i, L, 1, pose, tmp);
+      const vx = tmp[0] - o[0], vy = tmp[1] - o[1], vz = tmp[2] - o[2];
+      if (tmp[3] * vx + tmp[4] * vy + tmp[5] * vz > 0.1 * Math.hypot(vx, vy, vz)) continue; // faces away
+      const s1 = vx * Nx + vy * Ny + vz * Nz, s0 = side(i, 0);
+      if (s0 * s1 >= 0) continue; // does not cross the blade
+      let a = 0, b = L;
+      for (let k = 0; k < 24; k++) { const m = (a + b) / 2; if (side(i, m) * s0 > 0) a = m; else b = m; }
+      const Lc = Math.max(g, (a + b) / 2);
+      if (Lc >= L - 1e-6) continue;
+      deform(mesh, attrs, i, Lc, 1, pose, tmp);
+      const px = tmp[0] - o[0], py = tmp[1] - o[1], pz = tmp[2] - o[2];
+      // inside the wedge between the two rays: d0 x p and p x d1 both point along N
+      const wa = ((d0[1] * pz - d0[2] * py) * Nx + (d0[2] * px - d0[0] * pz) * Ny + (d0[0] * py - d0[1] * px) * Nz);
+      const wb = ((py * d1[2] - pz * d1[1]) * Nx + (pz * d1[0] - px * d1[2]) * Ny + (px * d1[1] - py * d1[0]) * Nz);
+      if (wa < 0 || wb < 0) continue;
+      const u = wa / (wa + wb + 1e-12);
+      deform(mesh, attrs, i, 0, 0, pose, tmp); // the skin under this strand: its depth along the line
+      const ts = (tmp[0] - o[0]) * mx + (tmp[1] - o[1]) * my + (tmp[2] - o[2]) * mz;
+      const bin = Math.min(LBINS - 1, Math.floor(u * LBINS));
+      if (ts < lbMin[bin]) lbMin[bin] = ts;
+      hits.push(i, Lc, u, ts, bin);
+    }
+    let n = 0;
+    for (let k = 0; k < hits.length; k += 5) {
+      if (hits[k + 3] > lbMin[hits[k + 4]] + slack) continue; // behind nearer skin
+      T[hits[k]] = hits[k + 1]; U[hits[k]] = hits[k + 2]; n++;
+    }
+    return { T, U, n };
+  }
+  // cut every vertex whose place along the line is at or before u down to its target
+  function applyLineSweep(mesh, st, T, U, u, density) {
+    const out = { idx: [], amt: [], mass: 0, changed: 0 };
+    for (let i = 0; i < mesh.nv; i++) {
+      const t = T[i];
+      if (!(t >= 0) || U[i] > u) continue;
+      const L = st.len[i];
+      if (L <= t) continue;
+      st.len[i] = t; out.changed++;
+      out.idx.push(i); out.amt.push(L - t); out.mass += mesh.area[i] * (L - t) * density;
+    }
+    return out;
+  }
   function coatStats(mesh, st) {
     let now = 0, full = 0;
     for (let i = 0; i < mesh.nv; i++) { now += mesh.area[i] * st.len[i]; full += mesh.area[i] * st.base[i]; }
     return { removedFrac: Math.max(0, 1 - now / full) };
   }
-  return { TOOLS, makePose, deform, pickFur, applyBrush, cutTargets, applyCutSweep, coatStats };
+  return { TOOLS, makePose, deform, pickFur, applyBrush, cutTargets, applyCutSweep, lineCut, applyLineSweep, coatStats };
 })());
 
 // ============================================================ part 1 tests
@@ -807,6 +871,50 @@ HaircutTests.add('regrow and fluff never shrink, regrow caps at base', () => {
     }
   }
 });
+HaircutTests.add('cut line: crossing strands end on the blade, nothing else changes', () => {
+  // eye at z = 3 looking at the sphere's front; a horizontal line on screen at height y = 0.3 (at the tips' depth)
+  const { mesh, attrs, st, pose } = brushRig(0.12), o = [0, 0, 3];
+  const ray = (x, y, z) => { const l = Math.hypot(x - o[0], y - o[1], z - o[2]); return [(x - o[0]) / l, (y - o[1]) / l, (z - o[2]) / l]; };
+  const d0 = ray(-0.2, 0.3, 0.5), d1 = ray(0.2, 0.3, 0.5);
+  const res = HC.lineCut(mesh, attrs, st, pose, o, d0, d1, 0.01, 0.1);
+  assert(res.n > 10, 'cut nothing: ' + res.n);
+  let N = [d0[1] * d1[2] - d0[2] * d1[1], d0[2] * d1[0] - d0[0] * d1[2], d0[0] * d1[1] - d0[1] * d1[0]];
+  const nl = Math.hypot(...N); N = N.map(v => v / nl);
+  const tip = new Float64Array(6);
+  for (let i = 0; i < mesh.nv; i++) {
+    const t = res.T[i];
+    if (Number.isNaN(t)) continue;
+    assert(t < st.len[i] && t >= 0.01 - 1e-7, 'target not a cut');
+    assert(mesh.pos[3 * i + 2] > 0, 'cut on the far side');
+    assert(res.U[i] >= 0 && res.U[i] <= 1, 'u out of the line');
+    HC.deform(mesh, attrs, i, t, 1, pose, tip);
+    if (t > 0.01 + 1e-6) assertNear((tip[0] - o[0]) * N[0] + (tip[1] - o[1]) * N[1] + (tip[2] - o[2]) * N[2], 0, 1e-4, 'tip off the blade');
+    assert(Math.abs(mesh.pos[3 * i]) < 0.3, 'cut outside the line');
+  }
+  const before = st.len.slice();
+  const sw = HC.applyLineSweep(mesh, st, res.T, res.U, 0.5, HC.FLEECE_DENSITY);
+  for (let i = 0; i < mesh.nv; i++) {
+    if (Number.isNaN(res.T[i]) || res.U[i] > 0.5) assert(st.len[i] === before[i], 'swept too far');
+    else assertNear(st.len[i], res.T[i], 1e-7);
+  }
+  assert(sw.idx.length > 0 && sw.mass > 0, 'half sweep cut nothing');
+  HC.applyLineSweep(mesh, st, res.T, res.U, 1, HC.FLEECE_DENSITY);
+  const again = HC.lineCut(mesh, attrs, st, pose, o, d0, d1, 0.01, 0.1);
+  assert(again.n < res.n * 0.1, 'second pass still cuts ' + again.n);
+});
+HaircutTests.add('cut line: a ball behind another keeps its fleece', () => {
+  const a = testSphere(0.3, 30).mesh, b = testSphere(0.5, 30).mesh;
+  const nv = a.nv + b.nv, pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3);
+  pos.set(a.pos); nrm.set(a.nrm); nrm.set(b.nrm, a.nv * 3);
+  for (let i = 0; i < b.nv; i++) { pos[3 * (a.nv + i)] = b.pos[3 * i]; pos[3 * (a.nv + i) + 1] = b.pos[3 * i + 1]; pos[3 * (a.nv + i) + 2] = b.pos[3 * i + 2] - 1.5; }
+  const mesh = { nv, pos, nrm, area: new Float32Array(nv).fill(1e-4) }, attrs = HC.flatAttrs(nv), pose = HC.makePose();
+  const st = { len: new Float32Array(nv).fill(0.1), base: new Float32Array(nv).fill(0.1) }, o = [0, 0, 3];
+  const ray = (x, y, z) => { const l = Math.hypot(x - o[0], y - o[1], z - o[2]); return [(x - o[0]) / l, (y - o[1]) / l, (z - o[2]) / l]; };
+  const res = HC.lineCut(mesh, attrs, st, pose, o, ray(-0.15, 0.2, 0.3), ray(0.15, 0.2, 0.3), 0.01, 0.1);
+  let front = 0, back = 0;
+  for (let i = 0; i < nv; i++) if (!Number.isNaN(res.T[i])) { if (i < a.nv) front++; else back++; }
+  assert(front > 5, 'front ball not cut'); assert(back === 0, 'back ball cut through the front one: ' + back);
+});
 HaircutTests.add('scissors snip a fixed amount', () => {
   const { mesh, attrs, st, pose } = brushRig(0.1), o = [0, 0, 3], d = [0, 0, -1];
   const hit = HC.pickFur(mesh, attrs, st.len, pose, o, d, 0.03);
@@ -892,8 +1000,8 @@ const $ = id => document.getElementById(id);
 function showErr(err) { const e = $('err'); e.style.display = 'block'; e.textContent = 'Error: ' + (err && err.message ? err.message : err); console.error(err); }
 addEventListener('error', e => showErr(e.error || e.message));
 const params = new URLSearchParams(location.search);
-const TOOL_LABEL = { clippers: 'Clippers', scissors: 'Scissors', regrow: 'Regrow', fluff: 'Fluff' };
-const TOOL_COLOR = { clippers: 0xffffff, scissors: 0xffd27a, regrow: 0x8fe39a, fluff: 0xf3a6d8 };
+const TOOL_LABEL = { clippers: 'Clippers', scissors: 'Scissors', regrow: 'Regrow', fluff: 'Fluff', line: 'Cut line' };
+const TOOL_COLOR = { clippers: 0xffffff, scissors: 0xffd27a, regrow: 0x8fe39a, fluff: 0xf3a6d8, line: 0x86d4ff };
 const BGS = {
   salon:   { bg: '#efe3d3', floor: 'checker', sky: '#fff3e2', ground: '#8a7560' },
   pasture: { bg: '#bfe0f2', floor: 'grass',   sky: '#e9f5ff', ground: '#5f7d3f' },
@@ -1057,7 +1165,7 @@ const furMat = new THREE.ShaderMaterial({
 const A = { root: new THREE.Group(), head: new THREE.Group(), fur: null, eyes: [], arcs: [], ears: [], an: null, mesh: null, attrs: null, feats: null, st: null, lenAttr: null, baseAttr: null, center: new THREE.Vector3(), height: 1, restPitch: 0, pickR: 0.02 };
 scene.add(A.root);
 const pose = H.makePose();
-let mass = 0, undo = [], slots = [null, null, null], prevMaxLen = P.maxLen, cutAnim = null;
+let mass = 0, undo = [], slots = [null, null, null], prevMaxLen = P.maxLen, cutAnim = null, lineAnim = null;
 const darkMat = new THREE.MeshStandardMaterial({ color: 0x17110e, roughness: 0.08 });
 const shineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
 const noseMat = new THREE.MeshStandardMaterial({ color: 0x2a1d18, roughness: 0.55 });
@@ -1118,7 +1226,7 @@ function buildAnimal(resetCam) {
     camera.position.set(A.center.x + d * 0.62, A.center.y + d * 0.22, d * 0.75);
     controls.update();
   }
-  undo = []; slots = [null, null, null]; refreshSlots(); mass = 0; cutAnim = null;
+  undo = []; slots = [null, null, null]; refreshSlots(); mass = 0; cutAnim = null; lineAnim = null;
   refreshCutButtons(); applyColors();
   $('rVerts').textContent = mesh.nv.toLocaleString();
 }
@@ -1331,6 +1439,7 @@ function updateBrush(dt) {
   if (mouseIn && !orbiting && !cutAnim && showBase < 0.5) {
     localRay();
     hit = H.pickFur(A.mesh, A.attrs, A.st.len, pose, ro, rd, A.pickR);
+    if (P.tool === 'line') hit = null;   // the cut line draws on screen instead
     if (cutting && hit) {
       let go = true;
       if (P.tool === 'scissors') { snipT -= dt; if (snipT > 0) go = false; else snipT = 0.12; }
@@ -1345,18 +1454,72 @@ function updateBrush(dt) {
   updateRing(hit);
 }
 function setNdc(e) { ndc.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); }
-cv.addEventListener('pointermove', e => { setNdc(e); mouseIn = true; });
+cv.addEventListener('pointermove', e => {
+  setNdc(e); mouseIn = true;
+  if (lineDrag) { lineDrag.x1 = e.clientX; lineDrag.y1 = e.clientY; showLine(lineDrag); }
+});
 cv.addEventListener('pointerleave', () => { if (!cutting) mouseIn = false; });
 // registered before OrbitControls so a press on the fleece can disable orbiting first
 cv.addEventListener('pointerdown', e => {
   setNdc(e); mouseIn = true;
   if (e.button !== 0 || cutAnim || showBase > 0.5) return;
   localRay();
-  if (!H.pickFur(A.mesh, A.attrs, A.st.len, pose, ro, rd, A.pickR)) return;
+  const onFur = !!H.pickFur(A.mesh, A.attrs, A.st.len, pose, ro, rd, A.pickR);
+  if (P.tool === 'line') {
+    // a line starts on the fleece, or anywhere with shift (a hem often starts off the animal)
+    if (!onFur && !e.shiftKey) return;
+    lineDrag = { x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY };
+    controls.enabled = false; showLine(lineDrag);
+    cv.setPointerCapture(e.pointerId);
+    return;
+  }
+  if (!onFur) return;
   cutting = true; controls.enabled = false; snipT = 0; pushUndo();
   cv.setPointerCapture(e.pointerId);
 });
-addEventListener('pointerup', () => { if (cutting) { cutting = false; controls.enabled = true; } });
+addEventListener('pointerup', () => {
+  if (cutting) { cutting = false; controls.enabled = true; }
+  if (lineDrag) { const d = lineDrag; lineDrag = null; controls.enabled = true; showLine(null); finishLine(d); }
+});
+
+// ------------------------------------------------------------------ the cut line
+// Drag a line across the fleece and let go: everything the blade crosses is cut level with it, swept from where
+// the line started to where it ended. The blade is the plane through the eye and the line, so a line drawn
+// across the belly gives a level hem, and one down the leg trims it to a straight edge.
+let lineDrag = null;
+const lineSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+lineSvg.setAttribute('style', 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:5;display:none');
+lineSvg.innerHTML = '<line stroke="#86d4ff" stroke-width="2.5" stroke-dasharray="9 6" stroke-linecap="round"/><circle r="4" fill="#86d4ff"/><circle r="4" fill="#86d4ff"/>';
+document.body.append(lineSvg);
+function showLine(d) {
+  if (!d) { lineSvg.style.display = 'none'; return; }
+  lineSvg.style.display = 'block';
+  const [ln, c0, c1] = lineSvg.children;
+  ln.setAttribute('x1', d.x0); ln.setAttribute('y1', d.y0); ln.setAttribute('x2', d.x1); ln.setAttribute('y2', d.y1);
+  c0.setAttribute('cx', d.x0); c0.setAttribute('cy', d.y0); c1.setAttribute('cx', d.x1); c1.setAttribute('cy', d.y1);
+}
+function finishLine(d) {
+  const px = Math.hypot(d.x1 - d.x0, d.y1 - d.y0);
+  if (px < 10 || cutAnim) return;
+  const keep = ndc.clone();
+  ndc.set(d.x0 / innerWidth * 2 - 1, -(d.y0 / innerHeight) * 2 + 1); localRay();
+  const o = ro.slice(), d0 = rd.slice();
+  ndc.set(d.x1 / innerWidth * 2 - 1, -(d.y1 / innerHeight) * 2 + 1); localRay();
+  const d1 = rd.slice();
+  ndc.copy(keep);
+  const res = H.lineCut(A.mesh, A.attrs, A.st, pose, o, d0, d1, P.guard, 0.06 + 0.5 * P.maxLen);
+  if (!res.n) return;
+  pushUndo();
+  lineAnim = { T: res.T, U: res.U, t: 0, dur: THREE.MathUtils.clamp(px / 900, 0.2, 0.7) };
+}
+function updateLineAnim(dt) {
+  if (!lineAnim) return;
+  lineAnim.t += dt;
+  const u = Math.min(1, lineAnim.t / lineAnim.dur);
+  const res = H.applyLineSweep(A.mesh, A.st, lineAnim.T, lineAnim.U, u, H.FLEECE_DENSITY);
+  if (res.changed) { A.lenAttr.needsUpdate = true; handleCuts(res); }
+  if (u >= 1) lineAnim = null;
+}
 const controls = new OrbitControls(camera, cv);
 controls.enableDamping = true;
 controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
@@ -1366,11 +1529,11 @@ controls.addEventListener('end', () => { orbiting = false; });
 
 // ------------------------------------------------------------------ edits: undo, slots, cuts
 function pushUndo() { undo.push({ len: A.st.len.slice(), mass }); if (undo.length > 20) undo.shift(); }
-function doUndo() { if (cutAnim) return; const u = undo.pop(); if (!u) return; A.st.len.set(u.len); mass = u.mass; A.lenAttr.needsUpdate = true; }
-function resetFleece() { cutAnim = null; pushUndo(); A.st.len.set(A.st.base); mass = 0; A.lenAttr.needsUpdate = true; }
+function doUndo() { if (cutAnim) return; lineAnim = null; const u = undo.pop(); if (!u) return; A.st.len.set(u.len); mass = u.mass; A.lenAttr.needsUpdate = true; }
+function resetFleece() { cutAnim = null; lineAnim = null; pushUndo(); A.st.len.set(A.st.base); mass = 0; A.lenAttr.needsUpdate = true; }
 function slotClick(i, e) {
   if (!slots[i] || e.shiftKey) slots[i] = A.st.len.slice();
-  else { cutAnim = null; pushUndo(); A.st.len.set(slots[i]); A.lenAttr.needsUpdate = true; }
+  else { cutAnim = null; lineAnim = null; pushUndo(); A.st.len.set(slots[i]); A.lenAttr.needsUpdate = true; }
   refreshSlots();
 }
 function refreshSlots() { slotBtns.forEach((b, i) => { b.textContent = slots[i] ? `Slot ${i + 1} ●` : `Slot ${i + 1}`; b.classList.toggle('on', !!slots[i]); }); }
@@ -1400,6 +1563,7 @@ function onMaxLen() {
   for (const u of undo) H.rescaleLen(u.len, ratio);
   for (const sl of slots) if (sl) H.rescaleLen(sl, ratio);
   if (cutAnim) H.rescaleLen(cutAnim.T, ratio);
+  if (lineAnim) H.rescaleLen(lineAnim.T, ratio);
   A.lenAttr.needsUpdate = A.baseAttr.needsUpdate = true;
 }
 
@@ -1574,7 +1738,7 @@ splitEl.querySelector('.grip').addEventListener('pointerdown', e => {
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); doUndo(); return; }
-  if (e.key >= '1' && e.key <= '4') setTool(H.TOOLS[+e.key - 1]);
+  if (e.key >= '1' && e.key <= '5') setTool(H.TOOLS[+e.key - 1]);
   else if (e.key === '[' || e.key === ']') { P.radius = THREE.MathUtils.clamp(P.radius * (e.key === '[' ? 0.85 : 1.18), 0.03, 0.4); syncInput('radius'); }
   else if (e.key === 'b' || e.key === 'B') bHeld = true;
   else if ((e.key === 'm' || e.key === 'M') && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) music.toggle();
@@ -1631,7 +1795,7 @@ function step(dt) {
   showBase += ((bHeld ? 1 : 0) - showBase) * Math.min(1, dt * 14);
   $('beforeTag').style.opacity = showBase > 0.5 && !P.split ? 1 : 0;
   furU.uTime.value = time;
-  updateHead(dt); updateLife(dt); updateBrush(dt); updateCutAnim(dt); updateClips(dt, time);
+  updateHead(dt); updateLife(dt); updateBrush(dt); updateCutAnim(dt); updateLineAnim(dt); updateClips(dt, time);
   controls.autoRotate = P.autoRotate && !cutting;
   controls.update(dt);
   updateReadout(dt);
