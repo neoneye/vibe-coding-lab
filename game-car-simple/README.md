@@ -8,6 +8,13 @@ and if it passes the track.*
 - **Garage:** 12 sliders. Wheel sizes front and rear, wheel type (smooth, hex, gear, horse carriage, airless tire, continuous track,
   Reuleaux triangle), motor speed and torque, leg length,
   chassis width and height, suspension, cargo, cargo type, booster fuel.
+- **Auto:** looks for slider settings that clear the chosen level, starting from the car you have. It tries one car
+  after another without drawing the drive; the sliders and the car show which one, and each bar in the little chart
+  is how far one car got. The search is CMA-ES. From the default car it takes 1 to 53 tries (three searches per
+  level). It keeps your wheel type, cargo and booster, and only if no car works with them does it try other
+  wheels, then fewer blocks. It does not use the booster or tilt, so the car it finds gets through by itself.
+  "put my own car back" undoes it. With an airless tire or a continuous track one try takes about a second, so
+  the search can take up to a minute.
 - **Run:** Space starts; Enter or a click starts and stops. Hold Space for the booster and use ← → to tilt.
   On a touch screen, hold a finger anywhere on the picture for the booster, and use the two round buttons at the
   lower left to tilt; Stop is then a small button in the corner. A phone is played on its side: held upright
@@ -57,8 +64,8 @@ and if it passes the track.*
   A timed seesaw is moved by a motor on a schedule instead. A red gate rises with its near end: the car waits there
   until it drops. The dial on the post shows the schedule: near end down (green), moving (yellow), far end down (red).
   Every level can be cleared with sliders alone; `test.mjs` checks one solution per level headless. Those solutions
-  carry easy cargo. They also deliver ice on every level, but TNT only on levels 1 and 5: whether the other
-  levels can be cleared with TNT is not known.
+  carry easy cargo. They also deliver ice on every level, but TNT only on levels 1 and 5. The other levels can be
+  cleared with TNT too, with cars that Auto found.
 
 The soundtrack, `music.mp3`, is the owner's own song. It starts with the first click or key press (browsers
 don't allow sound before then) and loops. To change it, replace the file; without it the game runs without

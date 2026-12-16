@@ -64,6 +64,16 @@
   input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; margin-top: -9px;
     border-radius: 50%; background: #fff; border: 0; box-shadow: 0 1px 3px rgba(0,0,0,0.4); }
   input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 50%; background: #fff; border: 0; }
+  #auto { margin: 0 0 14px; }
+  #autoGo { width: 100%; box-sizing: border-box; min-height: 34px; padding: 5px 8px; background: none; border: 1px solid #ff0; color: #ff0;
+    font: 700 16px "Helvetica Neue", Helvetica, Arial, sans-serif; cursor: pointer; touch-action: manipulation; }
+  #autoGo:focus-visible { outline: 3px solid #fff; }
+  #auto.busy #autoGo { background: #ff0; color: #00a; }
+  #autoPlot { display: block; width: 100%; height: 40px; margin: 8px 0 5px; background: rgba(0, 0, 90, 0.35); }
+  #autoText { font-size: 13px; line-height: 1.35; min-height: 35px; }
+  #autoBack { background: none; border: 0; color: rgba(255,255,255,0.7); font-size: 12px; text-decoration: underline; cursor: pointer; padding: 4px 0 0; }
+  #autoPlot[hidden], #autoText[hidden], #autoBack[hidden] { display: none; }
+  input[type=range]:disabled { pointer-events: none; }
   #reset { background: none; border: 0; color: rgba(255,255,255,0.7); font-size: 12px; text-decoration: underline;
     cursor: pointer; padding: 0; }
   #help { position: fixed; left: 12px; bottom: 8px; font-size: 12px; color: rgba(255,255,255,0.75); pointer-events: none;
@@ -146,6 +156,12 @@
 <div id="fuel"><div id="fuelFill"></div></div>
 <div id="panel">
   <div id="levels"></div>
+  <div id="auto">
+    <button id="autoGo" type="button" title="Look for slider settings that clear this level">Auto</button>
+    <canvas id="autoPlot" hidden role="img" aria-label="How far each car got"></canvas>
+    <div id="autoText" role="status" hidden></div>
+    <button id="autoBack" type="button" hidden>put my own car back</button>
+  </div>
   <div id="sliders"></div>
   <button id="reset" type="button">reset car</button>
 </div>
@@ -1039,6 +1055,141 @@ const SOLUTIONS = [
   { note: "a low car is not thrown over by the moving boards", values: { ...VehicleConfig.defaults(), legLength: 2 } },
 ];
 
+// The Auto button: looks for slider values that clear one level, starting from the player's car. The search is
+// CMA-ES: it tries a handful of cars spread around a middle one, moves the middle towards those that got furthest,
+// and learns which sliders are worth changing together. It stops at the first car that gets through.
+// The player's wheel type, cargo and booster are kept; only when no car works with them does it change the wheel
+// type, and after that the number of blocks. The cargo type is never changed. Booster and tilt are not used.
+const AUTO_KEYS = ["rearRadius", "frontRadius", "motorSpeed", "motorTorque", "legLength", "chassisWidth", "chassisHeight", "suspension"];
+class AutoSearch {
+  constructor(values, seed = 1) {
+    this.own = VehicleConfig.clamp(values);
+    this.state = seed >>> 0;
+    this.sliders = AUTO_KEYS.map(k => SLIDERS.find(s => s.key === k));
+    this.seen = new Map();
+    this.tries = 0; this.best = null; this.log = [];
+    // The plan: [wheel type, blocks, number of tries]. The airless tire and the continuous track take about twenty
+    // times as long to work out as the others, so they get fewer tries, and only when the player chose them.
+    const { wheelType: w, cargo: c } = this.own, slow = WHEEL_TYPES[w].airless || WHEEL_TYPES[w].track;
+    const others = [2, 1, 0, 3, 6].filter(x => x !== w), few = [2, 1].filter(x => x < c);
+    this.plan = [[w, c, slow ? 25 : 140], ...others.map(x => [x, c, 50]), ...few.flatMap(n => (slow ? others : [w, ...others]).map(x => [x, n, 50]))];
+    this.planTries = this.plan.reduce((s, p) => s + p[2], 0);
+    this.gaveUp = false;
+    this.part = -1;
+    this.nextPart();
+  }
+  random() { this.state = (Math.imul(this.state, 1664525) + 1013904223) >>> 0; return this.state / 4294967296; }
+  gauss() { return Math.sqrt(-2 * Math.log(this.random() + 1e-12)) * Math.cos(2 * Math.PI * this.random()); }
+  nextPart() {
+    if (++this.part >= this.plan.length) { this.gaveUp = true; return; }
+    const [wheelType, cargo, n] = this.plan[this.part];
+    this.base = { ...this.own, wheelType, cargo };
+    this.partLeft = n;
+    this.restart(this.own, 0.18);
+  }
+  // Starts a new cloud of cars. `from`: slider values of the middle one, null = anywhere.
+  restart(from, sigma) {
+    const n = AUTO_KEYS.length;
+    this.mean = this.sliders.map(s => from ? (from[s.key] - s.min) / (s.max - s.min) : 0.15 + 0.7 * this.random());
+    this.sigma = sigma;
+    this.C = this.mean.map((_, i) => this.mean.map((_, j) => +(i === j)));
+    this.pc = Array(n).fill(0); this.ps = Array(n).fill(0);
+    this.group = []; this.idle = 0; this.cloudBest = -1; this.first = !!from;
+  }
+  toValues(x) {
+    const v = { ...this.base };
+    this.sliders.forEach((s, i) => { v[s.key] = s.min + Math.max(0, Math.min(1, x[i])) * (s.max - s.min); });
+    return VehicleConfig.clamp(v);
+  }
+  static id(v) { return SLIDERS.map(s => v[s.key]).join(); }
+  // The next car to try. Sliders move in whole steps, so cars that were tried before are drawn again.
+  next() {
+    const n = AUTO_KEYS.length, L = this.C.map(r => r.map(() => 0));
+    for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) {
+      let s = this.C[i][j];
+      for (let k = 0; k < j; k++) s -= L[i][k] * L[j][k];
+      L[i][j] = i === j ? Math.sqrt(Math.max(1e-10, s)) : s / L[j][j];
+    }
+    let c = null;
+    for (let k = 0; k < 30; k++) {
+      const z = L.map(() => this.first ? 0 : this.gauss());  // the first one is the middle itself
+      this.first = false;
+      const y = L.map((r, i) => r.reduce((s, q, j) => s + q * z[j], 0)), x = this.mean.map((m, i) => m + this.sigma * y[i]);
+      c = { z, y, x, values: this.toValues(x) };
+      if (!this.seen.has(AutoSearch.id(c.values))) break;
+      if (k > 10) this.sigma = Math.min(0.5, this.sigma * 1.1);
+    }
+    this.current = c;
+    return c.values;
+  }
+  // How the car from next() did: { won, f } with f = the part of the track it covered, 0..1.
+  tell({ won, f }) {
+    const c = this.current, fit = won ? 2 : f;
+    this.seen.set(AutoSearch.id(c.values), fit);
+    this.tries++;
+    this.log.push({ f, won });
+    if (!this.best || fit > this.best.fit) this.best = { fit, values: c.values, f, won };
+    const over = c.x.reduce((s, x) => s + Math.max(0, -x, x - 1) ** 2, 0);
+    this.group.push({ ...c, fit: fit - 0.1 * over });
+    if (--this.partLeft <= 0) { this.nextPart(); return; }
+    if (this.group.length === 10) this.learn();
+  }
+  learn() {
+    const n = AUTO_KEYS.length, mu = 5, G = this.group.sort((a, b) => b.fit - a.fit).slice(0, mu), top = G[0].fit;
+    this.group = [];
+    const w0 = G.map((_, i) => Math.log(mu + 0.5) - Math.log(i + 1)), sum = w0.reduce((a, b) => a + b), w = w0.map(x => x / sum);
+    const me = 1 / w.reduce((s, x) => s + x * x, 0), cs = (me + 2) / (n + me + 5), damp = 1 + cs, cc = 4 / (n + 4);
+    const c1 = 2 / ((n + 1.3) ** 2 + me), cm = Math.min(1 - c1, 2 * (me - 2 + 1 / me) / ((n + 2) ** 2 + me)), chi = Math.sqrt(n) * (1 - 1 / (4 * n));
+    const avg = k => this.mean.map((_, i) => G.reduce((s, g, l) => s + w[l] * g[k][i], 0)), y = avg("y"), z = avg("z");
+    this.mean = this.mean.map((m, i) => Math.max(0, Math.min(1, m + this.sigma * y[i])));
+    this.ps = this.ps.map((p, i) => (1 - cs) * p + Math.sqrt(cs * (2 - cs) * me) * z[i]);
+    this.pc = this.pc.map((p, i) => (1 - cc) * p + Math.sqrt(cc * (2 - cc) * me) * y[i]);
+    this.C = this.C.map((r, i) => r.map((c, j) => (1 - c1 - cm) * c + c1 * this.pc[i] * this.pc[j] + cm * G.reduce((s, g, l) => s + w[l] * g.y[i] * g.y[j], 0)));
+    this.sigma = Math.max(0.06, Math.min(0.5, this.sigma * Math.exp(cs / damp * (Math.hypot(...this.ps) / chi - 1))));
+    this.idle = top > this.cloudBest + 0.01 ? 0 : this.idle + 1;
+    this.cloudBest = Math.max(this.cloudBest, top);
+    if (this.idle >= 4) this.restart(null, 0.25);  // stuck: try somewhere else
+  }
+}
+
+// Tries cars on a level, a slice of time at a time, so that the page stays alive. A car is started the way Start
+// does it; one that gets through must do it again after settling on its springs for a second, to leave out flukes.
+class AutoTune {
+  constructor(pl, level, values, seed) {
+    this.pl = pl; this.level = level; this.search = new AutoSearch(values, seed);
+    this.winner = null; this.values = null;
+    this.begin(this.search.next(), 0);
+  }
+  begin(values, settle) {
+    this.values = values;
+    this.sim = createSim(this.pl, this.level, values);
+    for (let k = 0; k < settle; k++) this.sim.step();
+    this.sim.start();
+    this.monitor = new RunMonitor(this.sim.geom);
+    this.again = settle > 0;
+  }
+  // One physics step. True when the search is over.
+  step() {
+    if (this.winner || this.search.gaveUp) return true;
+    this.sim.step({});
+    const m = this.monitor, r = m.update(1 / 60, this.sim.state()) || (m.t > 120 ? "timeout" : null);
+    if (!r) return false;
+    const g = this.sim.geom, f = Math.max(0, Math.min(1, (m.bestX - g.scoreStartX) / (g.scoreEndX - g.scoreStartX)));
+    if (r === "win" && !this.again) { this.begin(this.values, 60); return false; }
+    const won = r === "win";
+    if (won) this.winner = this.values;
+    this.search.tell({ won, f: won ? 1 : Math.min(f, 0.99) });
+    if (won || this.search.gaveUp) return true;
+    this.begin(this.search.next(), 0);
+    return false;
+  }
+  run(ms, now = () => performance.now()) {
+    const end = now() + ms;
+    do { for (let k = 0; k < 8; k++) if (this.step()) return true; } while (now() < end);
+    return false;
+  }
+}
+
 const LithiumTests = {
   run(planck) {
     let pass = 0, fail = 0;
@@ -1047,6 +1198,25 @@ const LithiumTests = {
     };
     const ok = (c, msg) => { if (!c) throw new Error(msg || "assertion failed"); };
     const near = (a, b, eps, msg) => ok(Math.abs(a - b) <= eps, (msg || "") + ` expected ${b} got ${a}`);
+
+    test("the auto search proposes new cars in range and gives up in the end", () => {
+      const own = { ...VehicleConfig.defaults(), cargoType: 1, fuel: 5 }, a = new AutoSearch(own, 3), seen = new Set();
+      ok(JSON.stringify(a.next()) === JSON.stringify(own), "the player's car comes first");
+      a.tell({ won: false, f: 0.1 });
+      let n = 1, same = 0;
+      while (!a.gaveUp && n < 2000) {
+        const v = a.next(), id = AutoSearch.id(v);
+        ok(JSON.stringify(VehicleConfig.clamp(v)) === JSON.stringify(v), "out of range");
+        ok(v.cargoType === 1 && v.fuel === 5, "cargo type and fuel are the player's");
+        if (a.part === 0) ok(v.wheelType === own.wheelType && v.cargo === own.cargo, "wheel type and blocks come later");
+        if (seen.has(id)) same++;
+        seen.add(id);
+        a.tell({ won: false, f: v.motorSpeed / 20 }); n++;
+      }
+      ok(a.gaveUp && n === a.planTries, "tries " + n);
+      ok(same < n * 0.1, "repeats " + same);
+      ok(a.best.values.motorSpeed === 14, "it finds the better end of a slider");
+    });
 
     test("seven levels build", () => {
       ok(Tracks.count === 7, "count " + Tracks.count);
@@ -1306,6 +1476,37 @@ const LithiumTests = {
     return fail === 0;
   },
   physics(pl, test, ok) {
+    const auto = (level, values, seed) => {
+      const a = new AutoTune(pl, level, values, seed);
+      let k = 0;
+      while (!a.step() && k < 3e6) k++;
+      return a;
+    };
+    // What Start does: the car is let go the moment it is built.
+    const drive = (level, values) => {
+      const sim = createSim(pl, level, values), mon = new RunMonitor(sim.geom);
+      sim.start();
+      let r = null;
+      while (!r && mon.t < 120) { sim.step({}); r = mon.update(1 / 60, sim.state()); }
+      return r;
+    };
+    test("auto finds a car for every level", () => {
+      for (let i = 0; i < Tracks.count; i++) {
+        const a = auto(i, VehicleConfig.defaults(), 1);
+        ok(a.winner, "level " + (i + 1) + " after " + a.search.tries);
+        ok(drive(i, a.winner) === "win", "level " + (i + 1) + " on Start");
+        ok(a.winner.wheelType === 1 && a.winner.cargo === 4, "wheels and cargo kept on level " + (i + 1));
+      }
+    });
+    test("auto leaves a car that already works alone", () => {
+      const a = auto(0, VehicleConfig.defaults(), 1);
+      ok(a.search.tries === 1 && JSON.stringify(a.winner) === JSON.stringify(VehicleConfig.defaults()));
+    });
+    test("auto takes TNT over the pitfalls", () => {
+      const a = auto(2, { ...VehicleConfig.defaults(), cargoType: 1 }, 2);
+      ok(a.winner && a.winner.cargoType === 1, "tries " + a.search.tries);
+      ok(drive(2, a.winner) === "win", "on Start");
+    });
     test("sim builds every level and the car settles on the run-up", () => {
       for (let i = 0; i < Tracks.count; i++) {
         const sim = createSim(pl, i, VehicleConfig.defaults());
@@ -2023,7 +2224,7 @@ for (const s of VehicleConfig.SLIDERS) {
   input.setAttribute("aria-label", s.label);
   input.addEventListener("input", () => {
     values = { ...values, [s.key]: Number(input.value) };
-    syncSliders(); persist(); rebuild();
+    hideAuto(); syncSliders(); persist(); rebuild();
   });
   row.appendChild(input);
   ui.sliders.appendChild(row);
@@ -2036,7 +2237,87 @@ function syncSliders() {
     val.textContent = s.show(values[s.key]);
   }
 }
-ui.reset.addEventListener("click", () => { values = VehicleConfig.defaults(); syncSliders(); persist(); rebuild(); });
+ui.reset.addEventListener("click", () => { stopAuto(false); hideAuto(); values = VehicleConfig.defaults(); syncSliders(); persist(); rebuild(); });
+
+// ---- Auto: look for a car that clears this level ----
+let auto = null;  // while searching: { tune, own, shown, ended }
+let ownCar = null;  // the car from before the last search
+const autoUi = { box: document.getElementById("auto"), go: document.getElementById("autoGo"), plot: document.getElementById("autoPlot"),
+  text: document.getElementById("autoText"), back: document.getElementById("autoBack") };
+const calmMotion = matchMedia("(prefers-reduced-motion: reduce)");
+function showAutoCar(v) { values = v; syncSliders(); rebuild(); }
+function startAuto() {
+  if (mode !== "garage" || auto) return;
+  lastResult = ""; lastScore = 0;
+  ownCar = values;
+  auto = { tune: new AutoTune(planck, level, values, 1 + Math.floor(Math.random() * 1e9)), since: 0, over: false };
+  autoUi.box.classList.add("busy");
+  autoUi.go.textContent = "Stop";
+  autoUi.plot.hidden = autoUi.text.hidden = false;
+  autoUi.back.hidden = true;
+  for (const { input } of Object.values(sliderInputs)) input.disabled = true;
+  drawAuto(auto.tune.search);
+  updateHud();
+}
+// Ends the search. keep: stay with the best car so far; otherwise the player's own car comes back.
+function stopAuto(keep) {
+  if (!auto) return;
+  const { search, winner } = auto.tune, best = search.best;
+  auto = null;
+  autoUi.box.classList.remove("busy");
+  autoUi.go.textContent = "Auto";
+  for (const { input } of Object.values(sliderInputs)) input.disabled = false;
+  showAutoCar(keep && best ? best.values : ownCar);
+  persist();
+  drawAuto(search);
+  const far = best ? Math.floor(best.f * 100) : 0, changed = [];
+  if (winner && winner.wheelType !== ownCar.wheelType) changed.push("other wheels");
+  if (winner && winner.cargo !== ownCar.cargo) changed.push(winner.cargo === 1 ? "only 1 block" : `only ${winner.cargo} blocks`);
+  autoUi.text.textContent = winner && search.tries === 1 ? "Your car already gets through. Press Start."
+    : winner ? `Car ${search.tries} gets through${changed.length ? ", with " + changed.join(" and ") : ""}. Press Start.`
+    : !best ? "Stopped." : `${search.gaveUp ? "No car got through." : "Stopped."} The best of ${search.tries} got ${far} % of the way.`;
+  autoUi.back.hidden = AutoSearch.id(values) === AutoSearch.id(ownCar);
+}
+function hideAuto() {
+  if (auto) return;
+  autoUi.plot.hidden = autoUi.text.hidden = autoUi.back.hidden = true;
+}
+// Called every frame. The first cars are shown one by one, then it goes faster and faster.
+function autoFrame(now) {
+  if (!auto) return;
+  const { tune } = auto, search = tune.search, hold = Math.max(25, 220 - 6 * search.tries);
+  if (now - auto.since < hold) return;
+  if (auto.over) { stopAuto(true); return; }
+  const before = search.tries, end = performance.now() + 10;
+  while (search.tries === before && performance.now() < end) if (tune.step()) { auto.over = true; break; }
+  if (search.tries === before) return;
+  auto.since = now;
+  const v = auto.over && tune.winner ? tune.winner : search.current.values;
+  if (!calmMotion.matches || search.tries % 10 === 0) showAutoCar(v);
+  drawAuto(search);
+}
+// One bar per car, as high as the part of the track it covered. Green got through. The line is the best so far.
+function drawAuto(search) {
+  const cv = autoUi.plot, r = Math.min(3, devicePixelRatio || 1), w = cv.clientWidth, h = cv.clientHeight;
+  cv.width = Math.round(w * r); cv.height = Math.round(h * r);
+  const g = cv.getContext("2d"), log = search.log, n = Math.max(40, log.length), bw = w / n, top = 4;
+  g.scale(r, r);
+  let best = 0;
+  log.forEach((e, i) => {
+    const y = h - Math.max(1, e.f * (h - top));
+    g.fillStyle = e.won ? "#0f0" : "#3d8bff";
+    g.fillRect(i * bw, y, Math.max(bw * 0.8, bw - 1), h - y);
+    best = Math.max(best, e.f);
+    g.fillStyle = "#ff0";
+    g.fillRect(i * bw, h - Math.max(1, best * (h - top)) - 1, bw + 0.2, 2);
+  });
+  if (auto) autoUi.text.textContent = log.length ? `Car ${log.length + 1}. The best so far got ${Math.floor(best * 100)} % of the way.` : "Trying your car first.";
+}
+autoUi.go.addEventListener("click", e => {
+  if (e.detail) autoUi.go.blur();  // Space is Start
+  if (auto) stopAuto(true); else startAuto();
+});
+autoUi.back.addEventListener("click", () => { values = ownCar; hideAuto(); syncSliders(); persist(); rebuild(); });
 
 function renderLevels() {
   ui.levels.innerHTML = "";
@@ -2055,6 +2336,7 @@ function renderLevels() {
 }
 function setLevel(i) {
   if (mode !== "garage" || i < 0 || i >= Tracks.count) return;
+  stopAuto(false); hideAuto();
   level = i; lastResult = ""; lastScore = 0;
   persist(); renderLevels(); rebuild(); updateHud();
 }
@@ -2075,6 +2357,7 @@ function updateHud() {
 
 function startRun() {
   if (document.activeElement) document.activeElement.blur();
+  stopAuto(true);
   lastResult = ""; lastScore = 0;
   fingers.clear();
   rebuild();
@@ -2137,6 +2420,7 @@ function winRun() {
       const next = level + 1;
       lastResult = save.best.every(b => b === 10) ? "all tracks done!" : `level ${next} cleared!`;
       if (next < Tracks.count) { level = next; lastScore = 0; }
+      hideAuto();
       persist();
       stopRun();
     }, 300);
@@ -2479,6 +2763,7 @@ function frame(now) {
   let n = 0;
   while (acc >= STEP && n < 5) { tick(); acc -= STEP; n++; }
   if (n === 5) acc = 0;  // drop the backlog after a stall instead of catching up
+  autoFrame(now);
   updateCamera(dt, false);
   drawEffects(dt);
   render();
@@ -2505,6 +2790,7 @@ requestAnimationFrame(frame);
 window.__lithium = {
   get sim() { return sim; }, get mode() { return mode; }, get audio() { return sound; }, scene, camera, THREE, planck,
   start: startRun, setLevel, render,
+  get auto() { return auto; }, get values() { return values; }, startAuto,
   setValues(v) { values = VehicleConfig.clamp(v); syncSliders(); rebuild(); },
   step(n, input = {}) {
     for (let i = 0; i < n; i++) {
