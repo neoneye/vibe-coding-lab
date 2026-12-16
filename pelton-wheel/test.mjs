@@ -1,5 +1,5 @@
 // Runs the WTests embedded in index.html's shared-code script block.
-// Usage: node scoop-wheel/test.mjs
+// Usage: node pelton-wheel/test.mjs
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
