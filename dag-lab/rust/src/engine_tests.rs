@@ -962,7 +962,7 @@ fn get_track_reads_a_range_of_the_trackers_voices() {
     e.process(128);
     near(e.node_out(2, 0, 0)[127], 64.0);
     assert_eq!(e.node_out(2, 1, 0)[127], 1.0);
-    assert_eq!(e.readout(1), 0.0);
+    assert_eq!(e.readout(1).floor(), 0.0);
     assert_eq!(e.set_graph(&graph(1, 3)), 2);
     for _ in 0..10 {
         e.process(128);

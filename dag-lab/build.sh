@@ -3,7 +3,8 @@
 # whole <script id="synth-wasm"> block (idempotent), so the page works from file://.
 set -e
 cd "$(dirname "$0")"
-cargo build --release --target wasm32-unknown-unknown --manifest-path rust/Cargo.toml
+# four numbers at a time (Chrome 91, Firefox 89, Safari 16.4 and later)
+RUSTFLAGS="-C target-feature=+simd128" cargo build --release --target wasm32-unknown-unknown --manifest-path rust/Cargo.toml
 WASM=rust/target/wasm32-unknown-unknown/release/dag_synth.wasm
 node -e '
 const fs = require("fs");

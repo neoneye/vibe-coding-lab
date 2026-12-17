@@ -27,6 +27,10 @@ pub mod sampler;
 pub mod seq;
 pub mod sh;
 pub mod slew;
+pub mod comb;
+pub mod gateroom;
+pub mod hit;
+pub mod smash;
 pub mod space;
 pub mod track;
 pub mod tracker;
@@ -71,6 +75,10 @@ pub const TYPE_ENSEMBLE: u32 = 29;
 pub const TYPE_SPACE: u32 = 30;
 pub const TYPE_GLITCH: u32 = 31;
 pub const TYPE_DESK: u32 = 32;
+pub const TYPE_HIT: u32 = 33;
+pub const TYPE_SMASH: u32 = 34;
+pub const TYPE_GATE_ROOM: u32 = 35;
+pub const TYPE_COMB: u32 = 36;
 #[cfg(test)]
 pub const TYPE_TEST: u32 = 99;
 
@@ -111,6 +119,10 @@ pub fn make_node(type_code: u32, sr: f32, voice: usize) -> Option<(Box<dyn Dsp>,
         TYPE_ENSEMBLE => Some((Box::new(ensemble::Ensemble::new(sr)), 3, 1)),
         TYPE_SPACE => Some((Box::new(space::Space::new(sr)), 3, 2 * space::SOURCES)),
         TYPE_GLITCH => Some((Box::new(glitch::Glitch::new(sr)), 1, 3)),
+        TYPE_HIT => Some((Box::new(hit::Hit::new(sr)), 1, 4)),
+        TYPE_SMASH => Some((Box::new(smash::Smash::new(sr)), 1, 1)),
+        TYPE_GATE_ROOM => Some((Box::new(gateroom::GateRoom::new(sr)), 3, 2)),
+        TYPE_COMB => Some((Box::new(comb::Comb::new(sr)), 3, 2)),
         // Desk plays on the speakers itself: the engine sums its two outputs, left and right.
         TYPE_DESK => Some((Box::new(desk::Desk::new(sr)), 2, 2 * desk::CHANNELS)),
         #[cfg(test)]

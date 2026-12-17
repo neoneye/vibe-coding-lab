@@ -53,6 +53,10 @@ moved apart and back.
 | Vowel | Audio, Vowel mod | A Audio | vowel (U O A E I, and anything between), mod depth, shift, sharpness, mix, level |
 | Phaser | Audio, Sweep mod | A Audio | rate, depth, centre, feedback, stages (4, 6, 8, 12), mix |
 | Glitch | Audio, Note | A Audio | mode (repeat, back and forth, tape stop), tempo, speed per repeat; see [Stereo, space and glitches](#stereo-space-and-glitches) |
+| Drum Synth | Note | A Audio | tune, start height and fall, body hold and decay, fold, FM ratio and amount, noise, metal, noise filter and decay, click, bursts, drive, Control to pitch, level |
+| Smash | Audio | A Audio | attack, tail, squeeze, drive, crunch, boom with pitch and decay, mix, level |
+| Gated Room | Audio (mono or stereo) | A Stereo, B Mono | length, shape, pre-delay, tone, low cut, width, dry, room |
+| Comb | Audio, Note | A Stereo, B Mono | tune, feedback, damping, sweep rate and depth, left to right, mix |
 | Ensemble | Audio | A Stereo, B Mono | rate, depth, width, mix |
 | Space | Audio 1-4 (mono or stereo) | A Stereo, B Mono | level and pan 1-4, echo length, tempo, feedback and level, hall size, tone and level |
 | Desk | Audio 1-8 (mono or stereo) | - | level and pan 1-8, glue, width, volume; heard like an Output, in stereo |
@@ -75,7 +79,7 @@ Microphone that is off) are drawn dimmed and not computed.
 
 The demo patch has two columns: an 8-voice Keyboard into an oscillator and an envelope, through amp, filter
 and reverb; and the Microphone (off) through compressor, filter and reverb. **Projects ▾** in the toolbar brings it
-back ("Keyboard and microphone"), opens the nine tracker projects, opens a patch or a .mod file, and saves the patch
+back ("Keyboard and microphone"), opens the twelve tracker projects, opens a patch or a .mod file, and saves the patch
 to a file. It asks first when the current patch has been changed.
 
 ## Polyphony
@@ -187,7 +191,7 @@ Voices, and two samples that the page computes, fetched with Get Sample), **synt
 three-voice pad, a plucked line) and **synth + percussion** (8 tracks; the kick also pushes the chords down through
 the compressor's sidechain).
 
-Six more are songs of about four minutes, written for this page in the spirit of demoscene music. No tune or sample
+Nine more are songs of about four minutes, written for this page in the spirit of demoscene music. No tune or sample
 in them comes from a demo. All their sounds are computed by the nodes:
 
 - **Low Orbit** (125 BPM, C minor): fast arpeggios, plucked strings, a gliding two-voice lead, a soft filtered synth; the last choruses go up a tone.
@@ -203,6 +207,20 @@ The next three came later, with nodes made for them, and are in stereo:
 - **Kilobyte Cathedral** (126 and 168 BPM, D minor): a chorale in 3/4 for organ and a choir of saws that sings vowels. Four
   bars of the waltz last as long as four bars of the breakbeat, so the same tune returns at both speeds; in the middle three
   voices play counterpoint, and the end is in E, a tone higher.
+
+The last three are soundtracks for demos that exist only as a list of scenes: each begins with almost nothing and shows one
+thing after another. Their drums are Drum Synths with effects of their own, and the song turns the knobs of nearly every
+node (see [Knobs that the song turns](#knobs-that-the-song-turns)): about 750 curves, which between them move every
+parameter of the drum nodes, Analog Voice, Chord Saw, Distortion, Phaser, Compressor and six others.
+
+- **Checkered Sphere** (125 BPM, C minor to D major). Boot beeps (00), the logo (02), the theme (06), a ball that bounces from side to
+  side in front of a crowd (10), a groove for it (11), a scroller (16), plasma (19), the build-up (22), everything at once
+  (23), a tone higher (27), the end (31).
+- **Sum of Sines** (132 BPM, E minor). One sine (00) gets overtones, then rhythm (03), a floor (08), and loses the floor again (12);
+  a hard part (14), the hook alone (18), the build-up (20), everything (22), harder (26), and back to one sine (30).
+- **Three Four Five** (B minor to C minor). Every bar lasts 1.71 seconds and holds three beats at 105 BPM, four at 140 or five
+  at 175, so one tune is a waltz (00), a breakbeat (08) and a run in 5/4 (18). Where two of them meet, they play at once: four
+  against three (06) and four against five (16). Then the waltz again (22), and the rest a semitone higher (26).
 
 - The editor opens under the grid with a project, a new Mod File, a double-click on the node, or Edit pattern in its
   inspector. Drag its top edge to resize it.
@@ -227,6 +245,21 @@ The next three came later, with nodes made for them, and are in stereo:
   have. The 31-sample format with 4 to 8 channels is read. Effects 7, 8, E0, E3-E8, EE and EF are left out, and slide
   amounts are converted, which is only exact around C-4, so a module may sound somewhat different from a real
   ProTracker. **.xm** files are not read: their envelopes and sample maps have no counterpart here.
+
+### Knobs that the song turns
+
+A song can move any knob in the patch, not only play notes. Press **Record knobs**, play, and turn one in the inspector: it
+is written into the song at the playing row and turns by itself from then on.
+
+- The curve stands under the knob, with a line where the song is. **×** ends it. Turning the knob without Record knobs takes it
+  over until the song is started again.
+- The small bars on a node are its moving knobs, one each.
+- Between two points a value glides, evenly in ratio for a logarithmic knob (Hz, seconds). Points made in a file can also
+  hold: `"moves": {"cutoff": [[0, 0, 300], [4, 0, 4000], [8, 0, 900, 1]]}` on a node means position, row, value, and 1 to hold
+  until the next point. A menu or a whole number always holds.
+- Adding or removing a song position moves the points after it along. Undo in the tracker covers recordings.
+- The song is the patch's first Mod File. The knobs of Mod File, Get Track, Get Sample, Keyboard, Microphone, Drum Machine and
+  Step Sequencer stay where you put them.
 
 The song and its samples are saved with the patch. A browser keeps only a few MB, so a patch with long samples may
 not fit; the toolbar then says so, and Save to a file still works.
@@ -253,9 +286,23 @@ Step Sequencer.
 
 **Vowel** is three band-passes at the formants of a vowel, **Phaser** a chain of all-pass filters under a slow sine.
 
+## Drums that are not the default ones
+
+Four nodes make drum sounds and bend them out of shape. They take any other sound as well.
+
+- **Drum Synth** plays one hit per note. A sine body falls from up to six octaves above its pitch, with an FM partner for wood and
+  metal and a Fold that adds overtones; beside it noise, from hiss to six clashing square waves (metal), through its own
+  filter. Bursts repeats the noise for claps. It is tuned at C-4 and follows the note.
+- **Smash** finds each hit and reshapes it: Attack and Tail up or down, Squeeze (heavy compression blended in), Drive, Crunch
+  for the highs, and Boom, a low sine set off by every hit at its own pitch.
+- **Gated Room** is the cut-off reverb of eighties drums: a room that stops after Length. Shape makes it fall, stay level, or rise like
+  a tape played backwards. Stereo.
+- **Comb** rings at one pitch, so a drum sounds like a pipe or a string. Give it a note, or Tune in Hz; with a Sweep it is a
+  flanger. Negative feedback sounds an octave lower and hollow. Stereo.
+
 ## Stereo, space and glitches
 
-Four nodes were made for mixing a whole song in a few rows. **Ensemble**, **Space** and **Desk** carry stereo: a connection
+Four nodes were made for mixing a whole song in a few rows. **Ensemble**, **Space** and **Desk**, like Gated Room and Comb, carry stereo: a connection
 between two of them is a left and a right signal. A mono node below one of them reads its output B, the average of the two.
 
 - **Ensemble** is the chorus of old string machines: three copies that swim around the note, spread over left and right.
@@ -358,7 +405,7 @@ the wave back on itself (a wavefolder: Drive counts half for Fold, so full drive
 
 - **Drive** is level-matched: turning it up changes the colour more than the loudness (matched on a sine).
 - The shaper runs 4× oversampled with antiderivative anti-aliasing, so hard clipping a high note stays clean (a
-  5.1 kHz sine clipped at 24 dB: strongest alias −66 dB, against −14 dB unoversampled). That costs about 2-4 % of
+  5.1 kHz sine clipped at 24 dB: strongest alias −66 dB, against −14 dB unoversampled). That costs about 1 % of
   one CPU core per voice, and the oversampling filters delay the sound by 32 samples (0.7 ms at 48 kHz); the dry
   signal for Mix is delayed to match.
 - **Bits** and **Downsample** crush after the shaper, on purpose without anti-aliasing (16 bits and 1 = off). The
@@ -414,7 +461,7 @@ The wasm is embedded in `index.html` as base64 in `<script id="synth-wasm">`. Af
     sh dag-lab/build.sh
 
 (needs `rustup target add wasm32-unknown-unknown`). It replaces the whole block, so running it twice leaves
-no diff.
+no diff. The wasm uses SIMD, so the page needs Chrome 91, Firefox 89 or Safari 16.4, or newer.
 
 Tests:
 

@@ -38,10 +38,33 @@ pub fn shape(mode: u32, x: f32) -> f32 {
     }
 }
 
+/// ln cosh, robust for large |x|.
+fn lncosh_exact(v: f64) -> f64 {
+    v.abs() + (-2.0 * v.abs()).exp().ln_1p() - std::f64::consts::LN_2
+}
+
+/// The same from a table of values and slopes with a cubic between them (off by less than 1e-9): the shaper asks for it
+/// four times a sample, and a song has many Distortions.
+#[inline]
+fn lncosh(v: f64) -> f64 {
+    const PER: f64 = 64.0;
+    const END: f64 = 18.0; // beyond this the exponential is gone
+    static TABLE: std::sync::OnceLock<Vec<(f64, f64)>> = std::sync::OnceLock::new();
+    let v = v.abs();
+    if v >= END - 0.1 {
+        return v - std::f64::consts::LN_2;
+    }
+    let t = TABLE.get_or_init(|| (0..=(END * PER) as usize).map(|i| i as f64 / PER).map(|x| (lncosh_exact(x), x.tanh() / PER)).collect());
+    let at = v * PER;
+    let i = at as usize;
+    let f = at - i as f64;
+    let ((y0, m0), (y1, m1)) = (t[i], t[i + 1]);
+    let (d, g) = (y1 - y0, 1.0 - f);
+    y0 + f * (d + g * (g * (m0 - d) - f * (m1 - d)))
+}
+
 /// The antiderivative of `shape(mode, ·)` (in f64: ADAA divides differences of it).
 fn anti(mode: u32, x: f64) -> f64 {
-    // ln cosh, robust for large |x|
-    let lncosh = |v: f64| v.abs() + (-2.0 * v.abs()).exp().ln_1p() - std::f64::consts::LN_2;
     match mode {
         1 => {
             if x.abs() <= 1.0 {
@@ -63,19 +86,43 @@ fn anti(mode: u32, x: f64) -> f64 {
 }
 
 /// First-order antiderivative anti-aliasing: the shaper's mean over the segment from `x0` to `x1`.
+/// `known` is the antiderivative at the last segment's end, which is this one's start.
 #[inline]
-fn shape_adaa(mode: u32, x0: f32, x1: f32) -> f32 {
+fn shape_adaa(mode: u32, x0: f32, x1: f32, known: &mut Known) -> f32 {
     let d = x1 as f64 - x0 as f64;
-    if d.abs() < 1e-5 {
+    if d.abs() < 5e-5 {
         shape(mode, 0.5 * (x0 + x1))
     } else {
-        let y = ((anti(mode, x1 as f64) - anti(mode, x0 as f64)) / d) as f32;
+        let a0 = if known.mode == mode && known.x == x0 { known.a } else { anti(mode, x0 as f64) };
+        let a1 = anti(mode, x1 as f64);
+        *known = Known { mode, x: x1, a: a1 };
+        let y = ((a1 - a0) / d) as f32;
         if y.is_finite() {
             y.clamp(-1.0, 1.0)
         } else {
             0.0
         }
     }
+}
+
+struct Known {
+    mode: u32,
+    x: f32,
+    a: f64,
+}
+
+/// The sum of products, eight at a time so that it can be done four at once.
+#[inline]
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    let mut acc = [0.0f32; 8];
+    let (ca, cb) = (a.chunks_exact(8), b.chunks_exact(8));
+    let rest: f32 = ca.remainder().iter().zip(cb.remainder()).map(|(x, y)| x * y).sum();
+    for (x, y) in ca.zip(cb) {
+        for k in 0..8 {
+            acc[k] += x[k] * y[k];
+        }
+    }
+    acc.iter().sum::<f32>() + rest
 }
 
 /// Fold counts half the Drive (dB): at full drive a sine folds about five times instead of sixty.
@@ -233,6 +280,11 @@ pub struct Distortion {
     tone_c: (f32, f32),
     /// The previous oversampled shaper input (ADAA).
     x_prev: f32,
+    known: Known,
+    /// The drive as a factor, the shaper's gain before and after it, and the Drive and Mode they are for.
+    g: f32,
+    gains: (f32, f32),
+    gains_for: (f32, u32),
 }
 
 impl Distortion {
@@ -274,6 +326,10 @@ impl Distortion {
             lp2: 0.0,
             tone_c: (0.0, 0.0),
             x_prev: 0.0,
+            known: Known { mode: MODES, x: 0.0, a: 0.0 },
+            g: 1.0,
+            gains: (1.0, 1.0),
+            gains_for: (-1.0, MODES),
         }
     }
 
@@ -287,16 +343,15 @@ impl Distortion {
 
     /// The shaped (oversampled) value for the segment `x0` → `x1` under the current crossfade.
     #[inline]
-    fn shaped(&self, x0: f32, x1: f32, db: f32) -> f32 {
-        let one = |m: u32| {
-            let c = pre(m, db);
-            shape_adaa(m, x0 * c, x1 * c) * comp(m, db)
-        };
-        let new = one(self.mode);
+    fn shaped(&mut self, x0: f32, x1: f32, db: f32) -> f32 {
+        let (c, k) = self.gains;
+        let new = shape_adaa(self.mode, x0 * c, x1 * c, &mut self.known) * k;
         if self.fade >= 1.0 {
             new
         } else {
-            let old = one(self.prev_mode);
+            let (m, mut fresh) = (self.prev_mode, Known { mode: MODES, x: 0.0, a: 0.0 });
+            let c = pre(m, db);
+            let old = shape_adaa(m, x0 * c, x1 * c, &mut fresh) * comp(m, db);
             old + (new - old) * self.fade
         }
     }
@@ -337,15 +392,19 @@ impl Dsp for Distortion {
         for i in 0..frames {
             let xi = if x[i].is_finite() { x[i] } else { 0.0 };
             let db = self.drive.next();
-            let g = 10f32.powf(db / 20.0);
+            if (db, self.mode) != self.gains_for {
+                self.gains_for = (db, self.mode);
+                self.gains = (pre(self.mode, db), comp(self.mode, db));
+                self.g = 10f32.powf(db / 20.0);
+            }
+            let g = self.g;
             // upsample (polyphase), shape, store for the decimator
             // newest sample at index up_at; the slice [up_at, up_at + PHASE_TAPS) runs newest → oldest
             self.up_at = (self.up_at + PHASE_TAPS - 1) % PHASE_TAPS;
             self.up_hist[self.up_at] = xi * g;
             self.up_hist[self.up_at + PHASE_TAPS] = xi * g;
             for p in 0..OS {
-                let hist = &self.up_hist[self.up_at..self.up_at + PHASE_TAPS];
-                let acc: f32 = self.poly[p].iter().zip(hist).map(|(a, b)| a * b).sum();
+                let acc = dot(&self.poly[p], &self.up_hist[self.up_at..self.up_at + PHASE_TAPS]);
                 let u = OS as f32 * acc;
                 let y = self.shaped(self.x_prev, u, db);
                 self.x_prev = u;
@@ -364,12 +423,7 @@ impl Dsp for Distortion {
             // decimate: the filter output at the first of this sample's four oversampled points
             // (the newest is this sample's last oversampled point; the first is OS − 1 older)
             let base = self.dn_at + OS - 1;
-            let wet: f32 = self
-                .h
-                .iter()
-                .zip(&self.dn_hist[base..base + TAPS])
-                .map(|(a, b)| a * b)
-                .sum();
+            let wet = dot(&self.h, &self.dn_hist[base..base + TAPS]);
             // DC blocker
             let dc = wet - self.dc_x + self.dc_r * self.dc_y;
             self.dc_x = wet;
@@ -436,6 +490,15 @@ mod tests {
             d.set_param(i, *v);
         }
         d
+    }
+
+    #[test]
+    fn dist_table_is_ln_cosh() {
+        for i in 0..40000 {
+            let x = -20.0 + i as f64 * 0.001003;
+            let (a, b) = (super::lncosh(x), super::lncosh_exact(x));
+            assert!((a - b).abs() < 1e-9, "{x}: {a} {b}");
+        }
     }
 
     #[test]

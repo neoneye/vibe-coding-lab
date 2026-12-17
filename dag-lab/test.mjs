@@ -894,6 +894,7 @@ if (!w || !w[1]) {
             d.handle({ t: "song", id: m.id, buf: core.encodeSong(m.song) });
             d.handle({ t: "bank", id: m.id, buf: core.encodeBank(m.song) });
             d.handle({ t: "watch", id: m.id });
+            d.handle({ t: "moves", ...core.encodeMoves(nodes) });
             return { d, m };
           };
           const pitchOf = (x) => { // Hz from upward zero crossings
@@ -923,6 +924,20 @@ if (!w || !w[1]) {
             checks.push([`project ${p.key} is ${stereo ? "stereo" : "mono"}: sides ${wide.toFixed(0)} dB against the middle`, stereo ? wide > -20 && wide < -6 : side === 0]);
             checks.push([`project ${p.key}: ${secs.toFixed(0)} s, positions in order ${JSON.stringify(seen) === JSON.stringify(m.song.order.map((_, i) => i))}, peak ${(20 * Math.log10(peak)).toFixed(1)} dBFS (-12 to -0.9), near-silent positions [${quiet}]`,
               JSON.stringify(seen) === JSON.stringify(m.song.order.map((_, i) => i)) && peak > 0.25 && peak <= 0.8913 + 1e-6 && !quiet.length && !d.bad.size]);
+          }
+          // A parameter the song moves: an oscillator from 220 to 440 Hz, until a hand turns it; starting the song gives it back.
+          {
+            const m = NODE("mod", 1, 0, 0, 8), o = OSC(2, 0, 1, 8), out = NODE("output", 3, 0, 2, 8);
+            m.song.order = [0, 0];
+            o.moves = { freq: [[0, 0, 220], [0, 32, 220], [0, 48, 440]] };
+            const { d } = open([m, o, out]), row = 6 * 2.5 / m.params.tempo;
+            const low = pitchOf(run(d, 30 * row)), mid = pitchOf((run(d, 9.5 * row), run(d, row))), high = pitchOf((run(d, 10 * row), run(d, 5 * row)));
+            d.handle({ t: "param", id: 2, index: core.NODE_TYPES.osc.params.findIndex((p) => p.key === "freq"), value: 300 });
+            const hand = pitchOf((run(d, row), run(d, 4 * row)));
+            d.handle({ t: "cmd", id: 1, cmd: 0, a: 0, b: 0 });
+            const again = pitchOf((run(d, row), run(d, 8 * row)));
+            checks.push([`moved_parameter: ${[low, mid, high, hand, again].map((v) => v.toFixed(0)).join(", ")} Hz (want 220, 311, 440, 300, 220)`,
+              Math.abs(low - 220) < 1 && Math.abs(mid - 311) < 6 && Math.abs(high - 440) < 1 && Math.abs(hand - 300) < 1 && Math.abs(again - 220) < 1]);
           }
           // A .mod made here: one looped triangle wave of 32 samples, C-2 (period 428) on row 0 and C-3 (214) on row 8, then C00.
           const mod = new Uint8Array(1084 + 1024 + 64), put = (at, ...v) => mod.set(v, at);

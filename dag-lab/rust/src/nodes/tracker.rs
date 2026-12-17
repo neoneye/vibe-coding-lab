@@ -490,10 +490,15 @@ impl Dsp for Tracker {
         }
     }
 
-    /// Order × 256 + row of the row playing now; −1 when stopped.
+    /// Order × 256 + row of the row playing now, with how far into the row as its fraction; −1 when stopped.
     fn readout(&self) -> f32 {
         match self.shown {
-            Some((o, r)) if self.run => (o * 256 + r) as f32,
+            Some((o, r)) if self.run => {
+                // ticks of the row begun so far, less what is left of the last one
+                let begun = if self.tick == 0 { self.cur_speed } else { self.tick } as f64;
+                let left = (self.next_tick - self.n as f64) * self.cur_tempo / (2.5 * self.sr);
+                (o * 256 + r) as f32 + ((begun - left) / self.cur_speed as f64).clamp(0.0, 0.98) as f32
+            }
             _ => -1.0,
         }
     }
@@ -576,7 +581,8 @@ mod tests {
         assert_eq!(o[1][3 * ROW], 0.0, "note off");
         assert!((o[0][10] - 261.6256).abs() < 0.01 && (o[0][ROW] - 293.6648).abs() < 0.01);
         assert_eq!(o[3][10], 1.0);
-        assert_eq!(t.readout(), 0.0);
+        assert_eq!(t.readout().floor(), 0.0);
+        assert!((t.readout().fract() - 0.98).abs() < 0.03, "the row is nearly over: {}", t.readout());
     }
 
     #[test]
@@ -588,13 +594,13 @@ mod tests {
         let mut seen = Vec::new();
         for _ in 0..8 {
             render(&mut t, &c, ROW, 0);
-            seen.push(t.readout());
+            seen.push(t.readout().floor());
         }
         assert_eq!(seen, vec![0.0, 1.0, 258.0, 259.0, 0.0, 1.0, 258.0, 259.0]);
         let mut t = tracker();
         t.set_param(P_LOOP, 1.0);
         t.command(&c, CMD_JUMP, 2, 2, 0);
-        let seen: Vec<f32> = (0..4).map(|_| { render(&mut t, &c, ROW, 0); t.readout() }).collect();
+        let seen: Vec<f32> = (0..4).map(|_| { render(&mut t, &c, ROW, 0); t.readout().floor() }).collect();
         assert_eq!(seen, vec![514.0, 515.0, 512.0, 513.0], "a looped pattern stays at its position");
     }
 
