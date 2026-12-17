@@ -1,6 +1,6 @@
-use crate::engine::Engine;
+use crate::engine::{Engine, VOICE_LINK};
 use crate::nodes::{
-    TYPE_AMP, TYPE_ENV, TYPE_FILTER, TYPE_KEYBOARD, TYPE_MIC, TYPE_MIX, TYPE_OSC, TYPE_OUTPUT, TYPE_REVERB, TYPE_TEST,
+    TYPE_AMP, TYPE_ENV, TYPE_FILTER, TYPE_KEYBOARD, TYPE_MIC, TYPE_MIX, TYPE_OSC, TYPE_OUTPUT, TYPE_REVERB, TYPE_TEST, TYPE_GET_TRACK, TYPE_TRACKER,
 };
 
 const RATES: [f32; 3] = [44100.0, 48000.0, 96000.0];
@@ -906,4 +906,98 @@ fn voice_edit_during_rewire_fade_no_step() {
             assert!((o.last().unwrap() - want).abs() < 1e-4, "sr {sr} case {case} settles at {}", o.last().unwrap());
         }
     }
+}
+
+// ---- tracker songs, banks and voice-range links
+
+fn tracker_song(cells: &[(usize, usize, f32, f32)]) -> Vec<f32> {
+    let mut b = vec![1.0, 0.0, 1.0, 0.0, 1.0, 4.0];
+    let at = b.len();
+    b.extend(std::iter::repeat(0.0).take(4 * 8 * 2));
+    for &(row, track, a, fx) in cells {
+        b[at + (row * 8 + track) * 2] = a;
+        b[at + (row * 8 + track) * 2 + 1] = fx;
+    }
+    b.extend(std::iter::repeat(64.0).take(32));
+    b
+}
+
+#[test]
+fn song_and_bank_buffers_are_checked() {
+    let mut e = Engine::new(48000.0);
+    let good = tracker_song(&[(0, 0, 60.0 + 128.0, 0.0)]);
+    assert!(e.set_song(1, &good));
+    for (i, v) in [(0, 2.0), (1, 1.0), (2, 2.0), (3, 1.0), (5, 0.0), (5, 5.0), (6, -1.0), (6, f32::NAN), (6, 1e9)] {
+        let mut bad = good.clone();
+        bad[i] = v;
+        assert!(!e.set_song(1, &bad), "[{i}] = {v}");
+    }
+    assert!(!e.set_song(1, &good[..good.len() - 1]));
+    assert!(!e.set_song(1, &[]));
+    assert!(e.set_bank(1, &[1.0, 0.0]));
+    assert!(e.set_bank(1, &[1.0, 1.0, 3.0, 8363.0, 1.0, 2.0, 3.0, 0.1, 0.2, 0.3]));
+    assert!(!e.set_bank(1, &[1.0, 1.0, 3.0, 8363.0, 2.0, 2.0, 3.0, 0.1, 0.2, 0.3]), "loop past the end");
+    assert!(!e.set_bank(1, &[1.0, 1.0, 3.0, 8363.0, 0.0, 0.0, 9.0, 0.1]), "length past the buffer");
+    assert!(!e.set_bank(1, &[1.0, 1.0, 0.0, 8363.0, 0.0, 0.0, 0.0]), "sample 0");
+}
+
+#[test]
+fn get_track_reads_a_range_of_the_trackers_voices() {
+    let mut e = Engine::new(48000.0);
+    // tracks 0..3 hold C4, D4, E4, F4
+    let cells: Vec<_> = [60.0, 62.0, 64.0, 65.0].iter().enumerate().map(|(t, n)| (0, t, n + 128.0, 0.0)).collect();
+    assert!(e.set_song(1, &tracker_song(&cells)));
+    let link = |first: usize, o: usize| (VOICE_LINK * (first + 1) + o) as f32;
+    let graph = |first: usize, voices: usize| {
+        let mut g = vec![2.0, 2.0, 1.0, TYPE_TRACKER as f32, 4.0, 7.0, 1.0, 125.0, 6.0, 0.0, 4.0, 0.0, 1.0, 0.0];
+        g.extend_from_slice(&[2.0, TYPE_GET_TRACK as f32, voices as f32, 4.0, 0.0, 0.0, 0.0, 0.0, 4.0]);
+        for o in 0..4 {
+            g.extend_from_slice(&[1.0, link(first, o)]);
+        }
+        g
+    };
+    let hz = |m: f32| 440.0 * ((m - 69.0) / 12.0).exp2();
+    let near = |x: f32, m: f32| assert!((x / hz(m) - 1.0).abs() < 1e-4, "{x} is not note {m}");
+    assert_eq!(e.set_graph(&graph(2, 1)), 2);
+    e.process(128);
+    near(e.node_out(2, 0, 0)[127], 64.0);
+    assert_eq!(e.node_out(2, 1, 0)[127], 1.0);
+    assert_eq!(e.readout(1), 0.0);
+    assert_eq!(e.set_graph(&graph(1, 3)), 2);
+    for _ in 0..10 {
+        e.process(128);
+    }
+    for (v, m) in [(0, 62.0), (1, 64.0), (2, 65.0)] {
+        near(e.node_out(2, 0, v)[127], m);
+    }
+    // a range past the last track reads silence there
+    assert_eq!(e.set_graph(&graph(3, 2)), 2);
+    for _ in 0..10 {
+        e.process(128);
+    }
+    near(e.node_out(2, 0, 0)[127], 65.0);
+    assert_eq!(e.node_out(2, 1, 1)[127], 0.0);
+    e.command(1, 1, 3, 72, 2);
+    e.process(128);
+    near(e.node_out(2, 0, 0)[127], 72.0);
+    e.command(99, 1, 3, 72, 2);
+    assert_eq!(e.readout(99), -1.0);
+}
+
+#[test]
+fn a_note_into_an_envelope_scales_with_its_velocity() {
+    let mut e = Engine::new(48000.0);
+    // note 60 at volume 32 (stored as 33)
+    assert!(e.set_song(1, &tracker_song(&[(0, 0, 60.0 + 128.0 + 33.0 * 4096.0, 0.0)])));
+    let l = VOICE_LINK as f32;
+    let g = [
+        2.0, 3.0, 1.0, TYPE_TRACKER as f32, 4.0, 7.0, 1.0, 125.0, 6.0, 0.0, 4.0, 0.0, 1.0, 0.0, //
+        2.0, TYPE_GET_TRACK as f32, 1.0, 0.0, 4.0, 1.0, l, 1.0, l + 1.0, 1.0, l + 2.0, 1.0, l + 3.0, //
+        3.0, crate::nodes::TYPE_ENV as f32, 1.0, 5.0, 0.001, 0.001, 1.0, 0.1, 1.0, 2.0, 2.0, 1.0, 2.0, 2.0,
+    ];
+    assert_eq!(e.set_graph(&g), 3);
+    for _ in 0..8 {
+        e.process(128);
+    }
+    assert!((e.node_out(3, 0, 0)[127] - 0.5).abs() < 1e-3);
 }

@@ -3,6 +3,7 @@ pub mod compressor;
 pub mod delay;
 pub mod dist;
 pub mod drums;
+pub mod drumvoice;
 pub mod envelope;
 pub mod filter;
 pub mod keyboard;
@@ -13,9 +14,12 @@ pub mod oscillator;
 pub mod output;
 pub mod quant;
 pub mod reverb;
+pub mod sampler;
 pub mod seq;
 pub mod sh;
 pub mod slew;
+pub mod track;
+pub mod tracker;
 #[cfg(test)]
 pub mod testkit;
 #[cfg(test)]
@@ -41,6 +45,11 @@ pub const TYPE_SEQ: u32 = 13;
 pub const TYPE_QUANT: u32 = 15;
 pub const TYPE_DIST: u32 = 16;
 pub const TYPE_SLEW: u32 = 17;
+pub const TYPE_TRACKER: u32 = 18;
+pub const TYPE_GET_TRACK: u32 = 19;
+// 20 is the page's Get Sample: it only says which sample a Sampler plays and never reaches the engine
+pub const TYPE_SAMPLER: u32 = 21;
+pub const TYPE_DRUM_VOICE: u32 = 22;
 #[cfg(test)]
 pub const TYPE_TEST: u32 = 99;
 
@@ -52,7 +61,7 @@ pub fn make_node(type_code: u32, sr: f32, voice: usize) -> Option<(Box<dyn Dsp>,
         TYPE_KEYBOARD => Some((Box::new(keyboard::Keyboard::new(sr)), 3, 0)),
         TYPE_OSC => Some((Box::new(oscillator::Oscillator::new(sr)), 1, 2)),
         TYPE_MIC => Some((Box::new(mic::Mic::new(sr)), 1, 0)),
-        TYPE_ENV => Some((Box::new(envelope::Envelope::new(sr)), 1, 1)),
+        TYPE_ENV => Some((Box::new(envelope::Envelope::new(sr)), 1, 2)),
         TYPE_AMP => Some((Box::new(amp::Amp::new(sr)), 1, 2)),
         TYPE_MIX => Some((Box::new(mix::Mix::new(sr)), 1, 4)),
         TYPE_FILTER => Some((Box::new(filter::Filter::new(sr)), 4, 2)),
@@ -68,6 +77,10 @@ pub fn make_node(type_code: u32, sr: f32, voice: usize) -> Option<(Box<dyn Dsp>,
         TYPE_DELAY => Some((Box::new(delay::Delay::new(sr)), 2, 2)),
         TYPE_SEQ => Some((Box::new(seq::StepSeq::new(sr)), 3, 1)),
         TYPE_SLEW => Some((Box::new(slew::Slew::new(sr)), 1, 1)),
+        TYPE_TRACKER => Some((Box::new(tracker::Tracker::new(sr)), tracker::OUTPUTS, 0)),
+        TYPE_GET_TRACK => Some((Box::new(track::GetTrack::new()), 4, 4)),
+        TYPE_SAMPLER => Some((Box::new(sampler::Sampler::new(sr)), 1, 4)),
+        TYPE_DRUM_VOICE => Some((Box::new(drumvoice::DrumVoice::new(sr)), 1, 3)),
         #[cfg(test)]
         TYPE_TEST => Some((Box::new(test_node::TestNode::new(sr, voice)), 1, 0)),
         _ => None,

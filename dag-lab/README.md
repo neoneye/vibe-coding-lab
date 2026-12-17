@@ -24,11 +24,16 @@ moved apart and back.
 
 | Node | Inputs (left to right) | Outputs | Parameters |
 |---|---|---|---|
-| Keyboard | - | A Pitch (Hz), B Gate, C Velocity (per voice) | octave, glide, velocity, voices (1-8), loop (Off or one of 20 presets), tempo (40-240 BPM) |
+| Keyboard | - | A Pitch (Hz), B Gate, C Velocity, D Note (per voice) | octave, glide, velocity, voices (1-8), loop (Off or one of 20 presets), tempo (40-240 BPM) |
 | Oscillator | Pitch, Pitch mod | A Audio | wave (sine, saw, square, noise), duty, frequency (used when Pitch is empty, so it doubles as an LFO), octave, semitone, fine, mod depth, level |
 | Microphone | - | A Audio | enabled (off by default), gain |
 | Drum Machine | - | A Mix, B Kick, C Snare, D Low Tom, E Mid Tom, F High Tom, G Rimshot, H Clap, I Closed Hat, J Open Hat, K Cymbal, L Cowbell | run, model (808 or 909), tempo (40-300 BPM), shuffle, flam (0-30 ms), accent, length (1-32 steps), volume, preset; per voice tune, decay, tone, level; the pattern (see [Drum Machine](#drum-machine)) |
-| Step Sequencer | Clock | A Pitch (Hz), B Gate, C Velocity | run, tempo (40-300 BPM), rate (1/4, 1/8, 1/16, 1/16 triplet), length (1-16 steps), gate (5-100 %), glide (0-1000 ms, on slides), octave, preset; the pattern (see [Step Sequencer](#step-sequencer)) |
+| Mod File | - | A Tracks, B Samples | run, tempo (32-255 BPM), speed (1-31 ticks a row), repeat (song or pattern), tracks (4-8); the song (see [Tracker](#tracker)) |
+| Get Track | Tracks | A Note, B Pitch (Hz), C Gate, D Velocity | track, number of tracks (the node then has one voice per track, for chords), instrument (Any, or only the notes of one), transpose |
+| Get Sample | Samples | A Sample | sample (1-31, or the one each note's instrument names) |
+| Sampler | Sample, Note | A Audio | play (until the note ends, or the whole sample), tune, fine, release, level |
+| Drum Voice | Trigger (a note or a gate) | A Audio | sound (the Drum Machine's 11 voices), model, tune, decay, tone, level, pitch (fixed, or follows the note), note end (rings out or cuts) |
+| Step Sequencer | Clock | A Pitch (Hz), B Gate, C Velocity, D Note | run, tempo (40-300 BPM), rate (1/4, 1/8, 1/16, 1/16 triplet), length (1-16 steps), gate (5-100 %), glide (0-1000 ms, on slides), octave, preset; the pattern (see [Step Sequencer](#step-sequencer)) |
 | Envelope | Gate | A Level | attack, decay, sustain, release, amount; triggers on a rising edge through 0.5 |
 | Amp | Audio, Level | A Audio | gain; with Level connected: audio x level x gain |
 | Mixer | Audio 1-4 | A Audio | level 1-4 |
@@ -43,8 +48,11 @@ moved apart and back.
 | Distortion | Audio | A Audio | mode (Soft, Hard, Fold, Tube), drive (0-48 dB, level-matched), tone (low-pass, 20000 Hz = open), bits (16 = off), downsample (1 = off), mix, level; see [Distortion](#distortion) |
 | Output | Audio | - | volume; several Outputs are summed |
 
-Every connection carries one stream of samples; any output may feed any input. The kinds shown in the
-inspector (audio, pitch, gate, level) are a guide, not a rule. Oscillators use PolyBLEP saw and square, the
+Audio, pitch, gate and level connections carry one stream of samples each, and any of them may feed any such
+input. Four outputs are of another kind and fit only where they are named: Tracks (into Get Track), Samples (into
+Get Sample, or straight into a Sampler), Sample (into a Sampler) and Note, which is pitch, gate and velocity in one
+connection and fits Oscillator, Envelope, Quantizer, Drum Voice and Sampler. A node finds the output that fits by
+itself. Oscillators use PolyBLEP saw and square, the
 filter is a state-variable filter (all four responses at once), the compressor has a soft knee, and the
 reverb is an 8-line feedback delay network. The output is mono, played on both channels.
 
@@ -55,7 +63,9 @@ everything that read it fades out, so edits don't click. Nodes that don't reach 
 Microphone that is off) are drawn dimmed and not computed.
 
 The demo patch has two columns: an 8-voice Keyboard into an oscillator and an envelope, through amp, filter
-and reverb; and the Microphone (off) through compressor, filter and reverb. Reset patch brings it back.
+and reverb; and the Microphone (off) through compressor, filter and reverb. **Projects ▾** in the toolbar brings it
+back ("Keyboard and microphone"), opens the three tracker projects, opens a patch or a .mod file, and saves the patch
+to a file. It asks first when the current patch has been changed.
 
 ## Polyphony
 
@@ -148,6 +158,46 @@ column), its outputs go to voice 0 only, so the drums play once whatever the Key
   - Tests: Sound check (each voice in turn), Accent ladder, Hat choke, Shuffle test.
 
 The pattern is saved with the patch (2 bits a step, packed into 44 hidden integer parameters).
+
+## Tracker
+
+A pattern editor in the style of the old module trackers: time runs down the rows, each of 4 to 8 tracks is a
+column, and a list of positions puts the patterns in order. The difference is that a track plays a node instead of a
+sample. The song belongs to a **Mod File** node:
+
+    Mod File          the song: Tracks and Samples
+    Get Track         one track's notes (or several tracks, as the voices of a chord)
+    Osc   Envelope    anything that takes notes: here a synth voice; or a Drum Voice; or a Sampler with a Get Sample
+    Amp
+    Output
+
+Three projects in the Projects menu show it, with music written for this page: **percussion** (7 tracks; seven Drum
+Voices, and two samples that the page computes, fetched with Get Sample), **synth** (6 tracks: bass, lead, a
+three-voice pad, a plucked line) and **synth + percussion** (8 tracks; the kick also pushes the chords down through
+the compressor's sidechain).
+
+- The editor opens under the grid with a project, a new Mod File, a double-click on the node, or Edit pattern in its
+  inspector. Drag its top edge to resize it.
+- A cell holds a note, an instrument (1-31), a volume (00-64) and an effect. The column heads name what each track
+  plays. M mutes a track; Shift+click on M plays only that one.
+- An instrument is a number, a name and a volume, and optionally a sample. **Load…** in the Mod File inspector reads
+  a sound file into it (made mono, 22050 Hz, at most 10 s). A Get Track with an Instrument set answers only that
+  instrument's notes, so one track can play several sounds.
+- **Keys**, with the pattern focused: notes as under [Playing](#playing), `1` note off, `-` / `=` octave, digits and
+  A-F in the number fields, Space play / stop, Enter play from the cursor, arrows, Tab, Page Up / Down, Home, End,
+  Shift+arrows to select, Delete, Insert (push down), Shift+Backspace (pull up), Cmd/Ctrl + C X V A Z,
+  Shift+Cmd/Ctrl+Z redo, Option/Alt+Up / Down transpose. Keys shows buttons for touch; they are on by default on phones.
+- Edits are heard at once. The view follows the song until you move the cursor; Follow turns it back on.
+- **Effects:** 0 arpeggio, 1 2 3 slides, 4 vibrato, 5 6 with volume slide, 9 sample offset, A volume slide, B jump,
+  C volume, D next position, E1 E2 fine slides, E9 retrigger, EA EB fine volume, EC cut, ED delay, F speed or tempo.
+  The slides work in 1/16 semitones a tick, not in Amiga periods.
+- **.mod files** open from Projects ▾ (as a patch with one Sampler) or with Load a .mod… into a Mod File you already
+  have. The 31-sample format with 4 to 8 channels is read. Effects 7, 8, E0, E3-E8, EE and EF are left out, and slide
+  amounts are converted, which is only exact around C-4, so a module may sound somewhat different from a real
+  ProTracker. **.xm** files are not read: their envelopes and sample maps have no counterpart here.
+
+The song and its samples are saved with the patch. A browser keeps only a few MB, so a patch with long samples may
+not fit; the toolbar then says so, and Save to a file still works.
 
 ## Step Sequencer
 
@@ -280,7 +330,7 @@ instead of gliding up from 0.
 - The inspector shows the selected node's name, parameters (slider plus a number field), inputs with the
   output pickers, outputs, and a scope of the picked output.
 - The toolbar shows an output meter, DSP load (render time against the real-time budget) and the engine path.
-- The patch autosaves to localStorage and reloads.
+- The patch autosaves to localStorage and reloads; Projects ▾ saves it to a file and opens one.
 
 ## Engine paths
 
@@ -314,5 +364,5 @@ Data Structure: The nodes array is flat. For the backend (FastAPI), this JSON ca
 would need to perform the same "Implicit Connection" logic to determine the execution order (topological sort
 based on calculated edges).
 
-Each output has a domain (`audio` today), so another kind of signal can be added later without connecting to
-audio inputs.
+Each output has a domain (`audio`, and for the tracker `note`, `tracks`, `samples` and `sample`), and a slot lists
+the domains it accepts, so another kind of signal can be added without connecting to audio inputs.

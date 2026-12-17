@@ -264,6 +264,8 @@ mod tests {
                     loops: Vec::new(),
                     loops_gen: 0,
                     mic: Vec::new(),
+                    songs: Vec::new(),
+                    banks: Vec::new(),
                 },
                 out: vec![vec![0.0; 128]],
             }

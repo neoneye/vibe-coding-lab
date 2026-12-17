@@ -11,7 +11,8 @@ enum Stage {
 
 /// ADSR: linear attack from the current level, exponential decay/release whose time
 /// parameter is the time to cover 99 % of the distance (-40 dB). Triggers on a rising
-/// edge of the Gate input through 0.5.
+/// edge of the Gate input through 0.5. Slot 1 Velocity (connected when the page feeds the envelope
+/// a whole note): scales the level, slewed over 2 ms.
 pub struct Envelope {
     sr: f32,
     attack: f32,
@@ -23,6 +24,7 @@ pub struct Envelope {
     stage: Stage,
     slope: f32,
     gate: bool,
+    vel: f32,
 }
 
 impl Envelope {
@@ -38,6 +40,7 @@ impl Envelope {
             stage: Stage::Idle,
             slope: 0.0,
             gate: false,
+            vel: 1.0,
         }
     }
     /// Per-sample coefficient of an exponential approach covering 99 % in `t` seconds.
@@ -57,9 +60,11 @@ impl Dsp for Envelope {
             _ => {}
         }
     }
-    fn process(&mut self, _ctx: &Ctx, inputs: &[&[f32]], _connected: &[bool], outputs: &mut [Vec<f32>], frames: usize) {
+    fn process(&mut self, _ctx: &Ctx, inputs: &[&[f32]], connected: &[bool], outputs: &mut [Vec<f32>], frames: usize) {
         let dc = self.coef(self.decay);
         let rc = self.coef(self.release);
+        let vel_in = if connected.get(1).copied().unwrap_or(false) { inputs.get(1) } else { None };
+        let vel_step = 1.0 / (0.002 * self.sr);
         for i in 0..frames {
             let g = inputs[0][i] >= 0.5;
             if g && !self.gate {
@@ -87,7 +92,8 @@ impl Dsp for Envelope {
                     }
                 }
             }
-            outputs[0][i] = self.level * self.amount.next();
+            self.vel += (vel_in.map_or(1.0, |v| v[i]) - self.vel).clamp(-vel_step, vel_step);
+            outputs[0][i] = self.level * self.amount.next() * self.vel;
         }
     }
     #[cfg(test)]

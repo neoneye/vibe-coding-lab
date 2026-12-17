@@ -10,6 +10,8 @@ pub fn ctx(sr: f32) -> Ctx {
         loops: Vec::new(),
         loops_gen: 0,
         mic: Vec::new(),
+        songs: Vec::new(),
+        banks: Vec::new(),
     }
 }
 

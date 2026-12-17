@@ -885,6 +885,78 @@ if (!w || !w[1]) {
             onsets.length === 16 && rises.length === 64 && Math.max(...off) <= 1]);
         }
         // (six-nodes checks end)
+        // Tracker: the three projects play through, a .mod file plays, and a typed note sounds.
+        {
+          const SR = 48000;
+          const open = (nodes) => {
+            const d = new EngineDriver(instance, SR), m = nodes.find((n) => n.type === "mod");
+            d.handle({ t: "graph", buf: graphOf(nodes) });
+            d.handle({ t: "song", id: m.id, buf: core.encodeSong(m.song) });
+            d.handle({ t: "bank", id: m.id, buf: core.encodeBank(m.song) });
+            d.handle({ t: "watch", id: m.id });
+            return { d, m };
+          };
+          const pitchOf = (x) => { // Hz from upward zero crossings
+            const ups = [];
+            for (let i = 1; i < x.length; i++) if (x[i - 1] < 0 && x[i] >= 0) ups.push(i - x[i] / (x[i] - x[i - 1]));
+            return ups.length > 2 ? SR * (ups.length - 1) / (ups[ups.length - 1] - ups[0]) : 0;
+          };
+          const run = (d, secs) => { const n = Math.ceil(secs * SR / 128), x = new Float32Array(n * 128); for (let b = 0; b < n; b++) x.set(d.render(128, null), b * 128); return x; };
+          for (const p of core.PROJECTS.slice(1)) {
+            const { d, m } = open(p.build());
+            const quiet = [], seen = [];
+            let peak = 0, at = -1, sum = 0, n = 0;
+            const close = () => { if (at >= 0 && Math.sqrt(sum / n) < 0.01) quiet.push(at); };
+            const rows = m.song.order.reduce((a, o) => a + m.song.patterns[o].rows, 0), secs = rows * m.params.speed * 2.5 / m.params.tempo - 0.05; // stops just short of the repeat
+            for (let b = 0; b < secs * SR / 128; b++) {
+              const y = d.render(128, null), o = d.pos >> 8;
+              if (o !== at) { close(); at = o; sum = n = 0; seen.push(o); }
+              for (const v of y) { peak = Math.max(peak, Math.abs(v)); sum += v * v; n++; }
+            }
+            close();
+            checks.push([`project ${p.key}: ${secs.toFixed(0)} s, positions in order ${JSON.stringify(seen) === JSON.stringify(m.song.order.map((_, i) => i))}, peak ${(20 * Math.log10(peak)).toFixed(1)} dBFS (-12 to -0.9), near-silent positions [${quiet}]`,
+              JSON.stringify(seen) === JSON.stringify(m.song.order.map((_, i) => i)) && peak > 0.25 && peak <= 0.8913 + 1e-6 && !quiet.length && !d.bad.size]);
+          }
+          // A .mod made here: one looped triangle wave of 32 samples, C-2 (period 428) on row 0 and C-3 (214) on row 8, then C00.
+          const mod = new Uint8Array(1084 + 1024 + 64), put = (at, ...v) => mod.set(v, at);
+          mod.set(Buffer.from("test song"), 0);
+          mod.set(Buffer.from("triangle"), 20);
+          put(42, 0, 32, 0, 64, 0, 0, 0, 32); // 64 bytes, finetune 0, volume 64, loop 0 + 64 bytes
+          put(950, 1, 127, 0);
+          mod.set(Buffer.from("M.K."), 1080);
+          const ev = (row, tr, per, ins, fx, par) => put(1084 + (row * 4 + tr) * 4, (ins & 240) | (per >> 8), per & 255, ((ins & 15) << 4) | fx, par);
+          ev(0, 0, 428, 1, 0, 0);
+          ev(8, 0, 214, 1, 0, 0);
+          ev(16, 0, 0, 0, 12, 0);
+          for (let i = 0; i < 64; i++) { const ph = (i % 32) / 32; mod[2108 + i] = Math.round(100 * (ph < 0.5 ? 4 * ph - 1 : 3 - 4 * ph)) & 255; }
+          const song = core.parseMod(mod);
+          checks.push([`parse_mod: '${song.name}', ${song.tracks} tracks, notes ${core.getCell(song.song.patterns[0], 0, 0)[0]} and ${core.getCell(song.song.patterns[0], 8, 0)[0]}, sample '${song.song.samples[1].name}'`,
+            song.name === "test song" && song.tracks === 4 && core.getCell(song.song.patterns[0], 0, 0)[0] === 60 && core.getCell(song.song.patterns[0], 8, 0)[0] === 72
+            && song.song.samples[1].name === "triangle" && song.song.samples[1].pcm.length === 64 && song.song.order.length === 1 && core.getCell(song.song.patterns[0], 16, 0)[2] === 1]);
+          let refused = 0;
+          for (const bad of [new Uint8Array(10), new Uint8Array(3000), mod.slice(0, 1500)]) try { core.parseMod(bad); } catch (e) { refused++; }
+          checks.push([`parse_mod refuses a short, an untagged and a cut file (${refused} of 3)`, refused === 3]);
+          {
+            const { d } = open(core.modFilePatch(song)), x = run(d, 2.2), s = (t) => Math.round(t * SR); // a row is 0.12 s
+            const lo = pitchOf(x.subarray(s(0.3), s(0.9))), hi = pitchOf(x.subarray(s(1.1), s(1.8)));
+            const tail = Math.max(...x.subarray(s(2.05), s(2.2)).map(Math.abs)), want = 8363 / 32;
+            checks.push([`mod_plays: ${lo.toFixed(1)} and ${hi.toFixed(1)} Hz (want ${want.toFixed(1)} and ${(2 * want).toFixed(1)}), ${tail.toExponential(1)} after volume 0`, Math.abs(lo / want - 1) < 0.003 && Math.abs(hi / want / 2 - 1) < 0.003 && tail < 1e-3]);
+          }
+          // The editor's typed note: song stopped, one note on track 2 sounds and stops.
+          {
+            const m = NODE("mod", 1, 0, 0, 4, { run: 0 }), t = NODE("track", 2, 0, 1, 4, { track: 2 }), o = OSC(3, 0, 2, 4), a = NODE("env", 4, 4, 2, 4), v = NODE("amp", 5, 0, 3, 8), out = NODE("output", 6, 0, 4, 8);
+            t.w = 8; m.w = 8;
+            const { d } = open([m, t, o, a, v, out]);
+            const peakOf = (x) => Math.max(...x.map(Math.abs));
+            const before = peakOf(run(d, 0.2));
+            d.handle({ t: "cmd", id: 1, cmd: 1, a: 1, b: 69, c: 1 });
+            const x = run(d, 0.4), hz = pitchOf(x.subarray(4800));
+            d.handle({ t: "cmd", id: 1, cmd: 2, a: 1 });
+            run(d, 3);
+            const after = peakOf(run(d, 0.2));
+            checks.push([`typed_note: ${before.toExponential(1)} before, ${hz.toFixed(1)} Hz (440) at peak ${peakOf(x).toFixed(2)}, ${after.toExponential(1)} after, position ${d.pos} (-1)`, before < 1e-5 && Math.abs(hz - 440) < 1 && peakOf(x) > 0.05 && after < 1e-3 && d.pos === -1]);
+          }
+        }
       }
     }
     for (const [n, p] of checks) { console.log((p ? "PASS wasm " : "FAIL wasm ") + n); if (!p) ok = false; }

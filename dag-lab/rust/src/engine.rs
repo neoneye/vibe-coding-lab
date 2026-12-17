@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use crate::limiter::Limiter;
-use crate::node::{flush, Ctx, Dsp, KeyEvent, LoopData};
-use crate::nodes::{make_node, TYPE_DRUMS, TYPE_OUTPUT, TYPE_SEQ};
+use crate::node::{flush, Cell, Ctx, Dsp, KeyEvent, LoopData, Pattern, SampleData, SongData, MAX_TRACKS};
+use crate::nodes::{make_node, TYPE_DRUMS, TYPE_DRUM_VOICE, TYPE_OUTPUT, TYPE_SEQ};
 
 pub const MAX_FRAMES: usize = 4096;
 pub const MAX_VOICES: usize = 8;
@@ -21,8 +21,12 @@ const STAT_READOUT: usize = 2 + MAX_BAD;
 /// Corner of the master-bus DC blocker (one-pole high-pass before the limiter).
 const DC_BLOCK_HZ: f32 = 5.0;
 
+/// (source id, output). An output of `VOICE_LINK` or more reads a range of the source's voices:
+/// `VOICE_LINK * (first + 1) + output` gives consumer voice v the source's voice first + v (Get
+/// Track takes its tracks from a Tracker this way).
 type Link = Option<(u32, usize)>;
-/// (position of the source entry, output index)
+pub const VOICE_LINK: usize = 64;
+/// (position of the source entry, index into its `outs` as seen from voice 0)
 type Resolved = Option<(usize, usize)>;
 
 struct Slot {
@@ -115,7 +119,7 @@ fn read_block(left: &[Entry], r: Resolved, sv: usize, cv: usize, v: usize, buf: 
     };
     let s = &left[p];
     match read_rule(sv, cv, v, s.broadcast) {
-        Read::Voice(u) if u < s.run => buf.copy_from_slice(&s.outs[u * s.nout + o][..n]),
+        Read::Voice(u) if u * s.nout + o < s.run * s.nout => buf.copy_from_slice(&s.outs[u * s.nout + o][..n]),
         Read::Sum => {
             buf.copy_from_slice(&s.outs[o][..n]);
             for u in 1..sv.min(s.run) {
@@ -134,10 +138,25 @@ fn read_sample(left: &[Entry], r: Resolved, sv: usize, cv: usize, v: usize, k: u
     let Some((p, o)) = r else { return 0.0 };
     let s = &left[p];
     match read_rule(sv, cv, v, s.broadcast) {
-        Read::Voice(u) if u < s.run => s.outs[u * s.nout + o][k],
+        Read::Voice(u) if u * s.nout + o < s.run * s.nout => s.outs[u * s.nout + o][k],
         Read::Sum => (0..sv.min(s.run)).map(|u| s.outs[u * s.nout + o][k]).sum(),
         Read::Voice(_) | Read::Silence => 0.0,
     }
+}
+
+/// The plain output and the first voice of a link's output number.
+fn split_output(o: usize) -> (usize, Option<usize>) {
+    if o < VOICE_LINK {
+        (o, None)
+    } else {
+        (o % VOICE_LINK, Some(o / VOICE_LINK - 1))
+    }
+}
+
+/// Index into a source's `outs` for output `o`, if it has that output (and that voice).
+fn out_index(o: usize, nout: usize, voices: usize) -> Option<usize> {
+    let (o, first) = split_output(o);
+    (o < nout && first.map_or(true, |f| f < voices)).then(|| first.unwrap_or(0) * nout + o)
 }
 
 pub struct Engine {
@@ -254,6 +273,91 @@ fn decode_loops(buf: &[f32]) -> Option<Vec<LoopData>> {
     Some(loops)
 }
 
+const MAX_ROWS: usize = 128;
+const MAX_PATTERNS: usize = 256;
+const MAX_ORDER: usize = 256;
+
+/// Decodes a song buffer `[1, restart, orderLen, ...order, patternCount, per pattern: rows, then
+/// rows × 8 cells of two floats (note + 128·inst + 4096·vol, fx + 16·param), 32 instrument
+/// volumes]`; `None` when malformed (see `SongData` for what holds afterwards).
+fn decode_song(buf: &[f32]) -> Option<SongData> {
+    let mut p = 0;
+    let int = |p: &mut usize, max: usize| -> Option<usize> {
+        let v = rd(buf, p)?;
+        (v >= 0.0 && v <= max as f32).then_some(v as usize)
+    };
+    if int(&mut p, 1)? != 1 {
+        return None;
+    }
+    let restart = int(&mut p, MAX_ORDER)?;
+    let n = int(&mut p, MAX_ORDER)?;
+    let mut order = Vec::with_capacity(n);
+    for _ in 0..n {
+        order.push(int(&mut p, MAX_PATTERNS)? as u16);
+    }
+    let count = int(&mut p, MAX_PATTERNS)?;
+    let mut patterns = Vec::with_capacity(count);
+    for _ in 0..count {
+        let rows = int(&mut p, MAX_ROWS)?;
+        if rows == 0 || p + rows * MAX_TRACKS * 2 > buf.len() {
+            return None;
+        }
+        let mut cells = Vec::with_capacity(rows * MAX_TRACKS);
+        for _ in 0..rows * MAX_TRACKS {
+            let a = int(&mut p, (1 << 19) - 1)?;
+            let b = int(&mut p, (1 << 12) - 1)?;
+            cells.push(Cell {
+                note: (a & 127) as u8,
+                inst: (a >> 7 & 31) as u8,
+                vol: (a >> 12).min(65) as u8,
+                fx: (b & 15) as u8,
+                param: (b >> 4) as u8,
+            });
+        }
+        patterns.push(Pattern { rows, cells });
+    }
+    let mut volumes = [0.0; 32];
+    for v in volumes.iter_mut() {
+        *v = int(&mut p, 64)? as f32;
+    }
+    let ok = p == buf.len() && restart < order.len() && order.iter().all(|&o| (o as usize) < patterns.len());
+    ok.then_some(SongData { order, restart, patterns, volumes })
+}
+
+/// Decodes a sample bank `[1, count, per sample: number, rate, loopStart, loopLen, length,
+/// ...samples]`; `None` when malformed.
+fn decode_bank(buf: &[f32]) -> Option<Vec<SampleData>> {
+    let mut p = 0;
+    if rd(buf, &mut p)? != 1.0 {
+        return None;
+    }
+    let count = rd(buf, &mut p)?;
+    if !(0.0..=31.0).contains(&count) {
+        return None;
+    }
+    let mut bank = Vec::with_capacity(count as usize);
+    for _ in 0..count as usize {
+        let (number, rate) = (rd(buf, &mut p)?, rd(buf, &mut p)?);
+        let (start, len, n) = (rd(buf, &mut p)?, rd(buf, &mut p)?, rd(buf, &mut p)?);
+        let ok = (1.0..=31.0).contains(&number) && (100.0..=400_000.0).contains(&rate) && start >= 0.0 && len >= 0.0 && n >= 0.0;
+        if !ok || start + len > n || n as usize > buf.len() - p {
+            return None;
+        }
+        let pcm = buf[p..p + n as usize].iter().map(|x| if x.is_finite() { x.clamp(-1.0, 1.0) } else { 0.0 }).collect();
+        p += n as usize;
+        bank.push(SampleData { number: number as u32, rate, loop_start: start as usize, loop_len: len as usize, pcm });
+    }
+    (p == buf.len()).then_some(bank)
+}
+
+/// Replaces (or adds) the value stored under `id`.
+fn store<T>(list: &mut Vec<(u32, T)>, id: u32, value: T) {
+    match list.iter_mut().find(|(i, _)| *i == id) {
+        Some(e) => e.1 = value,
+        None => list.push((id, value)),
+    }
+}
+
 impl Engine {
     pub fn new(sr: f32) -> Engine {
         Engine {
@@ -264,6 +368,8 @@ impl Engine {
                 loops: Vec::new(),
                 loops_gen: 0,
                 mic: vec![0.0; MAX_FRAMES],
+                songs: Vec::new(),
+                banks: Vec::new(),
             },
             entries: Vec::new(),
             limiter: Limiter::new(sr),
@@ -317,9 +423,12 @@ impl Engine {
             }
             for (k, slot) in entry.slots.iter_mut().enumerate() {
                 let want = d.links.get(k).copied().flatten().filter(|(id, o)| {
-                    earlier.get(id).map_or(false, |(_, n, _)| *o < *n)
+                    earlier.get(id).map_or(false, |(_, n, sv)| out_index(*o, *n, *sv).is_some())
                 });
-                let want_sv = want.and_then(|(id, _)| earlier.get(&id)).map_or(1, |(_, _, sv)| *sv);
+                let want_sv = want.and_then(|(id, o)| earlier.get(&id).map(|e| (e, o))).map_or(1, |((_, _, sv), o)| {
+                    // a voice range is as wide as the consumer (voices past the source's are silent)
+                    split_output(o).1.map_or(*sv, |_| d.voices)
+                });
                 // a rewire, or the same link whose source changed its voice count
                 let rewire = want != slot.cur || want_sv != slot.cur_sv;
                 // after a rewire only the live voices read the new source; otherwise a node
@@ -354,7 +463,7 @@ impl Engine {
                     slot.cur_n = want_n;
                 }
                 slot.cur_sv = want_sv;
-                let res = |l: Link| l.and_then(|(id, o)| earlier.get(&id).filter(|(_, n, _)| o < *n).map(|(p, _, _)| (*p, o)));
+                let res = |l: Link| l.and_then(|(id, o)| earlier.get(&id).and_then(|(p, n, sv)| out_index(o, *n, *sv).map(|i| (*p, i))));
                 slot.cur_r = res(slot.cur);
                 for o in slot.olds.iter_mut() {
                     o.1 = res(o.0);
@@ -383,7 +492,7 @@ impl Engine {
             shared: dsps.first().map_or(false, |d| d.shared_voices()),
             dsps,
             outs: (0..nout).map(|_| vec![0.0; MAX_FRAMES]).collect(),
-            broadcast: code != TYPE_DRUMS && code != TYPE_SEQ,
+            broadcast: code != TYPE_DRUMS && code != TYPE_SEQ && code != TYPE_DRUM_VOICE,
             // a freshly created slot starts settled (fade = 1): no fade-in on creation
             slots: (0..nslots)
                 .map(|k| Slot {
@@ -444,6 +553,29 @@ impl Engine {
             }
             None => 0,
         }
+    }
+
+    /// Stores the song of the Tracker with this id (playing on from where it is); false and the old
+    /// song kept when malformed.
+    pub fn set_song(&mut self, id: u32, buf: &[f32]) -> bool {
+        decode_song(buf).map(|s| store(&mut self.ctx.songs, id, s)).is_some()
+    }
+
+    /// Stores the sample bank of the Tracker with this id; false and the old bank kept when malformed.
+    pub fn set_bank(&mut self, id: u32, buf: &[f32]) -> bool {
+        decode_bank(buf).map(|b| store(&mut self.ctx.banks, id, b)).is_some()
+    }
+
+    /// A node-specific event (see `Dsp::command`); an absent id does nothing.
+    pub fn command(&mut self, id: u32, cmd: u32, a: u32, b: u32, c: u32) {
+        if let Some(d) = self.entries.iter_mut().find(|e| e.id == id).and_then(|e| e.dsps.first_mut()) {
+            d.command(&self.ctx, cmd, a, b, c);
+        }
+    }
+
+    /// A node's readout now (see `Dsp::readout`), tapped or not; −1 when absent.
+    pub fn readout(&self, id: u32) -> f32 {
+        self.entries.iter().find(|e| e.id == id).and_then(|e| e.dsps.first()).map_or(-1.0, |d| d.readout())
     }
 
     pub fn input_mut(&mut self) -> &mut [f32] {

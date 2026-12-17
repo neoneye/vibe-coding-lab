@@ -105,6 +105,43 @@ pub extern "C" fn engine_set_loops(len: u32) -> u32 {
     })
 }
 
+/// Decodes the first `len` floats of the `loops_alloc` buffer as the song of Tracker `id`;
+/// returns 1, or 0 when malformed (the old song is kept).
+#[no_mangle]
+pub extern "C" fn engine_set_song(id: u32, len: u32) -> u32 {
+    with(|s| {
+        let n = (len as usize).min(s.loops.len());
+        s.engine.as_mut().map_or(0, |e| e.set_song(id, &s.loops[..n]) as u32)
+    })
+}
+
+/// As `engine_set_song` for the Tracker's samples. Frees the (large) transfer buffer.
+#[no_mangle]
+pub extern "C" fn engine_set_bank(id: u32, len: u32) -> u32 {
+    with(|s| {
+        let buf = std::mem::take(&mut s.loops);
+        let n = (len as usize).min(buf.len());
+        s.engine.as_mut().map_or(0, |e| e.set_bank(id, &buf[..n]) as u32)
+    })
+}
+
+/// A node-specific event (Tracker: 0 jump to order a row b, 1 play note b with instrument c on
+/// track a, 2 release track a).
+#[no_mangle]
+pub extern "C" fn engine_command(id: u32, cmd: u32, a: u32, b: u32, c: u32) {
+    with(|s| {
+        if let Some(e) = s.engine.as_mut() {
+            e.command(id, cmd, a, b, c);
+        }
+    })
+}
+
+/// Node `id`'s readout (Tracker: order × 256 + row; −1 when stopped or absent).
+#[no_mangle]
+pub extern "C" fn engine_readout(id: u32) -> f32 {
+    with(|s| s.engine.as_ref().map_or(-1.0, |e| e.readout(id)))
+}
+
 /// The microphone input buffer (4096 floats) the page fills before `engine_process`.
 #[no_mangle]
 pub extern "C" fn engine_input_ptr() -> *mut f32 {
