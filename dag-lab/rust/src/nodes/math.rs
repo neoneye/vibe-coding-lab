@@ -266,6 +266,7 @@ mod tests {
                     mic: Vec::new(),
                     songs: Vec::new(),
                     banks: Vec::new(),
+                    clock: Default::default(),
                 },
                 out: vec![vec![0.0; 128]],
             }

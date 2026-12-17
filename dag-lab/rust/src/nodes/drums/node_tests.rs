@@ -54,6 +54,7 @@ impl Rig {
                 mic: Vec::new(),
                 songs: Vec::new(),
                 banks: Vec::new(),
+                clock: Default::default(),
             },
             outs: (0..12).map(|_| vec![0.0; 128]).collect(),
             words: [[0; 4]; 11],

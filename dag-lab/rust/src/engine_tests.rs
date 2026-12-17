@@ -913,10 +913,10 @@ fn voice_edit_during_rewire_fade_no_step() {
 fn tracker_song(cells: &[(usize, usize, f32, f32)]) -> Vec<f32> {
     let mut b = vec![1.0, 0.0, 1.0, 0.0, 1.0, 4.0];
     let at = b.len();
-    b.extend(std::iter::repeat(0.0).take(4 * 8 * 2));
+    b.extend(std::iter::repeat(0.0).take(4 * 16 * 2));
     for &(row, track, a, fx) in cells {
-        b[at + (row * 8 + track) * 2] = a;
-        b[at + (row * 8 + track) * 2 + 1] = fx;
+        b[at + (row * 16 + track) * 2] = a;
+        b[at + (row * 16 + track) * 2 + 1] = fx;
     }
     b.extend(std::iter::repeat(64.0).take(32));
     b

@@ -911,7 +911,7 @@ if (!w || !w[1]) {
             // a row is `speed` ticks of 2.5 / tempo seconds, and effect F changes either on the way; stops just short of the repeat
             let secs = -0.05, speed = m.params.speed, tempo = m.params.tempo, side = 0, all = 0;
             for (const o of m.song.order) for (let row = 0; row < m.song.patterns[o].rows; row++) {
-              for (let t = 0; t < 8; t++) { const c = core.getCell(m.song.patterns[o], row, t); if (c[3] === 15 && c[4]) { if (c[4] < 32) speed = c[4]; else tempo = c[4]; } }
+              for (let t = 0; t < m.params.tracks; t++) { const c = core.getCell(m.song.patterns[o], row, t); if (c[3] === 15 && c[4]) { if (c[4] < 32) speed = c[4]; else tempo = c[4]; } }
               secs += speed * 2.5 / tempo;
             }
             for (let b = 0; b < secs * SR / 128; b++) {

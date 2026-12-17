@@ -14,6 +14,7 @@ pub mod envelope;
 pub mod filter;
 pub mod fm;
 pub mod glitch;
+pub mod grains;
 pub mod keyboard;
 pub mod math;
 pub mod mic;
@@ -22,6 +23,7 @@ pub mod oscillator;
 pub mod output;
 pub mod phaser;
 pub mod pluck;
+pub mod pump;
 pub mod quant;
 pub mod rain;
 pub mod reverb;
@@ -30,6 +32,10 @@ pub mod sax;
 pub mod seq;
 pub mod sh;
 pub mod slew;
+pub mod soundbox;
+pub mod speech;
+pub mod squash;
+pub mod sweep;
 pub mod comb;
 pub mod gateroom;
 pub mod hit;
@@ -37,7 +43,9 @@ pub mod smash;
 pub mod space;
 pub mod track;
 pub mod tracker;
+pub mod vocoder;
 pub mod vowel;
+pub mod wavetable;
 pub mod whale;
 #[cfg(test)]
 pub mod testkit;
@@ -87,6 +95,14 @@ pub const TYPE_SAX: u32 = 37;
 pub const TYPE_WHALE: u32 = 38;
 pub const TYPE_ABYSS: u32 = 39;
 pub const TYPE_RAIN: u32 = 40;
+pub const TYPE_SOUND_BOX: u32 = 41;
+pub const TYPE_SPEECH: u32 = 42;
+pub const TYPE_VOCODER: u32 = 43;
+pub const TYPE_WAVETABLE: u32 = 44;
+pub const TYPE_GRAINS: u32 = 45;
+pub const TYPE_PUMP: u32 = 46;
+pub const TYPE_SQUASH: u32 = 47;
+pub const TYPE_SWEEP: u32 = 48;
 #[cfg(test)]
 pub const TYPE_TEST: u32 = 99;
 
@@ -135,6 +151,14 @@ pub fn make_node(type_code: u32, sr: f32, voice: usize) -> Option<(Box<dyn Dsp>,
         TYPE_ABYSS => Some((Box::new(abyss::Abyss::new(sr)), 3, 2)),
         TYPE_RAIN => Some((Box::new(rain::Rain::new(sr)), 3, 4)),
         TYPE_COMB => Some((Box::new(comb::Comb::new(sr)), 3, 2)),
+        TYPE_SOUND_BOX => Some((Box::new(soundbox::SoundBox::new(sr)), 3, 4)),
+        TYPE_SPEECH => Some((Box::new(speech::Speech::new(sr)), 1, 5)),
+        TYPE_VOCODER => Some((Box::new(vocoder::Vocoder::new(sr)), 3, 2)),
+        TYPE_WAVETABLE => Some((Box::new(wavetable::Wavetable::new(sr)), 3, 4)),
+        TYPE_GRAINS => Some((Box::new(grains::Grains::new(sr)), 3, 4)),
+        TYPE_PUMP => Some((Box::new(pump::Pump::new(sr)), 4, 3)),
+        TYPE_SQUASH => Some((Box::new(squash::Squash::new(sr)), 3, 2)),
+        TYPE_SWEEP => Some((Box::new(sweep::Sweep::new(sr)), 3, 3)),
         // Desk plays on the speakers itself: the engine sums its two outputs, left and right.
         TYPE_DESK => Some((Box::new(desk::Desk::new(sr)), 2, 2 * desk::CHANNELS)),
         #[cfg(test)]

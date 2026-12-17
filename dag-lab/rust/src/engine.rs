@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 
 use crate::limiter::Limiter;
-use crate::node::{flush, Cell, Ctx, Dsp, KeyEvent, LoopData, Pattern, SampleData, SongData, MAX_TRACKS};
+use crate::node::{flush, Cell, Clock, Ctx, Dsp, KeyEvent, LoopData, Pattern, SampleData, SongData, MAX_TRACKS};
 use crate::nodes::{make_node, TYPE_DESK, TYPE_DRUMS, TYPE_DRUM_VOICE, TYPE_OUTPUT, TYPE_SEQ};
 
 pub const MAX_FRAMES: usize = 4096;
-pub const MAX_VOICES: usize = 8;
+pub const MAX_VOICES: usize = 16;
 const MAX_SLOTS: usize = 16;
 /// Key events kept between two blocks (extras are dropped: no allocation while running).
 pub const MAX_EVENTS: usize = 256;
@@ -279,7 +279,7 @@ const MAX_PATTERNS: usize = 256;
 const MAX_ORDER: usize = 256;
 
 /// Decodes a song buffer `[1, restart, orderLen, ...order, patternCount, per pattern: rows, then
-/// rows × 8 cells of two floats (note + 128·inst + 4096·vol, fx + 16·param), 32 instrument
+/// rows × 16 cells of two floats (note + 128·inst + 4096·vol, fx + 16·param), 32 instrument
 /// volumes]`; `None` when malformed (see `SongData` for what holds afterwards).
 fn decode_song(buf: &[f32]) -> Option<SongData> {
     let mut p = 0;
@@ -371,6 +371,7 @@ impl Engine {
                 mic: vec![0.0; MAX_FRAMES],
                 songs: Vec::new(),
                 banks: Vec::new(),
+                clock: Default::default(),
             },
             entries: Vec::new(),
             limiter: Limiter::new(sr),
@@ -630,6 +631,7 @@ impl Engine {
         let frames = frames.min(MAX_FRAMES);
         let inc = 1.0 / (CROSSFADE_MS * 0.001 * self.sr);
         let mut bad = 0usize;
+        self.ctx.clock.set(Clock::default());
         for s in self.stats.iter_mut() {
             *s = 0.0;
         }

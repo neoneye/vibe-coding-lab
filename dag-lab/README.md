@@ -28,7 +28,7 @@ moved apart and back.
 | Oscillator | Pitch, Pitch mod | A Audio | wave (sine, saw, square, noise), duty, frequency (used when Pitch is empty, so it doubles as an LFO), octave, semitone, fine, mod depth, level |
 | Microphone | - | A Audio | enabled (off by default), gain |
 | Drum Machine | - | A Mix, B Kick, C Snare, D Low Tom, E Mid Tom, F High Tom, G Rimshot, H Clap, I Closed Hat, J Open Hat, K Cymbal, L Cowbell | run, model (808 or 909), tempo (40-300 BPM), shuffle, flam (0-30 ms), accent, length (1-32 steps), volume, preset; per voice tune, decay, tone, level; the pattern (see [Drum Machine](#drum-machine)) |
-| Mod File | - | A Tracks, B Samples | run, tempo (32-255 BPM), speed (1-31 ticks a row), repeat (song or pattern), tracks (4-8); the song (see [Tracker](#tracker)) |
+| Mod File | - | A Tracks, B Samples | run, tempo (32-255 BPM), speed (1-31 ticks a row), repeat (song or pattern), tracks (4-16); the song (see [Tracker](#tracker)) |
 | Get Track | Tracks | A Note, B Pitch (Hz), C Gate, D Velocity, E Control (set by effect 8), F Pitch while on (Hz, 0 between notes) | track, number of tracks (the node then has one voice per track, for chords), instrument (Any, or only the notes of one), transpose |
 | Get Sample | Samples | A Sample | sample (1-31, or the one each note's instrument names) |
 | Sampler | Sample, Note | A Audio | play (until the note ends, or the whole sample), tune, fine, release, level |
@@ -63,13 +63,21 @@ moved apart and back.
 | Ensemble | Audio | A Stereo, B Mono | rate, depth, width, mix |
 | Space | Audio 1-4 (mono or stereo) | A Stereo, B Mono | level and pan 1-4, echo length, tempo, feedback and level, hall size, tone and level |
 | Abyss | Audio (mono or stereo) | A Stereo, B Mono | decay (0.3-60 s), size, tone, low cut, shimmer and its interval, water, drift, freeze, width, dry, wet |
+| Sound Box | Note | A Stereo, B Mono | two waves with level, semitones, fine and a falling pitch; noise; attack, hold, release and its curve; arpeggio; filter with a sweep in note lengths; drive; pan sweep; echo; Control to cutoff |
+| Wavetable | Note | A Stereo, B Mono | table (analog, mouth, growl, glass, razor, bits), position, warp, up to seven copies, sub, chord in a key, filter, drive, an envelope, an LFO in note lengths, glide, attack, decay, sustain, release |
+| Speech | Note | A Audio | the words; speaks or sings, pitch, melody, speed, mouth, breath, buzz, consonants, glide, vibrato; see [A robot that sings](#a-robot-that-sings) |
+| Vocoder | Carrier, Voice | A Stereo, B Mono | bands (4-32), lowest and highest band, sharpness, attack, release, shift, clarity, hiss, hold, width, voice mixed in, brightness, level |
+| Grains | Audio (mono or stereo), Note holds | A Stereo, B Mono | grain length, grains a second, how long ago, spread, pitch, scatter, backwards, soft edges, freeze, feedback, width, dry, level |
+| Pump | Audio (mono or stereo), Trigger | A Stereo, B Mono, C Gain | depth, note length, how long it stays down, how it comes back, curve |
+| Squash | Audio (mono or stereo) | A Stereo, B Mono | amount, up, down, time, gain of three bands and where they split, width, level |
+| Sweep | Audio (mono or stereo), Position mod | A Stereo, B Mono | one knob from low-pass over open to high-pass, resonance, mod depth, level |
 | Desk | Audio 1-8 (mono or stereo) | - | level and pan 1-8, glue, width, volume; heard like an Output, in stereo |
 | Output | Audio | - | volume; several Outputs are summed |
 
 Audio, pitch, gate and level connections carry one stream of samples each, and any of them may feed any such
 input. Four outputs are of another kind and fit only where they are named: Tracks (into Get Track), Samples (into
 Get Sample, or straight into a Sampler), Sample (into a Sampler) and Note, which is pitch, gate and velocity in one
-connection and fits Oscillator, Envelope, Quantizer, Drum Voice, Chord Saw, FM Voice, Pluck, Analog Voice, Glitch and Sampler. From a
+connection and fits Oscillator, Envelope, Quantizer, Drum Voice, Chord Saw, FM Voice, Pluck, Analog Voice, Sound Box, Wavetable, Speech, Grains, Pump, Glitch and Sampler. From a
 Get Track it also carries the Control value. A node finds the output that fits by
 itself. Oscillators use PolyBLEP saw and square, the
 filter is a state-variable filter (all four responses at once), the compressor has a soft knee, and the
@@ -83,7 +91,7 @@ Microphone that is off) are drawn dimmed and not computed.
 
 The demo patch has two columns: an 8-voice Keyboard into an oscillator and an envelope, through amp, filter
 and reverb; and the Microphone (off) through compressor, filter and reverb. **Projects ▾** in the toolbar brings it
-back ("Keyboard and microphone"), opens the fifteen tracker projects, opens a patch or a .mod file, and saves the patch
+back ("Keyboard and microphone"), opens the eighteen tracker projects, opens a patch or a .mod file, and saves the patch
 to a file. It asks first when the current patch has been changed.
 
 ## Polyphony
@@ -180,7 +188,7 @@ The pattern is saved with the patch (2 bits a step, packed into 44 hidden intege
 
 ## Tracker
 
-A pattern editor in the style of the old module trackers: time runs down the rows, each of 4 to 8 tracks is a
+A pattern editor in the style of the old module trackers: time runs down the rows, each of 4 to 16 tracks is a
 column, and a list of positions puts the patterns in order. The difference is that a track plays a node instead of a
 sample. The song belongs to a **Mod File** node:
 
@@ -226,7 +234,7 @@ parameter of the drum nodes, Analog Voice, Chord Saw, Distortion, Phaser, Compre
   at 175, so one tune is a waltz (00), a breakbeat (08) and a run in 5/4 (18). Where two of them meet, they play at once: four
   against three (06) and four against five (16). Then the waltz again (22), and the rest a semitone higher (26).
 
-The last three are in the spirit of the music for *Blade Runner* and *Alien*, without a tune or a sample from either. They use the
+Three more are in the spirit of the music for *Blade Runner* and *Alien*, without a tune or a sample from either. They use the
 [saxophone, the whales, the rain and the deep reverb](#saxophone-whales-and-rain), and the song moves about 450 knobs:
 
 - **Neon Rain** (68 BPM, B flat minor). Rain and thunder over a city (00), slow brass calls (02), a saxophone (04), the first chorus
@@ -236,6 +244,19 @@ The last three are in the spirit of the music for *Blade Runner* and *Alien*, wi
   home (22), and the ping once more (26). The chords are minor triads a third apart, so that no key holds them.
 - **Leviathan** (110 BPM, D minor). A bull and a cow whale call in the deep (00). The saxophone answers them (06), drums
   arrive (08), the whales sing in tune with it (11), it goes under again (14), then a solo (18), everything in F minor (21), and the deep (26).
+
+The last three have a singer, a robot made of [Speech and a Vocoder](#a-robot-that-sings). They are today's kind of electronic music
+rather than the Amiga's: 16 tracks, about 90 nodes each, drums with effects of their own, and about 450 moving knobs between them:
+
+- **No Wires** (120 BPM with swing, F minor). The robot calls the instruments in one by one (00), sings about the page it lives in (06),
+  a solo (12), the four waves of a Sound Box introduced by name (14), no drums (17), a climb (18), the great chorus (20), a tone
+  higher (24), and it sends everybody home again (28).
+- **4096** (128 BPM, B minor to D minor). Nearly every sound is a Sound Box, the drums too. The robot counts in powers of two (00), and the hook is
+  the ruler sequence, one two one three one two one four (12), which the arpeggio plays as well. A verse (16), a countdown from 4096 in which the
+  snare roll doubles whenever the number halves (18), the hook (22), a bridge (26), and the hook a minor third higher (27).
+- **Particle Choir** (172 BPM, D minor to G minor). Four words become a choir, because Grains cuts the vocoded voice into dust (00). A
+  verse (04), a slow half-time beat (08), the drop (16), the chorus in F major (24), a tale about one grain without drums (28), and the chorus with words
+  (34), then a tone higher (38).
 
 - The editor opens under the grid with a project, a new Mod File, a double-click on the node, or Edit pattern in its
   inspector. Drag its top edge to resize it.
@@ -330,6 +351,25 @@ Four nodes make drum sounds and bend them out of shape. They take any other soun
   it moving, and Freeze holds what is in it for as long as you like.
 
 Rain and Abyss are stereo, like the nodes below.
+
+## A robot that sings
+
+- **Speech** says one word per note. Type the words in its inspector; the line under them shows which sounds it will make. It knows a few
+  hundred words and spells the rest by rule, so odd ones may need help: `[R OW B AA T]` gives the sounds themselves, `a_b` puts two words on one
+  note, and `-` is a rest. Speaks reads at its own pace; Sings holds the vowel as long as the note lasts. In a tracker, effect 9 picks a word: 901 is the first.
+- **Vocoder** gives the sound on its left the speech on its right. It splits both into bands and lets the voice open and close those of
+  the Carrier. Chords, saws and noise make good carriers. Hiss adds the s and t that a carrier has no sound for, and Hold keeps the last vowel.
+
+## Modern synth parts
+
+- **Sound Box** is a whole instrument in one node, after the small synths that musicians put into 4 kB demos: two waves, noise, an envelope, a
+  filter, an arpeggio and an echo. It makes basses, leads and all kinds of drums.
+- **Wavetable** moves through a row of waves while a note sounds: the mouth and growl tables are for talking basses, the glass one for
+  pads. Warp bends the wave, syncs it, mirrors it or adds FM.
+- **Grains** cuts the last few seconds into short pieces and plays them again, higher, backwards or scattered. A note on its second input freezes it.
+- **Pump** turns the sound down on every beat and lets it back in, as if a kick pushed it away. With a trigger it follows that instead.
+- **Squash** compresses three bands downwards and upwards at once, which brings out everything that is quiet.
+- **Sweep** is the DJ's filter knob: the middle is open, left takes the highs away, right the lows.
 
 ## Stereo, space and glitches
 

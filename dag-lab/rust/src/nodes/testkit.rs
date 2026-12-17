@@ -12,6 +12,7 @@ pub fn ctx(sr: f32) -> Ctx {
         mic: Vec::new(),
         songs: Vec::new(),
         banks: Vec::new(),
+        clock: Default::default(),
     }
 }
 

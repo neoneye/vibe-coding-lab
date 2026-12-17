@@ -1,4 +1,4 @@
-use crate::node::{Cell, Ctx, Dsp, SongData, MAX_TRACKS, NOTE_OFF};
+use crate::node::{Cell, Clock, Ctx, Dsp, SongData, MAX_TRACKS, NOTE_OFF};
 
 pub const P_RUN: usize = 0;
 pub const P_TEMPO: usize = 1;
@@ -346,6 +346,22 @@ impl Tracker {
         self.cur_speed = self.speed;
     }
 
+    /// The place in the song at the next sample, in beats of four rows counted from its start.
+    fn clock(&self, song: &SongData) -> Clock {
+        let len = 2.5 / self.cur_tempo * self.sr;
+        // the row that sounds, its last tick played, and how far into that tick we are
+        let ((order, row), tick, into) = match self.shown {
+            Some(at) => {
+                let t = if self.tick == 0 { self.cur_speed - 1 } else { self.tick - 1 };
+                (at, t, (1.0 - (self.next_tick - self.n as f64) / len).clamp(0.0, 1.0))
+            }
+            None => ((self.order, self.row), 0, 0.0),
+        };
+        let before: usize = song.order.iter().take(order).map(|&p| song.patterns[p as usize].rows).sum();
+        let speed = self.cur_speed as f64;
+        Clock { beat: ((before + row) as f64 + (tick as f64 + into) / speed) / 4.0, step: 0.25 / (speed * len) }
+    }
+
     /// Ticks due before the end of sample `n`.
     fn run_clock(&mut self, song: &SongData) {
         while self.next_tick < self.n as f64 + 0.5 {
@@ -386,7 +402,7 @@ impl Dsp for Tracker {
             }
             P_LOOP => self.pattern_loop = value >= 0.5,
             P_MUTE => {
-                self.mute = value.round().clamp(0.0, 255.0) as u32;
+                self.mute = value.round().clamp(0.0, 65535.0) as u32;
                 for (k, c) in self.ch.iter_mut().enumerate() {
                     if self.mute >> k & 1 == 1 && !c.audition {
                         c.gate = false;
@@ -417,6 +433,9 @@ impl Dsp for Tracker {
             self.rewind();
         }
         let song = ctx.songs.iter().find(|(id, _)| *id == self.song_id).map(|(_, s)| s);
+        if let Some(s) = song.filter(|_| self.run && ctx.clock.get().step == 0.0) {
+            ctx.clock.set(self.clock(s));
+        }
         let ramp = 1.0 / (VOL_RAMP_S * self.sr as f32);
         let glide = 1.0 - (-1.0 / (CONTROL_S * self.sr as f32)).exp();
         let voices = (outputs.len() / OUTPUTS).min(MAX_TRACKS);

@@ -1,3 +1,45 @@
+use std::cell::Cell as Slot;
+
+/// Where the song is at the start of this block, in beats (four rows), and how many beats a sample takes;
+/// `step` 0 = no song plays.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Clock {
+    pub beat: f64,
+    pub step: f64,
+}
+
+/// Lengths in beats a node can move at: 8, 4, 2 and 1 bars, 1/2, 1/4, 1/4 triplet, 1/8 dotted, 1/8, 1/8 triplet, 1/16,
+/// 1/16 triplet, 1/32 (BEAT_RATES on the page).
+pub const RATES: [f64; 13] =
+    [32.0, 16.0, 8.0, 4.0, 2.0, 1.0, 2.0 / 3.0, 0.75, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125];
+
+/// Sine, square, saw (falling) or triangle at phase 0..1, −1..1.
+#[inline]
+pub fn lfo(wave: u32, x: f32) -> f32 {
+    match wave {
+        0 => (std::f32::consts::TAU * x).sin(),
+        1 => if x < 0.5 { 1.0 } else { -1.0 },
+        2 => 1.0 - 2.0 * x,
+        _ => 1.0 - 4.0 * ((x + 0.25).fract() - 0.5).abs(),
+    }
+}
+
+/// For a node that moves in time: with the song while one plays, else by itself at its own tempo.
+#[derive(Default)]
+pub struct Beats {
+    at: f64,
+}
+
+impl Beats {
+    /// The beat at the start of this block and the beats per sample.
+    pub fn block(&mut self, ctx: &Ctx, tempo: f32, frames: usize) -> (f64, f64) {
+        let c = ctx.clock.get();
+        let (at, step) = if c.step > 0.0 { (c.beat, c.step) } else { (self.at, tempo as f64 / 60.0 / ctx.sr as f64) };
+        self.at = at + step * frames as f64;
+        (at, step)
+    }
+}
+
 /// A raw key press or release from the page. The engine collects them between blocks;
 /// every Keyboard node applies them at the start of the next block.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,7 +59,7 @@ pub struct LoopData {
 }
 
 /// Tracks of a song (a pattern row always stores this many cells).
-pub const MAX_TRACKS: usize = 8;
+pub const MAX_TRACKS: usize = 16;
 /// `Cell::note` of a note-off.
 pub const NOTE_OFF: u8 = 127;
 
@@ -86,6 +128,8 @@ pub struct Ctx {
     /// Tracker songs and sample banks by the id of the node that owns them.
     pub songs: Vec<(u32, SongData)>,
     pub banks: Vec<(u32, Vec<SampleData>)>,
+    /// Set by the first Tracker of the graph that plays, for the nodes after it; cleared before every block.
+    pub clock: Slot<Clock>,
 }
 
 /// One DSP state. The engine keeps one instance per voice of a node and calls each with
