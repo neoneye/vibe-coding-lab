@@ -3,7 +3,7 @@ use crate::smooth::Smoothed;
 
 /// Note lengths for Sync (param 1), in beats: Off, 1/1, 1/2, 1/4, 1/4 dotted, 1/8, 1/8 dotted,
 /// 1/8 triplet, 1/16.
-const SYNC_BEATS: [f32; 9] = [0.0, 4.0, 2.0, 1.0, 1.5, 0.5, 0.75, 1.0 / 3.0, 0.25];
+pub(crate) const SYNC_BEATS: [f32; 9] = [0.0, 4.0, 2.0, 1.0, 1.5, 0.5, 0.75, 1.0 / 3.0, 0.25];
 /// The longest delay: a whole note at 40 BPM (6 s) plus the largest Time mod depth (50 ms).
 const MAX_S: f32 = 6.05;
 /// Time glide: a one-pole toward the new time, its speed capped so the pitch bends by at most

@@ -885,7 +885,7 @@ if (!w || !w[1]) {
             onsets.length === 16 && rises.length === 64 && Math.max(...off) <= 1]);
         }
         // (six-nodes checks end)
-        // Tracker: the three projects play through, a .mod file plays, and a typed note sounds.
+        // Tracker: the projects play through, a .mod file plays, and a typed note sounds.
         {
           const SR = 48000;
           const open = (nodes) => {
@@ -907,13 +907,20 @@ if (!w || !w[1]) {
             const quiet = [], seen = [];
             let peak = 0, at = -1, sum = 0, n = 0;
             const close = () => { if (at >= 0 && Math.sqrt(sum / n) < 0.01) quiet.push(at); };
-            const rows = m.song.order.reduce((a, o) => a + m.song.patterns[o].rows, 0), secs = rows * m.params.speed * 2.5 / m.params.tempo - 0.05; // stops just short of the repeat
+            // a row is `speed` ticks of 2.5 / tempo seconds, and effect F changes either on the way; stops just short of the repeat
+            let secs = -0.05, speed = m.params.speed, tempo = m.params.tempo, side = 0, all = 0;
+            for (const o of m.song.order) for (let row = 0; row < m.song.patterns[o].rows; row++) {
+              for (let t = 0; t < 8; t++) { const c = core.getCell(m.song.patterns[o], row, t); if (c[3] === 15 && c[4]) { if (c[4] < 32) speed = c[4]; else tempo = c[4]; } }
+              secs += speed * 2.5 / tempo;
+            }
             for (let b = 0; b < secs * SR / 128; b++) {
-              const y = d.render(128, null), o = d.pos >> 8;
+              const y = d.render(128, null), z = d.right, o = d.pos >> 8;
               if (o !== at) { close(); at = o; sum = n = 0; seen.push(o); }
-              for (const v of y) { peak = Math.max(peak, Math.abs(v)); sum += v * v; n++; }
+              for (let i = 0; i < y.length; i++) { const v = y[i], w = z[i]; peak = Math.max(peak, Math.abs(v), Math.abs(w)); sum += v * v; n++; side += (v - w) ** 2; all += (v + w) ** 2; }
             }
             close();
+            const wide = 10 * Math.log10(side / all + 1e-12), stereo = p.build().some((n) => n.type === "desk");
+            checks.push([`project ${p.key} is ${stereo ? "stereo" : "mono"}: sides ${wide.toFixed(0)} dB against the middle`, stereo ? wide > -20 && wide < -6 : side === 0]);
             checks.push([`project ${p.key}: ${secs.toFixed(0)} s, positions in order ${JSON.stringify(seen) === JSON.stringify(m.song.order.map((_, i) => i))}, peak ${(20 * Math.log10(peak)).toFixed(1)} dBFS (-12 to -0.9), near-silent positions [${quiet}]`,
               JSON.stringify(seen) === JSON.stringify(m.song.order.map((_, i) => i)) && peak > 0.25 && peak <= 0.8913 + 1e-6 && !quiet.length && !d.bad.size]);
           }

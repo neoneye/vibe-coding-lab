@@ -148,13 +148,19 @@ pub extern "C" fn engine_input_ptr() -> *mut f32 {
     with(|s| s.engine.as_mut().map_or(ptr::null_mut(), |e| e.input_mut().as_mut_ptr()))
 }
 
-/// Renders `frames` (clamped to 4096) and returns a pointer to the mono output.
+/// Renders `frames` (clamped to 4096) and returns a pointer to the left side of the output.
 #[no_mangle]
 pub extern "C" fn engine_process(frames: u32) -> *const f32 {
     with(|s| {
         let n = (frames as usize).min(MAX_FRAMES);
         s.engine.as_mut().map_or(ptr::null(), |e| e.process(n).as_ptr())
     })
+}
+
+/// The right side of the last `engine_process`, which returned the left (same length).
+#[no_mangle]
+pub extern "C" fn engine_right_ptr() -> *const f32 {
+    with(|s| s.engine.as_ref().map_or(ptr::null(), |e| e.right().as_ptr()))
 }
 
 #[no_mangle]

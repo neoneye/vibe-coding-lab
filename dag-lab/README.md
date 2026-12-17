@@ -29,13 +29,14 @@ moved apart and back.
 | Microphone | - | A Audio | enabled (off by default), gain |
 | Drum Machine | - | A Mix, B Kick, C Snare, D Low Tom, E Mid Tom, F High Tom, G Rimshot, H Clap, I Closed Hat, J Open Hat, K Cymbal, L Cowbell | run, model (808 or 909), tempo (40-300 BPM), shuffle, flam (0-30 ms), accent, length (1-32 steps), volume, preset; per voice tune, decay, tone, level; the pattern (see [Drum Machine](#drum-machine)) |
 | Mod File | - | A Tracks, B Samples | run, tempo (32-255 BPM), speed (1-31 ticks a row), repeat (song or pattern), tracks (4-8); the song (see [Tracker](#tracker)) |
-| Get Track | Tracks | A Note, B Pitch (Hz), C Gate, D Velocity, E Control (set by effect 8) | track, number of tracks (the node then has one voice per track, for chords), instrument (Any, or only the notes of one), transpose |
+| Get Track | Tracks | A Note, B Pitch (Hz), C Gate, D Velocity, E Control (set by effect 8), F Pitch while on (Hz, 0 between notes) | track, number of tracks (the node then has one voice per track, for chords), instrument (Any, or only the notes of one), transpose |
 | Get Sample | Samples | A Sample | sample (1-31, or the one each note's instrument names) |
 | Sampler | Sample, Note | A Audio | play (until the note ends, or the whole sample), tune, fine, release, level |
 | Drum Voice | Trigger (a note or a gate) | A Audio | sound (the Drum Machine's 11 voices), model, tune, decay, tone, level, pitch (fixed, or follows the note), note end (rings out or cuts) |
 | Chord Saw | Note | A Audio | chord (one note, octave, fifth, triad, seventh, ninth), key, scale, voicing, detune, cutoff, resonance, envelope to cutoff, Control to cutoff, attack, decay, sustain, release, level; see [Voices in one node](#voices-in-one-node) |
 | FM Voice | Note, Index mod | A Audio | ratio, index, index decay and sustain, feedback, Control to index, octave, sub octave, attack, decay, sustain, release, level |
 | Pluck | Note | A Audio | decay, brightness, pick position, Control to brightness, release, level |
+| Analog Voice | Note | A Audio | wave (saw, pulse, triangle, sync), pulse width, width sweep and its rate, sync ratio, envelope to sync, second oscillator (interval, detune, level), sub octave, blend to noise, cutoff, resonance, drive, envelope to cutoff and its decay, Control to cutoff, vibrato and its rate, attack, decay, sustain, release, level |
 | Step Sequencer | Clock | A Pitch (Hz), B Gate, C Velocity, D Note | run, tempo (40-300 BPM), rate (1/4, 1/8, 1/16, 1/16 triplet), length (1-16 steps), gate (5-100 %), glide (0-1000 ms, on slides), octave, preset; the pattern (see [Step Sequencer](#step-sequencer)) |
 | Envelope | Gate | A Level | attack, decay, sustain, release, amount; triggers on a rising edge through 0.5 |
 | Amp | Audio, Level | A Audio | gain; with Level connected: audio x level x gain |
@@ -51,26 +52,30 @@ moved apart and back.
 | Distortion | Audio | A Audio | mode (Soft, Hard, Fold, Tube), drive (0-48 dB, level-matched), tone (low-pass, 20000 Hz = open), bits (16 = off), downsample (1 = off), mix, level; see [Distortion](#distortion) |
 | Vowel | Audio, Vowel mod | A Audio | vowel (U O A E I, and anything between), mod depth, shift, sharpness, mix, level |
 | Phaser | Audio, Sweep mod | A Audio | rate, depth, centre, feedback, stages (4, 6, 8, 12), mix |
+| Glitch | Audio, Note | A Audio | mode (repeat, back and forth, tape stop), tempo, speed per repeat; see [Stereo, space and glitches](#stereo-space-and-glitches) |
+| Ensemble | Audio | A Stereo, B Mono | rate, depth, width, mix |
+| Space | Audio 1-4 (mono or stereo) | A Stereo, B Mono | level and pan 1-4, echo length, tempo, feedback and level, hall size, tone and level |
+| Desk | Audio 1-8 (mono or stereo) | - | level and pan 1-8, glue, width, volume; heard like an Output, in stereo |
 | Output | Audio | - | volume; several Outputs are summed |
 
 Audio, pitch, gate and level connections carry one stream of samples each, and any of them may feed any such
 input. Four outputs are of another kind and fit only where they are named: Tracks (into Get Track), Samples (into
 Get Sample, or straight into a Sampler), Sample (into a Sampler) and Note, which is pitch, gate and velocity in one
-connection and fits Oscillator, Envelope, Quantizer, Drum Voice, Chord Saw, FM Voice, Pluck and Sampler. From a
+connection and fits Oscillator, Envelope, Quantizer, Drum Voice, Chord Saw, FM Voice, Pluck, Analog Voice, Glitch and Sampler. From a
 Get Track it also carries the Control value. A node finds the output that fits by
 itself. Oscillators use PolyBLEP saw and square, the
 filter is a state-variable filter (all four responses at once), the compressor has a soft knee, and the
-reverb is an 8-line feedback delay network. The output is mono, played on both channels.
+reverb is an 8-line feedback delay network. An Output is mono, played on both channels; a Desk is stereo.
 
-The output always goes through a 5 Hz DC blocker, a limiter at -1 dBFS and a hard clip, so no patch can
-blast. Parameters are smoothed (about 10 ms), rewiring crossfades (20 ms), a new Output fades in (20 ms),
+The output always goes through a 5 Hz DC blocker, a limiter at -1 dBFS (one gain for both channels) and a hard clip,
+so no patch can blast. Parameters are smoothed (about 10 ms), rewiring crossfades (20 ms), a new Output fades in (20 ms),
 and a node that leaves the graph (deleted, or no longer reaching an Output) keeps running for 30 ms while
 everything that read it fades out, so edits don't click. Nodes that don't reach an Output (and a
 Microphone that is off) are drawn dimmed and not computed.
 
 The demo patch has two columns: an 8-voice Keyboard into an oscillator and an envelope, through amp, filter
 and reverb; and the Microphone (off) through compressor, filter and reverb. **Projects ▾** in the toolbar brings it
-back ("Keyboard and microphone"), opens the six tracker projects, opens a patch or a .mod file, and saves the patch
+back ("Keyboard and microphone"), opens the nine tracker projects, opens a patch or a .mod file, and saves the patch
 to a file. It asks first when the current patch has been changed.
 
 ## Polyphony
@@ -78,7 +83,7 @@ to a file. It asks first when the current patch has been changed.
 A Keyboard node has 1 to 8 voices (Voices, default 8). Each voice has its own Pitch, Gate and Velocity, and
 every node fed by it runs once per voice, so one column of Oscillator, Envelope, Amp and Filter plays chords.
 
-- A node's voice count is the widest of its connected inputs (1 with none). Reverb, Compressor and Output
+- A node's voice count is the widest of its connected inputs (1 with none). Reverb, Compressor, Ensemble, Space, Desk and Output
   always merge to 1 voice: they sum the voices they read, without scaling, like a real polysynth (the
   limiter still protects). A mono source feeding a polyphonic node reaches every voice (an LFO, say), except a
   Drum Machine or a Step Sequencer: they reach voice 0 only, so drums sharing a Mixer with a Keyboard column sound
@@ -182,12 +187,22 @@ Voices, and two samples that the page computes, fetched with Get Sample), **synt
 three-voice pad, a plucked line) and **synth + percussion** (8 tracks; the kick also pushes the chords down through
 the compressor's sidechain).
 
-Three more are songs of about four minutes, written for this page in the spirit of demoscene music. No tune or sample
+Six more are songs of about four minutes, written for this page in the spirit of demoscene music. No tune or sample
 in them comes from a demo. All their sounds are computed by the nodes:
 
 - **Low Orbit** (125 BPM, C minor): fast arpeggios, plucked strings, a gliding two-voice lead, a soft filtered synth; the last choruses go up a tone.
 - **Concrete** (138 BPM, D minor): broken beats, FM metal, a growling bass that speaks vowels, an acid line, and a slow middle part.
 - **Liquid Chrome** (128 BPM, G dorian): chopped ninth chords under a phaser, pushed down by the kick, and a lead that talks.
+
+The next three came later, with nodes made for them, and are in stereo:
+
+- **Night Ferry** (114 BPM with swing, E minor): a lead with slides and vibrato over breaks, its echo written by hand on
+  another track as on the Amiga, two-part choruses in D major that move up to G major, and a solo.
+- **Girder** (128 BPM, F minor): minor ninth chords that slide up and down as a whole, over loops of five and seven notes that
+  never line up with the bar; strings and a hard-sync lead on top, all of it pushed down by the kick.
+- **Kilobyte Cathedral** (126 and 168 BPM, D minor): a chorale in 3/4 for organ and a choir of saws that sings vowels. Four
+  bars of the waltz last as long as four bars of the breakbeat, so the same tune returns at both speeds; in the middle three
+  voices play counterpoint, and the end is in E, a tone higher.
 
 - The editor opens under the grid with a project, a new Mod File, a double-click on the node, or Edit pattern in its
   inspector. Drag its top edge to resize it.
@@ -218,7 +233,7 @@ not fit; the toolbar then says so, and Save to a file still works.
 
 ## Voices in one node
 
-Chord Saw, FM Voice and Pluck hold a whole voice, envelope included, and go right below a Get Track, a Keyboard or a
+Chord Saw, FM Voice, Pluck and Analog Voice hold a whole voice, envelope included, and go right below a Get Track, a Keyboard or a
 Step Sequencer.
 
 - **Chord Saw** plays seven detuned saws for each note of a chord, through a low-pass. It builds the chord in thirds
@@ -231,7 +246,27 @@ Step Sequencer.
 - **Pluck** is a string after Karplus and Strong: a burst of noise goes round a delay one period long and loses its
   highs. Harder notes are brighter.
 
+- **Analog Voice** is the classic subtractive synth: two oscillators and a sub octave, driven into a four-pole ladder
+  filter with its own envelope. Pulse can sweep its width. Sync restarts a fast saw with every period of the note, and
+  Envelope to sync sweeps that fast one: a scream that stays in tune. With Blend to noise at 1 it makes wind, risers and
+  cymbals, steered by Control.
+
 **Vowel** is three band-passes at the formants of a vowel, **Phaser** a chain of all-pass filters under a slow sine.
+
+## Stereo, space and glitches
+
+Four nodes were made for mixing a whole song in a few rows. **Ensemble**, **Space** and **Desk** carry stereo: a connection
+between two of them is a left and a right signal. A mono node below one of them reads its output B, the average of the two.
+
+- **Ensemble** is the chorus of old string machines: three copies that swim around the note, spread over left and right.
+- **Space** gives up to four signals a level, a place from left to right, one echo that bounces between the sides at a note
+  length, and one hall. The echo goes through the hall too.
+- **Desk** is the last node of a mix: eight signals with level and pan, Glue (a gentle compressor over everything), Width
+  (0 is mono) and Volume.
+- **Glitch** lets sound through until its Note slot gets a note. Then it catches what is playing and repeats a slice of it, as
+  long as the note is held: C-4 is 1/16 at its Tempo, an octave up is half of that. Speed per repeat makes each slice fall
+  or rise; Back and forth turns every other one around; Tape stop brakes the sound to a halt. In a tracker, pass Get Track's
+  output F down to it through a Math node.
 
 ## Step Sequencer
 

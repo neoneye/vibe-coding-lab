@@ -1,14 +1,18 @@
 pub mod adsr;
 pub mod amp;
+pub mod analog;
 pub mod chordsaw;
 pub mod compressor;
 pub mod delay;
+pub mod desk;
 pub mod dist;
 pub mod drums;
 pub mod drumvoice;
+pub mod ensemble;
 pub mod envelope;
 pub mod filter;
 pub mod fm;
+pub mod glitch;
 pub mod keyboard;
 pub mod math;
 pub mod mic;
@@ -23,6 +27,7 @@ pub mod sampler;
 pub mod seq;
 pub mod sh;
 pub mod slew;
+pub mod space;
 pub mod track;
 pub mod tracker;
 pub mod vowel;
@@ -61,6 +66,11 @@ pub const TYPE_FM: u32 = 24;
 pub const TYPE_PLUCK: u32 = 25;
 pub const TYPE_VOWEL: u32 = 26;
 pub const TYPE_PHASER: u32 = 27;
+pub const TYPE_ANALOG: u32 = 28;
+pub const TYPE_ENSEMBLE: u32 = 29;
+pub const TYPE_SPACE: u32 = 30;
+pub const TYPE_GLITCH: u32 = 31;
+pub const TYPE_DESK: u32 = 32;
 #[cfg(test)]
 pub const TYPE_TEST: u32 = 99;
 
@@ -89,7 +99,7 @@ pub fn make_node(type_code: u32, sr: f32, voice: usize) -> Option<(Box<dyn Dsp>,
         TYPE_SEQ => Some((Box::new(seq::StepSeq::new(sr)), 3, 1)),
         TYPE_SLEW => Some((Box::new(slew::Slew::new(sr)), 1, 1)),
         TYPE_TRACKER => Some((Box::new(tracker::Tracker::new(sr)), tracker::OUTPUTS, 0)),
-        TYPE_GET_TRACK => Some((Box::new(track::GetTrack::new()), 5, 5)),
+        TYPE_GET_TRACK => Some((Box::new(track::GetTrack::new()), 6, 5)),
         TYPE_SAMPLER => Some((Box::new(sampler::Sampler::new(sr)), 1, 4)),
         TYPE_DRUM_VOICE => Some((Box::new(drumvoice::DrumVoice::new(sr)), 1, 3)),
         TYPE_CHORD_SAW => Some((Box::new(chordsaw::ChordSaw::new(sr)), 1, 4)),
@@ -97,6 +107,12 @@ pub fn make_node(type_code: u32, sr: f32, voice: usize) -> Option<(Box<dyn Dsp>,
         TYPE_PLUCK => Some((Box::new(pluck::Pluck::new(sr)), 1, 4)),
         TYPE_VOWEL => Some((Box::new(vowel::Vowel::new(sr)), 1, 2)),
         TYPE_PHASER => Some((Box::new(phaser::Phaser::new(sr)), 1, 2)),
+        TYPE_ANALOG => Some((Box::new(analog::Analog::new(sr)), 1, 4)),
+        TYPE_ENSEMBLE => Some((Box::new(ensemble::Ensemble::new(sr)), 3, 1)),
+        TYPE_SPACE => Some((Box::new(space::Space::new(sr)), 3, 2 * space::SOURCES)),
+        TYPE_GLITCH => Some((Box::new(glitch::Glitch::new(sr)), 1, 3)),
+        // Desk plays on the speakers itself: the engine sums its two outputs, left and right.
+        TYPE_DESK => Some((Box::new(desk::Desk::new(sr)), 2, 2 * desk::CHANNELS)),
         #[cfg(test)]
         TYPE_TEST => Some((Box::new(test_node::TestNode::new(sr, voice)), 1, 0)),
         _ => None,

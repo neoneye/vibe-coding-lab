@@ -2,11 +2,11 @@ use std::collections::HashMap;
 
 use crate::limiter::Limiter;
 use crate::node::{flush, Cell, Ctx, Dsp, KeyEvent, LoopData, Pattern, SampleData, SongData, MAX_TRACKS};
-use crate::nodes::{make_node, TYPE_DRUMS, TYPE_DRUM_VOICE, TYPE_OUTPUT, TYPE_SEQ};
+use crate::nodes::{make_node, TYPE_DESK, TYPE_DRUMS, TYPE_DRUM_VOICE, TYPE_OUTPUT, TYPE_SEQ};
 
 pub const MAX_FRAMES: usize = 4096;
 pub const MAX_VOICES: usize = 8;
-const MAX_SLOTS: usize = 5;
+const MAX_SLOTS: usize = 16;
 /// Key events kept between two blocks (extras are dropped: no allocation while running).
 pub const MAX_EVENTS: usize = 256;
 /// Shortest loop accepted by `set_loops` (bounds the sequencer's wraps per sample).
@@ -166,9 +166,10 @@ pub struct Engine {
     limiter: Limiter,
     /// DC blocker: pole and the previous input/output sample.
     dc_r: f32,
-    dc_x1: f32,
-    dc_y1: f32,
-    out: Vec<f32>,
+    dc_x1: [f32; 2],
+    dc_y1: [f32; 2],
+    /// Left and right. Output nodes play on both; only a Desk makes them differ.
+    out: [Vec<f32>; 2],
     tap_sel: Option<(u32, usize)>,
     tap_buf: Vec<f32>,
     tap_len: usize,
@@ -374,9 +375,9 @@ impl Engine {
             entries: Vec::new(),
             limiter: Limiter::new(sr),
             dc_r: (-2.0 * std::f32::consts::PI * DC_BLOCK_HZ / sr).exp(),
-            dc_x1: 0.0,
-            dc_y1: 0.0,
-            out: vec![0.0; MAX_FRAMES],
+            dc_x1: [0.0; 2],
+            dc_y1: [0.0; 2],
+            out: [vec![0.0; MAX_FRAMES], vec![0.0; MAX_FRAMES]],
             tap_sel: None,
             tap_buf: vec![0.0; MAX_FRAMES],
             tap_len: 0,
@@ -620,6 +621,11 @@ impl Engine {
         &self.stats
     }
 
+    /// The right side of the last block (`process` returns the left).
+    pub fn right(&self) -> &[f32] {
+        &self.out[1][..self.tap_len]
+    }
+
     pub fn process(&mut self, frames: usize) -> &[f32] {
         let frames = frames.min(MAX_FRAMES);
         let inc = 1.0 / (CROSSFADE_MS * 0.001 * self.sr);
@@ -733,25 +739,29 @@ impl Engine {
         }
         self.ctx.events.clear();
 
-        let out = &mut self.out[..frames];
-        out.fill(0.0);
-        for e in self.entries.iter().filter(|e| e.code == TYPE_OUTPUT && e.nout > 0) {
-            for v in 0..e.run {
-                for (d, s) in out.iter_mut().zip(&e.outs[v * e.nout][..frames]) {
-                    *d += *s;
+        for (side, out) in self.out.iter_mut().enumerate() {
+            let out = &mut out[..frames];
+            out.fill(0.0);
+            for e in self.entries.iter().filter(|e| (e.code == TYPE_OUTPUT || e.code == TYPE_DESK) && e.nout > 0) {
+                let o = if e.code == TYPE_DESK { side } else { 0 };
+                for v in 0..e.run {
+                    for (d, s) in out.iter_mut().zip(&e.outs[v * e.nout + o][..frames]) {
+                        *d += *s;
+                    }
                 }
             }
+            // Pitch, Gate or Envelope straight into an Output is DC: keep it off the speakers.
+            for s in out.iter_mut() {
+                let x = *s;
+                let y = flush(x - self.dc_x1[side] + self.dc_r * self.dc_y1[side]);
+                self.dc_x1[side] = x;
+                self.dc_y1[side] = y;
+                *s = y;
+            }
         }
-        // Pitch, Gate or Envelope straight into an Output is DC: keep it off the speakers.
-        for s in out.iter_mut() {
-            let x = *s;
-            let y = flush(x - self.dc_x1 + self.dc_r * self.dc_y1);
-            self.dc_x1 = x;
-            self.dc_y1 = y;
-            *s = y;
-        }
-        self.limiter.process(out);
-        self.stats[0] = out.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        let [left, right] = &mut self.out;
+        self.limiter.process(&mut left[..frames], &mut right[..frames]);
+        self.stats[0] = left[..frames].iter().chain(&right[..frames]).fold(0.0f32, |m, x| m.max(x.abs()));
         self.stats[1] = bad as f32;
 
         self.tap_len = frames;
@@ -772,7 +782,7 @@ impl Engine {
                 }
             }
         }
-        &self.out[..frames]
+        &self.out[0][..frames]
     }
 }
 

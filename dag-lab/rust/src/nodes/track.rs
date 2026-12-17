@@ -5,7 +5,8 @@ pub const P_INST: usize = 2;
 pub const P_TRANSPOSE: usize = 3;
 
 /// Get Track: one track of a Tracker per voice. Slots and outputs: 0 Pitch (Hz), 1 Gate,
-/// 2 Velocity, 3 Instrument, 4 Control. With an instrument picked it answers only that instrument's notes:
+/// 2 Velocity, 3 Instrument, 4 Control; output 5 is the pitch while the gate is on and 0 otherwise, a note in
+/// one signal (Glitch). With an instrument picked it answers only that instrument's notes:
 /// another one on the track closes the gate, while the other outputs keep their last values so
 /// the released note rings out unchanged.
 pub struct GetTrack {
@@ -53,6 +54,7 @@ impl Dsp for GetTrack {
             outputs[2][i] = self.held[1];
             outputs[3][i] = self.held[2];
             outputs[4][i] = self.held[3];
+            outputs[5][i] = if outputs[1][i] >= 0.5 { self.held[0] } else { 0.0 };
         }
     }
 }
@@ -75,13 +77,14 @@ mod tests {
         let mut d = GetTrack::new();
         d.set_param(P_INST, 1.0);
         d.set_param(P_TRANSPOSE, 12.0);
-        let o = run(&mut d, 48000.0, &ins, n, 5);
+        let o = run(&mut d, 48000.0, &ins, n, 6);
         assert_eq!((o[0][50], o[1][50], o[2][50]), (200.0, 1.0, 0.25));
         assert_eq!((o[0][100], o[1][100], o[0][150], o[1][150], o[2][150]), (200.0, 0.0, 200.0, 0.0, 0.25));
         assert_eq!((o[0][250], o[1][250], o[3][250]), (600.0, 1.0, 1.5));
         assert_eq!(o[1][350], 0.0);
         assert_eq!((o[4][50], o[4][150], o[4][250]), (0.25, 0.25, 0.75));
-        let all = run(&mut GetTrack::new(), 48000.0, &ins, n, 5);
+        assert_eq!((o[5][50], o[5][150], o[5][250]), (200.0, 0.0, 600.0));
+        let all = run(&mut GetTrack::new(), 48000.0, &ins, n, 6);
         assert_eq!(all[1], gate);
         assert_eq!(all[0], pitch);
     }
