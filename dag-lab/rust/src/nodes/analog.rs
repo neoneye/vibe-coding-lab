@@ -24,6 +24,7 @@ pub const P_VIBRATO_RATE: usize = 18;
 /// 19 attack, 20 decay, 21 sustain, 22 release.
 pub const P_ATTACK: usize = 19;
 pub const P_LEVEL: usize = 23;
+pub const P_ENV_ATTACK: usize = 24;
 
 const SAW: u32 = 0;
 const PULSE: u32 = 1;
@@ -118,8 +119,8 @@ fn soft(x: f32) -> f32 {
 
 /// Analog Voice: two oscillators (saw, pulse with a moving width, triangle, or a saw that a hidden
 /// oscillator at the note's pitch keeps resetting), a square an octave below and a blend towards noise, through a
-/// four-stage ladder low-pass that saturates. The filter has an envelope of its own (a fall of Env
-/// decay), and a vibrato comes in late, as a player's would. Slots: 0 Gate, 1 Velocity, 2 Pitch,
+/// four-stage ladder low-pass that saturates. The filter has an envelope of its own (a rise of Env attack, then a
+/// fall of Env decay), and a vibrato comes in late, as a player's would. Slots: 0 Gate, 1 Velocity, 2 Pitch,
 /// 3 Control (a track's 8xx value, opens the filter).
 pub struct Analog {
     sr: f32,
@@ -139,6 +140,7 @@ pub struct Analog {
     drive: Smoothed,
     env_amount: f32,
     env_decay: f32,
+    env_attack: f32,
     ctl_amount: f32,
     vibrato: f32,
     vibrato_rate: f32,
@@ -152,6 +154,8 @@ pub struct Analog {
     /// Seconds since the note began, and the filter envelope (1 at the start).
     age: f32,
     fall: f32,
+    /// The way up to it, 0..1.
+    swell: f32,
     s: [f32; 4],
     rng: u32,
 }
@@ -176,6 +180,7 @@ impl Analog {
             drive: Smoothed::new(sr, 10.0).init(1.0),
             env_amount: 2.0,
             env_decay: 0.3,
+            env_attack: 0.0,
             ctl_amount: 0.0,
             vibrato: 0.0,
             vibrato_rate: 5.5,
@@ -188,6 +193,7 @@ impl Analog {
             vib_phase: 0.0,
             age: 0.0,
             fall: 0.0,
+            swell: 1.0,
             s: [0.0; 4],
             rng: 0x1234_5677,
         }
@@ -216,6 +222,7 @@ impl Dsp for Analog {
             P_DRIVE => self.drive.set_target(10f32.powf(v.clamp(0.0, 36.0) / 20.0)),
             P_ENV_AMOUNT => self.env_amount = v.clamp(0.0, 8.0),
             P_ENV_DECAY => self.env_decay = v.clamp(0.001, 10.0),
+            P_ENV_ATTACK => self.env_attack = v.clamp(0.0, 10.0),
             P_CTL_AMOUNT => self.ctl_amount = v.clamp(0.0, 8.0),
             P_VIBRATO => self.vibrato = v.clamp(0.0, 200.0),
             P_VIBRATO_RATE => self.vibrato_rate = v.clamp(0.1, 20.0),
@@ -238,16 +245,24 @@ impl Dsp for Analog {
             let vel = if connected[1] { inputs[1][i] } else { 1.0 };
             let hz = if connected[2] { inputs[2][i] } else { 261.625_58 };
             if self.env.trigger(inputs[0][i], vel) {
+                // a new note over a ringing one starts from where the filter is
+                self.swell = if self.env_attack > 0.0 { self.swell * self.fall } else { 1.0 };
                 self.fall = 1.0;
                 self.age = 0.0;
                 self.vib_phase = 0.0;
             }
             if self.env.idle() {
                 self.s = [0.0; 4];
+                self.fall = 0.0;
                 outputs[0][i] = 0.0;
                 continue;
             }
-            self.fall *= falling;
+            if self.swell < 1.0 {
+                self.swell = (self.swell + dt_s / self.env_attack.max(1e-4)).min(1.0);
+            } else {
+                self.fall *= falling;
+            }
+            let turned = self.swell * self.fall;
             self.age += dt_s;
             self.pwm_phase = (self.pwm_phase + self.pwm_rate * dt_s).fract();
             let mut f = hz * dt_s;
@@ -260,7 +275,7 @@ impl Dsp for Analog {
             let turn = (self.pwm_phase * std::f32::consts::TAU).sin_cos();
             let w = |x: f32| (width + self.pwm * x).clamp(0.04, 0.96);
             let (wa, wb) = (w(turn.0), w(turn.1));
-            let ratio = if self.wave == SYNC { (sync * (self.sync_env * self.fall).exp2()).clamp(1.0, 24.0) } else { 1.0 };
+            let ratio = if self.wave == SYNC { (sync * (self.sync_env * turned).exp2()).clamp(1.0, 24.0) } else { 1.0 };
             let mut x = self.a.next(self.wave, f * down, wa, ratio);
             if second > 0.0 {
                 x += second * self.b.next(self.wave, (f * up).min(0.4), wb, ratio);
@@ -275,7 +290,7 @@ impl Dsp for Analog {
                 x += noise * (1.7 * (self.rng as i32 as f32 / 2_147_483_648.0) - x);
             }
             // ladder: four one-pole stages in a loop, solved without a delay in it, the loop's input saturated
-            let fc = (cutoff * (self.env_amount * self.fall + self.ctl_amount * inputs[3][i]).exp2()).clamp(20.0, max_fc);
+            let fc = (cutoff * (self.env_amount * turned + self.ctl_amount * inputs[3][i]).exp2()).clamp(20.0, max_fc);
             let g = (std::f32::consts::PI * fc * dt_s).tan();
             let g1 = 1.0 / (1.0 + g);
             let h = g * g1;
@@ -369,5 +384,13 @@ mod tests {
         let side = |x: &[f32]| mag(x, SR, 445.5) + mag(x, SR, 434.5);
         assert!(side(&y[30000..58000]) > 8.0 * side(&y[500..9500]).min(0.01));
         assert!(rms(&y[85000..]) < 1e-4);
+    }
+
+    #[test]
+    fn env_attack_opens_the_filter_slowly() {
+        let y = held(&[(P_CUTOFF, 200.0), (P_ENV_AMOUNT, 5.0), (P_ENV_ATTACK, 1.0), (P_ENV_DECAY, 2.0)], 110.0, 144000);
+        let high = |from: usize| mag(&y[from..from + 4800], SR, 1980.0);
+        assert!(high(0) < 0.1 * high(44000), "{} {}", high(0), high(44000));
+        assert!(high(130000) < 0.2 * high(44000), "{} {}", high(130000), high(44000));
     }
 }

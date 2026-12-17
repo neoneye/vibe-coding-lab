@@ -36,7 +36,10 @@ moved apart and back.
 | Chord Saw | Note | A Audio | chord (one note, octave, fifth, triad, seventh, ninth), key, scale, voicing, detune, cutoff, resonance, envelope to cutoff, Control to cutoff, attack, decay, sustain, release, level; see [Voices in one node](#voices-in-one-node) |
 | FM Voice | Note, Index mod | A Audio | ratio, index, index decay and sustain, feedback, Control to index, octave, sub octave, attack, decay, sustain, release, level |
 | Pluck | Note | A Audio | decay, brightness, pick position, Control to brightness, release, level |
-| Analog Voice | Note | A Audio | wave (saw, pulse, triangle, sync), pulse width, width sweep and its rate, sync ratio, envelope to sync, second oscillator (interval, detune, level), sub octave, blend to noise, cutoff, resonance, drive, envelope to cutoff and its decay, Control to cutoff, vibrato and its rate, attack, decay, sustain, release, level |
+| Analog Voice | Note | A Audio | wave (saw, pulse, triangle, sync), pulse width, width sweep and its rate, sync ratio, envelope to sync, second oscillator (interval, detune, level), sub octave, blend to noise, cutoff, resonance, drive, envelope to cutoff and its attack and decay, Control to cutoff, vibrato and its rate, attack, decay, sustain, release, level |
+| Saxophone | Note | A Audio | horn (small to large), breath, reed, body, tone, air, growl, vibrato with its rate and wait, scoop from below and its time, fall at the end, tongue, Control to breath, attack, release, level; see [Saxophone, whales and rain](#saxophone-whales-and-rain) |
+| Whale | Note | A Audio | call (moan, cry, whoop, yodel, creak), sweep, length, wander, size, throat, buzz, rough, second voice, breath, warble and its rate, Control to pitch, attack, release, level |
+| Rain | Lightning (a note or a gate) | A Stereo, B Mono | rain, far away and its tone, drops with pitch and ring, gusts and their time, thunder with tone and roll, width, level |
 | Step Sequencer | Clock | A Pitch (Hz), B Gate, C Velocity, D Note | run, tempo (40-300 BPM), rate (1/4, 1/8, 1/16, 1/16 triplet), length (1-16 steps), gate (5-100 %), glide (0-1000 ms, on slides), octave, preset; the pattern (see [Step Sequencer](#step-sequencer)) |
 | Envelope | Gate | A Level | attack, decay, sustain, release, amount; triggers on a rising edge through 0.5 |
 | Amp | Audio, Level | A Audio | gain; with Level connected: audio x level x gain |
@@ -59,6 +62,7 @@ moved apart and back.
 | Comb | Audio, Note | A Stereo, B Mono | tune, feedback, damping, sweep rate and depth, left to right, mix |
 | Ensemble | Audio | A Stereo, B Mono | rate, depth, width, mix |
 | Space | Audio 1-4 (mono or stereo) | A Stereo, B Mono | level and pan 1-4, echo length, tempo, feedback and level, hall size, tone and level |
+| Abyss | Audio (mono or stereo) | A Stereo, B Mono | decay (0.3-60 s), size, tone, low cut, shimmer and its interval, water, drift, freeze, width, dry, wet |
 | Desk | Audio 1-8 (mono or stereo) | - | level and pan 1-8, glue, width, volume; heard like an Output, in stereo |
 | Output | Audio | - | volume; several Outputs are summed |
 
@@ -79,7 +83,7 @@ Microphone that is off) are drawn dimmed and not computed.
 
 The demo patch has two columns: an 8-voice Keyboard into an oscillator and an envelope, through amp, filter
 and reverb; and the Microphone (off) through compressor, filter and reverb. **Projects ▾** in the toolbar brings it
-back ("Keyboard and microphone"), opens the twelve tracker projects, opens a patch or a .mod file, and saves the patch
+back ("Keyboard and microphone"), opens the fifteen tracker projects, opens a patch or a .mod file, and saves the patch
 to a file. It asks first when the current patch has been changed.
 
 ## Polyphony
@@ -87,7 +91,7 @@ to a file. It asks first when the current patch has been changed.
 A Keyboard node has 1 to 8 voices (Voices, default 8). Each voice has its own Pitch, Gate and Velocity, and
 every node fed by it runs once per voice, so one column of Oscillator, Envelope, Amp and Filter plays chords.
 
-- A node's voice count is the widest of its connected inputs (1 with none). Reverb, Compressor, Ensemble, Space, Desk and Output
+- A node's voice count is the widest of its connected inputs (1 with none). Reverb, Compressor, Ensemble, Space, Abyss, Desk and Output
   always merge to 1 voice: they sum the voices they read, without scaling, like a real polysynth (the
   limiter still protects). A mono source feeding a polyphonic node reaches every voice (an LFO, say), except a
   Drum Machine or a Step Sequencer: they reach voice 0 only, so drums sharing a Mixer with a Keyboard column sound
@@ -208,7 +212,7 @@ The next three came later, with nodes made for them, and are in stereo:
   bars of the waltz last as long as four bars of the breakbeat, so the same tune returns at both speeds; in the middle three
   voices play counterpoint, and the end is in E, a tone higher.
 
-The last three are soundtracks for demos that exist only as a list of scenes: each begins with almost nothing and shows one
+The three after those are soundtracks for demos that exist only as a list of scenes: each begins with almost nothing and shows one
 thing after another. Their drums are Drum Synths with effects of their own, and the song turns the knobs of nearly every
 node (see [Knobs that the song turns](#knobs-that-the-song-turns)): about 750 curves, which between them move every
 parameter of the drum nodes, Analog Voice, Chord Saw, Distortion, Phaser, Compressor and six others.
@@ -221,6 +225,17 @@ parameter of the drum nodes, Analog Voice, Chord Saw, Distortion, Phaser, Compre
 - **Three Four Five** (B minor to C minor). Every bar lasts 1.71 seconds and holds three beats at 105 BPM, four at 140 or five
   at 175, so one tune is a waltz (00), a breakbeat (08) and a run in 5/4 (18). Where two of them meet, they play at once: four
   against three (06) and four against five (16). Then the waltz again (22), and the rest a semitone higher (26).
+
+The last three are in the spirit of the music for *Blade Runner* and *Alien*, without a tune or a sample from either. They use the
+[saxophone, the whales, the rain and the deep reverb](#saxophone-whales-and-rain), and the song moves about 450 knobs:
+
+- **Neon Rain** (68 BPM, B flat minor). Rain and thunder over a city (00), slow brass calls (02), a saxophone (04), the first chorus
+  (06), a siren and no drums (08), the saxophone alone with the bass (10), the great chorus (12), a tone higher (14), and the rain again (16).
+- **Cold Sleep** (96 and 144 BPM). A ship with everybody asleep: the hull, the air, two notes that answer themselves (00). A
+  horn (05), a tracker whose ping comes closer (07), nothing at all (11), running (12), the airlock (21), a saxophone on the way
+  home (22), and the ping once more (26). The chords are minor triads a third apart, so that no key holds them.
+- **Leviathan** (110 BPM, D minor). A bull and a cow whale call in the deep (00). The saxophone answers them (06), drums
+  arrive (08), the whales sing in tune with it (11), it goes under again (14), then a solo (18), everything in F minor (21), and the deep (26).
 
 - The editor opens under the grid with a project, a new Mod File, a double-click on the node, or Edit pattern in its
   inspector. Drag its top edge to resize it.
@@ -266,7 +281,7 @@ not fit; the toolbar then says so, and Save to a file still works.
 
 ## Voices in one node
 
-Chord Saw, FM Voice, Pluck and Analog Voice hold a whole voice, envelope included, and go right below a Get Track, a Keyboard or a
+Chord Saw, FM Voice, Pluck, Analog Voice, Saxophone and Whale hold a whole voice, envelope included, and go right below a Get Track, a Keyboard or a
 Step Sequencer.
 
 - **Chord Saw** plays seven detuned saws for each note of a chord, through a low-pass. It builds the chord in thirds
@@ -280,7 +295,7 @@ Step Sequencer.
   highs. Harder notes are brighter.
 
 - **Analog Voice** is the classic subtractive synth: two oscillators and a sub octave, driven into a four-pole ladder
-  filter with its own envelope. Pulse can sweep its width. Sync restarts a fast saw with every period of the note, and
+  filter with its own envelope, whose attack can be slow, as in synth brass. Pulse can sweep its width. Sync restarts a fast saw with every period of the note, and
   Envelope to sync sweeps that fast one: a scream that stays in tune. With Blend to noise at 1 it makes wind, risers and
   cymbals, steered by Control.
 
@@ -299,6 +314,22 @@ Four nodes make drum sounds and bend them out of shape. They take any other soun
   a tape played backwards. Stereo.
 - **Comb** rings at one pitch, so a drum sounds like a pipe or a string. Give it a note, or Tune in Hz; with a Sweep it is a
   flanger. Negative feedback sounds an octave lower and hollow. Stereo.
+
+## Saxophone, whales and rain
+
+- **Saxophone** is a reed that opens once per period, blown through a horn with two body resonances. Breath is loudness and
+  brightness together, as on the real one: Control raises it in a tracker, so a long note can swell. Scoop starts a breath from
+  below the note (later notes in the same breath get a third of it), Tongue is the gap between two of them, and the vibrato waits
+  before it begins. Growl is the player humming along. It plays one note at a time.
+- **Whale** sings one slow call per note and slides through the pitch that is written. Moan is low and level, Cry rises, Whoop goes up
+  fast, Yodel jumps between two registers, and Creak falls apart into single clicks. Size and Throat set the body, Wander makes every call
+  a little different, and Second voice adds another pitch from the same throat.
+- **Rain** needs no input: a far hiss, single drops that ring, gusts of wind. A gate or a note is lightning, and the thunder follows.
+- **Abyss** is a reverb as large as an ocean, up to a minute long. Shimmer sends the tail round once more at another
+  pitch, Water holds low notes back longer than high ones, as under ice, so a click becomes a falling chirp, Drift keeps
+  it moving, and Freeze holds what is in it for as long as you like.
+
+Rain and Abyss are stereo, like the nodes below.
 
 ## Stereo, space and glitches
 

@@ -1,3 +1,4 @@
+pub mod abyss;
 pub mod adsr;
 pub mod amp;
 pub mod analog;
@@ -22,8 +23,10 @@ pub mod output;
 pub mod phaser;
 pub mod pluck;
 pub mod quant;
+pub mod rain;
 pub mod reverb;
 pub mod sampler;
+pub mod sax;
 pub mod seq;
 pub mod sh;
 pub mod slew;
@@ -35,6 +38,7 @@ pub mod space;
 pub mod track;
 pub mod tracker;
 pub mod vowel;
+pub mod whale;
 #[cfg(test)]
 pub mod testkit;
 #[cfg(test)]
@@ -79,6 +83,10 @@ pub const TYPE_HIT: u32 = 33;
 pub const TYPE_SMASH: u32 = 34;
 pub const TYPE_GATE_ROOM: u32 = 35;
 pub const TYPE_COMB: u32 = 36;
+pub const TYPE_SAX: u32 = 37;
+pub const TYPE_WHALE: u32 = 38;
+pub const TYPE_ABYSS: u32 = 39;
+pub const TYPE_RAIN: u32 = 40;
 #[cfg(test)]
 pub const TYPE_TEST: u32 = 99;
 
@@ -122,6 +130,10 @@ pub fn make_node(type_code: u32, sr: f32, voice: usize) -> Option<(Box<dyn Dsp>,
         TYPE_HIT => Some((Box::new(hit::Hit::new(sr)), 1, 4)),
         TYPE_SMASH => Some((Box::new(smash::Smash::new(sr)), 1, 1)),
         TYPE_GATE_ROOM => Some((Box::new(gateroom::GateRoom::new(sr)), 3, 2)),
+        TYPE_SAX => Some((Box::new(sax::Sax::new(sr)), 1, 4)),
+        TYPE_WHALE => Some((Box::new(whale::Whale::new(sr)), 1, 4)),
+        TYPE_ABYSS => Some((Box::new(abyss::Abyss::new(sr)), 3, 2)),
+        TYPE_RAIN => Some((Box::new(rain::Rain::new(sr)), 3, 4)),
         TYPE_COMB => Some((Box::new(comb::Comb::new(sr)), 3, 2)),
         // Desk plays on the speakers itself: the engine sums its two outputs, left and right.
         TYPE_DESK => Some((Box::new(desk::Desk::new(sr)), 2, 2 * desk::CHANNELS)),
