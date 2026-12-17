@@ -5,20 +5,20 @@ pub const P_INST: usize = 2;
 pub const P_TRANSPOSE: usize = 3;
 
 /// Get Track: one track of a Tracker per voice. Slots and outputs: 0 Pitch (Hz), 1 Gate,
-/// 2 Velocity, 3 Instrument. With an instrument picked it answers only that instrument's notes:
-/// another one on the track closes the gate, while pitch and velocity keep their last values so
+/// 2 Velocity, 3 Instrument, 4 Control. With an instrument picked it answers only that instrument's notes:
+/// another one on the track closes the gate, while the other outputs keep their last values so
 /// the released note rings out unchanged.
 pub struct GetTrack {
     inst: u32,
     ratio: f32,
     active: bool,
     last_gate: f32,
-    held: [f32; 3],
+    held: [f32; 4],
 }
 
 impl GetTrack {
     pub fn new() -> GetTrack {
-        GetTrack { inst: 0, ratio: 1.0, active: false, last_gate: 0.0, held: [261.625_58, 0.0, 0.0] }
+        GetTrack { inst: 0, ratio: 1.0, active: false, last_gate: 0.0, held: [261.625_58, 0.0, 0.0, 0.0] }
     }
 }
 
@@ -46,12 +46,13 @@ impl Dsp for GetTrack {
             }
             self.last_gate = g;
             if self.active {
-                self.held = [inputs[0][i] * self.ratio, inputs[2][i], inputs[3][i]];
+                self.held = [inputs[0][i] * self.ratio, inputs[2][i], inputs[3][i], inputs[4][i]];
             }
             outputs[0][i] = self.held[0];
             outputs[1][i] = if self.active { g } else { 0.0 };
             outputs[2][i] = self.held[1];
             outputs[3][i] = self.held[2];
+            outputs[4][i] = self.held[3];
         }
     }
 }
@@ -69,16 +70,18 @@ mod tests {
         let gate: Vec<f32> = (0..n).map(|i| if i % 100 == 0 && i > 0 { 0.0 } else { 1.0 }).collect();
         let vel: Vec<f32> = (0..n).map(|i| [0.25, 0.5, 0.75, 1.0][part(i)]).collect();
         let inst: Vec<f32> = (0..n).map(|i| [1.0, 2.0, 1.5, 2.0][part(i)]).collect();
-        let ins = [Some(&pitch[..]), Some(&gate[..]), Some(&vel[..]), Some(&inst[..])];
+        let ctl = vel.clone();
+        let ins = [Some(&pitch[..]), Some(&gate[..]), Some(&vel[..]), Some(&inst[..]), Some(&ctl[..])];
         let mut d = GetTrack::new();
         d.set_param(P_INST, 1.0);
         d.set_param(P_TRANSPOSE, 12.0);
-        let o = run(&mut d, 48000.0, &ins, n, 4);
+        let o = run(&mut d, 48000.0, &ins, n, 5);
         assert_eq!((o[0][50], o[1][50], o[2][50]), (200.0, 1.0, 0.25));
         assert_eq!((o[0][100], o[1][100], o[0][150], o[1][150], o[2][150]), (200.0, 0.0, 200.0, 0.0, 0.25));
         assert_eq!((o[0][250], o[1][250], o[3][250]), (600.0, 1.0, 1.5));
         assert_eq!(o[1][350], 0.0);
-        let all = run(&mut GetTrack::new(), 48000.0, &ins, n, 4);
+        assert_eq!((o[4][50], o[4][150], o[4][250]), (0.25, 0.25, 0.75));
+        let all = run(&mut GetTrack::new(), 48000.0, &ins, n, 5);
         assert_eq!(all[1], gate);
         assert_eq!(all[0], pitch);
     }

@@ -6,7 +6,7 @@ use crate::nodes::{make_node, TYPE_DRUMS, TYPE_DRUM_VOICE, TYPE_OUTPUT, TYPE_SEQ
 
 pub const MAX_FRAMES: usize = 4096;
 pub const MAX_VOICES: usize = 8;
-const MAX_SLOTS: usize = 4;
+const MAX_SLOTS: usize = 5;
 /// Key events kept between two blocks (extras are dropped: no allocation while running).
 pub const MAX_EVENTS: usize = 256;
 /// Shortest loop accepted by `set_loops` (bounds the sequencer's wraps per sample).

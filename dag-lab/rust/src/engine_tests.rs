@@ -950,8 +950,8 @@ fn get_track_reads_a_range_of_the_trackers_voices() {
     let link = |first: usize, o: usize| (VOICE_LINK * (first + 1) + o) as f32;
     let graph = |first: usize, voices: usize| {
         let mut g = vec![2.0, 2.0, 1.0, TYPE_TRACKER as f32, 4.0, 7.0, 1.0, 125.0, 6.0, 0.0, 4.0, 0.0, 1.0, 0.0];
-        g.extend_from_slice(&[2.0, TYPE_GET_TRACK as f32, voices as f32, 4.0, 0.0, 0.0, 0.0, 0.0, 4.0]);
-        for o in 0..4 {
+        g.extend_from_slice(&[2.0, TYPE_GET_TRACK as f32, voices as f32, 4.0, 0.0, 0.0, 0.0, 0.0, 5.0]);
+        for o in 0..5 {
             g.extend_from_slice(&[1.0, link(first, o)]);
         }
         g
@@ -992,7 +992,7 @@ fn a_note_into_an_envelope_scales_with_its_velocity() {
     let l = VOICE_LINK as f32;
     let g = [
         2.0, 3.0, 1.0, TYPE_TRACKER as f32, 4.0, 7.0, 1.0, 125.0, 6.0, 0.0, 4.0, 0.0, 1.0, 0.0, //
-        2.0, TYPE_GET_TRACK as f32, 1.0, 0.0, 4.0, 1.0, l, 1.0, l + 1.0, 1.0, l + 2.0, 1.0, l + 3.0, //
+        2.0, TYPE_GET_TRACK as f32, 1.0, 0.0, 5.0, 1.0, l, 1.0, l + 1.0, 1.0, l + 2.0, 1.0, l + 3.0, 1.0, l + 4.0, //
         3.0, crate::nodes::TYPE_ENV as f32, 1.0, 5.0, 0.001, 0.001, 1.0, 0.1, 1.0, 2.0, 2.0, 1.0, 2.0, 2.0,
     ];
     assert_eq!(e.set_graph(&g), 3);

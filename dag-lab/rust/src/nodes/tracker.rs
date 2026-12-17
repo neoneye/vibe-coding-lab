@@ -8,7 +8,7 @@ pub const P_LOOP: usize = 3;
 pub const P_MUTE: usize = 5;
 /// Appended by the page after the node's own params: the id its song is stored under.
 pub const P_SONG: usize = 6;
-pub const OUTPUTS: usize = 4;
+pub const OUTPUTS: usize = 5;
 
 /// `Dsp::command` codes.
 pub const CMD_JUMP: u32 = 0;
@@ -19,6 +19,9 @@ pub const CMD_NOTE_OFF: u32 = 2;
 const AUDITION_MIN_S: f32 = 0.03;
 /// Volume changes inside a note ramp at full scale per this time (a new note jumps).
 const VOL_RAMP_S: f32 = 0.004;
+/// The Control output covers 63 % of the way to a new value in this time, so a value every few
+/// rows makes a smooth sweep.
+const CONTROL_S: f32 = 0.06;
 const VIB_TABLE_STEP: f32 = std::f32::consts::TAU / 64.0;
 
 fn midi_hz(m: f32) -> f32 {
@@ -49,6 +52,9 @@ struct Chan {
     vib_depth: f32,
     vib_phase: f32,
     slide: u32,
+    /// Effect 8's value (0..1) and what the Control output has got to.
+    control: f32,
+    control_out: f32,
     /// Semitones added for this tick only (arpeggio, vibrato).
     bend: f32,
     // a note played from the editor
@@ -59,7 +65,8 @@ struct Chan {
 
 /// The tracker ("Mod File" on the page): plays the song stored in `ctx.songs` under its id.
 /// A shared-voices node with one voice per track. Outputs per track: 0 Pitch (Hz), 1 Gate,
-/// 2 Velocity (the track's volume, 0..1), 3 Instrument (number + sample offset / 256).
+/// 2 Velocity (the track's volume, 0..1), 3 Instrument (number + sample offset / 256), 4 Control
+/// (0..1, set by effect 8 and glided to, 0 from a rewind on).
 ///
 /// Timing as in the classic trackers: a tick lasts 2.5 / BPM seconds and a row `speed` ticks, so
 /// speed 6 gives four rows a beat. Tick times accumulate in f64; a tick falls on the sample whose
@@ -67,7 +74,7 @@ struct Chan {
 /// tempo. Run off → on, `restart` and a new loop table rewind to the start of the song.
 ///
 /// Effects: 0xy arpeggio, 1xx/2xx slide up/down (1/16 semitone a tick), 3xx slide to note,
-/// 4xy vibrato, 5xy = 3 + A, 6xy = 4 + A, 9xx sample offset, Axy volume slide, Bxx jump to
+/// 4xy vibrato, 5xy = 3 + A, 6xy = 4 + A, 8xx Control (panning in other trackers), 9xx sample offset, Axy volume slide, Bxx jump to
 /// position, Cxx volume, Dxx next position at row xx (decimal digits), E1x/E2x fine slide, E9x retrigger, EAx/EBx
 /// fine volume, ECx cut, EDx delay, Fxx speed (below 20 hex) or tempo.
 pub struct Tracker {
@@ -133,6 +140,9 @@ impl Tracker {
     fn rewind(&mut self) {
         self.cur_tempo = self.tempo;
         self.cur_speed = self.speed;
+        for c in self.ch.iter_mut() {
+            c.control = 0.0;
+        }
         self.seek(0, 0);
     }
 
@@ -226,6 +236,7 @@ impl Tracker {
                         }
                     }
                     5 | 6 | 0xA if cell.param > 0 => c.slide = cell.param as u32,
+                    8 => c.control = cell.param as f32 / 255.0,
                     0xB => self.jump_to = Some((cell.param as usize, self.jump_to.map_or(0, |j| j.1))),
                     0xD => {
                         let to = self.jump_to.map_or(self.order + 1, |j| j.0);
@@ -407,6 +418,7 @@ impl Dsp for Tracker {
         }
         let song = ctx.songs.iter().find(|(id, _)| *id == self.song_id).map(|(_, s)| s);
         let ramp = 1.0 / (VOL_RAMP_S * self.sr as f32);
+        let glide = 1.0 - (-1.0 / (CONTROL_S * self.sr as f32)).exp();
         let voices = (outputs.len() / OUTPUTS).min(MAX_TRACKS);
         for i in 0..frames {
             if self.run {
@@ -431,6 +443,9 @@ impl Dsp for Tracker {
                 outputs[k * OUTPUTS + 1][i] = if g { 1.0 } else { 0.0 };
                 outputs[k * OUTPUTS + 2][i] = c.vol_out;
                 outputs[k * OUTPUTS + 3][i] = c.inst as f32 + c.offset as f32 / 256.0;
+                let d = c.control - c.control_out;
+                c.control_out = if d.abs() < 1e-6 { c.control } else { c.control_out + d * glide };
+                outputs[k * OUTPUTS + 4][i] = c.control_out;
             }
         }
     }
@@ -529,16 +544,16 @@ mod tests {
         c
     }
 
-    /// Outputs of track `k`: [pitch, gate, velocity, instrument].
+    /// Outputs of track `k`: [pitch, gate, velocity, instrument, control].
     fn render(t: &mut Tracker, c: &Ctx, frames: usize, k: usize) -> Vec<Vec<f32>> {
-        let mut outs = vec![vec![0.0; BLOCK]; 16];
-        let mut got = vec![Vec::new(); 4];
+        let mut outs = vec![vec![0.0; BLOCK]; 4 * OUTPUTS];
+        let mut got = vec![Vec::new(); OUTPUTS];
         let mut at = 0;
         while at < frames {
             let n = BLOCK.min(frames - at);
             t.process(c, &[], &[], &mut outs, n);
-            for o in 0..4 {
-                got[o].extend_from_slice(&outs[k * 4 + o][..n]);
+            for o in 0..OUTPUTS {
+                got[o].extend_from_slice(&outs[k * OUTPUTS + o][..n]);
             }
             at += n;
         }
@@ -643,6 +658,19 @@ mod tests {
         // row 1 lasts 3 ticks of 960, row 2 (tempo 250 from its start) 3 ticks of 480
         let o = get(3);
         assert_eq!(rises(&o[1])[..2], [ROW + 3 * tick, ROW + 3 * tick + 3 * 480 + 1]);
+    }
+
+    #[test]
+    fn effect_8_moves_the_control_output_smoothly() {
+        let c = with_song(song(&[(8, &[(1, 0, cell(0, 0, 0, 8, 255)), (6, 0, cell(60, 1, 0, 8, 51))])], &[0]));
+        let mut t = tracker();
+        let o = render(&mut t, &c, 8 * ROW, 0).remove(4);
+        assert_eq!(o[ROW - 1], 0.0);
+        assert!((o[6 * ROW - 1] - 1.0).abs() < 2e-3 && (o[8 * ROW - 1] - 0.2).abs() < 0.08);
+        assert!(o.windows(2).all(|w| (w[1] - w[0]).abs() < 1e-3), "glides");
+        t.restart();
+        let o = render(&mut t, &c, ROW, 0).remove(4);
+        assert!(o[ROW - 1] < 0.03, "a rewind starts at 0 again");
     }
 
     #[test]
