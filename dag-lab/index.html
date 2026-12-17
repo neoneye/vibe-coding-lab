@@ -438,6 +438,7 @@
         #toolbar > #audio-status { flex-shrink: 1; min-width: 0; }
         #toolbar { overflow: hidden; }
         #audio-btn.on { background: #1f6f3a; border-color: #2f9a55; }
+        #tracker-btn.on { background: #2c5c57; border-color: #3fa79b; }
         #meter { width: 70px; height: 8px; background: #111; border: 1px solid #555; position: relative; overflow: hidden; }
         #meter-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #3bbf5c; }
         #meter-fill.hot { background: #e8c15a; }
@@ -452,7 +453,7 @@
         /* Narrow windows: keep the buttons, drop the least important readouts first */
         @media (max-width: 760px) { #engine-path { display: none; } #meter { width: 44px; } }
         @media (max-width: 600px) { .tb-title { display: none; } }
-        @media (max-width: 460px) { #dsp-load { display: none; } }
+        @media (max-width: 460px) { #dsp-load { display: none; } #toolbar { gap: 4px; } #toolbar > button { padding: 5px; } }
 
         /* Tracker: a dock under the workspace. Bar, order list, pattern, and note or digit buttons for touch. */
         #tracker { flex: 0 0 auto; height: min(48vh, 440px); min-height: 180px; max-height: 80vh; display: flex; flex-direction: column; background: #161616; border-top: 1px solid #444;
@@ -629,6 +630,7 @@
         <strong class="tb-title">DAG LAB</strong>
         <button id="add-node-btn" aria-haspopup="menu">Add &#9662;</button>
         <button id="projects-btn" aria-haspopup="menu" title="Open a demo project, or open and save files">Projects &#9662;</button>
+        <button id="tracker-btn" aria-controls="tracker" aria-expanded="false" hidden>Tracker</button>
         <div class="tb-spacer"></div>
         <span id="audio-status" style="font-size: 11px; color: #f87; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto;" role="status"></span>
         <span id="bad-badge" role="status" hidden></span>
@@ -694,7 +696,7 @@
             <button id="trk-rec" type="button" aria-pressed="false" title="While the song plays, a knob you turn is written into the song, and turns by itself next time">Record knobs</button>
             <button id="trk-keys-btn" type="button" title="Show buttons for notes and digits">Keys</button>
             <button id="trk-help-btn" type="button" aria-expanded="false">Help</button>
-            <button id="trk-close" type="button" title="Close the tracker (Edit pattern in the Mod File inspector opens it again)">Close</button>
+            <button id="trk-close" type="button" title="Hide the tracker (the Tracker button at the top shows it again)">Close</button>
         </div>
         <div id="trk-order">
             <div id="trk-chips" role="listbox" aria-label="Song positions"></div>
@@ -7780,7 +7782,7 @@ ride(room, { pan3: `10=-0.95 10.5=0.95 11=-0.95 ${zig(11, 16, 1, -0.8, 0.8)} ${z
      */
     const $id = (id) => document.getElementById(id);
     const trkEl = $id('tracker'), trkView = $id('trk-view');
-    const trk = { id: null, ord: 0, row: 0, track: 0, field: 0, anchor: null, follow: true, inst: 1, oct: 4, step: 1,
+    const trk = { id: null, last: null, ord: 0, row: 0, track: 0, field: 0, anchor: null, follow: true, inst: 1, oct: 4, step: 1,
         pos: -1, clip: null, undo: [], redo: [], held: new Map(), rowEls: [], playEl: null };
     const FIELD_OF_CHAR = [0, 0, 0, 0, 1, 2, 2, 3, 4, 4, 5, 6, 7]; // character of 'C-4 01 64 A0F' -> field
     const trkNode = () => (trk.id == null ? null : byIdOf(trk.id));
@@ -7794,14 +7796,16 @@ ride(room, { pan3: `10=-0.95 10.5=0.95 11=-0.95 ${zig(11, 16, 1, -0.8, 0.8)} ${z
     const trkPlaying = () => { const n = trkNode(); return !!(n && n.params.run && window.synthHost.running); };
 
     function openTracker(id, fresh) {
-        const other = id !== trk.id || fresh;
-        trk.id = id;
+        const other = id !== trk.last || fresh; // the same song again: the cursor and undo are as they were
+        trk.id = trk.last = id;
+        trk.pos = -1;
         if (other) {
             Object.assign(trk, { ord: 0, row: 0, track: 0, field: 0, anchor: null, undo: [], redo: [], pos: -1, follow: true });
             const named = trkNode().song.samples.findIndex(Boolean);
             trk.inst = named > 0 ? named : 1;
         }
         trkEl.hidden = false;
+        trkSyncButton();
         window.synthHost.send({ t: 'watch', id });
         trkDraw();
         if (other) trkView.scrollTop = trkView.scrollLeft = 0;
@@ -7811,10 +7815,30 @@ ride(room, { pan3: `10=-0.95 10.5=0.95 11=-0.95 ${zig(11, 16, 1, -0.8, 0.8)} ${z
         trkReleaseNotes();
         trk.id = null;
         trkEl.hidden = true;
+        trkSyncButton();
         window.synthHost.send({ t: 'watch', id: -1 });
+    }
+    // The toolbar's Tracker button shows and hides the dock; it is there while the patch has a Mod File.
+    function trkSyncButton() {
+        const b = $id('tracker-btn'), on = !trkEl.hidden;
+        b.hidden = !nodes.some(n => n.type === 'mod');
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-expanded', String(on));
+        b.title = on ? 'Hide the tracker' : 'Show the tracker';
+    }
+    // Shows the selected Mod File, else the one shown last, else the first.
+    function toggleTracker() {
+        if (!trkEl.hidden) { closeTracker(); return; }
+        const mods = nodes.filter(n => n.type === 'mod');
+        const n = mods.find(m => selectedNodeIds.has(m.id)) || mods.find(m => m.id === trk.last) || mods[0];
+        if (!n) return;
+        openTracker(n.id);
+        trkView.focus({ preventScroll: true });
     }
     // After a rewire: the track names come from what reads them; a deleted Mod File closes its tracker.
     function trkGraphChanged() {
+        trkSyncButton();
+        if (!nodes.some(n => n.type === 'mod' && n.id === trk.last)) trk.last = null; // a new patch counts ids from 1 again
         if (trk.id == null) return;
         if (trkNode()) trkDrawHead(); else closeTracker();
     }
@@ -8262,6 +8286,7 @@ ride(room, { pan3: `10=-0.95 10.5=0.95 11=-0.95 ${zig(11, 16, 1, -0.8, 0.8)} ${z
         on('trk-keys-btn', 'click', () => { $id('trk-keys').hidden = !$id('trk-keys').hidden; trkDrawKeys(); });
         on('trk-help-btn', 'click', trkToggleHelp);
         on('trk-close', 'click', closeTracker);
+        on('tracker-btn', 'click', toggleTracker);
         on('trk-add', 'click', () => trkEditOrder((s) => trkInsert(s, s.order[trk.ord])));
         on('trk-new', 'click', () => trkEditOrder((s) => { s.patterns.push(SynthCore.newPattern(trkPattern().rows)); trkInsert(s, s.patterns.length - 1); }));
         on('trk-copy', 'click', () => trkEditOrder((s) => { const p = trkPattern(); s.patterns.push({ rows: p.rows, cells: p.cells.slice() }); trkInsert(s, s.patterns.length - 1); }));

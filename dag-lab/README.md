@@ -259,7 +259,7 @@ rather than the Amiga's: 16 tracks, about 90 nodes each, drums with effects of t
   (34), then a tone higher (38).
 
 - The editor opens under the grid with a project, a new Mod File, a double-click on the node, or Edit pattern in its
-  inspector. Drag its top edge to resize it.
+  inspector. **Tracker** in the toolbar hides it and shows it again. Drag its top edge to resize it.
 - A cell holds a note, an instrument (1-31), a volume (00-64) and an effect. The column heads name what each track
   plays. M mutes a track; Shift+click on M plays only that one.
 - An instrument is a number, a name and a volume, and optionally a sample. **Load…** in the Mod File inspector reads
