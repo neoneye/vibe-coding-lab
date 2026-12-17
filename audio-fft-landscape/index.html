@@ -852,13 +852,15 @@ const FftTests = {
   // ------------------------------------------------------------ audio
   let ctx = null, outGain = null, meter = null, mic = null, cap = null, mute = null, workletOk = false;
   const WORKLET = "class Tap extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(2048);this.n=0;}process(i){const c=i[0]&&i[0][0];if(c){for(let j=0;j<c.length;j++){this.b[this.n++]=c[j];if(this.n===2048){this.port.postMessage(this.b.slice());this.n=0;}}}return true;}}registerProcessor('tap',Tap);";
+  // 'playback': an iPhone plays the replay with the silent switch on, too. It cannot record, so 'auto' with the microphone.
+  function session(type) { if (navigator.audioSession) navigator.audioSession.type = type; }
   function ensureCtx() {
-    if (!ctx) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) throw new Error('This browser has no Web Audio.'); ctx = new AC(); outGain = ctx.createGain(); meter = ctx.createAnalyser(); meter.fftSize = 2048; outGain.connect(meter); meter.connect(ctx.destination); mute = ctx.createGain(); mute.gain.value = 0; mute.connect(ctx.destination); }
+    if (!ctx) { session('playback'); const AC = window.AudioContext || window.webkitAudioContext; if (!AC) throw new Error('This browser has no Web Audio.'); ctx = new AC(); outGain = ctx.createGain(); meter = ctx.createAnalyser(); meter.fftSize = 2048; outGain.connect(meter); meter.connect(ctx.destination); mute = ctx.createGain(); mute.gain.value = 0; mute.connect(ctx.destination); }
     if (ctx.state === 'suspended') ctx.resume();
     return ctx;
   }
   function say(text, bad) { const m = $('msg'); if (!text) { m.classList.add('hidden'); return; } m.textContent = text; m.classList.remove('hidden'); m.classList.toggle('bad', !!bad); }
-  function stopMic() { if (mic) { try { mic.node.disconnect(); } catch (e) { } mic.stream.getTracks().forEach(t => t.stop()); mic = null; } if (cap) { try { cap.disconnect(); } catch (e) { } if (cap.port) cap.port.onmessage = null; else cap.onaudioprocess = null; cap = null; } }
+  function stopMic() { if (mic) { try { mic.node.disconnect(); } catch (e) { } mic.stream.getTracks().forEach(t => t.stop()); mic = null; session('playback'); } if (cap) { try { cap.disconnect(); } catch (e) { } if (cap.port) cap.port.onmessage = null; else cap.onaudioprocess = null; cap = null; } }
   async function attachCapture(node) {
     try {
       if (!ctx.audioWorklet) throw new Error('no worklet');
@@ -875,6 +877,7 @@ const FftTests = {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('This browser gives pages no microphone here. Try opening the page over https or from localhost.');
       ensureCtx(); stopPlay(); stopMic();
       const a = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 }; if (deviceId) a.deviceId = { exact: deviceId };
+      session('auto');
       const stream = await navigator.mediaDevices.getUserMedia({ audio: a });
       mic = { stream, node: ctx.createMediaStreamSource(stream) };
       state.source = 'mic'; setRate(ctx.sampleRate); await attachCapture(mic.node);
@@ -882,7 +885,7 @@ const FftTests = {
       say(left.length ? 'The browser kept ' + left.map(k => ({ noiseSuppression: 'noise suppression', echoCancellation: 'echo cancellation', autoGainControl: 'automatic gain' }[k])).join(' and ') + ' switched on for this microphone. Steady tones may be weakened before they reach this page.' : '', true);
       const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput'), sel = $('dev');
       sel.innerHTML = devs.map((d, i) => `<option value="${esc(d.deviceId)}">${esc(d.label || 'Microphone ' + (i + 1))}</option>`).join(''); sel.classList.toggle('hidden', devs.length < 2); if (s.deviceId) sel.value = s.deviceId;
-    } catch (e) { say('Microphone not available: ' + (e && e.message ? e.message : e) + ' Showing the demo signal instead.', true); if (state.source !== 'demo') startDemo(); }
+    } catch (e) { if (!mic) session('playback'); say('Microphone not available: ' + (e && e.message ? e.message : e) + ' Showing the demo signal instead.', true); if (state.source !== 'demo') startDemo(); }
     ui();
   }
   function startDemo() { stopPlay(); stopMic(); $('dev').classList.add('hidden'); state.source = 'demo'; setRate(48000); pump(P.history); lastTick = performance.now(); say(''); ui(); }

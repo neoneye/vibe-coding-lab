@@ -19,6 +19,7 @@ window.SE = window.SE || {};
         var AC = (typeof window.AudioContext !== 'undefined' && window.AudioContext) ||
                  (typeof window.webkitAudioContext !== 'undefined' && window.webkitAudioContext);
         if (!AC) return false;
+        if (navigator.audioSession) navigator.audioSession.type = 'playback'; // an iPhone then plays it with the silent switch on, too
         ctx = new AC();
         master = ctx.createGain();
         master.gain.value = muted ? 0 : 0.35;
