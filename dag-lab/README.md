@@ -185,7 +185,7 @@ the compressor's sidechain).
 Three more are songs of about four minutes, written for this page in the spirit of demoscene music. No tune or sample
 in them comes from a demo. All their sounds are computed by the nodes:
 
-- **Low Orbit** (125 BPM, C minor): fast arpeggios, plucked strings, a gliding two-voice lead, bells; the last choruses go up a tone.
+- **Low Orbit** (125 BPM, C minor): fast arpeggios, plucked strings, a gliding two-voice lead, a soft filtered synth; the last choruses go up a tone.
 - **Concrete** (138 BPM, D minor): broken beats, FM metal, a growling bass that speaks vowels, an acid line, and a slow middle part.
 - **Liquid Chrome** (128 BPM, G dorian): chopped ninth chords under a phaser, pushed down by the kick, and a lead that talks.
 
