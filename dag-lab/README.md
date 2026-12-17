@@ -207,7 +207,9 @@ Nine more are songs of about four minutes, written for this page in the spirit o
 in them comes from a demo. All their sounds are computed by the nodes:
 
 - **Low Orbit** (125 BPM, C minor): fast arpeggios, plucked strings, a gliding two-voice lead, a soft filtered synth; the last choruses go up a tone.
-- **Concrete** (138 BPM, D minor): broken beats, FM metal, a growling bass that speaks vowels, an acid line, and a slow middle part.
+- **Concrete** (138 BPM with a little swing, D minor, in stereo): a growling bass that speaks vowels, alone at first (00), then over a
+  broken beat (04). Before every drop it chatters faster and faster. The chorus (10, 26) is a tune in the growl's own rhythm over
+  four chords, the beat goes at half the speed in between (22), and the end is all of it at once (30). 15 tracks; the song turns about 85 knobs.
 - **Liquid Chrome** (128 BPM, G dorian): chopped ninth chords under a phaser, pushed down by the kick, and a lead that talks.
 
 The next three came later, with nodes made for them, and are in stereo:
@@ -215,7 +217,8 @@ The next three came later, with nodes made for them, and are in stereo:
 - **Night Ferry** (114 BPM with swing, E minor): a lead with slides and vibrato over breaks, its echo written by hand on
   another track as on the Amiga, two-part choruses in D major that move up to G major, and a solo.
 - **Girder** (128 BPM, F minor): minor ninth chords that slide up and down as a whole, over loops of five and seven notes that
-  never line up with the bar; strings and a hard-sync lead on top, all of it pushed down by the kick.
+  never line up with the bar; strings and a hard-sync lead on top, all of it pushed down by the kick. The hats and the clap are
+  Drum Synths whose decay and colour the song changes as it goes.
 - **Kilobyte Cathedral** (126 and 168 BPM, D minor): a chorale in 3/4 for organ and a choir of saws that sings vowels. Four
   bars of the waltz last as long as four bars of the breakbeat, so the same tune returns at both speeds; in the middle three
   voices play counterpoint, and the end is in E, a tone higher.
