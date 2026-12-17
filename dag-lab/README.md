@@ -525,6 +525,9 @@ Over http the engine runs in an AudioWorklet (128-frame blocks). Opened from `fi
 can't load, it falls back to a ScriptProcessor on the main thread (2048-frame blocks, so more latency; the
 microphone lags noticeably). `?fallback` forces the fallback over http. The toolbar says which path is live.
 
+An iPhone mutes Web Audio while its silent switch is on. While audio is on, the page sets `navigator.audioSession.type` to
+`playback`, which plays anyway, as music does. With the microphone on it stays at `auto`, since a playback session cannot record.
+
 ## Building and testing
 
 The wasm is embedded in `index.html` as base64 in `<script id="synth-wasm">`. After changing the Rust code:

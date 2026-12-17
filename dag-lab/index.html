@@ -9201,6 +9201,7 @@ registerProcessor('dag-synth', DagSynthProcessor);
             this._listeners = new Set();
             this._mic = null;          // {stream, src}
             this._micGen = 0;
+            this._micWanted = false;
         }
         get running() { return this._started && !!this.ctx && this.ctx.state === 'running'; }
         get mode() { return this._mode; }
@@ -9210,8 +9211,17 @@ registerProcessor('dag-synth', DagSynthProcessor);
         // its params, then this. Unlike Run 0 then 1 (two values of one param, merged by the queue) it always lands.
         restartSequencer(id) { this.send({ t: 'restart', id }); }
 
+        // iOS mutes Web Audio while the phone's silent switch is on, unless the page says that it plays music. A
+        // 'playback' session cannot record, so with the microphone the browser picks the session itself.
+        _session(mic) {
+            const s = navigator.audioSession; // Safari only
+            if (!s) return;
+            try { s.type = this._started && !mic ? 'playback' : 'auto'; } catch (e) { /* the sound then follows the switch */ }
+        }
+
         async start() {
             this._started = true;
+            this._session(this._micWanted);
             // Audio on again (the engine already exists, suspended): a fresh copy of the loop table makes every
             // Keyboard restart its loop at beat 0 instead of resuming mid-bar. A new engine gets it in _build.
             if (this._sink) this._sink({ t: 'loops', buf: SynthCore.encodeLoops(SynthCore.LOOPS) });
@@ -9238,6 +9248,7 @@ registerProcessor('dag-synth', DagSynthProcessor);
             this._dropMic();
             if (this._building) { try { await this._building; } catch (e) { return; } }
             if (!this._started && this.ctx && this.ctx.state === 'running') await this.ctx.suspend();
+            this._session(this._micWanted);
         }
 
         async _build() {
@@ -9332,10 +9343,13 @@ registerProcessor('dag-synth', DagSynthProcessor);
             const md = navigator.mediaDevices;
             if (!md || !md.getUserMedia) return { ok: false, error: 'Microphone access is not available here (needs https, localhost or file://)' };
             let stream;
+            this._micWanted = true;
+            this._session(true);
             try {
                 stream = await md.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
             } catch (e) {
                 if (gen !== this._micGen) return { ok: false, cancelled: true, error: 'Microphone request was cancelled' };
+                this._dropMic();
                 const name = e && e.name;
                 const error = name === 'NotAllowedError' ? 'Microphone permission denied'
                     : name === 'NotFoundError' ? 'No microphone found'
@@ -9360,10 +9374,12 @@ registerProcessor('dag-synth', DagSynthProcessor);
             } catch (e) { return 'Microphone: ' + ((e && e.message) || e); }
         }
         _dropMic() {
-            if (!this._mic) return;
-            if (this._mic.src) this._mic.src.disconnect();
-            this._mic.stream.getTracks().forEach((t) => t.stop());
-            this._mic = null;
+            if (this._mic) {
+                if (this._mic.src) this._mic.src.disconnect();
+                this._mic.stream.getTracks().forEach((t) => t.stop());
+                this._mic = null;
+            }
+            if (this._micWanted) { this._micWanted = false; this._session(false); }
         }
         _micLost(error) {
             this._dropMic();
