@@ -3701,6 +3701,38 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABvQItYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
             const lead = line(12, 1, 46), horns = raised({ A: lead('D4 . . . . . . . E4 . . . . . . . | F4 . . . . . . . D4 . . . . . . . | Bb3 . . . . . . . D4 . . . . . . . | C4 . . . . . . . E4 . . . . . = .'), B: lead('D4 . . . . . . . F4 . . . . . . . | E4 . . . . . . . G4 . . . . . . . | A4 . . . . . . . G4 . . . . . . . | F4 . . . . . . . E4 . . . . . = .'), C: lead('D4 . . . . . . . G4 . . . . . . . | F4 . . . . . . . Bb4 . . . . . . . | G4 . . . . . . . E4 . . . . . . . | C#4 . . . E4 . . . G4 . . . A4 . = .') });
             const swell = held('C4', 13, (x) => 0.25 + 0.35 * Math.sin(Math.PI * x) ** 2, (x) => 0.25 + 0.5 * Math.sin(Math.PI * x) ** 2), surf = held('C4', 13, (x) => 0.1 + 0.9 * x * x, (x) => 0.08 + 0.7 * x * x);
             const free = (f) => raised({ A: f, B: f, C: f, Z: f });
+            // the saxophone is played by somebody, and not too well: most notes off the beat come late (effect EDx, one to four ticks of six, in
+            // place of the breath they were given), none is as loud as written, now and then one is hardly sounded, and now and then the
+            // player gets to a note by way of the one below it
+            const dice = (n) => { const x = Math.sin(n * 12.9898 + 4.1414) * 43758.5453; return x - Math.floor(x); };
+            const played = (f, j) => (p, t) => {
+                f(p, t);
+                const cell = (r) => p.cells.subarray(cellAt(r, t), cellAt(r, t) + 5), marks = [];
+                for (let r = 0; r < p.rows; r++) { const c = cell(r); if (c[0] && c[0] !== NOTE_OFF) marks.push(r); }
+                for (const r of marks) {
+                    const c = cell(r), d = dice(r * 7 + c[0] * 3 + j * 31), e = dice(r * 13 + c[0] + j * 17 + 5), g = dice(r * 3 + c[0] * 5 + j * 11 + 9);
+                    c[2] = Math.max(2, Math.min(65, c[2] + Math.round((e - 0.5) * 18) + (r % 16 === 0 ? 2 : 0) - (g < 0.07 ? 22 : 0)));
+                    const late = r % 16 === 0 ? (d < 0.3 ? 1 : 0) : r % 8 === 0 ? (d < 0.4 ? 0 : d < 0.8 ? 1 : 2) : d < 0.2 ? 0 : d < 0.45 ? 1 : d < 0.7 ? 2 : d < 0.9 ? 3 : 4;
+                    if (late) { c[3] = 14; c[4] = 0xD0 + late; } else if (c[3] === 8) c[4] = Math.max(1, Math.min(255, c[4] + Math.round((dice(r * 5 + c[0] * 11 + j) - 0.5) * 70)));
+                    // a grace note from below, in the second half of the row before, where that row is free
+                    if (r > 0 && g > 0.82 && !late) { const q = cell(r - 1); if (!q[0]) { q[0] = c[0] - (g > 0.92 ? 2 : 1); q[1] = c[1]; q[2] = Math.max(2, c[2] - 14); q[3] = 14; q[4] = 0xD3; } }
+                }
+            };
+            const player = (o) => Object.fromEntries(Object.entries(o).map(([k, f], j) => [k, played(f, j)]));
+            // and the knobs are never quite where the song put them: every quarter of a position each is a little off, and some a lot
+            const loose = (lane, by, seed) => {
+                const at = lane.trim().split(/\s+/).map((w) => /^([\d.]+)([=!])(-?[\d.]+)$/.exec(w)).map((m) => [+m[1], m[2], +m[3]]), out = [];
+                for (let x = at[0][0]; x < 28; x += 0.25) {
+                    let i = 0;
+                    while (i + 1 < at.length && at[i + 1][0] <= x) i++;
+                    const [x0, kind, v0] = at[i], next = at[i + 1];
+                    const v = kind === '=' && next ? v0 + (next[2] - v0) * (x - x0) / (next[0] - x0) : v0;
+                    out.push(`${x}!${+(v * (1 + by * (2 * dice(x * 4 + seed) - 1))).toFixed(4)}`);
+                }
+                return out.join(' ');
+            };
+            // a note that sags at its end, or is growled, comes when it comes
+            const now = (from, chance, lo, hi, seed) => { const out = []; for (let x = from; x < 28; x += 0.25) { const d = dice(x * 4 + seed); out.push(`${x}!${d < chance ? +(lo + (hi - lo) * dice(x * 9 + seed)).toFixed(3) : 0}`); } return out.join(' '); };
             const order = `Z:v0 Z:v1mnu A:v2cnu A:v3Cnmu A:v0cnb A:1Csbag A:Mysbagh A:2cYspagh
                 A:xspaGhM B:xspaGhM C:xspaJhM A:xwspPDHM B:xwspPDHM C:xwFpPEHM Z:v0u A:v2cnYu A:vMwnPb C:jMwsPpE
                 A:RqFpPDHM B:RqFpPDHM C:RqFpPEHM a:xqFpPDHM b:xqFpPDHM c:xqFpPJHM a:RwFpPDHM c:RwFpPEHM z:v1cnum z:v0n`;
@@ -3711,14 +3743,14 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABvQItYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
                 h: [1, hat('H.h.H.h.H.h.H.o.')], H: [1, hat('HghgHghgHghgHgog')], v: [1, swell], j: [1, surf],
                 n: [2, all(soft, 'str')], s: [2, all(wide, 'str')], F: [2, all(full, 'str')],
                 u: [3, all(sub, 'bass')], b: [3, all(thin, 'bass')], p: [3, all(pulse, 'bass')],
-                x: [4, sax], y: [4, answer], Y: [4, reply], R: [4, runs],
+                x: [4, player(sax)], y: [4, played(answer, 7)], Y: [4, played(reply, 8)], R: [4, player(runs)],
                 c: [5, free(song1)], C: [5, free(song2)], w: [5, raised(theme)], q: [5, horns],
                 0: [6, free(herd[0])], 1: [6, free(herd[1])], 2: [6, free(herd[2])], 3: [6, free(herd[3])], M: [6, raised({ A: herd.A, B: herd.B, C: herd.C })],
                 a: [7, all(arp, 'arp')], P: [7, all(spin, 'arp')],
             }, order, ['Kick', 'Snare', 'Toms', 'Hat', 'Sequence', 'Strings', 'Strings, A major', 'Arpeggio', 'Bull', 'Cow', 'Saxophone', 'Horns', 'Sea']);
             const { nodes, add } = patch(), ride = rider(song);
             add('mod', 0, 0, 40, { tempo: 110, tracks: 8 }, 'Leviathan').song = song;
-            const str = { chord: 5, voicing: 1, key: 2, scale: 0, detune: 18, cutoff: 480, resonance: 0.04, ctlAmount: 2.6, attack: 0.5, decay: 1, sustain: 0.95, release: 1.2, level: 0.5 };
+            const str = { chord: 5, voicing: 1, key: 2, scale: 0, detune: 18, cutoff: 480, resonance: 0.04, ctlAmount: 2, attack: 0.5, decay: 1, sustain: 0.95, release: 1.2, level: 0.5 };
             const by = strip(add, [
                 ['Kick', 3, 1, 1, 'hit', { tune: 52, bend: 2, bendTime: 0.028, hold: 0.02, decay: 0.28, noise: 0.04, colour: 700, click: 0.1, drive: 5, level: 0.85 }],
                 ['Snare', 3, 1, 2, 'hit', { tune: 182, bend: 0.6, body: 0.55, decay: 0.15, noise: 0.95, colour: 2200, resonance: 0.3, filter: 1, noiseDecay: 0.2, click: 0.1, bursts: 2, spacing: 8, drive: 5, level: 0.85 }],
@@ -3745,7 +3777,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABvQItYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
                 [30, 3, ['comp', { threshold: -22, ratio: 3, attack: 20, release: 300, makeup: 6 }, 'Bull level']], [33, 3, ['comp', { threshold: -22, ratio: 3, attack: 20, release: 300, makeup: 5 }, 'Cow level']],
                 [36, 4, ['phaser', { rate: 0.09, depth: 1.5, center: 700, feedback: 0.3, stages: 0, mix: 0.5 }, 'Tide']],
             ]);
-            const sky = add('space', 15, 6, 15, { level1: 1, level2: 0.8, level3: 1, level4: 1, pan1: 0, pan2: -0.35, pan3: 0.25, pan4: 0.04, sync: 6, tempo: 110, feedback: 0.35, echo: 0.14, size: 0.7, tone: 5200, reverb: 0.26 }, 'Sky');
+            const sky = add('space', 15, 6, 15, { level1: 0.74, level2: 0.8, level3: 1, level4: 1, pan1: 0, pan2: -0.35, pan3: 0.25, pan4: 0.04, sync: 6, tempo: 110, feedback: 0.35, echo: 0.14, size: 0.7, tone: 5200, reverb: 0.26 }, 'Sky');
             const reef = add('space', 30, 6, 10, { level1: 1, level2: 1, level3: 0.8, pan1: -0.35, pan2: 0.45, sync: 8, tempo: 110, feedback: 0.45, echo: 0.22, size: 0.85, tone: 4200, reverb: 0.3 }, 'Reef');
             const shore = add('space', 0, 7, 15, { level1: 1, level2: 0.85, echo: 0, feedback: 0, size: 0.3, tone: 7500, reverb: 0.08 }, 'Shore');
             const heaven = add('abyss', 15, 7, 15, { decay: 6, size: 0.8, tone: 4500, lowCut: 200, shimmer: 0.15, interval: 12, drift: 0.4, wet: 0.16 }, 'Heaven');
@@ -3762,7 +3794,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABvQItYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
             ride(by.Sequence, { cutoff: `0!90 4=110 5=140 7.9=420 8=260 10.9=620 ${steps(11, 14, 1, '3456543456765456', 280, 900)} 14!80 15!90 16=110 17=180 17.9=1800 ${steps(18, 21, 1, '4567654567876567', 260, 1100)} ${steps(21, 26, 2, '47586957', 280, 1300)} 26!90`, resonance: '0!0.1 5=0.15 7.9=0.35 8!0.22 11!0.3 14!0.1 17=0.2 17.9=0.6 18!0.28 21!0.34 26!0.1', envAmount: '0!0.4 4!1 5=1.2 10.9=2.4 11!2.2 14!0.4 16!1.2 18!2.4 26!0.4', envDecay: '0!0.4 5!0.14 10=0.14 10.9=0.4 11!0.13 17=0.12 17.9=0.5 18!0.12 21=0.1 25.9=0.3', attack: '0!0.4 4!0.004 14!0.4 16!0.004 26!0.3', release: '0!1.2 4!0.2 5!0.07 14!1 16!0.2 17!0.06 26!1.5', sustain: '0!0.95 4!0.4 14!0.95 16!0.4 26!0.95', decay: '0!1 4!0.2', wave: '0!0 11!1 14!0 18!0 21!3 23!1 24!3 26!0', width: '11=0.5 13.9=0.2 23!0.3', sync: '21=1.5 22.9=3 24=2 25.9=5', detune: '0!5 8!10 11!14 21!20 26!5', sub: '0!0.2 11!0.1 14!0.25 18!0.1', drive: '0!4 8!7 18!11 26!3', level: '0!0.45 5!0.5 14!0.42 18!0.5' });
             ride(by.Arpeggio, { cutoff: '5=400 7.9=1300 8!900 10.9=2200 11=1000 13.9=3200 16=500 17.9=4500 18!1500 20.9=3500 21=1600 25.9=5000', resonance: '5!0.2 11!0.35 16=0.2 17.9=0.6 18!0.3', width: '5=0.5 13.9=0.12 18=0.4 25.9=0.1', pwmRate: '5!0.3 18!0.8', decay: '5!0.3 11!0.14 16!0.35 18!0.12 21=0.12 25.9=0.4', interval: '5!12 11!7 13!12 18!12 21!0 23!12', level: '5!0.8 11!0.85 21!0.6', release: '5!0.4 11!0.14 16!0.5 18!0.14', wave: '5!1 18!0 21!1' });
             ride(by.Horns, { cutoff: '18!340 21=420 23.9=700', envAttack: '18!0.25 21!0.16', vibrato: '18!10 21!18', level: '18!0.45 21!0.4', detune: '18!10 21!16' });
-            ride(by.Saxophone, { horn: '6!0.64 8!0.6 11!0.55 15!0.68 18!0.46 21!0.5', breath: '6!0.38 8!0.44 11!0.5 15!0.38 18=0.48 20.9=0.62 21!0.54 25.9=0.64', growl: '6!0 13=0 13.9=0.15 14!0 18=0.08 19=0.1 20=0.3 20.9=0.5 21!0.06 24=0.1 25.9=0.5', reed: '6!0.42 8!0.5 11!0.58 15!0.4 18!0.7 21!0.62', vibrato: '6!20 8!24 11!28 18!22 21!34', vibratoRate: '6!4.8 11!5.2 18!5.6 21!5.3', vibratoWait: '6!0.35 18!0.18 21!0.26', scoop: '6!1.2 8!0.8 18!1.4 21!1', scoopTime: '6!0.13 8!0.09 18!0.07', tone: '6!6500 8!8500 11!9500 15!6500 18!12000', air: '6!0.26 8!0.14 15!0.28 18!0.1', tongue: '6!0.15 8!0.25 18!0.4 21!0.25', fall: '6!0.5 13!2 17!1 20!4 21!1 25!5', body: '6!0.65 18!0.5 21!0.6', level: '6!0.8 8!0.85 11!0.95' });
+            ride(by.Saxophone, { horn: '6!0.64 8!0.6 11!0.55 15!0.68 18!0.46 21!0.5', breath: loose('6!0.38 8!0.44 11!0.5 15!0.38 18=0.48 20.9=0.62 21!0.54 25.9=0.64', 0.14, 1), growl: '6!0 13=0 13.9=0.15 14!0 18=0.08 19=0.1 20=0.3 20.9=0.5 21!0.06 24=0.1 25.9=0.5', reed: loose('6!0.42 8!0.5 11!0.58 15!0.4 18!0.7 21!0.62', 0.12, 9), vibrato: loose('6!20 8!24 11!28 18!22 21!34', 0.5, 2), vibratoRate: loose('6!4.8 11!5.2 18!5.6 21!5.3', 0.14, 3), vibratoWait: loose('6!0.35 18!0.18 21!0.26', 0.7, 4), scoop: loose('6!1.2 8!0.8 18!1.4 21!1', 0.9, 5), scoopTime: loose('6!0.13 8!0.09 18!0.07', 0.6, 6), tone: '6!6500 8!8500 11!9500 15!6500 18!12000', air: loose('6!0.26 8!0.14 15!0.28 18!0.1', 0.5, 7), tongue: loose('6!0.15 8!0.25 18!0.4 21!0.25', 0.7, 8), fall: now(6, 0.3, 0.6, 4, 10), attack: loose('6!0.06 8!0.04 18!0.03 21!0.04', 0.6, 11), release: loose('6!0.22 8!0.18 18!0.14 21!0.2', 0.5, 12), body: '6!0.65 18!0.5 21!0.6', level: '6!0.8 8!0.85 11!0.95' });
             // every animal has its own way of calling, and changes it as the years go by
             ride(by.Bull, { call: '0!0 3!2 4!0 7!4 8!0 13!2 14!4 14.5!0 16!0 20!2 21!0 26!0', sweep: '0!0.7 3!1 4!0.8 14!1 18!0.5 26!0.9', length: '0!5 3!3.4 4!5 8!3.6 14!3.6 14.5!5 18!3.4 27!6.5', size: '0!0.85 8!0.75 14!0.9 18!0.7', rough: '0=0 3.9=0.3 4!0.1 14!0.5 14.5!0.1 20!0.4 21!0.1 27=0 27.9=0.5', second: '0!0 7!0.5 8!0 14!0.4 18!0 27!0.6', throat: '0!0.7 8!0.55 14!0.8', buzz: '0!0.4 8!0.6 14!0.45 18!0.7 26!0.35', warble: '0!8 14!18 27=10 27.9=60', level: '0!0.8 5!0.6 8!0.42 14!0.8 18!0.38 26!0.8', wander: '0!0.4 8!0.15 14!0.5 18!0.1 26!0.4' });
             ride(by.Cow, { call: '1!1 3!3 5!1 7!2 11!0 15!3 16!0 18!1 24!0 26!1', sweep: '1!0.7 3!1 5!0.8 7!0.5 11!0.35 15!1 16!0.35 24!0.4 26!1', length: '1!3.8 3!1.9 5!3.6 7!2 11!3.6 15!2.4 16!4 26!4', size: '1!0.42 3!0.3 11!0.4 16!0.45 26!0.35', throat: '1!0.75 11!0.6 16!0.8', rough: '1!0 3=0 3.9=0.35 5!0 11!0.05 15!0.3 16!0', second: '1!0 5!0.35 7!0 16=0 17.9=0.7 24!0.3 26!0.5', warble: '1!14 3!30 11!18 24!28', buzz: '1!0.25 11!0.45 16!0.3 24!0.5', level: '1!0.6 5!0.62 11!0.75 16!0.85 24!0.85 26!0.7', wander: '1!0.4 11!0.1 15!0.4 16!0.1 26!0.5' });
