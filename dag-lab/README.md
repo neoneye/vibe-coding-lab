@@ -201,8 +201,8 @@ sample. The song belongs to a **Mod File** node:
     Output
 
 Two short projects in the Projects menu show it, with music written for this page: **synth** (6 tracks: bass, lead, a
-three-voice pad, a plucked line) and **synth + percussion** (8 tracks; Drum Voices and two samples that the page
-computes, fetched with Get Sample; the kick also pushes the chords down through the compressor's sidechain).
+three-voice pad, a plucked line) and **synth + percussion** (8 tracks; four Drum Voices, and the kick also
+pushes the chords down through the compressor's sidechain).
 
 Three more are songs of about four minutes, written for this page in the spirit of demoscene music. No tune or sample
 in them comes from a demo. All their sounds are computed by the nodes:
