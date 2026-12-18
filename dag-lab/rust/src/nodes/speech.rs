@@ -19,8 +19,9 @@ pub const P_LEVEL: usize = 14;
 /// The words: how many codes there are, then the codes: a sound of `SOUNDS` + 1, 0 between two words, + `STRESS` on the
 /// vowel a sung note rests on.
 pub const P_ENDING: usize = 15;
-pub const P_COUNT: usize = 16;
-pub const P_CODES: usize = 17;
+pub const P_START: usize = 16;
+pub const P_COUNT: usize = 17;
+pub const P_CODES: usize = 18;
 pub const MAX_CODES: usize = 1024;
 pub const STRESS: u8 = 64;
 
@@ -205,6 +206,8 @@ pub struct Speech {
     rush: f32,
     /// How softly a word ends, 0 to 1, and the part its note rests on: what comes after that is the ending.
     ending: f32,
+    /// How softly a word begins, 0 to 1: the sounds before its vowel.
+    start: f32,
     rest_at: usize,
     gate: bool,
     vel: f32,
@@ -257,6 +260,7 @@ impl Speech {
             waiting: None,
             rush: 1.0,
             ending: 0.0,
+            start: 0.0,
             rest_at: MAX_PARTS,
             gate: false,
             vel: 0.0,
@@ -495,6 +499,7 @@ impl Dsp for Speech {
             P_CTL_SIZE => self.ctl_size = v.clamp(-12.0, 12.0),
             P_LEVEL => self.level.set_target(v.clamp(0.0, 4.0)),
             P_ENDING => self.ending = v.clamp(0.0, 1.0),
+            P_START => self.start = v.clamp(0.0, 1.0),
             P_COUNT => self.count = v.clamp(0.0, MAX_CODES as f32) as usize,
             k if k >= P_CODES && k - P_CODES < MAX_CODES => {
                 let c = v.clamp(0.0, 127.0) as u8;
@@ -512,6 +517,8 @@ impl Dsp for Speech {
         let own = pole(0.03);
         // a soft ending: the vowel dies away slowly, and the sounds after it come in gently and stay quiet
         let (fade, gentle) = (pole(0.007 + 0.11 * self.ending), pole(0.0006 + 0.008 * self.ending));
+        // a soft start: the hiss and the bursts before the vowel come in gently and stay quiet
+        let mild = pole(0.0006 + 0.012 * self.start);
         for i in 0..frames {
             let on = inputs[0][i] >= 0.5;
             let pitch = if connected[2] && inputs[2][i] > 8.0 { inputs[2][i].min(4000.0) } else { self.hz };
@@ -600,10 +607,11 @@ impl Dsp for Speech {
 
             // the word is ending: its note is over and no other word has begun
             let ending = self.ending > 0.0 && self.waiting.is_none() && self.at > self.rest_at;
-            let quiet = if ending { 1.0 - 0.75 * self.ending } else { 1.0 };
+            let starting = self.start > 0.0 && self.at < self.rest_at && self.rest_at < MAX_PARTS;
+            let quiet = if ending { 1.0 - 0.75 * self.ending } else if starting { 1.0 - 0.8 * self.start } else { 1.0 };
             self.voice += (now.voice - self.voice) * if ending && now.voice < self.voice { fade } else { soft };
             self.air += (quiet * now.air - self.air) * soft;
-            self.hiss += (quiet * now.hiss - self.hiss) * if now.snap && now.hiss > self.hiss { if ending { gentle } else { snap } } else { crisp };
+            self.hiss += (quiet * now.hiss - self.hiss) * if now.snap && now.hiss > self.hiss { if ending { gentle } else if starting { mild } else { snap } } else if starting && now.hiss > self.hiss { mild.min(crisp) } else { crisp };
 
             // breath goes through the mouth with the voice, louder while the cords are open
             let puffs = if self.voice > 0.05 { if p < open { 1.0 } else { 0.35 } } else { 1.0 };
@@ -714,6 +722,20 @@ mod tests {
     }
 
     #[test]
+    fn a_soft_start_quietens_what_comes_before_the_vowel() {
+        // "see", sung for half a second
+        let n = 36000;
+        let g = gate(&[(0, 24000)], n);
+        let ins = [Some(&g[..]), None, None, None, None];
+        let sung = |start: f32| run(&mut says(&[24, 1], &[(P_START, start)]), SR, &ins, n, 1).remove(0);
+        let (hard, soft) = (sung(0.0), sung(1.0));
+        let hiss = |o: &[f32]| [5500.0, 6500.0, 7500.0].map(|f| mag(&o[..6000], SR, f)).iter().sum::<f32>();
+        assert!(hiss(&soft) < 0.35 * hiss(&hard) && hiss(&soft) > 0.03 * hiss(&hard), "{} {}", hiss(&soft), hiss(&hard));
+        // the vowel itself is as loud as it was
+        assert!((rms(&soft[16000..24000]) / rms(&hard[16000..24000]) - 1.0).abs() < 0.05);
+    }
+
+    #[test]
     fn each_note_says_the_next_word_and_effect_9_picks_one() {
         // "ee", "ah"
         let n = 96000;
@@ -738,7 +760,7 @@ mod tests {
             let codes: Vec<u8> = (0..40).map(|_| (rnd() * 42.0) as u8 + if rnd() < 0.2 { 64 } else { 0 }).collect();
             d.set_param(P_COUNT, codes.len() as f32);
             codes.iter().enumerate().for_each(|(i, c)| d.set_param(P_CODES + i, *c as f32));
-            for (p, lo, hi) in [(P_MODE, 0.0, 1.0), (P_PICK, 0.0, 1.0), (P_FROM, 0.0, 1.0), (P_SPEED, 0.25, 4.0), (P_SIZE, -12.0, 12.0), (P_BREATH, 0.0, 1.0), (P_BUZZ, 0.0, 1.0), (P_VIBRATO, 0.0, 2.0), (P_ENDING, 0.0, 1.0)] {
+            for (p, lo, hi) in [(P_MODE, 0.0, 1.0), (P_PICK, 0.0, 1.0), (P_FROM, 0.0, 1.0), (P_SPEED, 0.25, 4.0), (P_SIZE, -12.0, 12.0), (P_BREATH, 0.0, 1.0), (P_BUZZ, 0.0, 1.0), (P_VIBRATO, 0.0, 2.0), (P_ENDING, 0.0, 1.0), (P_START, 0.0, 1.0)] {
                 d.set_param(p, lo + (hi - lo) * rnd());
             }
             let g: Vec<f32> = (0..n).map(|i| if (i / 1500) % 2 == round % 2 { 1.0 } else { 0.0 }).collect();

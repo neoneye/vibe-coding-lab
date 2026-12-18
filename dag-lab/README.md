@@ -65,7 +65,7 @@ moved apart and back.
 | Abyss | Audio (mono or stereo) | A Stereo, B Mono | decay (0.3-60 s), size, tone, low cut, shimmer and its interval, water, drift, freeze, width, dry, wet |
 | Sound Box | Note | A Stereo, B Mono | two waves with level, semitones, fine and a falling pitch; noise; attack, hold, release and its curve; arpeggio; filter with a sweep in note lengths; drive; pan sweep; echo; Control to cutoff |
 | Wavetable | Note | A Stereo, B Mono | table (analog, mouth, growl, glass, razor, bits), position, warp, up to seven copies, sub, chord in a key, filter, drive, an envelope, an LFO in note lengths, glide, attack, decay, sustain, release |
-| Speech | Note | A Audio | the words; speaks or sings, pitch, melody, speed, mouth, breath, buzz, consonants, glide, vibrato, how softly a word ends; see [A robot that sings](#a-robot-that-sings) |
+| Speech | Note | A Audio | the words; speaks or sings, pitch, melody, speed, mouth, breath, buzz, consonants, glide, vibrato, how softly a word starts and ends; see [A robot that sings](#a-robot-that-sings) |
 | Vocoder | Carrier, Voice | A Stereo, B Mono | bands (4-32), lowest and highest band, sharpness, attack, release, shift, clarity, hiss, hold, width, voice mixed in, brightness, level |
 | Grains | Audio (mono or stereo), Note holds | A Stereo, B Mono | grain length, grains a second, how long ago, spread, pitch, scatter, backwards, soft edges, freeze, feedback, width, dry, level |
 | Pump | Audio (mono or stereo), Trigger | A Stereo, B Mono, C Gain | depth, note length, how long it stays down, how it comes back, curve |
