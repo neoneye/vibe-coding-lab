@@ -96,7 +96,7 @@ Microphone that is off) are drawn dimmed and not computed.
 
 The demo patch has two columns: an 8-voice Keyboard into an oscillator and an envelope, through amp, filter
 and reverb; and the Microphone (off) through compressor, filter and reverb. **Projects ▾** in the toolbar brings it
-back ("Keyboard and microphone"), opens the fourteen tracker projects, opens a patch or a .mod file, and saves the patch
+back ("Keyboard and microphone"), opens the thirteen tracker projects, opens a patch or a .mod file, and saves the patch
 to a file. It asks first when the current patch has been changed. With a song in the patch it also saves the song as sound.
 
 ## Polyphony
@@ -237,13 +237,6 @@ rather than the Amiga's: 16 tracks, about 90 nodes each, drums with effects of t
 - **Particle Choir** (172 BPM, D minor to G minor). Four words become a choir, because Grains cuts the vocoded voice into dust (00). A
   verse (04), a slow half-time beat (08), the drop (16), the chorus in F major (24), a tale about one grain without drums (28), and the chorus with words
   (34), then a tone higher (38).
-
-One is for the [Guitar and the Guitar Amp](#modern-synth-parts), in the spirit of the menu music of early-nineties racing games on the Amiga,
-which played guitar samples; here the guitars are made, not sampled:
-
-- **Crappy Cars** (140 BPM, E minor, 25 positions, under three minutes). Two rhythm guitars play one riff left and right, palm-muted between
-  the accents, over bass and drums; a lead guitar sings over them and a second one joins it a third higher. A clean guitar alone (00), the
-  riff (04), the lead (06), the chorus (08), again (10), the solo at half speed (14), a rest (16), the chorus twice (18), the riff (22).
 
 One is after the eurodance and trance singles of the late nineties, with a tune of its own and a man and a woman who sing, who are two
 [Speech](#a-robot-that-sings) nodes that sing the notes they are given:
