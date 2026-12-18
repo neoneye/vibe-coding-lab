@@ -6535,6 +6535,29 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABvQItYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
             eq(q, [R, { t: 'graph', buf: 'g' }, R], 'a graph keeps restarts; a second restart is its own event');
         };
         T.driver_param_patches_held_graphs = () => {
+            // Another patch: the old one fades out and goes, and what follows 'fresh' waits for that.
+            {
+                const ED = EngineDriver, { instance, calls } = fakeEngine();
+                const d = new EngineDriver(instance, 48000);
+                d.handle({ t: 'fresh' });
+                ok(d.later === null, 'nothing to fade out: nothing waits');
+                d.handle({ t: 'graph', buf: demoBuf() });
+                d.handle({ t: 'fresh' });
+                const next = demoBuf();
+                d.handle({ t: 'graph', buf: next });
+                d.handle({ t: 'param', id: 7, index: 0, value: 0.25 });
+                eq([d.later.length, ED.decodeGraph(d.pendingFinal).length, d.cur === next], [2, 0, false], 'the old patch fades out, the new one waits');
+                ok(ED.decodeGraph(d.cur).filter((n) => [9, 32].includes(n.code)).every((n) => n.links.every(([s]) => s < 0)), 'its speakers are unplugged');
+                ok(!calls.some((c) => c.join() === 'param,7,0,0.25'), 'a param for the new patch is not given to the old one');
+                d.holdLeft = 0;
+                d.settle();
+                eq([d.later, d.pendingFinal, d.cur === next], [null, null, true], 'then the new patch is the graph');
+                ok(calls.some((c) => c.join() === 'param,7,0,0.25'), 'and gets what waited');
+                d.handle({ t: 'fresh' });
+                d.handle({ t: 'graph', buf: next });
+                d.handle({ t: 'fresh' });
+                eq(d.later, [], 'a second patch before the first has come: the first is forgotten');
+            }
             // The stale-parameter regression: a slider edit must survive a delete (intermediate graph) and the hold.
             const ED = EngineDriver, { instance, calls } = fakeEngine();
             const d = new EngineDriver(instance, 48000);
@@ -6777,6 +6800,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABvQItYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
             this.x.engine_new(sampleRate);
             this.cur = null;          // the graph buffer the engine runs now
             this.pendingFinal = null; // the graph to switch to once the intermediate one has run holdFrames
+            this.later = null;        // after 'fresh': the messages that wait until the old patch has faded out and is gone
             this.holdLeft = 0;
             this.holdFrames = Math.ceil(0.03 * sampleRate); // > the engine's 20 ms slot crossfade and Output fade
             this.frames = 0;
@@ -6812,7 +6836,23 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABvQItYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
         }
         handle(msg) {
             const x = this.x;
+            if (this.later && msg.t !== 'fresh') { this.later.push(msg); return; }
             switch (msg.t) {
+                // Another patch is about to come. The engine keeps a node's state by its id, and every project counts its nodes from
+                // 1: without this the new patch's echoes, halls and voices would start out with what the old ones held, and ring
+                // with it for as long as they ring. So the old patch fades out (its speakers unplugged), then every node goes, and
+                // only then come the messages that followed: the new song, its graph, its restart.
+                case 'fresh': {
+                    const none = Float32Array.of(2, 0), mid = this.later ? null : EngineDriver.transitionGraph(this.cur, none);
+                    if (this.later) this.later = this.later.filter((m) => m.t === 'loops');
+                    else if (mid) {
+                        this.setGraph(mid);
+                        this.pendingFinal = none;
+                        this.holdLeft = this.holdFrames;
+                        this.later = [];
+                    }
+                    break;
+                }
                 case 'graph': {
                     const mid = EngineDriver.transitionGraph(this.cur, msg.buf);
                     if (mid) {
@@ -6857,13 +6897,19 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABvQItYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
                 case 'restart': x.engine_restart(msg.id); this.songAt = 0; break; // the node's sequence from its first step on the next block
             }
         }
+        // The hold is over: the graph that waited for it, and after a 'fresh' the messages that did.
+        settle() {
+            if (!this.pendingFinal || this.holdLeft > 0) return;
+            this.setGraph(this.pendingFinal);
+            this.pendingFinal = null;
+            const later = this.later;
+            this.later = null;
+            if (later) for (const m of later) this.handle(m);
+        }
         render(frames, micIn) {
             const x = this.x;
             frames = Math.max(0, Math.min(4096, frames | 0)); // engine buffers hold 4096 frames
-            if (this.pendingFinal && this.holdLeft <= 0) {
-                this.setGraph(this.pendingFinal);
-                this.pendingFinal = null;
-            }
+            this.settle();
             // Mic samples beyond what was supplied are zeroed so no stale audio is replayed.
             if (this.moves) this.follow();
             const inp = this.f32(x.engine_input_ptr(), frames);
@@ -8552,6 +8598,7 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABvQItYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
     // Replaces the whole patch (a project, a file). A Mod File in it opens in the tracker; `play` starts the audio.
     function openPatch(list, play) {
         releaseAllNotes();
+        window.synthHost.send({ t: 'fresh' }); // the patch that sounds now fades out and takes its echoes with it
         nodes = list;
         nextId = nodes.reduce((m, n) => Math.max(m, n.id), 0) + 1;
         selectedNodeIds.clear();
