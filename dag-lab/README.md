@@ -96,7 +96,7 @@ Microphone that is off) are drawn dimmed and not computed.
 
 The demo patch has two columns: an 8-voice Keyboard into an oscillator and an envelope, through amp, filter
 and reverb; and the Microphone (off) through compressor, filter and reverb. **Projects ▾** in the toolbar brings it
-back ("Keyboard and microphone"), opens the thirteen tracker projects, opens a patch or a .mod file, and saves the patch
+back ("Keyboard and microphone"), opens the sixteen tracker projects, opens a patch or a .mod file, and saves the patch
 to a file. It asks first when the current patch has been changed. With a song in the patch it also saves the song as sound.
 
 ## Polyphony
@@ -244,6 +244,15 @@ which played guitar samples; here the guitars are made, not sampled:
 - **Crappy Cars** (140 BPM, E minor, 25 positions, under three minutes). Two rhythm guitars play one riff left and right, palm-muted between
   the accents, over bass and drums; a lead guitar sings over them and a second one joins it a third higher. A clean guitar alone (00), the
   riff (04), the lead (06), the chorus (08), again (10), the solo at half speed (14), a rest (16), the chorus twice (18), the riff (22).
+
+Three are instrumentals after the eurodance and trance singles of the late nineties, with tunes of their own: a kick on every beat, a bass
+between the beats, chords that are stabbed and pumped, a plucked riff and a lead with a dotted echo. All three are 28 positions long (about
+three minutes and a quarter) and go the same way: drums and bass (00), the riff (04), the stabs (06), the lead (08), a breakdown without
+drums (12) that ends in a snare roll (17), everything (18), and the way out (24).
+
+- **Carnival lights** (135 BPM, A minor). A short lead that bounces as if it were plucked, over a glass key.
+- **Strobe runner** (138 BPM, E minor). Seven saws wide open that keep coming back to their first note, and a riff in sixteenths.
+- **Last tram home** (137 BPM, C minor). Few notes, far apart, and a piano that plays the chords one note at a time; it begins and ends with the piano alone.
 
 The last two are for working to. Each holds one mood for seven or eight minutes, changes slowly, has no singer and nothing that asks
 to be listened to, and is dense enough to cover what goes on around you. They use the [Piano and Sandstorm](#modern-synth-parts) nodes:
