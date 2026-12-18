@@ -96,7 +96,7 @@ Microphone that is off) are drawn dimmed and not computed.
 
 The demo patch has two columns: an 8-voice Keyboard into an oscillator and an envelope, through amp, filter
 and reverb; and the Microphone (off) through compressor, filter and reverb. **Projects ▾** in the toolbar brings it
-back ("Keyboard and microphone"), opens the fifteen tracker projects, opens a patch or a .mod file, and saves the patch
+back ("Keyboard and microphone"), opens the fourteen tracker projects, opens a patch or a .mod file, and saves the patch
 to a file. It asks first when the current patch has been changed. With a song in the patch it also saves the song as sound.
 
 ## Polyphony
@@ -245,13 +245,13 @@ which played guitar samples; here the guitars are made, not sampled:
   the accents, over bass and drums; a lead guitar sings over them and a second one joins it a third higher. A clean guitar alone (00), the
   riff (04), the lead (06), the chorus (08), again (10), the solo at half speed (14), a rest (16), the chorus twice (18), the riff (22).
 
-One is after the eurodance and trance singles of the late nineties, with a tune of its own, and comes twice, once without singers
-and once with a man and a woman, who are two [Speech](#a-robot-that-sings) nodes that sing the notes they are given:
+One is after the eurodance and trance singles of the late nineties, with a tune of its own and a man and a woman who sing, who are two
+[Speech](#a-robot-that-sings) nodes that sing the notes they are given:
 
-- **Last tram home** (137 BPM, C minor, 28 positions, about three minutes and a quarter). A kick on every beat, a bass between the beats, chords
-  that are stabbed and pumped, a piano that plays the chords one note at a time, and a lead of few notes with a dotted echo. The piano alone
-  (00), drums and bass (06), the lead (08), a breakdown without drums (12) that ends in a snare roll (17), everything (18), the way out (24).
-- **Eurodance 199x**. He sings (06), and she sings no words above him, one long note a bar (02).
+- **Eurodance 199x** (137 BPM, C minor, 28 positions, about three minutes and a quarter). A kick on every beat, a bass between the beats, chords
+  that are stabbed and pumped, a piano that plays the chords one note at a time, and a lead of few notes with a dotted echo through a ringing
+  low-pass. The piano alone (00), she sings no words, one long note a bar (02), drums and bass and he sings (06), the lead (08), a breakdown
+  without drums (12) that ends in a snare roll (17), everything (18), the way out (24).
 
 The last two are for working to. Each holds one mood for seven or eight minutes, changes slowly, has no singer and nothing that asks
 to be listened to, and is dense enough to cover what goes on around you. They use the [Piano and Sandstorm](#modern-synth-parts) nodes:
