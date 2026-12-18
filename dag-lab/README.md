@@ -93,7 +93,7 @@ Microphone that is off) are drawn dimmed and not computed.
 
 The demo patch has two columns: an 8-voice Keyboard into an oscillator and an envelope, through amp, filter
 and reverb; and the Microphone (off) through compressor, filter and reverb. **Projects ▾** in the toolbar brings it
-back ("Keyboard and microphone"), opens the sixteen tracker projects, opens a patch or a .mod file, and saves the patch
+back ("Keyboard and microphone"), opens the fifteen tracker projects, opens a patch or a .mod file, and saves the patch
 to a file. It asks first when the current patch has been changed. With a song in the patch it also saves the song as sound.
 
 ## Polyphony
@@ -200,10 +200,9 @@ sample. The song belongs to a **Mod File** node:
     Amp
     Output
 
-Three short projects in the Projects menu show it, with music written for this page: **percussion** (7 tracks; seven Drum
-Voices, and two samples that the page computes, fetched with Get Sample), **synth** (6 tracks: bass, lead, a
-three-voice pad, a plucked line) and **synth + percussion** (8 tracks; the kick also pushes the chords down through
-the compressor's sidechain).
+Two short projects in the Projects menu show it, with music written for this page: **synth** (6 tracks: bass, lead, a
+three-voice pad, a plucked line) and **synth + percussion** (8 tracks; Drum Voices and two samples that the page
+computes, fetched with Get Sample; the kick also pushes the chords down through the compressor's sidechain).
 
 Three more are songs of about four minutes, written for this page in the spirit of demoscene music. No tune or sample
 in them comes from a demo. All their sounds are computed by the nodes:
