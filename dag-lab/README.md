@@ -251,7 +251,7 @@ and once with a man and a woman, who are two [Speech](#a-robot-that-sings) nodes
 - **Last tram home** (137 BPM, C minor, 28 positions, about three minutes and a quarter). A kick on every beat, a bass between the beats, chords
   that are stabbed and pumped, a piano that plays the chords one note at a time, and a lead of few notes with a dotted echo. The piano alone
   (00), drums and bass (06), the lead (08), a breakdown without drums (12) that ends in a snare roll (17), everything (18), the way out (24).
-- **Last tram home (he sings)**. He sings (06), and she sings no words above him, one long note a bar (02).
+- **Eurodance 199x**. He sings (06), and she sings no words above him, one long note a bar (02).
 
 The last two are for working to. Each holds one mood for seven or eight minutes, changes slowly, has no singer and nothing that asks
 to be listened to, and is dense enough to cover what goes on around you. They use the [Piano and Sandstorm](#modern-synth-parts) nodes:
