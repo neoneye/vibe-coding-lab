@@ -70,6 +70,8 @@ moved apart and back.
 | Grains | Audio (mono or stereo), Note holds | A Stereo, B Mono | grain length, grains a second, how long ago, spread, pitch, scatter, backwards, soft edges, freeze, feedback, width, dry, level |
 | Pump | Audio (mono or stereo), Trigger | A Stereo, B Mono, C Gain | depth, note length, how long it stays down, how it comes back, curve |
 | Squash | Audio (mono or stereo) | A Stereo, B Mono | amount, up, down, time, gain of three bands and where they split, width, level |
+| Sandstorm | Note | A Stereo, B Mono | detune, side saws, width, octave above, cutoff, resonance, envelope to cutoff and its decay, Control to cutoff, drive, glide, attack, decay, sustain, release, level |
+| Piano | Note | A Audio | decay, brightness, touch, stiff strings, two strings apart, hammer knock, Control to brightness, release, level |
 | Sweep | Audio (mono or stereo), Position mod | A Stereo, B Mono | one knob from low-pass over open to high-pass, resonance, mod depth, level |
 | Desk | Audio 1-8 (mono or stereo) | - | level and pan 1-8, glue, width, volume; heard like an Output, in stereo |
 | Output | Audio | - | volume; several Outputs are summed |
@@ -91,7 +93,7 @@ Microphone that is off) are drawn dimmed and not computed.
 
 The demo patch has two columns: an 8-voice Keyboard into an oscillator and an envelope, through amp, filter
 and reverb; and the Microphone (off) through compressor, filter and reverb. **Projects ▾** in the toolbar brings it
-back ("Keyboard and microphone"), opens the nineteen tracker projects, opens a patch or a .mod file, and saves the patch
+back ("Keyboard and microphone"), opens the twenty-two tracker projects, opens a patch or a .mod file, and saves the patch
 to a file. It asks first when the current patch has been changed. With a song in the patch it also saves the song as sound.
 
 ## Polyphony
@@ -271,6 +273,19 @@ The last one has no voice at all, and no robot. The instruments carry it:
   (18), half time, an E flat chord nobody ordered, and Grains that turn the tune to dust (22), an eighth of nothing, then everything
   with a second voice that was kept back until now (26), a break (30), and the four notes once more in one voice, a breath, and home (32).
 
+The last three are for working to. Each holds one mood for seven or eight minutes, changes slowly, has no singer and nothing that asks
+to be listened to, and is dense enough to cover what goes on around you. They use the [Piano and Sandstorm](#modern-synth-parts) nodes:
+
+- **Hourglass** (120 BPM, C minor, 64 positions, eight and a half minutes). One chord every eight seconds: C minor, A flat, E flat, B flat.
+  A piano counts the seconds (00). Its left hand (04), strings (08), cellos (12), short strings (16), a clock (20), a horn (24), a drum
+  (28), the piano's tune (32), high strings (36), the short strings twice as fast (40), and then everything leaves in the order it came (48).
+- **Undertow** (126 BPM, E Phrygian, 56 positions, seven minutes). A breakbeat that does not let go. A drone (00), the riff with its
+  filter shut (03), the beat (04), a reed that plays the tune (08), stabs on a Sandstorm (12), and three times a breath without drums
+  (16, 28, 40) before it all returns. The riff, the bass and the drone keep to one note; what changes is how far their filters are open.
+- **Low Sun** (136 BPM, G minor, 64 positions, seven and a half minutes). A kick on every beat and G minor, E flat, B flat and F, two bars
+  each. A piano plays the same eight bars in two ways over a harp, strings and a Sandstorm that pumps with the kick and opens by a
+  little with every round. Piano and strings (00), the kick (06), the saws (16), a breath (24), again (30), a breath (44), again (48).
+
 - The editor opens under the grid with a project, a new Mod File, a double-click on the node, or Edit pattern in its
   inspector. **Tracker** in the toolbar hides it and shows it again. Drag its top edge to resize it.
 - A cell holds a note, an instrument (1-31), a volume (00-64) and an effect. The column heads name what each track
@@ -389,6 +404,12 @@ Rain and Abyss are stereo, like the nodes below.
 - **Pump** turns the sound down on every beat and lets it back in, as if a kick pushed it away. With a trigger it follows that instead.
 - **Squash** compresses three bands downwards and upwards at once, which brings out everything that is quiet.
 - **Sweep** is the DJ's filter knob: the middle is open, left takes the highs away, right the lows.
+- **Sandstorm** is the lead of the trance records around 2000: seven saws a little out of tune with one another, each running freely, with
+  the lows under the note taken away so that their beating does not rumble; a second row an octave up, a low-pass with an envelope, and an
+  envelope for short, hard notes. Short notes and an open filter give the lead, long notes and a closed one a pad that pumps.
+- **Piano** is a hammer on two strings. Every overtone of each string is a sine that dies away by itself, the high ones sooner and a
+  little sharp, as on stiff strings; the two strings are a hair out of tune, so a held note swells and thins. A soft key is duller than a
+  hard one. It rings until the key is let go, so give it one track for every note that should sound at once.
 
 ## Stereo, space and glitches
 
