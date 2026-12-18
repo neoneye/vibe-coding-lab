@@ -218,8 +218,9 @@ Three more are in the spirit of the music for *Blade Runner* and *Alien*, withou
 - **Cryosleep** (96 BPM). A ship with everybody asleep: the hull, the air, two notes that answer themselves (00). A
   horn (05), a tracker whose ping comes closer (07), nothing at all (11), an animal in the next room and a counter that ticks (12), the airlock (15), a saxophone on the way
   home (16), and the ping once more (20). The chords are minor triads a third apart, so that no key holds them.
-- **Leviathan** (110 BPM, D minor). A bull and a cow whale call in the deep (00). The saxophone answers them (06), drums
-  arrive (08), the whales sing in tune with it (11), it goes under again (14), then a solo (18), everything in F minor (21), and the deep (26).
+- **Leviathan** (110 BPM, D minor). A bull and a cow whale call in the deep (00), strings and a low sequence come up under them (01), and it stays
+  there: no tune and no saxophone. A beacon, a bell far off (06), slow horns (10), under again (14), the beacon and the whales' tune (16), the horns in
+  F minor (20), and the deep (24).
 
 Three have a singer, a robot made of [Speech and a Vocoder](#a-robot-that-sings). They are today's kind of electronic music
 rather than the Amiga's: 16 tracks, about 90 nodes each, drums with effects of their own, and about 450 moving knobs between them:
