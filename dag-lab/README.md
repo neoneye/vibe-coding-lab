@@ -93,7 +93,7 @@ Microphone that is off) are drawn dimmed and not computed.
 
 The demo patch has two columns: an 8-voice Keyboard into an oscillator and an envelope, through amp, filter
 and reverb; and the Microphone (off) through compressor, filter and reverb. **Projects ▾** in the toolbar brings it
-back ("Keyboard and microphone"), opens the fifteen tracker projects, opens a patch or a .mod file, and saves the patch
+back ("Keyboard and microphone"), opens the twelve tracker projects, opens a patch or a .mod file, and saves the patch
 to a file. It asks first when the current patch has been changed. With a song in the patch it also saves the song as sound.
 
 ## Polyphony
@@ -204,14 +204,11 @@ Two short projects in the Projects menu show it, with music written for this pag
 three-voice pad, a plucked line) and **synth + percussion** (8 tracks; four Drum Voices, and the kick also
 pushes the chords down through the compressor's sidechain).
 
-Three more are songs of about four minutes, written for this page in the spirit of demoscene music. No tune or sample
+Two more are songs of about four minutes, written for this page in the spirit of demoscene music. No tune or sample
 in them comes from a demo. All their sounds are computed by the nodes:
 
 - **Monolith encounter** (125 BPM, C minor): fast arpeggios, plucked strings, a gliding two-voice lead, a soft filtered synth; the last choruses go up a tone.
 - **Demoparty invite** (128 BPM, G dorian): chopped ninth chords under a phaser, pushed down by the kick, and a lead that talks.
-- **Kilobyte Cathedral** (126 and 168 BPM, D minor): a chorale in 3/4 for organ and a choir of saws that sings vowels. Four
-  bars of the waltz last as long as four bars of the breakbeat, so the same tune returns at both speeds; in the middle three
-  voices play counterpoint, and the end is in E, a tone higher.
 
 Three more are in the spirit of the music for *Blade Runner* and *Alien*, without a tune or a sample from either. They use the
 [saxophone, the whales, the rain and the deep reverb](#saxophone-whales-and-rain), and the song moves about 450 knobs:
@@ -224,7 +221,7 @@ Three more are in the spirit of the music for *Blade Runner* and *Alien*, withou
 - **Leviathan** (110 BPM, D minor). A bull and a cow whale call in the deep (00). The saxophone answers them (06), drums
   arrive (08), the whales sing in tune with it (11), it goes under again (14), then a solo (18), everything in F minor (21), and the deep (26).
 
-The last three have a singer, a robot made of [Speech and a Vocoder](#a-robot-that-sings). They are today's kind of electronic music
+Three have a singer, a robot made of [Speech and a Vocoder](#a-robot-that-sings). They are today's kind of electronic music
 rather than the Amiga's: 16 tracks, about 90 nodes each, drums with effects of their own, and about 450 moving knobs between them:
 
 - **No Wires** (120 BPM with swing, F minor). The robot calls the instruments in one by one (00), sings about the page it lives in (06),
@@ -237,25 +234,12 @@ rather than the Amiga's: 16 tracks, about 90 nodes each, drums with effects of t
   verse (04), a slow half-time beat (08), the drop (16), the chorus in F major (24), a tale about one grain without drums (28), and the chorus with words
   (34), then a tone higher (38).
 
-The last one has no voice at all, and no robot. The instruments carry it:
-
-- **Glass Reactor** (136 BPM, E minor, 34 positions, four minutes). Two ideas. The hook is four notes, a leap up, a fall of a fourth and a
-  step back up (E B F♯ G), and every time it returns the leap is wider: a fifth, a seventh, an octave. The machine is a bass riff on a
-  Wavetable growl with a Sound Box arpeggio locked into it. The machine starts alone and a tape stops (00), the groove (02), the hook on
-  a sync lead whose filter screams open at the end of the phrase (06), the hook in pieces over a harder riff that begins to speak
-  through a Vowel (10), no kick and a pedal on C (14), the song rebuilt from the bass up after a Glitch that climbs a semitone a repeat
-  (18), half time, an E flat chord nobody ordered, and Grains that turn the tune to dust (22), an eighth of nothing, then everything
-  with a second voice that was kept back until now (26), a break (30), and the four notes once more in one voice, a breath, and home (32).
-
-The last three are for working to. Each holds one mood for seven or eight minutes, changes slowly, has no singer and nothing that asks
+The last two are for working to. Each holds one mood for seven or eight minutes, changes slowly, has no singer and nothing that asks
 to be listened to, and is dense enough to cover what goes on around you. They use the [Piano and Sandstorm](#modern-synth-parts) nodes:
 
 - **WAVE research station** (120 BPM, C minor, 64 positions, eight and a half minutes). One chord every eight seconds: C minor, A flat, E flat, B flat.
   A piano counts the seconds (00). Its left hand (04), strings (08), cellos (12), short strings (16), a clock (20), a horn (24), a drum
   (28), the piano's tune (32), high strings (36), the short strings twice as fast (40), and then everything leaves in the order it came (48).
-- **Undertow** (126 BPM, E Phrygian, 56 positions, seven minutes). A breakbeat that does not let go. A drone (00), the riff with its
-  filter shut (03), the beat (04), a groovebox pulse with a snappy filter that plays the tune (08), stabs on a Sandstorm (12), and three times a breath without drums
-  (16, 28, 40) before it all returns. The riff, the bass and the drone keep to one note; what changes is how far their filters are open.
 - **Happy Megacorp** (136 BPM, G minor, 64 positions, seven and a half minutes). A kick on every beat and G minor, E flat, B flat and F, two bars
   each. A piano plays the same eight bars in two ways over a thick detuned synth that holds one note a bar and a glassy wavetable arpeggio whose filter and wave open through each stretch, strings and a Sandstorm that pumps with the kick and opens by a
   little with every round. Piano and strings (00), the kick (06), the saws (16), a breath (24), again (30), a breath (44), again (48).
