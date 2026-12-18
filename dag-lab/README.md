@@ -256,7 +256,7 @@ rather than the Amiga's: 16 tracks, about 90 nodes each, drums with effects of t
 - **No Wires** (120 BPM with swing, F minor). The robot calls the instruments in one by one (00), sings about the page it lives in (06),
   a solo (12), the four waves of a Sound Box introduced by name (14), no drums (17), a climb (18), the great chorus (20), a tone
   higher (24), and it sends everybody home again (28).
-- **4096** (128 BPM, B minor to D minor). Nearly every sound is a Sound Box, the drums too. The robot counts in powers of two (00), and the hook is
+- **Robot singer** (128 BPM, B minor to D minor). Nearly every sound is a Sound Box, the drums too. The robot counts in powers of two (00), and the hook is
   the ruler sequence, one two one three one two one four (12), which the arpeggio plays as well. A verse (16), a countdown from 4096 in which the
   snare roll doubles whenever the number halves (18), the hook (22), a bridge (26), and the hook a minor third higher (27).
 - **Particle Choir** (172 BPM, D minor to G minor). Four words become a choir, because Grains cuts the vocoded voice into dust (00). A
@@ -276,7 +276,7 @@ The last one has no voice at all, and no robot. The instruments carry it:
 The last three are for working to. Each holds one mood for seven or eight minutes, changes slowly, has no singer and nothing that asks
 to be listened to, and is dense enough to cover what goes on around you. They use the [Piano and Sandstorm](#modern-synth-parts) nodes:
 
-- **Hourglass** (120 BPM, C minor, 64 positions, eight and a half minutes). One chord every eight seconds: C minor, A flat, E flat, B flat.
+- **Windy research station** (120 BPM, C minor, 64 positions, eight and a half minutes). One chord every eight seconds: C minor, A flat, E flat, B flat.
   A piano counts the seconds (00). Its left hand (04), strings (08), cellos (12), short strings (16), a clock (20), a horn (24), a drum
   (28), the piano's tune (32), high strings (36), the short strings twice as fast (40), and then everything leaves in the order it came (48).
 - **Undertow** (126 BPM, E Phrygian, 56 positions, seven minutes). A breakbeat that does not let go. A drone (00), the riff with its
