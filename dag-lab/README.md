@@ -280,7 +280,7 @@ to be listened to, and is dense enough to cover what goes on around you. They us
   A piano counts the seconds (00). Its left hand (04), strings (08), cellos (12), short strings (16), a clock (20), a horn (24), a drum
   (28), the piano's tune (32), high strings (36), the short strings twice as fast (40), and then everything leaves in the order it came (48).
 - **Undertow** (126 BPM, E Phrygian, 56 positions, seven minutes). A breakbeat that does not let go. A drone (00), the riff with its
-  filter shut (03), the beat (04), a reed that plays the tune (08), stabs on a Sandstorm (12), and three times a breath without drums
+  filter shut (03), the beat (04), a groovebox pulse with a snappy filter that plays the tune (08), stabs on a Sandstorm (12), and three times a breath without drums
   (16, 28, 40) before it all returns. The riff, the bass and the drone keep to one note; what changes is how far their filters are open.
 - **Low Sun** (136 BPM, G minor, 64 positions, seven and a half minutes). A kick on every beat and G minor, E flat, B flat and F, two bars
   each. A piano plays the same eight bars in two ways over a thick detuned synth that holds one note a bar and a glassy wavetable arpeggio whose filter and wave open through each stretch, strings and a Sandstorm that pumps with the kick and opens by a
