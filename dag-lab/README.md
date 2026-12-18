@@ -93,7 +93,7 @@ Microphone that is off) are drawn dimmed and not computed.
 
 The demo patch has two columns: an 8-voice Keyboard into an oscillator and an envelope, through amp, filter
 and reverb; and the Microphone (off) through compressor, filter and reverb. **Projects ▾** in the toolbar brings it
-back ("Keyboard and microphone"), opens the twenty-two tracker projects, opens a patch or a .mod file, and saves the patch
+back ("Keyboard and microphone"), opens the sixteen tracker projects, opens a patch or a .mod file, and saves the patch
 to a file. It asks first when the current patch has been changed. With a song in the patch it also saves the song as sound.
 
 ## Polyphony
@@ -205,39 +205,14 @@ Voices, and two samples that the page computes, fetched with Get Sample), **synt
 three-voice pad, a plucked line) and **synth + percussion** (8 tracks; the kick also pushes the chords down through
 the compressor's sidechain).
 
-Nine more are songs of about four minutes, written for this page in the spirit of demoscene music. No tune or sample
+Three more are songs of about four minutes, written for this page in the spirit of demoscene music. No tune or sample
 in them comes from a demo. All their sounds are computed by the nodes:
 
 - **Low Orbit** (125 BPM, C minor): fast arpeggios, plucked strings, a gliding two-voice lead, a soft filtered synth; the last choruses go up a tone.
-- **Concrete** (138 BPM with a little swing, D minor, in stereo): a growling bass that speaks vowels, alone at first (00), then over a
-  broken beat (04). Before every drop it chatters faster and faster. The chorus (10, 26) is a tune in the growl's own rhythm over
-  four chords, the beat goes at half the speed in between (22), and the end is all of it at once (30). 15 tracks; the song turns about 85 knobs.
-- **Liquid Chrome** (128 BPM, G dorian): chopped ninth chords under a phaser, pushed down by the kick, and a lead that talks.
-
-The next three came later, with nodes made for them, and are in stereo:
-
-- **Night Ferry** (114 BPM with swing, E minor): a lead with slides and vibrato over breaks, its echo written by hand on
-  another track as on the Amiga, two-part choruses in D major that move up to G major, and a solo.
-- **Girder** (128 BPM, F minor): minor ninth chords that slide up and down as a whole, over loops of five and seven notes that
-  never line up with the bar; strings and a hard-sync lead on top, all of it pushed down by the kick. The hats and the clap are
-  Drum Synths whose decay and colour the song changes as it goes.
+- **Demoparty invite** (128 BPM, G dorian): chopped ninth chords under a phaser, pushed down by the kick, and a lead that talks.
 - **Kilobyte Cathedral** (126 and 168 BPM, D minor): a chorale in 3/4 for organ and a choir of saws that sings vowels. Four
   bars of the waltz last as long as four bars of the breakbeat, so the same tune returns at both speeds; in the middle three
   voices play counterpoint, and the end is in E, a tone higher.
-
-The three after those are soundtracks for demos that exist only as a list of scenes: each begins with almost nothing and shows one
-thing after another. Their drums are Drum Synths with effects of their own, and the song turns the knobs of nearly every
-node (see [Knobs that the song turns](#knobs-that-the-song-turns)): about 750 curves, which between them move every
-parameter of the drum nodes, Analog Voice, Chord Saw, Distortion, Phaser, Compressor and six others.
-
-- **Checkered Sphere** (125 BPM, C minor to D major). Boot beeps (00), the logo (02), the theme (06), a ball that bounces from side to
-  side in front of a crowd (10), a groove for it (11), a scroller (16), plasma (19), the build-up (22), everything at once
-  (23), a tone higher (27), the end (31).
-- **Sum of Sines** (132 BPM, E minor). One sine (00) gets overtones, then rhythm (03), a floor (08), and loses the floor again (12);
-  a hard part (14), the hook alone (18), the build-up (20), everything (22), harder (26), and back to one sine (30).
-- **Three Four Five** (B minor to C minor). Every bar lasts 1.71 seconds and holds three beats at 105 BPM, four at 140 or five
-  at 175, so one tune is a waltz (00), a breakbeat (08) and a run in 5/4 (18). Where two of them meet, they play at once: four
-  against three (06) and four against five (16). Then the waltz again (22), and the rest a semitone higher (26).
 
 Three more are in the spirit of the music for *Blade Runner* and *Alien*, without a tune or a sample from either. They use the
 [saxophone, the whales, the rain and the deep reverb](#saxophone-whales-and-rain), and the song moves about 450 knobs:
