@@ -91,7 +91,7 @@ Microphone that is off) are drawn dimmed and not computed.
 
 The demo patch has two columns: an 8-voice Keyboard into an oscillator and an envelope, through amp, filter
 and reverb; and the Microphone (off) through compressor, filter and reverb. **Projects ▾** in the toolbar brings it
-back ("Keyboard and microphone"), opens the eighteen tracker projects, opens a patch or a .mod file, and saves the patch
+back ("Keyboard and microphone"), opens the nineteen tracker projects, opens a patch or a .mod file, and saves the patch
 to a file. It asks first when the current patch has been changed.
 
 ## Polyphony
@@ -260,6 +260,16 @@ rather than the Amiga's: 16 tracks, about 90 nodes each, drums with effects of t
 - **Particle Choir** (172 BPM, D minor to G minor). Four words become a choir, because Grains cuts the vocoded voice into dust (00). A
   verse (04), a slow half-time beat (08), the drop (16), the chorus in F major (24), a tale about one grain without drums (28), and the chorus with words
   (34), then a tone higher (38).
+
+The last one has no voice at all, and no robot. The instruments carry it:
+
+- **Glass Reactor** (136 BPM, E minor, 34 positions, four minutes). Two ideas. The hook is four notes, a leap up, a fall of a fourth and a
+  step back up (E B F♯ G), and every time it returns the leap is wider: a fifth, a seventh, an octave. The machine is a bass riff on a
+  Wavetable growl with a Sound Box arpeggio locked into it. The machine starts alone and a tape stops (00), the groove (02), the hook on
+  a sync lead whose filter screams open at the end of the phrase (06), the hook in pieces over a harder riff that begins to speak
+  through a Vowel (10), no kick and a pedal on C (14), the song rebuilt from the bass up after a Glitch that climbs a semitone a repeat
+  (18), half time, an E flat chord nobody ordered, and Grains that turn the tune to dust (22), an eighth of nothing, then everything
+  with a second voice that was kept back until now (26), a break (30), and the four notes once more in one voice, a breath, and home (32).
 
 - The editor opens under the grid with a project, a new Mod File, a double-click on the node, or Edit pattern in its
   inspector. **Tracker** in the toolbar hides it and shows it again. Drag its top edge to resize it.
