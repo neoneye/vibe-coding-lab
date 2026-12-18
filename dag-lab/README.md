@@ -276,7 +276,7 @@ The last one has no voice at all, and no robot. The instruments carry it:
 The last three are for working to. Each holds one mood for seven or eight minutes, changes slowly, has no singer and nothing that asks
 to be listened to, and is dense enough to cover what goes on around you. They use the [Piano and Sandstorm](#modern-synth-parts) nodes:
 
-- **Windy research station** (120 BPM, C minor, 64 positions, eight and a half minutes). One chord every eight seconds: C minor, A flat, E flat, B flat.
+- **WAVE research station** (120 BPM, C minor, 64 positions, eight and a half minutes). One chord every eight seconds: C minor, A flat, E flat, B flat.
   A piano counts the seconds (00). Its left hand (04), strings (08), cellos (12), short strings (16), a clock (20), a horn (24), a drum
   (28), the piano's tune (32), high strings (36), the short strings twice as fast (40), and then everything leaves in the order it came (48).
 - **Undertow** (126 BPM, E Phrygian, 56 positions, seven minutes). A breakbeat that does not let go. A drone (00), the riff with its
