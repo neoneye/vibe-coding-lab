@@ -3424,6 +3424,34 @@ ride(room, { pan3: `10=-0.95 10.5=0.95 11=-0.95 ${zig(11, 16, 1, -0.8, 0.8)} ${z
             const below = { B: under('F4 . . . . . . . Db5 . . . . . . . | C5 . . . . . . . Gb4 . . . . . . . | Ab4 . . . . . . . C4 . . . . . . . | F4 . . . . . . . Db4 . . . . . = .'), F: under('Gb4 . . . . . . . F4 . . . . . . . | Gb4 . . . . . . . Eb4 . . . . . . . | Ab4 . . . . . . . C5 . . . F4 . . . | Eb4 . . . . . . . A4 . . . . . = .'),
                 A: under('Db4 . . . F4 . . . . . . . . . . . | F4 . . . . . . . Db4 . . . . . . . | Bb3 . . . F4 . . . . . . . Gb4 . . . | Eb4 . . . . . . . C4 . . . . . = .'), E: under('Db4 . . . F4 . . . . . . . . . . . | Ab4 . . . . . . . F4 . . . . . . . | Db4 . . . . . . . Bb4 . . . . . . . | A4 . . . . . . . Eb4 . . . . . = .') };
             const deep = (o) => Object.fromEntries(Object.entries(o).map(([c, f]) => [c, up(-12, f, 10)]));
+            // a player, not a machine: no two notes alike. About half the saxophone's notes come a little late (effect EDx, one to three
+            // ticks of six, in place of the breath they were given), the ones on the beat least; each is a little louder or softer than written, and a long note after a run is leaned on
+            const dice = (n) => { const x = Math.sin(n * 12.9898 + 4.1414) * 43758.5453; return x - Math.floor(x); };
+            const played = (o) => Object.fromEntries(Object.entries(o).map(([k, f], j) => [k, (p, t) => {
+                f(p, t);
+                for (let r = 0; r < p.rows; r++) {
+                    const c = p.cells.subarray(cellAt(r, t), cellAt(r, t) + 5);
+                    if (!c[0] || c[0] === NOTE_OFF) continue;
+                    const d = dice(r * 7 + c[0] * 3 + j * 31), e = dice(r * 13 + c[0] + j * 17 + 5);
+                    c[2] = Math.max(2, Math.min(65, c[2] + Math.round((e - 0.5) * 12) + (r % 16 === 0 ? 2 : 0)));
+                    const late = r % 8 === 0 ? (d < 0.25 ? 1 : 0) : d < 0.3 ? 0 : d < 0.6 ? 1 : d < 0.88 ? 2 : 3;
+                    // a note carries one effect: a late one gives up its breath (the Control stays where the note before left it), the others breathe a little more or less
+                    if (late) { c[3] = 14; c[4] = 0xD0 + late; } else if (c[3] === 8) c[4] = Math.max(1, Math.min(255, c[4] + Math.round((dice(r * 5 + c[0] * 11 + j) - 0.5) * 44)));
+                }
+            }]));
+            // and the knobs the song turns are never quite where they were: every quarter of a position the value is a little off
+            const loose = (lane, by, seed) => {
+                const at = lane.trim().split(/\s+/).map((w) => /^([\d.]+)([=!])(-?[\d.]+)$/.exec(w)).map((m) => [+m[1], m[2], +m[3]]);
+                const out = [];
+                for (let x = at[0][0]; x < 17; x += 0.25) {
+                    let i = 0;
+                    while (i + 1 < at.length && at[i + 1][0] <= x) i++;
+                    const [x0, kind, v0] = at[i], next = at[i + 1];
+                    const v = kind === '=' && next ? v0 + (next[2] - v0) * (x - x0) / (next[0] - x0) : v0;
+                    out.push(`${x}!${+(v * (1 + by * (2 * dice(x * 4 + seed) - 1))).toFixed(4)}`);
+                }
+                return out.join(' ');
+            };
             const high = { A: 'U', E: 'V' }, raised = (o) => { for (const c in high) if (o[c]) o[high[c]] = up(2, o[c]); return o; };
             const siren = line(12, 16, 40);
             const song = arrange({
@@ -3433,7 +3461,7 @@ ride(room, { pan3: `10=-0.95 10.5=0.95 11=-0.95 ${zig(11, 16, 1, -0.8, 0.8)} ${z
                 t: [1, tick('H.g.h.g.H.g.h.g.')], T: [1, tick('HgghhgogHgghhggo')],
                 s: [2, all(soft, 'str')], S: [2, all(swell, 'str')], F: [2, all(full, 'str')],
                 h: [3, all(hold, 'bass')], b: [3, all(low, 'bass')], w: [3, all(walk, 'bass')],
-                x: [4, raised({ A: tA, E: tE, B: tB, F: tF, Z: last })], X: [4, { A: solo1, E: solo2 }],
+                x: [4, played(raised({ A: tA, E: tE, B: tB, F: tF, Z: last }))], X: [4, played({ A: solo1, E: solo2 })],
                 c: [5, raised({ A: brass(call.A), E: brass(call.E), C: brass(call.C), G: brass(call.G) })], u: [5, raised({ ...below })], d: [6, raised({ ...deep(below), C: up(-12, brass(call.C)), G: up(-12, brass(call.G)) })],
                 y: [6, siren('. F5 . . ')], Y: [6, siren('. . Db5 .')],
                 e: [7, all(drops, 'keys')], E: [7, all(rocks, 'keys')], g: [7, all(comp, 'keys')], G: [7, all(spin, 'keys')],
@@ -3479,7 +3507,7 @@ ride(room, { pan3: `10=-0.95 10.5=0.95 11=-0.95 ${zig(11, 16, 1, -0.8, 0.8)} ${z
             ride(by.Strings, { key: '0!10 14!0', cutoff: '0=160 1=300 3.9=520 4!300 6=420 7.9=760 8!520 9.9=950 10!360 12=560 13.9=900 14!760 15.9=1000 16!420 16.9=200', detune: '0!9 2!13 6!17 8!26 10!14 12!20 16!10', voicing: '0!1 8!2 10!0 12!1 14!2 16!1', attack: '0!1.4 4!0.8 6!0.6 8!1.1 10!0.5 16!1.5', release: '0!2.4 4!1.6 16!3', resonance: '0!0.02 8=0.05 9.9=0.2 10!0.05' });
             ride(by['Strings F'], { key: '0!10 14!0', cutoff: '0=160 1=300 3.9=520 4!300 6=420 7.9=760 8!520 9.9=950 10!360 12=560 13.9=900 14!760 15.9=1000 16!420', attack: '0!1.4 4!0.8 6!0.6 8!1.1 10!0.5 16!1.5', voicing: '0!1 10!0 12!1' });
             ride(by['Strings Cb'], { key: '0!3 14!5', cutoff: '8!560 9.9=1000' });
-            ride(by.Saxophone, { horn: '4!0.66 6!0.6 10!0.52 12!0.58 14!0.48 16!0.72', breath: '4!0.36 5=0.4 6!0.44 7.9=0.5 10!0.46 11=0.5 11.9=0.6 12!0.5 13.9=0.58 14!0.54 16=0.4 16.9=0.26', reed: '4!0.4 6!0.5 10!0.62 12!0.55 14!0.65 16!0.3', growl: '4!0 10=0.04 10.9=0.2 11=0.22 11.6=0.55 11.95=0.3 12!0 13=0 13.9=0.3 14!0.06 15.5=0.3 16!0', air: '4!0.24 6!0.14 10!0.12 16=0.28 16.9=0.6', vibrato: '4=16 5.9=26 6!26 10!20 12!30 14!34 16=30 16.9=14', vibratoRate: '4!4.7 6!5 10!5.4 12!5.2 16!4.3', vibratoWait: '4!0.35 10!0.22 12!0.3 16!0.5', scoop: '4!1 6!0.7 10!1.6 12!0.8 14!1.2 16!1.6', scoopTime: '4!0.12 10!0.08 14!0.1 16!0.2', tone: '4=5500 7.9=8000 10!9500 12!8500 14!11000 16=7000 16.9=3000', body: '4!0.65 10!0.5 14!0.6 16!0.75', tongue: '4!0.12 10!0.35 12!0.2 16!0.05', fall: '4!0 5.5!1.5 6!0 7.5!2 10!0.5 11.9!3 12!0.5 16!1.5', release: '4!0.22 10!0.16 12!0.25 16!0.7', attack: '4!0.06 10!0.035 16!0.1', level: '4!0.8 16!0.5' });
+            ride(by.Saxophone, { horn: '4!0.66 6!0.6 10!0.52 12!0.58 14!0.48 16!0.72', breath: loose('4!0.36 5=0.4 6!0.44 7.9=0.5 10!0.46 11=0.5 11.9=0.6 12!0.5 13.9=0.58 14!0.54 16=0.4 16.9=0.26', 0.07, 8), reed: '4!0.4 6!0.5 10!0.62 12!0.55 14!0.65 16!0.3', growl: '4!0 10=0.04 10.9=0.2 11=0.22 11.6=0.55 11.95=0.3 12!0 13=0 13.9=0.3 14!0.06 15.5=0.3 16!0', air: '4!0.24 6!0.14 10!0.12 16=0.28 16.9=0.6', vibrato: loose('4=16 5.9=26 6!26 10!20 12!30 14!34 16=30 16.9=14', 0.3, 1), vibratoRate: loose('4!4.7 6!5 10!5.4 12!5.2 16!4.3', 0.07, 2), vibratoWait: loose('4!0.35 10!0.22 12!0.3 16!0.5', 0.5, 3), scoop: loose('4!1 6!0.7 10!1.6 12!0.8 14!1.2 16!1.6', 0.6, 4), scoopTime: loose('4!0.12 10!0.08 14!0.1 16!0.2', 0.35, 5), tone: '4=5500 7.9=8000 10!9500 12!8500 14!11000 16=7000 16.9=3000', body: '4!0.65 10!0.5 14!0.6 16!0.75', tongue: loose('4!0.12 10!0.35 12!0.2 16!0.05', 0.5, 6), fall: '4!0 5.5!1.5 6!0 7.5!2 10!0.5 11.9!3 12!0.5 16!1.5', release: loose('4!0.22 10!0.16 12!0.25 16!0.7', 0.3, 9), attack: loose('4!0.06 10!0.035 16!0.1', 0.35, 7), level: '4!0.8 16!0.5' });
             ride(by.Brass, { cutoff: '2=230 3.9=380 6!260 8=340 9.9=560 12!300 14!380', envAmount: '2=2.4 3.9=3.2 6!2.2 8!3 12!2.4 14!2.8', envAttack: '2!0.45 6!0.3 8!0.5 12!0.28', detune: '2!8 8!16 12!11', vibrato: '2!14 8!26 12!12', level: '2!0.5 6!0.34 8!0.5 12!0.36 14!0.38', resonance: '2!0.1 8!0.22 12!0.08', interval: '0!0 8!-12 12!0' });
             ride(by.Keys, { index: '3=0.6 5=1.1 6!1 8!1.6 10!0.9 12=1.3 13.9=2 14!1.7 16=1.2 16.9=0.4', release: '3!1.6 6!0.9 8!1.6 10!0.7 16!2.4', feedback: '3!0.05 8!0.25 10!0.1 14!0.2 16!0', ratio: '0!1 8!2 10!1', level: '3!0.5 8!0.34 10!0.5', sub: '3!0 10!0.2 12!0' });
             ride(by.Bass, { cutoff: '0!170 2=200 5=270 6!280 8!200 10!320 12=300 13.9=420 14!400 16=260 16.9=140', attack: '0!0.2 3!0.04 6!0.015 8!0.06 10!0.01 16!0.08', vibrato: '0!0 10!8 12!0' });
