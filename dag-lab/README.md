@@ -242,7 +242,7 @@ parameter of the drum nodes, Analog Voice, Chord Saw, Distortion, Phaser, Compre
 Three more are in the spirit of the music for *Blade Runner* and *Alien*, without a tune or a sample from either. They use the
 [saxophone, the whales, the rain and the deep reverb](#saxophone-whales-and-rain), and the song moves about 450 knobs:
 
-- **Neon Rain** (68 BPM, B flat minor). Rain and thunder over a city (00), slow brass calls (02), a saxophone (04), the first chorus
+- **Saxophone rain** (68 BPM, B flat minor). Rain and thunder over a city (00), slow brass calls (02), a saxophone (04), the first chorus
   (06), a siren and no drums (08), the saxophone alone with the bass (10), the great chorus (12), a tone higher (14), and the rain again (16).
 - **Cryosleep** (96 BPM). A ship with everybody asleep: the hull, the air, two notes that answer themselves (00). A
   horn (05), a tracker whose ping comes closer (07), nothing at all (11), an animal in the next room and a counter that ticks (12), the airlock (15), a saxophone on the way
