@@ -221,7 +221,7 @@ Three more are in the spirit of the music for *Blade Runner* and *Alien*, withou
 - **Cryosleep** (96 BPM). A ship with everybody asleep: the hull, the air, two notes that answer themselves (00). A
   horn (05), a tracker whose ping comes closer (07), nothing at all (11), an animal in the next room and a counter that ticks (12), the airlock (15), a saxophone on the way
   home (16), and the ping once more (20). The chords are minor triads a third apart, so that no key holds them.
-- **Mystery** (110 BPM, D minor). A bull and a cow whale call in the deep (00), strings and a low sequence come up under them (01), and it stays
+- **Beast ASMR** (110 BPM, D minor). A bull and a cow whale call in the deep (00), strings and a low sequence come up under them (01), and it stays
   there: no tune. Something breathes next to your ear, with no echo and no hall (06), slow horns (10), under again (14), the breath and the whales'
   tune (16), the horns in F minor (20), and the deep (24). The breath is the [Breath](#saxophone-whales-and-rain) node.
 
