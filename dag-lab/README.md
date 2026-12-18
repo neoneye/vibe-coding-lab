@@ -243,7 +243,7 @@ Three more are in the spirit of the music for *Blade Runner* and *Alien*, withou
 - **Neon Rain** (68 BPM, B flat minor). Rain and thunder over a city (00), slow brass calls (02), a saxophone (04), the first chorus
   (06), a siren and no drums (08), the saxophone alone with the bass (10), the great chorus (12), a tone higher (14), and the rain again (16).
 - **Cold Sleep** (96 BPM). A ship with everybody asleep: the hull, the air, two notes that answer themselves (00). A
-  horn (05), a tracker whose ping comes closer (07), nothing at all (11), the engine wakes (12), the airlock (15), a saxophone on the way
+  horn (05), a tracker whose ping comes closer (07), nothing at all (11), an animal in the next room and a counter that ticks (12), the airlock (15), a saxophone on the way
   home (16), and the ping once more (20). The chords are minor triads a third apart, so that no key holds them.
 - **Leviathan** (110 BPM, D minor). A bull and a cow whale call in the deep (00). The saxophone answers them (06), drums
   arrive (08), the whales sing in tune with it (11), it goes under again (14), then a solo (18), everything in F minor (21), and the deep (26).
