@@ -208,7 +208,7 @@ the compressor's sidechain).
 Three more are songs of about four minutes, written for this page in the spirit of demoscene music. No tune or sample
 in them comes from a demo. All their sounds are computed by the nodes:
 
-- **Low Orbit** (125 BPM, C minor): fast arpeggios, plucked strings, a gliding two-voice lead, a soft filtered synth; the last choruses go up a tone.
+- **Monolith encounter** (125 BPM, C minor): fast arpeggios, plucked strings, a gliding two-voice lead, a soft filtered synth; the last choruses go up a tone.
 - **Demoparty invite** (128 BPM, G dorian): chopped ninth chords under a phaser, pushed down by the kick, and a lead that talks.
 - **Kilobyte Cathedral** (126 and 168 BPM, D minor): a chorale in 3/4 for organ and a choir of saws that sings vowels. Four
   bars of the waltz last as long as four bars of the breakbeat, so the same tune returns at both speeds; in the middle three
