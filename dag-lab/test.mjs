@@ -939,6 +939,23 @@ if (!w || !w[1]) {
             checks.push([`moved_parameter: ${[low, mid, high, hand, again].map((v) => v.toFixed(0)).join(", ")} Hz (want 220, 311, 440, 300, 220)`,
               Math.abs(low - 220) < 1 && Math.abs(mid - 311) < 6 && Math.abs(high - 440) < 1 && Math.abs(hand - 300) < 1 && Math.abs(again - 220) < 1]);
           }
+          // A song as a .wav file: once through, no second round, and it ends when the sound has died away.
+          {
+            const m = NODE("mod", 1, 0, 0, 8), o = OSC(2, 0, 1, 8), out = NODE("output", 3, 0, 2, 8);
+            o.moves = { level: [[0, 0, 0.5], [0, 60, 0]] };
+            const it = core.renderSong(instance, [m, o, out], SR), song = 64 * 6 * 2.5 / m.params.tempo;
+            let r = it.next(), steps = 0, last = 0, rising = true;
+            while (!r.done) { rising = rising && r.value >= last && r.value <= 1; last = r.value; steps++; r = it.next(); }
+            const { left, right, rate } = r.value, secs = left.length / rate, wav = core.encodeWav(left, right, rate), v = new DataView(wav.buffer);
+            const peakOf = (x, a, b) => { let p = 0; for (let i = Math.round(a * rate); i < Math.round(b * rate) && i < x.length; i++) p = Math.max(p, Math.abs(x[i])); return p; };
+            const head = String.fromCharCode(...wav.subarray(0, 4), ...wav.subarray(8, 16), ...wav.subarray(36, 40));
+            checks.push([`song_as_wav: ${secs.toFixed(2)} s for a song of ${song.toFixed(2)} s, ${steps} steps of progress to ${last.toFixed(2)}, starts at ${peakOf(left, 0, 1).toFixed(2)} and ends at ${peakOf(left, secs - 0.2, secs).toExponential(1)}`,
+              secs > song && secs < song + 1 && steps > 10 && rising && last > 0.9 && peakOf(left, 0, 1) > 0.1 && peakOf(right, 0, 1) > 0.1 && peakOf(left, secs - 0.2, secs) < 1e-4]);
+            checks.push([`song_as_wav: a file of ${wav.length} bytes, 16 bits, two channels at ${v.getUint32(24, true)} Hz`,
+              head === "RIFFWAVEfmt data" && wav.length === 44 + 4 * left.length && v.getUint32(4, true) === wav.length - 8 && v.getUint16(22, true) === 2 && v.getUint32(24, true) === SR && v.getUint16(34, true) === 16 && v.getUint32(40, true) === 4 * left.length
+              && v.getInt16(44 + 4 * 1000, true) === Math.round(32767 * left[1000]) && v.getInt16(46 + 4 * 1000, true) === Math.round(32767 * right[1000])]);
+            checks.push(["song_as_wav: a patch without a song says so", (() => { try { core.renderSong(instance, [o, out], SR).next(); return false; } catch (e) { return /no song/.test(e.message); } })()]);
+          }
           // A .mod made here: one looped triangle wave of 32 samples, C-2 (period 428) on row 0 and C-3 (214) on row 8, then C00.
           const mod = new Uint8Array(1084 + 1024 + 64), put = (at, ...v) => mod.set(v, at);
           mod.set(Buffer.from("test song"), 0);

@@ -6553,7 +6553,71 @@ ride(room, { pan3: `10=-0.95 10.5=0.95 11=-0.95 ${zig(11, 16, 1, -0.8, 0.8)} ${z
             return r;
         }
     }
-    globalThis.SynthCore = { NODE_TYPES, movable, cleanMoves, encodeMoves, shiftMoves, MATH_OPS, QUANT_SCALES, NOTE_NAMES, DELAY_SYNC, SLOG_STEPS, slogToSlider, slogFromSlider, log0ToSlider, log0FromSlider, GRID, MAX_NODES, makeNode, nodeLabel, LOOPS, encodeLoops, DRUM_VOICES, DRUM_PRESETS, drumStep, setDrumStep, drumPresetParams, drumPresetPick, drumPresetGroups, drumPresetEdited, drumPresetName, drumPresetMenu, drumCellNext, drumGridColumn, drumGridBands, SEQ_PRESETS, seqPresetParams, seqPresetPick, seqPresetGroups, seqPresetEdited, seqPresetName, seqPresetMenu, seqCellLit, seqGridClick, seqFlagToggle, resolveGraph, SPEECH, BEAT_RATES, encodeGraph, slotAccepts, engineOut, TRACKS, NOTE_OFF, ROW_CHOICES, MAX_PATTERNS, MAX_ORDER, MAX_SAMPLE, FX_HELP, newPattern, newSong, clonePattern, cloneSong, getCell, setCell, resizePattern, noteText, cellText, typeDigit, clearField, shiftTrack, encodeSong, encodeBank, songToJson, songFromJson, newSample, withPcm, parseMod, modFilePatch, PROJECTS, serializePatch, KEYMAP, BASE_NOTE, noteForCode, stepOctave, pianoCLabel, HeldKeys, keysVelocity, loopPickParams, loopGroups, remapPicksForDuplicate, loadPatch, demoPatch, SynthTests, EngineDriver };
+    // ---- a song as a sound file
+    // The patch as it is written to a file: the song runs once from the top, and then comes one more position in which every
+    // track lets go, slow enough for the echoes and the reverb to end in. `tail` is that position, -1 if the song is full.
+    function exportPatch(nodes) {
+        const m = nodes.find((n) => n.type === 'mod');
+        if (!m) return null;
+        const song = { ...m.song, patterns: m.song.patterns.slice(), order: m.song.order.slice() };
+        let tail = -1;
+        if (song.patterns.length < MAX_PATTERNS && song.order.length < MAX_ORDER) {
+            const p = newPattern(64);
+            for (let t = 0; t < TRACKS; t++) setCell(p, 0, t, [NOTE_OFF, 0, 0, t ? 0 : 15, t ? 0 : 31]);
+            tail = song.order.length;
+            song.order.push(song.patterns.length);
+            song.patterns.push(p);
+        }
+        const mod = { ...m, params: { ...m.params, run: 1, loop: 0 }, song };
+        return { nodes: nodes.map((n) => (n === m ? mod : n)), mod, tail };
+    }
+    // Plays the song of a patch through an engine of its own, as fast as it goes. A generator: it yields how far it is (0 to 1)
+    // about six times a second of sound, and returns {left, right, rate}. The end is where the sound has died away, at most
+    // 12 seconds after the last row.
+    function* renderSong(instance, nodes, rate = 48000) {
+        const x = exportPatch(nodes);
+        if (!x) throw new Error('There is no song in this patch');
+        const m = x.mod, d = new EngineDriver(instance, rate), B = 128, L = [], R = [];
+        d.handle({ t: 'loops', buf: encodeLoops(LOOPS) });
+        d.handle({ t: 'graph', buf: encodeGraph(x.nodes, resolveGraph(x.nodes), null) });
+        d.handle({ t: 'song', id: m.id, buf: encodeSong(m.song) });
+        d.handle({ t: 'bank', id: m.id, buf: encodeBank(m.song) });
+        d.handle({ t: 'watch', id: m.id });
+        d.handle({ t: 'moves', ...encodeMoves(x.nodes) });
+        const count = m.song.order.length - (x.tail >= 0 ? 1 : 0);
+        let at = 0, quiet = 0, after = 0;
+        while (L.length * B < 3600 * rate) {
+            const l = d.render(B, null), r = d.right, o = d.pos >> 8;
+            if (o < at) break; // round again: this block is the top of the song
+            at = o;
+            L.push(l);
+            R.push(r);
+            if (o === x.tail) {
+                let peak = 0;
+                for (let i = 0; i < B; i++) peak = Math.max(peak, Math.abs(l[i]), Math.abs(r[i]));
+                quiet = peak < 1e-4 ? quiet + B : 0;
+                after += B;
+                if (quiet >= rate / 4 || after >= 12 * rate) break;
+            } else if (L.length % 64 === 0) yield Math.min(1, (o + (d.pos & 255) / m.song.patterns[m.song.order[o]].rows) / count);
+        }
+        const n = L.length * B, left = new Float32Array(n), right = new Float32Array(n);
+        L.forEach((b, i) => { left.set(b, i * B); right.set(R[i], i * B); });
+        // what still sounds at the cut is faded out
+        const fade = Math.min(n, Math.round(0.05 * rate));
+        if (!quiet) for (let i = 0; i < fade; i++) { left[n - 1 - i] *= i / fade; right[n - 1 - i] *= i / fade; }
+        return { left, right, rate };
+    }
+    // A .wav file of 16 bits, two channels.
+    function encodeWav(left, right, rate) {
+        const n = left.length, out = new Uint8Array(44 + 4 * n), v = new DataView(out.buffer);
+        const text = (at, t) => { for (let i = 0; i < t.length; i++) out[at + i] = t.charCodeAt(i); };
+        text(0, 'RIFF'); v.setUint32(4, 36 + 4 * n, true); text(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true);
+        v.setUint32(24, rate, true); v.setUint32(28, 4 * rate, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true); text(36, 'data'); v.setUint32(40, 4 * n, true);
+        const pcm = (x) => Math.round(32767 * Math.max(-1, Math.min(1, x)));
+        for (let i = 0; i < n; i++) { v.setInt16(44 + 4 * i, pcm(left[i]), true); v.setInt16(46 + 4 * i, pcm(right[i]), true); }
+        return out;
+    }
+    globalThis.SynthCore = { exportPatch, renderSong, encodeWav, NODE_TYPES, movable, cleanMoves, encodeMoves, shiftMoves, MATH_OPS, QUANT_SCALES, NOTE_NAMES, DELAY_SYNC, SLOG_STEPS, slogToSlider, slogFromSlider, log0ToSlider, log0FromSlider, GRID, MAX_NODES, makeNode, nodeLabel, LOOPS, encodeLoops, DRUM_VOICES, DRUM_PRESETS, drumStep, setDrumStep, drumPresetParams, drumPresetPick, drumPresetGroups, drumPresetEdited, drumPresetName, drumPresetMenu, drumCellNext, drumGridColumn, drumGridBands, SEQ_PRESETS, seqPresetParams, seqPresetPick, seqPresetGroups, seqPresetEdited, seqPresetName, seqPresetMenu, seqCellLit, seqGridClick, seqFlagToggle, resolveGraph, SPEECH, BEAT_RATES, encodeGraph, slotAccepts, engineOut, TRACKS, NOTE_OFF, ROW_CHOICES, MAX_PATTERNS, MAX_ORDER, MAX_SAMPLE, FX_HELP, newPattern, newSong, clonePattern, cloneSong, getCell, setCell, resizePattern, noteText, cellText, typeDigit, clearField, shiftTrack, encodeSong, encodeBank, songToJson, songFromJson, newSample, withPcm, parseMod, modFilePatch, PROJECTS, serializePatch, KEYMAP, BASE_NOTE, noteForCode, stepOctave, pianoCLabel, HeldKeys, keysVelocity, loopPickParams, loopGroups, remapPicksForDuplicate, loadPatch, demoPatch, SynthTests, EngineDriver };
 })();
 </script>
 
@@ -8172,7 +8236,7 @@ ride(room, { pan3: `10=-0.95 10.5=0.95 11=-0.95 ${zig(11, 16, 1, -0.8, 0.8)} ${z
         return SynthCore.PROJECTS.map(p => ({ label: p.name, action: () => openProject(p) })).concat([
             { label: 'Open a file (.json, .mod)…', action: () => { modTarget = null; document.getElementById('file-open').click(); }, rule: true },
             { label: 'Save to a file', action: savePatchFile },
-        ]);
+        ]).concat(nodes.some(n => n.type === 'mod') ? [{ label: 'Save the song as sound (.wav)', action: saveSongWav }] : []);
     }
     function savePatchFile() {
         const a = document.createElement('a');
@@ -8180,6 +8244,34 @@ ride(room, { pan3: `10=-0.95 10.5=0.95 11=-0.95 ${zig(11, 16, 1, -0.8, 0.8)} ${z
         a.download = 'dag-lab-patch.json';
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    }
+    // The song as a .wav file: played through a second engine, a slice at a time so that the page stays alive.
+    let wavBusy = false;
+    async function saveSongWav() {
+        if (wavBusy) return;
+        wavBusy = true;
+        const say = (text) => { showStatus(text); return new Promise((r) => setTimeout(r)); };
+        try {
+            const mod = nodes.find(n => n.type === 'mod'), name = (mod.name || 'dag-lab-song').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'dag-lab-song';
+            await say('Writing the song to a file…');
+            const b64 = globalThis.SYNTH_WASM_BASE64;
+            if (!b64) throw new Error('the synth engine is not embedded in this page');
+            const { instance } = await WebAssembly.instantiate(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), {});
+            const it = SynthCore.renderSong(instance, nodesToSave(), 48000);
+            let r = it.next();
+            while (!r.done) {
+                await say(`Writing the song to a file: ${Math.floor(100 * r.value)}%`);
+                const t = performance.now();
+                do r = it.next(); while (!r.done && performance.now() - t < 50);
+            }
+            const { left, right, rate } = r.value, secs = Math.round(left.length / rate), a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob([SynthCore.encodeWav(left, right, rate)], { type: 'audio/wav' }));
+            a.download = name + '.wav';
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+            showStatus(`Saved ${name}.wav, ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`);
+        } catch (e) { showStatus(`No .wav file: ${(e && e.message) || e}`); }
+        wavBusy = false;
     }
     // A .json patch or a .mod song (told apart by its first character). A file that is neither changes nothing.
     async function openPatchFile(file) {

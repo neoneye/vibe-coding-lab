@@ -92,7 +92,7 @@ Microphone that is off) are drawn dimmed and not computed.
 The demo patch has two columns: an 8-voice Keyboard into an oscillator and an envelope, through amp, filter
 and reverb; and the Microphone (off) through compressor, filter and reverb. **Projects ▾** in the toolbar brings it
 back ("Keyboard and microphone"), opens the nineteen tracker projects, opens a patch or a .mod file, and saves the patch
-to a file. It asks first when the current patch has been changed.
+to a file. It asks first when the current patch has been changed. With a song in the patch it also saves the song as sound.
 
 ## Polyphony
 
@@ -312,6 +312,12 @@ is written into the song at the playing row and turns by itself from then on.
 
 The song and its samples are saved with the patch. A browser keeps only a few MB, so a patch with long samples may
 not fit; the toolbar then says so, and Save to a file still works.
+
+**Projects ▾, Save the song as sound (.wav)** writes the song to a sound file: 16 bits, stereo, 48 kHz. The song is played
+once from the top through a second engine, as fast as the computer goes (a few times faster than listening), while the
+toolbar counts the percent; what you are hearing meanwhile is left alone. Every track lets go after the last row, and the
+file ends when the echoes and the reverb have died away, at most 12 seconds later. The song plays as the knobs stand and
+as the song moves them, with Repeat on Song, and a Microphone is silent in it.
 
 ## Voices in one node
 
