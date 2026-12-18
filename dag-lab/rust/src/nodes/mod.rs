@@ -1,6 +1,7 @@
 pub mod abyss;
 pub mod adsr;
 pub mod amp;
+pub mod breath;
 pub mod analog;
 pub mod chordsaw;
 pub mod compressor;
@@ -111,6 +112,7 @@ pub const TYPE_SANDSTORM: u32 = 49;
 pub const TYPE_PIANO: u32 = 50;
 pub const TYPE_GUITAR: u32 = 51;
 pub const TYPE_GUITAR_AMP: u32 = 52;
+pub const TYPE_BREATH: u32 = 53;
 #[cfg(test)]
 pub const TYPE_TEST: u32 = 99;
 
@@ -170,6 +172,7 @@ pub fn make_node(type_code: u32, sr: f32, voice: usize) -> Option<(Box<dyn Dsp>,
         TYPE_SANDSTORM => Some((Box::new(sandstorm::Sandstorm::new(sr)), 3, 4)),
         TYPE_PIANO => Some((Box::new(piano::Piano::new(sr)), 1, 4)),
         TYPE_GUITAR => Some((Box::new(guitar::Guitar::new(sr)), 1, 4)),
+        TYPE_BREATH => Some((Box::new(breath::Breath::new(sr)), 1, 4)),
         TYPE_GUITAR_AMP => Some((Box::new(guitaramp::GuitarAmp::new(sr)), 1, 1)),
         // Desk plays on the speakers itself: the engine sums its two outputs, left and right.
         TYPE_DESK => Some((Box::new(desk::Desk::new(sr)), 2, 2 * desk::CHANNELS)),

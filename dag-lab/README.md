@@ -72,6 +72,7 @@ moved apart and back.
 | Squash | Audio (mono or stereo) | A Stereo, B Mono | amount, up, down, time, gain of three bands and where they split, width, level |
 | Sandstorm | Note | A Stereo, B Mono | detune, side saws, width, octave above, cutoff, resonance, envelope to cutoff and its decay, Control to cutoff, drive, glide, attack, decay, sustain, release, level |
 | Piano | Note | A Audio | decay, brightness, touch, stiff strings, two strings apart, hammer knock, Control to brightness, release, level |
+| Breath | Note | A Audio | size, air, throat, rattle and its rate, chest, attack, release, level; a note is one breath, Control 80 and above draws it in |
 | Guitar | Note | A Audio | chord (one string, fifth, fifth + octave, octave, fourth + octave), decay, brightness, pick, pick position, pickup, palm mute, Control to palm mute, vibrato with its rate and wait, slide in from below and its time, strum, strings apart, release, level |
 | Guitar Amp | Audio | A Audio | gain (0-60 dB), tight (low cut before the valves), bass, middle, treble, presence, cabinet, level |
 | Sweep | Audio (mono or stereo), Position mod | A Stereo, B Mono | one knob from low-pass over open to high-pass, resonance, mod depth, level |
@@ -220,9 +221,9 @@ Three more are in the spirit of the music for *Blade Runner* and *Alien*, withou
 - **Cryosleep** (96 BPM). A ship with everybody asleep: the hull, the air, two notes that answer themselves (00). A
   horn (05), a tracker whose ping comes closer (07), nothing at all (11), an animal in the next room and a counter that ticks (12), the airlock (15), a saxophone on the way
   home (16), and the ping once more (20). The chords are minor triads a third apart, so that no key holds them.
-- **Leviathan** (110 BPM, D minor). A bull and a cow whale call in the deep (00), strings and a low sequence come up under them (01), and it stays
-  there: no tune and no saxophone. A beacon, a bell far off (06), slow horns (10), under again (14), the beacon and the whales' tune (16), the horns in
-  F minor (20), and the deep (24).
+- **Mystery** (110 BPM, D minor). A bull and a cow whale call in the deep (00), strings and a low sequence come up under them (01), and it stays
+  there: no tune. Something breathes next to your ear, with no echo and no hall (06), slow horns (10), under again (14), the breath and the whales'
+  tune (16), the horns in F minor (20), and the deep (24). The breath is the [Breath](#saxophone-whales-and-rain) node.
 
 Three have a singer, a robot made of [Speech and a Vocoder](#a-robot-that-sings). They are today's kind of electronic music
 rather than the Amiga's: 16 tracks, about 90 nodes each, drums with effects of their own, and about 450 moving knobs between them:
@@ -347,6 +348,9 @@ Four nodes make drum sounds and bend them out of shape. They take any other soun
 - **Whale** sings one slow call per note and slides through the pitch that is written. Moan is low and level, Cry rises, Whoop goes up
   fast, Yodel jumps between two registers, and Creak falls apart into single clicks. Size and Throat set the body, Wander makes every call
   a little different, and Second voice adds another pitch from the same throat.
+- **Breath** is something alive that breathes close to the microphone. A note is one breath, as long as the note; effect 8 says which way:
+  800 breathes out (lower, falling), 8FF draws it in (higher, thinner). Low notes and Size make a larger creature, Rattle is a purr in the
+  throat that also knocks in the Chest, Air is the hiss. Keep it out of echoes and halls if it is to sound near.
 - **Rain** needs no input: a far hiss, single drops that ring, gusts of wind. A gate or a note is lightning, and the thunder follows.
 - **Abyss** is a reverb as large as an ocean, up to a minute long. Shimmer sends the tail round once more at another
   pitch, Water holds low notes back longer than high ones, as under ice, so a click becomes a falling chirp, Drift keeps
