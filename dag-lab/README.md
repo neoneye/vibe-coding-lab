@@ -72,6 +72,8 @@ moved apart and back.
 | Squash | Audio (mono or stereo) | A Stereo, B Mono | amount, up, down, time, gain of three bands and where they split, width, level |
 | Sandstorm | Note | A Stereo, B Mono | detune, side saws, width, octave above, cutoff, resonance, envelope to cutoff and its decay, Control to cutoff, drive, glide, attack, decay, sustain, release, level |
 | Piano | Note | A Audio | decay, brightness, touch, stiff strings, two strings apart, hammer knock, Control to brightness, release, level |
+| Guitar | Note | A Audio | chord (one string, fifth, fifth + octave, octave, fourth + octave), decay, brightness, pick, pick position, pickup, palm mute, Control to palm mute, vibrato with its rate and wait, slide in from below and its time, strum, strings apart, release, level |
+| Guitar Amp | Audio | A Audio | gain (0-60 dB), tight (low cut before the valves), bass, middle, treble, presence, cabinet, level |
 | Sweep | Audio (mono or stereo), Position mod | A Stereo, B Mono | one knob from low-pass over open to high-pass, resonance, mod depth, level |
 | Desk | Audio 1-8 (mono or stereo) | - | level and pan 1-8, glue, width, volume; heard like an Output, in stereo |
 | Output | Audio | - | volume; several Outputs are summed |
@@ -93,7 +95,7 @@ Microphone that is off) are drawn dimmed and not computed.
 
 The demo patch has two columns: an 8-voice Keyboard into an oscillator and an envelope, through amp, filter
 and reverb; and the Microphone (off) through compressor, filter and reverb. **Projects ▾** in the toolbar brings it
-back ("Keyboard and microphone"), opens the twelve tracker projects, opens a patch or a .mod file, and saves the patch
+back ("Keyboard and microphone"), opens the thirteen tracker projects, opens a patch or a .mod file, and saves the patch
 to a file. It asks first when the current patch has been changed. With a song in the patch it also saves the song as sound.
 
 ## Polyphony
@@ -235,6 +237,13 @@ rather than the Amiga's: 16 tracks, about 90 nodes each, drums with effects of t
   verse (04), a slow half-time beat (08), the drop (16), the chorus in F major (24), a tale about one grain without drums (28), and the chorus with words
   (34), then a tone higher (38).
 
+One is for the [Guitar and the Guitar Amp](#modern-synth-parts), in the spirit of the menu music of early-nineties racing games on the Amiga,
+which played guitar samples; here the guitars are made, not sampled:
+
+- **Pit lane** (140 BPM, E minor, 25 positions, under three minutes). Two rhythm guitars play one riff left and right, palm-muted between
+  the accents, over bass and drums; a lead guitar sings over them and a second one joins it a third higher. A clean guitar alone (00), the
+  riff (04), the lead (06), the chorus (08), again (10), the solo at half speed (14), a rest (16), the chorus twice (18), the riff (22).
+
 The last two are for working to. Each holds one mood for seven or eight minutes, changes slowly, has no singer and nothing that asks
 to be listened to, and is dense enough to cover what goes on around you. They use the [Piano and Sandstorm](#modern-synth-parts) nodes:
 
@@ -361,6 +370,14 @@ Rain and Abyss are stereo, like the nodes below.
   pads. Warp bends the wave, syncs it, mirrors it or adds FM.
 - **Grains** cuts the last few seconds into short pieces and plays them again, higher, backwards or scattered. A note on its second input freezes it.
 - **Pump** turns the sound down on every beat and lets it back in, as if a kick pushed it away. With a trigger it follows that instead.
+- **Guitar** is up to three steel strings, picked together as a power chord (Chord). Each string is a delay line one period long with a
+  low-pass that follows the note. The pitch is followed while the note rings, so effect 3 in a track slides or hammers on without picking
+  again. Effect 8 (Control) is the hand on the bridge: 8D0 gives a short, dull, palm-muted note, 800 an open one. Vibrato comes in after a
+  note has been held a while; Slide in starts a note from below. It has no amplifier of its own.
+- **Guitar Amp** goes below a Guitar. Tight thins the lows before two valve stages (Gain, four times oversampled), then bass, middle and
+  treble, then a speaker in a box, which takes away what fizzes above 5 kHz (Cabinet at 0 leaves it out). About 8 dB of gain is clean, 35 is
+  a rhythm sound, 45 a lead. For a wide rhythm sound give two tracks the same riff, each its own Guitar and Guitar Amp set a little
+  differently, and pan them left and right in a Space.
 - **Squash** compresses three bands downwards and upwards at once, which brings out everything that is quiet.
 - **Sweep** is the DJ's filter knob: the middle is open, left takes the highs away, right the lows.
 - **Sandstorm** is the lead of the trance records around 2000: seven saws a little out of tune with one another, each running freely, with

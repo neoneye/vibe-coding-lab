@@ -15,6 +15,8 @@ pub mod filter;
 pub mod fm;
 pub mod glitch;
 pub mod grains;
+pub mod guitar;
+pub mod guitaramp;
 pub mod keyboard;
 pub mod math;
 pub mod mic;
@@ -107,6 +109,8 @@ pub const TYPE_SQUASH: u32 = 47;
 pub const TYPE_SWEEP: u32 = 48;
 pub const TYPE_SANDSTORM: u32 = 49;
 pub const TYPE_PIANO: u32 = 50;
+pub const TYPE_GUITAR: u32 = 51;
+pub const TYPE_GUITAR_AMP: u32 = 52;
 #[cfg(test)]
 pub const TYPE_TEST: u32 = 99;
 
@@ -165,6 +169,8 @@ pub fn make_node(type_code: u32, sr: f32, voice: usize) -> Option<(Box<dyn Dsp>,
         TYPE_SWEEP => Some((Box::new(sweep::Sweep::new(sr)), 3, 3)),
         TYPE_SANDSTORM => Some((Box::new(sandstorm::Sandstorm::new(sr)), 3, 4)),
         TYPE_PIANO => Some((Box::new(piano::Piano::new(sr)), 1, 4)),
+        TYPE_GUITAR => Some((Box::new(guitar::Guitar::new(sr)), 1, 4)),
+        TYPE_GUITAR_AMP => Some((Box::new(guitaramp::GuitarAmp::new(sr)), 1, 1)),
         // Desk plays on the speakers itself: the engine sums its two outputs, left and right.
         TYPE_DESK => Some((Box::new(desk::Desk::new(sr)), 2, 2 * desk::CHANNELS)),
         #[cfg(test)]
