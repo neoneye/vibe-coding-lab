@@ -241,7 +241,7 @@ rather than the Amiga's: 16 tracks, about 90 nodes each, drums with effects of t
 One is for the [Guitar and the Guitar Amp](#modern-synth-parts), in the spirit of the menu music of early-nineties racing games on the Amiga,
 which played guitar samples; here the guitars are made, not sampled:
 
-- **Pit lane** (140 BPM, E minor, 25 positions, under three minutes). Two rhythm guitars play one riff left and right, palm-muted between
+- **Crappy Cars** (140 BPM, E minor, 25 positions, under three minutes). Two rhythm guitars play one riff left and right, palm-muted between
   the accents, over bass and drums; a lead guitar sings over them and a second one joins it a third higher. A clean guitar alone (00), the
   riff (04), the lead (06), the chorus (08), again (10), the solo at half speed (14), a rest (16), the chorus twice (18), the riff (22).
 
