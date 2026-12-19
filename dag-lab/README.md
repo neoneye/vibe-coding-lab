@@ -96,7 +96,7 @@ Microphone that is off) are drawn dimmed and not computed.
 
 The demo patch has two columns: an 8-voice Keyboard into an oscillator and an envelope, through amp, filter
 and reverb; and the Microphone (off) through compressor, filter and reverb. **Projects ▾** in the toolbar brings it
-back ("Keyboard and microphone"), opens the thirteen tracker projects, opens a patch or a .mod file, and saves the patch
+back ("Keyboard and microphone"), opens the fourteen tracker projects, opens a patch or a .mod file, and saves the patch
 to a file. It asks first when the current patch has been changed. With a song in the patch it also saves the song as sound.
 
 ## Polyphony
@@ -245,6 +245,15 @@ One is after the eurodance and trance singles of the late nineties, with a tune 
   that are stabbed and pumped, a piano that plays the chords one note at a time, and a lead of few notes with a dotted echo through a ringing
   low-pass. The piano alone (00), she sings no words, one long note a bar (02), drums and bass and he sings (06), the lead (08), a breakdown
   without drums (12) that ends in a snare roll (17), everything (18), the way out (24).
+
+One is an instrumental after three cuts from a song the owner had made elsewhere: what the synths do in those cuts, done with these nodes
+(the cuts were measured, sixteenth by sixteenth: the tempo, the chords, which sixteenths sound, how the lead moves):
+
+- **Ole på vej** (140 BPM, E minor, 25 positions, under three minutes). Four bars go round: E minor, C, B, and in the fourth bar B steps
+  down through A to G. Every chord is struck on every sixteenth and ducked by the kick, which gives the gated chord of the cuts; the bass
+  plays the three sixteenths after every kick; a lead holds one note a bar and falls from it, by the voice's Glide. A pulse of the root in
+  two octaves alone, behind a low-pass that opens (00), the drop (04), a brighter turn through G (06), the lead (08), a breakdown with
+  the lead over a held bass (12), a snare roll (15), everything (16), the way out (22).
 
 The last two are for working to. Each holds one mood for seven or eight minutes, changes slowly, has no singer and nothing that asks
 to be listened to, and is dense enough to cover what goes on around you. They use the [Piano and Sandstorm](#modern-synth-parts) nodes:
