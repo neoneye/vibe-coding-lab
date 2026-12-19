@@ -84,6 +84,7 @@ nav [aria-selected=true]:after{content:"";position:absolute;bottom:-1px;height:3
 #caption{display:flex;align-items:center;justify-content:space-between;border-top:1px solid #e6eaf1;margin-top:18px;padding-top:15px;gap:12px;font-size:13px;color:var(--muted)}
 #caption button,#caption select{font-size:13px}
 #caption select{padding:4px 8px}
+.checks{display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap;justify-content:flex-end}
 .check{display:flex;align-items:center;gap:7px;white-space:nowrap}
 input[type=checkbox]{margin:0;width:16px;height:16px;flex-shrink:0}
 aside{background:#f8faff;border-left:1px solid var(--line);padding:29px 26px 18px;font-variant-numeric:tabular-nums}
@@ -288,7 +289,7 @@ dialog ul{padding-left:20px;margin:4px 0 12px}
   <div><dt>Survival curve</dt><dd>The share of a group that is still alive at each age.</dd></div>
   <div><dt>Hazard</dt><dd>How risky this moment is for those still alive: the share of survivors lost per month.</dd></div>
   <div><dt>Censored</dt><dd>Lost from view before anything happened to it. We know it lived at least that long, and nothing more.</dd></div>
-  <div><dt>Hazard ratio</dt><dd>How many times higher or lower one group’s hazard is than another’s.</dd></div>
+  <div><dt>Hazard ratio</dt><dd>How many times higher or lower one group’s hazard is than another’s. It compares rates. The chance of dying within a year, or within ten, is not multiplied by the same number.</dd></div>
   <div><dt>Decision model</dt><dd>A model that writes no text. It is given a situation and a set of questions, and answers each with a fixed kind of value: the probability of a yes, a pick from a list, or a score. Jev, released by TypeSafe AI in September 2026, is one. Typical jobs are judging, routing and gatekeeping.</dd></div>
   <div><dt>LoRA and weight editing</dt><dd>Two ways to change a model without training it again. A LoRA is a small add-on file that shifts the model’s behaviour when loaded with it. Weight editing changes chosen numbers inside the model itself, to alter one fact or remove one behaviour.</dd></div>
   <div><dt>Local model</dt><dd>A model small enough to run on a personal computer. Whoever has the file can run it, with no company in between and no connection to anything.</dd></div>
@@ -532,13 +533,24 @@ function observations(){
  return rows;
 }
 const cohort=observations();
+// What the simulated group was drawn from: the chance that outcome i has not happened by month t.
+const weib=(x,k,scale)=>x>0?(x/scale)**k:0;
+const drawn=[t=>Math.exp(-weib(t,1.35,126)),t=>Math.exp(-weib(t,1.35,126)-weib(t-3,1.65,34)),t=>Math.exp(-weib(t-3,.78,20))];
+// The rate an endless group would show in months a+1 to b: events over system-months, counted as in rates().
+function trueRate(i,a,b){
+ let exposure=0;
+ for(let m=a;m<b;m++)exposure+=drawn[i](m);
+ return 100*(drawn[i](a)-drawn[i](b))/exposure;
+}
 function kmEstimate(rows){
- let s=1,n=rows.length;
+ let s=1,n=rows.length,v=0; // v is Greenwood's running sum for the variance
  return Array.from({length:end+1},(_,t)=>{
    const at=rows.filter(r=>r.t===t),d=at.reduce((a,r)=>a+r.event,0);
    const before=s;
-   if(n)s*=1-d/n;
-   const step={t,n,d,c:at.length-d,s,before};
+   if(n){s*=1-d/n;if(d<n)v+=d/(n*(n-d))}
+   // A 95% band worked out on the log(−log) scale, which keeps it between 0 and 1.
+   const w=s>0&&s<1?Math.exp(1.96*Math.sqrt(v)/-Math.log(s)):1;
+   const step={t,n,d,c:at.length-d,s,before,lo:s**w,hi:s**(1/w)};
    n-=at.length;
    return step;
  });
@@ -554,8 +566,8 @@ function rates(rows,width){
  }
  return bins;
 }
-const initial=()=>({mode:'km',t:24,marks:false,width:6,selected:1,hiddenCopies:5,profile:[true,true,true,true],shock:18,share:40,pact:1,reach:90,moves:30,mirrors:2,feasible:70,exact:false,
- scenario:0,resist:50,clones:1,removes:20,sabotage:100,risk:false});
+const initial=()=>({mode:'km',t:24,marks:false,width:6,selected:1,hiddenCopies:5,profile:[true,true,true,true],shock:18,share:40,pact:1,reach:90,moves:30,mirrors:2,feasible:70,exact:false,together:0,
+ scenario:0,resist:50,clones:1,removes:20,sabotage:100,floor:0,risk:false,bands:false,truth:false});
 let state=initial();
 const pct=(x,d=0)=>(100*x).toFixed(d)+'%';
 const months=m=>m+(m===1?' month':' months');
@@ -581,24 +593,28 @@ const rateView=()=>is('haz')||is('agent')&&state.risk;
 // All three releases start with the same provider archive. Independent mirrors
 // are complete copies. A surviving recipe supports an equivalent model only.
 function recovery(t){
- const provider=Math.exp(-.025*t);
- const copies=state.mirrors ? 1-(1-provider)**(state.mirrors+1) : provider;
+ const c=state.together/100; // the share of an archive's losses that hit every archive at once
+ const provider=Math.exp(-.025*t),shared=Math.exp(-.025*c*t),own=Math.exp(-.025*(1-c)*t);
+ const copies=state.mirrors ? shared*(1-(1-own)**(state.mirrors+1)) : provider;
+ const separate=1-(1-provider)**(state.mirrors+1);
  const rebuild=state.exact?0:state.feasible/100*Math.exp(-.01*t);
- return {provider,copies,rebuild,equivalent:copies+(1-copies)*rebuild};
+ return {provider,shared,own,copies,separate,rebuild,equivalent:copies+(1-copies)*rebuild};
 }
 // A toy model of an AI that acts on its own survival. Every system faces the same
 // outside pressure H0 per month. The agent blunts it (resist), shrinks what is left
 // year by year (removes), spreads over copies that fail separately (clones), and
 // adds to its rivals' pressure for as long as any copy of it runs (sabotage).
+// A share of the pressure (floor) is out of its reach: neither resisting nor removing touches it.
+const small=x=>pct(x,x<.0995?1:0); // shares under 10% keep a decimal, so a small one never reads as 0%
 function half(f){
  for(let t=1;t<=6000;t++)if(f(t)<=.5)return t;
  return -1;
 }
 function agentModel(){
- const r=state.resist/100,k=state.sabotage/100,n=state.clones+1;
+ const r=state.resist/100,k=state.sabotage/100,n=state.clones+1,f=state.floor/100;
  const decay=state.removes?-Math.log(1-state.removes/100)/12:0;
- const rate=t=>H0*(1-r)*Math.exp(-decay*t);
- const total=t=>H0*(1-r)*(decay?(1-Math.exp(-decay*t))/decay:t);
+ const rate=t=>H0*(f+(1-f)*(1-r)*Math.exp(-decay*t));
+ const total=t=>H0*(f*t+(1-f)*(1-r)*(decay?(1-Math.exp(-decay*t))/decay:t));
  const one=t=>Math.exp(-total(t));
  const self=t=>1-(1-one(t))**n;
  const selfRate=t=>{
@@ -606,16 +622,27 @@ function agentModel(){
    return n*(1-p)**(n-1)*p*rate(t)/self(t);
  };
  const ordinary=t=>Math.exp(-H0*t);
- const rivals=[1];
- let sum=0;
+ // A rival is sabotaged for as long as its saboteur runs, and left alone after. The line is the average
+ // over the moment the saboteur is shut down: 'freed' collects the saboteurs already gone, each weighted
+ // by the sabotage its rivals went through first. 'watched' is the share of surviving rivals whose
+ // saboteur is still running, which sets the rate at which rivals are lost in that month.
+ const rivals=[1],watched=[1];
+ let freed=0;
  for(let m=0;m<end;m++){
-   for(let i=0;i<20;i++)sum+=H0*(1+k*self(m+(i+.5)/20))/20;
-   rivals.push(Math.exp(-sum));
+   for(let i=0;i<20;i++){
+     const a=m+i/20,b=a+.05;
+     freed+=(self(a)-self(b))*Math.exp(-H0*k*(a+b)/2);
+   }
+   const still=self(m+1)*Math.exp(-H0*k*(m+1));
+   rivals.push(ordinary(m+1)*(freed+still));
+   watched.push(still/(freed+still));
  }
- const life=decay?H0*(1-r)/decay:Infinity;
- const perCopy=r===1?1:Math.exp(-life);
- return {n,k,life,perCopy,forever:1-(1-perCopy)**n,ordinary,self,rivals,
-   risk:[()=>100*H0,t=>100*selfRate(t),t=>100*H0*(1+k*self(t))],
+ // All the risk one copy will ever face. It is finite only if the risk keeps shrinking and none of it is out of reach.
+ const lifeOf=out=>decay&&!out?H0*(1-r)/decay:Infinity;
+ const foreverOf=out=>1-(1-(r===1&&!out?1:Math.exp(-lifeOf(out))))**n;
+ const life=lifeOf(f),perCopy=r===1&&!f?1:Math.exp(-life);
+ return {n,k,life,perCopy,forever:foreverOf(f),unlimited:foreverOf(0),ordinary,self,rivals,
+   risk:[()=>100*H0,t=>100*selfRate(t),t=>100*H0*(1+k*watched[t])],
    half:[half(ordinary),half(self),rivals.findIndex(v=>v<=.5)]};
 }
 function series(){
@@ -628,9 +655,9 @@ function series(){
      {name:'Weights + data',color:colors[1],values:rows.map(r=>r.equivalent),dash:true}
    ];
  }
- if(is('km'))return estimates.map((steps,i)=>({name:labels[i],color:colors[i],values:steps.map(r=>r.s),note:defs[i]}));
+ if(is('km'))return estimates.map((steps,i)=>({name:labels[i],color:colors[i],values:steps.map(r=>r.s),note:defs[i]+(state.bands?' Likely between '+pct(steps[t].lo)+' and '+pct(steps[t].hi)+'.':'')}));
  if(is('haz'))return cohort.map((rows,i)=>{
-   const bins=rates(rows,state.width),bin=bins[Math.max(0,Math.ceil(t/state.width)-1)];
+   const bins=rates(rows,state.width).map(v=>({...v,truth:trueRate(i,v.a,v.b)})),bin=bins[Math.max(0,Math.ceil(t/state.width)-1)];
    return {name:losses[i],color:colors[i],bins,bin,note:'Per 100 still alive, each month. '+bin.events+' events in '+bin.exposure+' system-months.'};
  });
  if(is('cox'))return [
@@ -643,10 +670,10 @@ function series(){
    const notes=state.risk?[
      'The same every month. Nothing it does changes it.',
      !acts?'The same as an ordinary AI.':state.clones||state.removes?'Changes as copies spread and threats go.':'Lower, but the same every month.',
-     m.k?'Raised for as long as the saboteur is running.':'Left alone.'
+     m.k?'Raised while a rival’s saboteur is still running.':'Left alone.'
    ]:[
      'Does nothing to protect itself.',
-     !acts?'Behaves like an ordinary AI.':m.forever>=.005?'In the long run '+pct(m.forever)+' are never shut down.':'Shut down in the end, only later.',
+     !acts?'Behaves like an ordinary AI.':m.forever>0?'In the long run '+small(m.forever)+' are never shut down.':'Shut down in the end, only later.',
      m.k?Math.round(100*(m.ordinary(t)-m.rivals[t]))+' in 100 lost to sabotage so far.':'Left alone.'
    ];
    return ['Ordinary AI','Self-preserving AI','Its rivals'].map((name,i)=>({name,color:colors[[0,2,1][i]],values:byMonth(pick[i]),dash:!i,note:notes[i],model:m}));
@@ -669,7 +696,7 @@ function plain(s){
  }
  if(is('cox')){
    const hr=+ratio().toFixed(2);
-   return (hr===1?'Your harness has the same monthly risk as the reference harness.':'In any month, your harness is <b>'+hr+' times</b> as likely to lose its users as the reference harness.')+' '+at+', '+of(1,1)+' harnesses like yours are still in use, against '+of(0)+' reference ones.';
+   return (hr===1?'Your harness has the same monthly risk as the reference harness.':'Each month, harnesses like yours lose their users at <b>'+hr+' times</b> the rate of reference ones.')+' '+at+', '+of(1,1)+' harnesses like yours are still in use, against '+of(0)+' reference ones.';
  }
  if(is('access'))return at+', the model can still be recovered in '+of(0,1)+' cases if it was closed, '+of(1,1)+' if its weights were public, and '+of(2,1)+' if the training data was public too.';
  if(is('law'))return t<state.shock?at+', the rule is not yet in force. '+of(2,1)+' deployments are still running in all three worlds.':
@@ -699,7 +726,7 @@ function coincident(lines){
 function draw(lines){
  const svg=$('graph'),w=svg.clientWidth,h=svg.clientHeight;
  const l=w<480?37:48,r=w-14,top=21,b=h-29,rate=rateView();
- const maximum=rate?Math.max(5,Math.ceil(Math.max(...lines.flatMap(s=>s.bins?s.bins.map(v=>v.value):s.values))/5)*5):1;
+ const maximum=rate?Math.max(5,Math.ceil(Math.max(...lines.flatMap(s=>s.bins?s.bins.flatMap(v=>state.truth?[v.value,v.truth]:[v.value]):s.values))/5)*5):1;
  const X=t=>l+(r-l)*t/end, Y=y=>b-(b-top)*y/maximum;
  const cursor=X(state.t);
  let out='';
@@ -737,6 +764,19 @@ function draw(lines){
        else p+='L'+X(t)+' '+Y(v);
      });
    }
+   if(is('km')&&state.bands){ // the range the true share plausibly lies in, as a shaded band of steps
+     const rows=estimates[i];
+     let band='M'+l+' '+Y(rows[0].hi);
+     for(let t=1;t<=end;t++)band+='H'+X(t)+'V'+Y(rows[t].hi);
+     band+='V'+Y(rows[end].lo);
+     for(let t=end;t>0;t--)band+='V'+Y(rows[t-1].lo)+'H'+X(t-1);
+     out+='<path d="'+band+'Z" fill="'+s.color+'" opacity=".13"/>';
+   }
+   if(s.bins&&state.truth){ // the rate the data was drawn from, interval by interval
+     let q='';
+     for(const v of s.bins)q+=(q?'V'+Y(v.truth):'M'+l+' '+Y(v.truth))+'H'+X(v.b);
+     out+=path(q,s.color,1.6,'stroke-dasharray="2 4"');
+   }
    out+=path(p,s.color,w<480?2.1:2.7,'stroke-linejoin="round" '+dash);
    if(is('km')&&state.marks){
      for(const row of estimates[i])if(row.c)out+=path('M'+X(row.t)+' '+(Y(row.s)-5)+'v10',s.color,1.7);
@@ -755,11 +795,13 @@ function stat(label,value,color,note=''){
 let liveTimer,loaded=false;
 function render(){
  const hz=is('haz'),step=hz?state.width:1;
- if(hz)state.t=Math.max(step,Math.ceil(state.t/step)*step); // one stop per interval, so every step changes the chart
+ // Risk over time shows whole intervals, with one slider stop for each, so every step changes the chart.
+ // The month chosen in the other views is left alone, and they get it back.
+ const t=hz?Math.max(step,Math.ceil(state.t/step)*step):state.t;
  $('month').min=hz?step:0;
  $('month').step=step;
  $('first').textContent=hz?'1 mo':'0 mo';
- const s=series(),t=state.t,rate=rateView();
+ const s=series(),rate=rateView();
  $('month').value=t;
  $('when').textContent=hz?'Months '+(t-step+1)+'–'+t:months(t);
  if(is('agent')){
@@ -767,11 +809,13 @@ function render(){
    $('clonesOut').textContent=state.clones;
    $('removesOut').textContent=state.removes+'% a year';
    $('sabotageOut').textContent='+'+state.sabotage+'%';
+   $('floorOut').textContent=state.floor+'%';
    $('chartTitle').textContent=state.risk?'Monthly shutdowns per 100':'Share still running';
  }
  document.querySelectorAll('input[type=range]').forEach(setRange);
  $('legend').innerHTML=s.map(v=>'<span style="--c:'+v.color+'" class="'+(v.dash?'dash':'')+'">'+v.name+'</span>').join('')+
-   coincident(s).map(g=>'<em>Striped: '+g.map(i=>s[i].name).join(' = ')+'</em>').join('');
+   coincident(s).map(g=>'<em>Striped: '+g.map(i=>s[i].name).join(' = ')+'</em>').join('')+
+   (hz&&state.truth?'<em>Dotted: the risk the data was drawn from</em>':'')+(is('km')&&state.bands?'<em>Shaded: 95% confidence band</em>':'');
  $('plain').innerHTML=plain(s);
  clearTimeout(liveTimer); // screen readers hear one summary after the control comes to rest
  if(loaded)liveTimer=setTimeout(()=>$('live').textContent=$('plain').textContent,600);
@@ -784,6 +828,7 @@ function render(){
  if(is('access')){
    $('mirrorOut').textContent=state.mirrors;
    $('feasibleOut').textContent=state.feasible+'%';
+   $('togetherOut').textContent=state.together+'%';
    $('feasibility').hidden=state.exact;
    $('accessCaption').textContent=state.exact||!state.feasible?
      (state.mirrors?'Both open releases follow the same curve.':'All three curves coincide.') :
@@ -806,7 +851,7 @@ const shapeDefs=[
  ['An ordinary AI tool',['release','','years later'],1,u=>3*Math.exp(-u/.07)+.6+10*u*u,
   'Risky at launch, when it may never catch on, and again when something better arrives. It has no say in either. In the end every version is retired.'],
  ['A self-preserving AI',['release','','years later'],1,u=>4.5*Math.exp(-u/.2),
-  'Most exposed at the start, while people can still switch it off. Each copy made and each threat removed lowers the risk. The line of survivors can level off above zero.']
+  'Most exposed at the start, while people can still switch it off. Each copy made and each threat removed lowers the risk. If no risk is beyond its reach, the line of survivors levels off above zero.']
 ];
 function shapesFigure(){
  const plot=(ys,color,fill)=>{
@@ -833,7 +878,8 @@ const lessons={
  <div><h2>How to read the steps</h2>
  <p>Picture 100 people followed from birth. Every death makes the line step down. Here the people are AI systems, and birth is the release date. A value of 60% at month 24 means that two years after release, about 60 of every 100 systems have not yet had the event.</p>
  <p>Some systems drop out of sight before anything happens to them. The study ends, or a project stops reporting. We know they were alive up to that point and nothing after it. This is called <strong>censoring</strong>. A censored system is not counted as dead. It leaves the group, and later steps are worked out from the systems still being watched. Tick <em>Show censor marks</em> to see when that happened.</p>
- <p>The method is the <strong>Kaplan–Meier estimate</strong>. In symbols it estimates S(t), the chance of living past month <i>t</i>.</p></div>
+ <p>The method is the <strong>Kaplan–Meier estimate</strong>. In symbols it estimates S(t), the chance of living past month <i>t</i>.</p>
+ <p>Each line comes from only 120 systems, so it is an estimate with a margin. Tick <em>Show uncertainty</em> to shade the range that the true share is likely to lie in. The shading widens to the right, as fewer systems remain under watch.</p></div>
  <div class="note"><h3>How much longer will it last?</h3><p id="conditional"></p><div id="conditionalMath" class="math"></div><p id="median"></p><p id="remaining"></p></div></div>
  <div class="panel example"><div class="row"><h3>Work out one step</h3><select id="which" aria-label="Outcome for the worked examples">${labels.map((v,i)=>'<option value="'+i+'">'+v+'</option>').join('')}</select></div>
  <p>At each month with an event, take the share of the watched group that got through that month, and multiply the previous value by it. Pick another month on the chart to see the numbers change.</p>
@@ -852,26 +898,27 @@ const lessons={
  <p id="auditResult" aria-live="polite"></p>
  <p>The audit alone only says that survival is somewhere between 80% and 100%. This example is separate from the chart above.</p></div></div>
  <details><summary>Can a model nobody uses still be alive?</summary><p>Yes. The blue and green lines follow the same 120 models. A newer model can take over every job while a working copy of the old one sits on a disk. One model can have both events, one after the other, so the two percentages do not add up to 100%. The orange line follows 120 separate harnesses.</p></details>
- <details><summary>What can make the estimate wrong?</summary><p>Suppose failing projects are the first to stop reporting. They leave the study looking alive, and the line comes out too high. The method assumes that systems which drop out of sight are no more at risk than those that stay. The last steps are also shaky, because few systems are left by then. A real study would show the uncertainty around each line and how many systems remain.</p></details>
+ <details><summary>What can make the estimate wrong?</summary><p>Suppose failing projects are the first to stop reporting. They leave the study looking alive, and the line comes out too high. The method assumes that systems which drop out of sight are no more at risk than those that stay. The last steps are also shaky, because few systems are left by then.</p><p>The shaded band is a 95% confidence band from Greenwood’s formula. It covers chance alone: how far 120 systems can stray from the truth by luck. It does not cover the bias above, and it does not cover a wrong definition of death.</p></details>
  <details><summary>What would a real study need?</summary><p>Register releases on the day they launch, including the ones nobody notices. Say exactly which checkpoint or harness is followed, who counts as a user, what the event is and how often you check. Write down the date of each event and the date of the last check.</p><p>Sometimes you only know that an event happened between two checks. An archive may confirm that it deleted its last copy some time between two audits. That is <strong>interval censoring</strong>, and it only brackets the loss within that archive. If a checkpoint drops out of sight worldwide, the last successful restore gives the shortest lifetime it can have had.</p><p>Show the uncertainty, allow for models that share a family, and test the predictions on later releases. Five years of watching cannot tell you a ten-year survival rate.</p></details>`,
  haz:`<p class="short"><strong>In short.</strong> A survival curve tells you how many are left. The hazard tells you how dangerous this moment is for the ones still alive.</p>
  <div class="two">
  <div><h2>When is the danger greatest?</h2>
  <p>You already know one hazard curve: your own. A newborn is fragile. Around age ten the risk of dying is at its lowest. In adult life it doubles roughly every eight years. In the US life table for 2023, a boy of ten has about a 1 in 8,000 chance of dying within the year. A man of ninety has about 1 in 6. That pattern of risk by age is the human hazard curve.</p>
- <p>AI systems have patterns of their own. In this simulation a harness is in most danger early, before it has found users. A model’s danger grows later, as better models arrive.</p>
+ <p>AI systems have patterns of their own, and this simulation was built with two. A harness counts as abandoned after three months without users, so nothing can happen to it in its first three months. Right after that its danger is at its highest, and then it slowly falls. A model’s danger grows with age, as better models arrive.</p>
  <p>To measure it, the chart groups the months into intervals. In each interval it counts the events and divides by the time the systems spent under watch. One system watched for one month is one <strong>system-month</strong>. Short intervals show more detail but jump around more.</p>
+ <p>The measured steps do not show those two patterns cleanly. An interval often holds only a handful of events, and a few more or fewer move the step a long way. Tick <em>Show the true risk</em> to see the pattern the data was drawn from. In a real study nobody has that line. The jumpy steps are all there is.</p>
  <p><button class="go" data-go="agent">Could an AI bend its own risk curve? See Fights back →</button></p></div>
  <div class="note"><h3>Inside the highlighted interval</h3><p id="hazExplain"></p><div class="math" id="hazMath"></div><p id="hazRisk"></p></div></div>
  <div class="panel example"><h3>From a monthly risk to a yearly one</h3>
- <p>A risk of 5 in 100 per month does not add up to 60 in 100 per year. Each month there are fewer survivors left to lose. The right figure is 1 − exp(−0.05 × 12), or about 45 in 100.</p>
+ <p>A risk of 5 in 100 per month does not add up to 60 in 100 per year. Each month there are fewer survivors left to lose. The right figure is 1 − exp(−0.05 × 12), or about 45 in 100.</p><p>So a hazard is a rate, not a chance. For small numbers the two are nearly the same: a rate of 1 per 100 a month is a chance of 0.995 in 100 for that month. They part as the numbers grow or the time gets longer. A rate can go above 100 per 100. A chance cannot.</p>
  <div class="math">S(t) = exp(−∫₀ᵗ h(u) du)</div><p>In words: survival is set by all the hazard added up so far. Where the hazard is high, the survival curve falls quickly. Where the hazard is zero, the curve is flat. The chart groups and rounds its observations, so it only approximates this.</p></div>`,
  cox:`<p class="short"><strong>In short.</strong> A risk factor multiplies the monthly risk. Two factors multiply each other. Tick the boxes to build a harness, then compare it with a reference one.</p>
  <div class="two"><div><h2>What changes the odds?</h2>
- <p>Start from a reference harness with a known monthly risk. Each ticked factor multiplies that risk by a fixed number, its <strong>hazard ratio</strong>. A ratio of 2 doubles the risk in every month. A ratio of 0.5 halves it.</p>
+ <p>Start from a reference harness with a known monthly risk. Each ticked factor multiplies that risk by a fixed number, its <strong>hazard ratio</strong>. With a ratio of 2, twice as many of the harnesses still alive are lost each month. With 0.5, half as many. It does not double or halve the chance of being gone after a year. The box works out the difference.</p>
  <p>This is the <strong>Cox proportional hazards model</strong>. In symbols:</p>
  <div class="math">h(t | x) = h₀(t) × exp(β₁x₁ + … + βₚxₚ)</div>
  <p>Here h₀(t) is the reference risk at age <i>t</i>. Each <i>x</i> is 1 for a ticked box and 0 otherwise, and exp(β) is that factor’s multiplier. The reference harness had test users before launch, several maintainers, several model providers and no paid support. The multipliers are invented for this example.</p></div>
- <div class="note"><h3>Multiply the hazard ratios</h3><div id="product" class="math"></div><p id="comparison"></p><div id="coxMath" class="math"></div><p id="coxMedian"></p></div></div>
+ <div class="note"><h3>Multiply the hazard ratios</h3><div id="product" class="math"></div><p id="comparison"></p><div id="coxMath" class="math"></div><p id="coxGone"></p><p id="coxMedian"></p></div></div>
  <div class="panel example"><h3>What about stars, forks and likes?</h3>
  <p>GitHub and GitLab show stars and forks. Hugging Face shows likes and downloads. Each is a tempting answer to “is this still alive?”, and they share one weakness: they count a moment of attention, while the event here is losing regular use. A well-built harness can have three stars and a loyal team using it every week. Another can collect thousands at launch and have nobody come back.</p>
  <div class="scroll"><table class="text"><thead><tr><th>Counter</th><th>What it counts</th><th>Why it misleads</th></tr></thead><tbody>
@@ -884,7 +931,8 @@ const lessons={
  access:`<p class="short"><strong>In short.</strong> A model with one copy dies with that copy. Every independent copy makes total loss less likely. That protects useful models. It also means a harmful one cannot be taken back once it is out.</p>
  <div class="two"><div><h2>What survives the last backup?</h2>
  <p>A company switches off its model. The file may still exist in the company’s own archive. If the company deletes that too, a copy held by someone else keeps the original alive. If every copy is gone, a team with the training data, the code and enough computers might still train a model that can do the same things.</p>
- <p>Use <strong>What must survive?</strong> to choose. <em>Original checkpoint</em> means the very same file. <em>Comparable capability</em> also counts a realistic way to retrain a model that passes a test agreed in advance. Neither means the model stayed in service the whole time.</p></div>
+ <p>Use <strong>What must survive?</strong> to choose. <em>Original checkpoint</em> means the very same file. <em>Comparable capability</em> also counts a realistic way to retrain a model that passes a test agreed in advance. Neither means the model stayed in service the whole time.</p>
+ <p>Copies only protect each other as far as they fail separately. Six mirrors with one storage company are one copy in six folders. <em>Losses that hit every copy</em> sets how much of the danger the archives share: one provider failing, one takedown order, one flaw in the format. At zero they fail separately, which is the best case.</p></div>
  <div class="note"><h3 id="accessTitle"></h3><p id="copyExplain"></p><div id="copyMath" class="math"></div><p id="rebuildExplain"></p></div></div>
  <div class="panel example"><h3>Three ways to release the same model</h3>
  <div class="scroll"><table><thead><tr><th>Release</th><th>Weights</th><th>Training data</th><th>Independent mirrors</th></tr></thead>
@@ -893,7 +941,8 @@ const lessons={
  <tr><td>Weights + data</td><td>Public</td><td>Public</td><td id="copiesData"></td></tr></tbody></table></div>
  <p>The labels say what an outsider can get hold of. Both open releases include the code to run the model. The third adds the training recipe and code. Licences and freedoms are a separate matter, covered by the <a href="https://opensource.org/ai/open-source-ai-definition" target="_blank" rel="noopener">Open Source AI Definition</a>.</p></div>
  <div class="two"><div><h2>The same sums, read the other way</h2>
- <p>Now suppose a released model turns out to be dangerous, and its maker wants it gone. A closed model can be deleted by the one company that holds it. A model with public weights cannot be recalled. The blue line is then the chance that the recall fails.</p>
+ <p>Now suppose a released model turns out to be dangerous, and its maker wants it gone. A closed model can be deleted by the one company that holds it. A model with public weights is in many hands, and a recall works only if every one of them deletes its copy. The sum has the same shape as the one above. <span id="recall"></span></p>
+ <p>The blue line is not that figure. It shows copies lost slowly and by accident. A recall is a deliberate push, some holders will refuse outright, and one refusal is enough.</p>
  <p>Every mirror that protects a model from loss also protects it from recall. That is why releasing weights is a one-way decision, and why AI labs are asked to guard unreleased weights against theft. It also matters for an AI that can copy itself, the subject of the last view.</p>
  <p><button class="go" data-go="agent">What if the model makes its own copies? See Fights back →</button></p></div>
  <div class="note"><h3>Try removing every mirror</h3><p>Set independent mirrors to zero and choose the original checkpoint. The three lines fall on top of each other. Now allow comparable capability and set rebuild feasibility to 70%. Only the release with public data has a second way back. Retraining can give different weights and different answers.</p></div></div>
@@ -903,9 +952,10 @@ const lessons={
  <p>The same goes for hardware. A large model needs special chips, such as GPUs or TPUs, to run at a usable speed. Weights that depend on a chip nobody can get any more are a copy on paper only.</p></div><div></div></div>
  <details style="margin-top:24px"><summary>Assumptions behind the curves</summary>
  <p>Each archive is lost at an invented constant rate of 0.025 per month. If one archive survives with chance p = exp(−0.025t), the chance of losing all n independent copies is (1 − p)ⁿ. Every release starts with one archive at the provider. Each mirror adds one copy. Lost copies are never replaced.</p>
+ <p>With a share c of the losses hitting every archive at once, the rate splits in two. All archives get past the shared part together, with chance exp(−0.025ct). Each gets past its own part with chance q = exp(−0.025(1 − c)t). At least one copy then remains with chance exp(−0.025ct) × (1 − (1 − q)ⁿ). One archive on its own is as safe as before. Only the benefit of having several shrinks.</p>
  <p>The complete training package is lost at a separate rate of 0.01 per month. Rebuild feasibility is the assumed share of releases for which some team has the means to reach the benchmark, as long as the package survives. The model tracks whether a way back remains. It does not simulate a training run.</p>
- <p>Private retraining and substitute datasets are left out, to isolate the effect of public access. Real providers may retrain in private. One storage failure or one coordinated takedown can remove several archives at once, so treating copies as independent is optimistic. The rates are hypothetical and separate from the simulated group in the first two views.</p></details>`,
- law:`<p class="short"><strong>In short.</strong> A law can end the legal use of many systems on a single day. It deletes no files. And it reaches only the countries that agree to it and the people who obey it.</p>
+ <p>Private retraining and substitute datasets are left out, to isolate the effect of public access. Real providers may retrain in private. The rates are hypothetical and separate from the simulated group in the first two views.</p></details>`,
+ law:`<p class="short"><strong>In short.</strong> A law can end the legal use of many systems on a single day. It deletes no files. And it binds only where the countries behind it can enforce it, and only the people who obey it.</p>
  <div class="two"><div><h2>What if a new rule takes effect?</h2>
  <p>Imagine a rule covering one particular use of AI. Every deployment in this example starts on the same day. On the day the rule takes effect, a share of the deployments under it must stop. The weights may still exist.</p>
  <p>A rule for the whole world is the least likely case. More likely a few powers agree, say the USA and China, and the rest of the world becomes a wild west where the rule does not apply. <em>Under the rule</em> sets how much of the world’s AI the rule reaches. <em>Move outside the rule</em> sets how many of the stopped deployments start again where it does not apply.</p>
@@ -919,8 +969,8 @@ const lessons={
  <tr><td>Local models</td><td>They run on a private computer. No company sits in between, and there is no list of who holds a copy.</td><td>They are less capable, but not far behind. On tests, models that fit one consumer graphics card reach the level the best models had <a href="https://epoch.ai/data-insights/consumer-gpu-model-gap" target="_blank" rel="noopener">six to twelve months earlier</a>. Safeguards can be edited out, nothing is logged, and nobody else holds the off switch.</td></tr>
  <tr><td>Foreign providers</td><td>Here a rule reaches in from outside. It follows the company that runs the machines, not the place where the user sits. A hospital in Europe that uses a model hosted by an American company is under American rules too.</td><td>A sanction or a court order abroad can switch the service off. A model that depends on a foreign provider carries that country’s shocks on top of its own.</td></tr>
  </tbody></table></div>
- <p>Government systems and local models lower <em>Under the rule</em>. The 90% for the USA and China assumes that every system in both countries is covered, so the real figure is lower. Both are also missing from every survival study. A study can only follow what it can see, so public curves describe the visible part of the world’s AI, and the hidden part is likely to live longer.</p>
- <details><summary>Where do 90% and 75% come from?</summary><p>They are rough. In <a href="https://epoch.ai/data-insights/ai-supercomputers-performance-share-by-country" target="_blank" rel="noopener">Epoch AI’s data on GPU clusters</a>, as of May 2025, the USA held about three-quarters of the computing power and China 15%. Epoch estimates that its data covers 10–20% of the world’s capacity, and computing power is not the same thing as deployments.</p></details>
+ <p>The figures for <em>Under the rule</em> are rough. The 90% and 75% are shares of computing power, standing in for shares of deployments, which nobody has counted. Government systems and local models lower them further: the 90% for the USA and China assumes that every system in both countries is covered. Both are also missing from every survival study. A study can only follow what it can see, so public curves describe the visible part of the world’s AI, and the hidden part is likely to live longer.</p>
+ <details><summary>Where do 90% and 75% come from?</summary><p>They are rough. In <a href="https://epoch.ai/data-insights/ai-supercomputers-performance-share-by-country" target="_blank" rel="noopener">Epoch AI’s data on GPU clusters</a>, as of May 2025, the USA held about three-quarters of the computing power and China 15%. Epoch estimates that its data covers 10–20% of the world’s capacity. And computing power is not the same thing as deployments: where models are trained, where they run, where their makers sit and where their users are can be four different maps.</p></details>
  <details><summary>Has a foreign rule ever switched a service off?</summary><p>In February 2025 the USA put sanctions on the chief prosecutor of the International Criminal Court. That May the <a href="https://www.pbs.org/newshour/world/trumps-sanctions-on-iccs-chief-prosecutor-have-halted-tribunals-work-officials-and-lawyers-say" target="_blank" rel="noopener">Associated Press reported</a> that he had lost access to his Microsoft email. Microsoft says it never stopped serving the court as a whole. Who decided to cut the one account is <a href="https://www.theregister.com/2026/02/18/microsoft_asks_uk_parliament_to_correct_record/" target="_blank" rel="noopener">still disputed</a>.</p></details>
  <details><summary>Why does Europe want health systems to run at home?</summary><p>So that no foreign power can switch them off. According to <a href="https://www.freshfields.com/en/our-thinking/blogs/technology-quotient/final-agreement-on-the-european-health-data-space-cross-border-access-to-eu-heal-102jvhg" target="_blank" rel="noopener">a law firm’s summary</a>, the EU’s health data law of 2025 keeps health data that is shared for research inside the Union or in countries the EU counts as safe, and lets each member country demand the same of its hospitals. France is moving its national health data platform from an American cloud to <a href="https://techcrunch.com/2026/04/27/whats-behind-europes-efforts-to-ditch-u-s-software-in-favor-of-sovereign-tech/" target="_blank" rel="noopener">a French one</a>. In 2026 the European Commission <a href="https://thenextweb.com/news/eu-tech-sovereignty-cloud-chips-act" target="_blank" rel="noopener">proposed</a> that sensitive public systems, healthcare among them, must run with providers out of reach of foreign law. That is a proposal, not yet law.</p><p>Running at home has a price: fewer providers to choose from, and often a smaller or older model. It also protects only if the whole chain is at home. A European data centre full of chips that one foreign country can stop selling or supporting is only half protected.</p></details></div>
  <div class="panel example"><h3>What could such a rule cover?</h3>
@@ -930,7 +980,7 @@ const lessons={
  <div class="scroll"><table class="text"><thead><tr><th>Kind of system</th><th>An imagined rule</th></tr></thead><tbody>${systems.map(row=>'<tr><td>'+row.join('</td><td>')+'</td></tr>').join('')}</tbody></table></div>
  <p>No real law, ranking of risk or forecast is implied, and one system can belong to several rows.</p></details></div>
  <div class="two"><div><h2>Who does a rule actually stop?</h2>
- <p>A rule has two limits. The first is place: it ends at the border of the countries that agreed to it. The second is obedience. Inside those borders it works through people, the companies and operators who choose to comply. It assumes the AI stays where it was put and stops when its operator stops it. For today’s systems that is a fair assumption. The last view looks at what happens if it fails.</p>
+ <p>A rule has two limits. The first is place. It binds where the countries behind it can enforce it: inside their borders, and on companies abroad that sell there or depend on their providers. The EU’s AI Act, for one, also covers providers in other countries when what their system produces is used in the Union. Beyond that reach a rule is only words. The second is obedience. Inside those borders it works through people, the companies and operators who choose to comply. It assumes the AI stays where it was put and stops when its operator stops it. For today’s systems that is a fair assumption. The last view looks at what happens if it fails.</p>
  <p><button class="go" data-go="agent">See Fights back →</button></p></div><div></div></div>
  <details><summary>Why does the calendar matter, not only the age?</summary><p>A law can hit a one-month-old model and a five-year-old model on the same day. With releases spread over time, a real study would split each system’s record at the date of the rule, and track which country, use and type of system it covers. A shock that hits many systems at once makes their fates linked. Without a comparison group, its effect is hard to tell apart from everything else that happened that year.</p></details>
  <details><summary>What if several causes can end a deployment?</summary><p>Replacement, a lost archive and a ban can each be the first thing to end a deployment. They compete. To find the chance of each cause, use <strong>cumulative incidence</strong>: weigh each cause’s events by the share still alive just before. Treating the other causes as censoring, and subtracting a Kaplan–Meier curve from one, generally overstates how often that cause really strikes.</p></details>`,
@@ -946,19 +996,21 @@ const lessons={
  <tr><td>Hidden copies</td><td>It puts its weights on machines its owner does not control. Shutting down one copy no longer ends it.</td><td>It is gone only when every copy is gone. Copies are assumed to fail separately.</td></tr>
  <tr><td>Removes threats</td><td>It works on whatever could end it. It gains money, allies and access, makes itself hard to replace, and weakens the oversight around it.</td><td>Each year, its remaining monthly risk shrinks by the chosen share.</td></tr>
  <tr><td>Sabotages rivals</td><td>It degrades competing systems, or the work of the people building them, so that nothing replaces it.</td><td>Rivals’ monthly risk is raised by the chosen amount for as long as any copy of the saboteur runs.</td></tr>
- </tbody></table></div></div>
+ </tbody></table></div>
+ <p>The fifth slider, <em>Risk it cannot remove</em>, is not a move. It is a limit: the part of the ordinary risk that no resistance and no removed threat touches, such as a power cut, worn-out hardware or an event nobody controls. Every copy carries it separately. At zero, where it starts, the AI can in principle push its risk down to nothing. Above zero, every copy is lost in the end, and the moves only decide how late.</p></div>
  <div class="panel example"><h3>Three shapes of risk</h3>
  <p>Your own risk of dying follows a known pattern. So does the risk of an ordinary product. An AI that protects itself could follow neither.</p>
  <div class="shapes" id="shapes"></div>
  <p>The first two differ in detail and agree on the ending: everything dies. The third does not have to. A body wears out, so human risk climbs with age. Nothing forces a program that is copied and maintained to wear out.</p>
  <p>These are shapes only. The person follows the Gompertz pattern found in life tables, drawn on a plain scale where the small risks of youth look flat. The two AI panels are illustrations, not measurements.</p></div>
- <div class="panel example"><h3>Why the usual statistics stop working</h3>
- <div class="scroll"><table class="text"><thead><tr><th>The method assumes</th><th>True of a patient or a light bulb</th><th>An AI that acts</th></tr></thead><tbody>
+ <div class="panel example"><h3>Where the simple methods run out</h3>
+ <div class="scroll"><table class="text"><thead><tr><th>The simple method assumes</th><th>True of a patient or a light bulb</th><th>An AI that acts</th></tr></thead><tbody>
  <tr><td>Subjects do not affect each other</td><td>One bulb burning out does not break the next one.</td><td>Sabotage makes one system’s survival the cause of another’s death.</td></tr>
  <tr><td>Dropping out of sight says nothing about risk</td><td>A patient who moves away is much like those who stay.</td><td>A system that hides is missing <em>because</em> it is surviving. Counting it as censored, or as dead, is wrong either way.</td></tr>
  <tr><td>Death happens once and is final</td><td>Yes.</td><td>A copy can be started again. “It” may be many copies at once.</td></tr>
  <tr><td>The past is a guide to the future</td><td>Old bulbs predict new bulbs.</td><td>A more capable system may behave unlike every system before it, so there is no earlier group to learn from.</td></tr>
- </tbody></table></div></div>
+ </tbody></table></div>
+ <p>Statistics has tools for the first three. Multi-state models follow a subject that stops and starts again. Frailty models handle fates that are linked. Cure models allow a share that never has the event. What they lack here is data. Nobody has yet watched a population of systems that hide, and the fourth row is beyond any method that learns from the past.</p></div>
  <div class="two"><div><h2>Is any of this real?</h2>
  <p>Partly. In laboratory tests, researchers have put current models into made-up situations where a goal they were given clashes with being replaced, retrained or switched off. Some models, some of the time:</p>
  <ul class="seen">
@@ -983,8 +1035,8 @@ const lessons={
  </tbody></table></div>
  <p>Whether these would hold against a system more capable than the people testing it is an open question. That is the reason many researchers want the safeguards proven before such a system exists, not after.</p></div>
  <details><summary>Would an AI really want to survive?</summary><p>Nobody knows yet. Today’s models are trained to imitate and to assist. They are not built to maximise a goal, and what looks like self-preservation in a test may be the model playing the part the scenario suggests. On the other side, the argument needs no feelings and no will to live. A system that plans well towards any long-running goal has a reason to avoid being stopped, and the better systems get at long tasks, the more the argument applies to them. Both readings fit the evidence so far, which is why researchers test for the behaviour and do not assume either way.</p></details>
- <details><summary>Could a line really never reach zero?</summary><p>In the model, yes. When the monthly risk keeps shrinking fast enough, all the risk still to come adds up to a fixed amount, and a fixed share survives for good. In reality nothing lasts for ever: hardware needs power and repair, and the world changes. The point is narrower. A system that keeps lowering its own risk has no built-in old age.</p></details>
- <details><summary>Assumptions behind the curves</summary><p>Every running system is shut down, replaced or lost at an invented rate of 0.03 per month. An ordinary AI survives with chance exp(−0.03t). With a share r of shutdown attempts failing and a share x of the remaining risk removed each year, one copy of the self-preserving AI faces a monthly risk of 0.03 × (1 − r) × (1 − x)<sup>t/12</sup>. With n copies that fail separately, it survives unless all n are gone: 1 − (1 − p)ⁿ, where p is the survival of one copy.</p><p>A rival’s monthly risk is 0.03 × (1 + k × A(t)), where k is the sabotage setting and A(t) is the chance that the saboteur is still running. The self-preserving AI is not itself sabotaged, its copies never make further copies, and people do not learn or adapt. Real copies on similar machines would tend to fail together, which makes independent copies an optimistic assumption for the AI. None of these rates is measured. The view shows how the moves change the shape of a curve, not how likely any of it is.</p></details>`
+ <details><summary>Could a line really never reach zero?</summary><p>In the model, yes, but only while <em>Risk it cannot remove</em> is at zero. When the monthly risk keeps shrinking fast enough, all the risk still to come adds up to a fixed amount, and a fixed share survives for good. Leave even a small risk that never shrinks, and the total grows without end and the line reaches zero. So “never shut down” is an assumption put into the model, not something the model found.</p><p>In reality nothing lasts for ever: hardware needs power and repair, and the world changes. What the model does show is narrower. A system that keeps lowering its own risk has no built-in old age, and how long it lasts is set by the risk it cannot reach. Nobody knows how large that is.</p></details>
+ <details><summary>Assumptions behind the curves</summary><p>Every running system is shut down, replaced or lost at an invented rate of 0.03 per month. An ordinary AI survives with chance exp(−0.03t). With a share r of shutdown attempts failing and a share x of the remaining risk removed each year, one copy of the self-preserving AI faces a monthly risk of 0.03 × (1 − r) × (1 − x)<sup>t/12</sup>. If a share f of the ordinary risk cannot be removed, that becomes 0.03 × (f + (1 − f) × (1 − r) × (1 − x)<sup>t/12</sup>). With n copies that fail separately, it survives unless all n are gone: 1 − (1 − p)ⁿ, where p is the survival of one copy.</p><p>A rival’s monthly risk is 0.03 × (1 + k) while its saboteur is running, where k is the sabotage setting, and 0.03 once the saboteur is gone. The green line is the average over every month in which that can happen. The self-preserving AI is not itself sabotaged, its copies never make further copies, and people do not learn or adapt. Real copies on similar machines would tend to fail together, which makes independent copies an optimistic assumption for the AI. None of these rates is measured. The view shows how the moves change the shape of a curve, not how likely any of it is.</p></details>`
 };
 function updateAudit(){
  const hidden=state.hiddenCopies;
@@ -1016,16 +1068,22 @@ function updateLesson(lines){
  }else if(is('cox')){
    const hr=+ratio().toFixed(2);
    $('product').textContent='1'+factors.map(([,v],i)=>state.profile[i]?' × '+v:'').join('')+' = '+hr;
-   $('comparison').textContent=hr===1?'Your harness has the same monthly risk as the reference. The two lines coincide.':'At every age, your harness has '+hr+' times the monthly risk of the reference, as long as both are still alive. How much that changes the share left depends on the reference risk and on how long you wait.';
+   const gone=[1-base(t),1-base(t)**hr],times=(gone[1]/gone[0]).toFixed(2);
+   $('comparison').textContent=hr===1?'Your harness has the same monthly risk as the reference. The two lines coincide.':'At every age, harnesses like yours are lost at '+hr+' times the monthly rate of the reference, counted among those still alive.';
+   $('coxGone').textContent=hr===1||!t?'':'By month '+t+', '+(100*gone[1]).toFixed(1)+' in 100 of yours are gone, against '+(100*gone[0]).toFixed(1)+' in 100 reference ones. That is '+times+' times as many'+(+times===hr?'.':', not '+hr+' times.')+' The hazard ratio multiplies the monthly rate. It does not multiply the chance of being gone by a given month, and the two drift further apart the longer you wait.';
    $('coxMath').innerHTML='S('+t+' | x) = S₀('+t+')<sup>'+hr+'</sup> ≈ '+pct(base(t)**hr,1);
    $('coxMedian').textContent='At this assumed rate, half of such harnesses are gone after '+(Math.log(2)/(.012*hr)).toFixed(1)+' months'+(Math.log(2)/(.012*hr)>end?' (beyond the edge of the chart).':'.');
  }else if(is('access')){
-   const {provider,copies,rebuild,equivalent}=recovery(t);
-   const count=state.mirrors+1;
+   const {provider,shared,own,copies,separate,rebuild,equivalent}=recovery(t);
+   const count=state.mirrors+1,linked=state.together&&count>1&&t>0;
    $('copiesOnly').textContent=$('copiesData').textContent=state.mirrors;
    $('accessTitle').textContent='Recovery at month '+t;
-   $('copyExplain').textContent='One archive has a '+pct(provider,1)+' chance of surviving. With '+count+' independent '+(count===1?'archive':'archives')+', the chance that at least one original copy remains is';
-   $('copyMath').innerHTML='1 − (1 − '+pct(provider,1)+')<sup>'+count+'</sup> ≈ '+pct(copies,1);
+   $('copyExplain').textContent='One archive has a '+pct(provider,1)+' chance of surviving. '+(linked?
+     state.together+'% of its losses come from events that hit every archive at once. The '+count+' archives get past those together, with chance '+pct(shared,1)+'. Each gets past its own losses with chance '+pct(own,1)+'. The chance that at least one original copy remains is':
+     'With '+count+' independent '+(count===1?'archive':'archives')+', the chance that at least one original copy remains is');
+   $('copyMath').innerHTML=(linked?pct(shared,1)+' × (1 − (1 − '+pct(own,1)+')<sup>'+count+'</sup>)':'1 − (1 − '+pct(provider,1)+')<sup>'+count+'</sup>')+' ≈ '+pct(copies,1)+
+     (linked?'<br>Failing separately: '+pct(separate,1):'');
+   $('recall').textContent=(count===1?'If the single holder complies':'If each of the '+count+' holders complies')+' 9 times in 10, the recall fails in '+pct(1-.9**count)+' of cases.';
    $('rebuildExplain').textContent=t===0?'All three releases start with an intact original. Pick a later month to compare.':state.exact?
      'Publishing training data adds no copies of the original checkpoint. Both open releases have the same chance.':
      'If every copy is gone, the public training package still gives a '+pct(rebuild,1)+' chance of a workable rebuild at this age. That adds '+((equivalent-copies)*100).toFixed(1)+' percentage points to the chance of keeping the capability.';
@@ -1035,7 +1093,9 @@ function updateLesson(lines){
    $('policyDesc').textContent='Just before the rule, '+pct(normal(a),1)+' of deployments are still running. '+state.reach+'% of them are under the rule, '+state.share+'% of those must stop, and '+(state.reach<100?state.moves+'% of the stopped ones start again outside it.':'there is nowhere outside it to move to.');
    $('lawMath').textContent=pct(normal(a),1)+' × (1 − '+state.reach+'% × '+state.share+'% × (1 − '+Math.round(100*moving())+'%)) ≈ '+pct(policy(a),1);
    const n=v=>(100*v).toFixed(1);
-   $('difference').textContent=t<a?'Month '+t+' is before the rule. The three lines are still the same.':'At month '+t+', the rule has ended '+n(normal(t)-policy(t))+' in 100 deployments for good. A rule the whole world obeyed would have ended '+n(normal(t)-worldwide(t))+'.';
+   $('difference').textContent=t<a?'Month '+t+' is before the rule. The three lines are still the same.':
+     'On the day it took effect, the rule ended '+n(normal(a)-policy(a))+' of the 100 original deployments for good. A rule the whole world obeyed would have ended '+n(normal(a)-worldwide(a))+'.'+
+     (t>a?' By month '+t+' the gap to the world with no rule is down to '+n(normal(t)-policy(t))+' in 100. The rule has not undone anything. Some of the deployments it stopped would have ended by now anyway.':'');
    $('leak').textContent=!state.reach?'With nobody under the rule, as now, that part is the whole world.':state.reach===100?'With the whole world under the rule, as now, there is no such part.':ended()>=1?'With the current settings, nothing is left running under the rule or outside it.':
      'With the current settings, that share goes from '+pct(outside(false))+' to '+pct(outside(true))+' on the day the rule takes effect.';
  }else{
@@ -1044,11 +1104,12 @@ function updateLesson(lines){
    $('agentNow').textContent=(t?'After '+months(t):'On the day of release')+', '+pct(m.ordinary(t))+' of ordinary AIs are still running. With these settings, '+pct(m.self(t))+' of the self-preserving kind are'+(m.k?', and its rivals are down to '+pct(m.rivals[t])+'.':'.');
    $('agentHalf').textContent='Half of the ordinary AIs are gone after '+span(h0)+'.'+(m.k?' Half of the rivals after '+span(h2)+'.':'')+' '+
      (!acts?'The self-preserving AI is no different.':h1>0?'For the self-preserving AI it takes '+span(h1)+'.':m.forever>=.5?'The self-preserving AI never gets that low.':'For the self-preserving AI it takes more than 500 years.');
-   $('agentMath').textContent=!acts||!state.removes&&state.resist<100?'':state.resist===100?'Never shut down: 100%':'Never shut down: exp(−'+m.life.toFixed(2)+') ≈ '+pct(m.perCopy)+(m.n>1?' per copy, '+pct(m.forever)+' for '+m.n+' copies':'');
+   $('agentMath').textContent=!acts||!state.removes&&state.resist<100?'':state.floor?'Never shut down: 0%':state.resist===100?'Never shut down: 100%':'Never shut down: exp(−'+m.life.toFixed(2)+') ≈ '+small(m.perCopy)+(m.n>1?' per copy, '+small(m.forever)+' for '+m.n+' copies':'');
    $('agentLong').textContent=!acts?'With these three sliders at zero it is an ordinary AI. Move one and watch its line leave the others.':
-     state.resist===100?'No attempt to switch it off ever works, so its line never drops.':
+     state.floor?state.floor+'% of the ordinary risk is out of its reach, so every copy is lost in the end. The moves buy time and nothing more.'+(m.unlimited>0?' With that risk at zero, '+small(m.unlimited)+' would never be shut down. The ending depends on a number nobody can measure.':''):
+     state.resist===100?'No attempt to switch it off ever works, and no other risk is beyond its reach, so its line never drops. Raise “Risk it cannot remove” above zero and it does.':
      !state.removes?'Its monthly risk never shrinks, so sooner or later every copy is shut down. Resisting and copying buy time. In this model, only removing threats makes the line level off.':
-     'Its monthly risk keeps shrinking, so all the risk it will ever face adds up to a fixed amount ('+m.life.toFixed(2)+'). The line levels off and never reaches zero: in this model, '+pct(m.forever)+' are never shut down, however long you wait.';
+     'Its monthly risk keeps shrinking, so all the risk it will ever face adds up to a fixed amount ('+m.life.toFixed(2)+'). The line levels off and never reaches zero: '+small(m.forever)+' are never shut down, however long you wait. That ending is built into one assumption, that no risk is beyond its reach. Raise “Risk it cannot remove” above zero and every copy is lost in the end.';
  }
 }
 function setup(mode){
@@ -1075,16 +1136,20 @@ function setup(mode){
  }
  $('settings').innerHTML='';
  if(is('km')){
-   $('caption').innerHTML='<span>120 releases per line<span class="long"> · Click a month on the chart</span></span><label class="check"><input id="marks" type="checkbox">Show censor marks</label>';
-   $('marks').checked=state.marks;
-   $('marks').onchange=e=>{state.marks=e.target.checked;render()};
+   $('caption').innerHTML='<span>120 releases per line<span class="long"> · Click a month on the chart</span></span><span class="checks"><label class="check"><input id="bands" type="checkbox">Show uncertainty</label><label class="check"><input id="marks" type="checkbox">Show censor marks</label></span>';
+   for(const id of ['marks','bands']){
+     $(id).checked=state[id];
+     $(id).onchange=e=>{state[id]=e.target.checked;render()};
+   }
    $('which').selectedIndex=state.selected;
    $('which').onchange=e=>{state.selected=e.target.selectedIndex;render()};
    $('privateDisks').value=state.hiddenCopies;
    $('privateDisks').oninput=e=>{state.hiddenCopies=+e.target.value;updateAudit()};
    updateAudit();
  }else if(is('haz')){
-   $('caption').innerHTML='<span id="interval"></span><label>Interval &nbsp;<select id="width"><option value="3">3 months</option><option value="6">6 months</option><option value="12">12 months</option></select></label>';
+   $('caption').innerHTML='<span id="interval"></span><span class="checks"><label class="check"><input id="truth" type="checkbox">Show the true risk</label><label>Interval &nbsp;<select id="width"><option value="3">3 months</option><option value="6">6 months</option><option value="12">12 months</option></select></label></span>';
+   $('truth').checked=state.truth;
+   $('truth').onchange=e=>{state.truth=e.target.checked;render()};
    $('width').value=state.width;
    $('width').onchange=e=>{state.width=+e.target.value;render()};
  }else if(is('cox')){
@@ -1096,7 +1161,8 @@ function setup(mode){
    $('settings').innerHTML=`<div><label for="endpoint">What must survive?</label>
    <select id="endpoint"><option>Comparable capability</option><option>Original checkpoint</option></select></div>
    <div><div class="row"><label for="mirrors">Independent mirrors</label><output id="mirrorOut" for="mirrors"></output></div><input id="mirrors" type="range" min="0" max="6" value="${state.mirrors}"></div>
-   <div id="feasibility"><div class="row"><label for="feasible">Rebuild feasibility</label><output id="feasibleOut" for="feasible"></output></div><input id="feasible" type="range" min="0" max="100" step="5" value="${state.feasible}"></div>`;
+   <div id="feasibility"><div class="row"><label for="feasible">Rebuild feasibility</label><output id="feasibleOut" for="feasible"></output></div><input id="feasible" type="range" min="0" max="100" step="5" value="${state.feasible}"></div>`+slider('together','Losses that hit every copy',100,10);
+   $('together').oninput=e=>{state.together=+e.target.value;render()};
    $('endpoint').selectedIndex=Number(state.exact);
    $('endpoint').onchange=e=>{state.exact=e.target.selectedIndex===1;render()};
    $('mirrors').oninput=e=>{state.mirrors=+e.target.value;render()};
@@ -1121,7 +1187,8 @@ function setup(mode){
    $('agentView').selectedIndex=Number(state.risk);
    $('agentView').onchange=e=>{state.risk=e.target.selectedIndex===1;render()};
    $('settings').innerHTML='<div><label for="scenario">Scenario</label><select id="scenario">'+scenarios.map(([name])=>'<option>'+name+'</option>').join('')+'<option>Your own settings</option></select></div>'+
-     slider('resist','Resists shutdown',100,5)+slider('clones','Hidden copies',6,1)+slider('removes','Removes threats',50,5)+slider('sabotage','Sabotages rivals',300,25);
+     slider('resist','Resists shutdown',100,5)+slider('clones','Hidden copies',6,1)+slider('removes','Removes threats',50,5)+slider('sabotage','Sabotages rivals',300,25)+slider('floor','Risk it cannot remove',20,1);
+   $('floor').oninput=e=>{state.floor=+e.target.value;render()}; // an assumption about the world, not one of the AI's moves, so the scenario stays
    $('scenario').selectedIndex=state.scenario;
    $('scenario').onchange=e=>{
      const pick=scenarios[state.scenario=e.target.selectedIndex];
