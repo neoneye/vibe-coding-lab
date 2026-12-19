@@ -49,11 +49,14 @@ const MotionCore = (() => {
     const b = Array.from(a).sort((x, y) => x - y), m = b.length >> 1;
     return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2;
   };
-  // Times in units of the median gap between frames, centred on their mean.
-  const frameUnits = (times) => {
+  // Times in units of one frame, centred on their mean. The frame duration is the page's running
+  // estimate when given, else the lower median of the gaps (a missed frame only makes a gap longer).
+  const frameUnits = (times, frameDur) => {
     const n = times.length;
     const gaps = []; for (let i = 1; i < n; i++) gaps.push(times[i] - times[i - 1]);
-    const g = gaps.length && median(gaps) > 0 ? median(gaps) : 1;
+    gaps.sort((x, y) => x - y);
+    const lowMed = gaps.length ? gaps[(gaps.length - 1) >> 1] : 0;
+    const g = frameDur > 0 ? frameDur : lowMed > 0 ? lowMed : 1;
     const u = Array.from(times, (t) => (t - times[0]) / g);
     const mean = u.reduce((s, x) => s + x, 0) / (n || 1);
     return Float32Array.from(u, (x) => x - mean);
@@ -111,6 +114,108 @@ const MotionCore = (() => {
     return { bw, bh, cssW: bw / dpr, cssH: bh / dpr };
   };
 
+  // ---------- channels and maps (CPU reference; the shader mirrors this) ----------
+  const CHANNELS = ['luma', 'r', 'g', 'b', 'rgbdist', 'hue', 'sat', 'val', 'hsvdist'];
+  const MAPS = ['change', 'speed', 'accel', 'trail', 'signif', 'appear', 'blink'];
+  const DISTANCE = new Set(['rgbdist', 'hsvdist']);
+
+  const rgbToHsv = (r, g, b) => {
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    let h = 0;
+    if (d > 0) {
+      if (mx === r) h = ((g - b) / d) / 6;
+      else if (mx === g) h = ((b - r) / d + 2) / 6;
+      else h = ((r - g) / d + 4) / 6;
+      if (h < 0) h += 1;
+    }
+    return [h, mx > 0 ? d / mx : 0, mx];
+  };
+  const hsvToRgb = (h, s, v) => {
+    const f = (n) => { const k = (n + h * 6) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+    return [f(5), f(3), f(1)];
+  };
+  // From h1 to h2 the short way round the colour wheel, in turns (−0.5..0.5).
+  const hueDelta = (h1, h2) => { const d = h2 - h1; return d - Math.floor(d + 0.5); };
+  // Hue only means something on coloured, lit pixels: weight by saturation and value.
+  const hueChange = (a, b) => Math.abs(hueDelta(a[0], b[0])) * Math.min(a[1], b[1]) * Math.min(a[2], b[2]);
+
+  const luma = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  // A point for the distance channels, scaled so the largest distance is 1.
+  const vecOf = (c, ch) => {
+    if (ch === 'rgbdist') return c.map((x) => x / Math.sqrt(3));
+    const [h, sat, v] = rgbToHsv(...c), a = 2 * Math.PI * h, k = 1 / Math.sqrt(5);   // HSV cone: dark pixels meet at a point
+    return [sat * v * Math.cos(a) * k, sat * v * Math.sin(a) * k, v * k];
+  };
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const scalarOf = (c, ch) => {
+    switch (ch) {
+      case 'r': return c[0]; case 'g': return c[1]; case 'b': return c[2];
+      case 'sat': return rgbToHsv(...c)[1]; case 'val': return rgbToHsv(...c)[2];
+      default: return luma(c);
+    }
+  };
+  // How much one pixel differs between two frames (≥ 0) in a channel.
+  const pairDiff = (A, B, ch) => {
+    if (DISTANCE.has(ch)) return dist(vecOf(A, ch), vecOf(B, ch));
+    if (ch === 'hue') return hueChange(rgbToHsv(...A), rgbToHsv(...B));
+    return Math.abs(scalarOf(B, ch) - scalarOf(A, ch));
+  };
+  // One number per frame for the fitted and median maps, or null for the distance channels.
+  // Hue becomes the turn from the newest frame's hue, weighted by how coloured both pixels are.
+  const scalarSeries = (rgbs, ch) => {
+    if (DISTANCE.has(ch)) return null;
+    if (ch !== 'hue') return rgbs.map((c) => scalarOf(c, ch));
+    const hsv = rgbs.map((c) => rgbToHsv(...c)), nw = hsv[hsv.length - 1], wn = nw[1] * nw[2];
+    return hsv.map((q) => hueDelta(nw[0], q[0]) * Math.sqrt(q[1] * q[2] * wn));
+  };
+
+  // The value of a map at one pixel, from its colour in each frame (oldest first) and their times.
+  // null where the map does not apply (too few frames, a distance channel, or Blink).
+  const mapValue = (map, rgbs, times, p = {}) => {
+    const ch = p.ch || 'luma', n = rgbs.length, fade = p.fade ?? 0.7, floor = p.noiseFloor ?? 0.004;
+    const t = frameUnits(times, p.frameDur);
+    const pairs = [];
+    for (let i = 0; i + 1 < n; i++) pairs.push(pairDiff(rgbs[i], rgbs[i + 1], ch) / Math.max(1e-6, t[i + 1] - t[i]));
+    const series = scalarSeries(rgbs, ch);
+    switch (map) {
+      case 'change': return pairs.reduce((s, x) => s + x, 0) / pairs.length;
+      case 'trail': {
+        let s = 0, ws = 0;
+        pairs.forEach((x, i) => { const w = fade ** (n - 2 - i); s += w * x; ws += w; });
+        return s / ws;
+      }
+      case 'speed': case 'accel': {
+        if (!series || (map === 'accel' && n < 3)) return null;
+        const w = lsqWeights(t)[map === 'speed' ? 'slope' : 'accel'];
+        return series.reduce((s, x, i) => s + w[i] * x, 0);
+      }
+      case 'signif': case 'appear': {
+        if (map === 'signif' && n < 3) return null;
+        const older = rgbs.slice(0, -1), newest = rgbs[n - 1];
+        if (!series) {
+          const vs = older.map((c) => vecOf(c, ch)), m = [0, 1, 2].map((k) => median(vs.map((v) => v[k])));
+          const d = dist(vecOf(newest, ch), m);
+          if (map === 'appear') return d;
+          return d / Math.max(1.4826 * median(vs.map((v) => dist(v, m))), floor);
+        }
+        const old = series.slice(0, -1), med = median(old), dev = series[n - 1] - med;
+        if (map === 'appear') return dev;
+        return dev / Math.max(1.4826 * median(old.map((x) => Math.abs(x - med))), floor);
+      }
+      default: return null;
+    }
+  };
+
+  // The p-th percentile (0..100) by linear interpolation.
+  const percentile = (values, p) => {
+    const a = Array.from(values).sort((x, y) => x - y);
+    if (!a.length) return 0;
+    const k = (p / 100) * (a.length - 1), i = Math.floor(k), f = k - i;
+    return i + 1 < a.length ? a[i] * (1 - f) + a[i + 1] * f : a[i];
+  };
+  // Exponential approach to target with time constant tau (seconds); the first value jumps.
+  const smoothGain = (prev, target, dt, tau = 0.3) => (prev > 0 ? target + (prev - target) * Math.exp(-dt / tau) : target);
+
   // ---------- tests ----------
   const T = [];
   const test = (name, fn) => T.push([name, fn]);
@@ -144,6 +249,8 @@ const MotionCore = (() => {
   test('lsq_units', () => {
     const t = frameUnits([10, 10.5, 11, 11.5]);   // gap 0.5 s → 1 unit, centred
     eq(Array.from(t), [-1.5, -0.5, 0.5, 1.5], 'units');
+    eq(Array.from(frameUnits([0, 1, 3, 4], 0.5)), [-4, -2, 2, 4], 'given frame duration');
+    eq(Array.from(frameUnits([0, 1, 3])), [-4 / 3, -1 / 3, 5 / 3].map(Math.fround), 'lower median gap');
   });
   test('lsq_n2', () => {
     const w = lsqWeights(frameUnits([0, 1]));
@@ -166,6 +273,78 @@ const MotionCore = (() => {
     eq([m.bw, m.bh, m.cssW, m.cssH], [1602, 900, 801, 450], 'retina');
   });
 
+  const grey = (v) => [v, v, v];
+  const P = { fade: 0.5, noiseFloor: 0.002 };
+  test('hsv_basic', () => {
+    eq(rgbToHsv(1, 0, 0), [0, 1, 1], 'red');
+    const b = rgbToHsv(0, 0, 1); near(b[0], 2 / 3, 1e-9, 'blue hue'); eq([b[1], b[2]], [1, 1], 'blue s v');
+    eq(rgbToHsv(0, 0, 0), [0, 0, 0], 'black');
+  });
+  test('hue_wrap', () => {
+    near(hueDelta(0.95, 0.05), 0.1, 1e-9, 'forward over 0'); near(hueDelta(0.05, 0.95), -0.1, 1e-9, 'back over 0');
+    near(hueDelta(0.2, 0.7), -0.5, 1e-9, 'half turn');
+  });
+  test('hue_grey_quiet', () => {
+    eq(hueChange([0, 0, 0.5], [0.5, 0, 0.5]), 0, 'grey');
+    if (!(hueChange([0, 1, 0.02], [0.5, 1, 0.02]) < 0.011)) throw new Error('dark pixel hue change too loud');
+    near(hueChange([0, 1, 1], [0.25, 1, 1]), 0.25, 1e-9, 'saturated quarter turn');
+  });
+  test('change_n2', () => {
+    near(mapValue('change', [grey(0.2), grey(0.5)], [0, 1], P), 0.3, 1e-9, 'luma');
+    near(mapValue('change', [[0, 0, 0], [1, 1, 1]], [0, 1], { ...P, ch: 'rgbdist' }), 1, 1e-9, 'rgb distance is 0..1');
+  });
+  test('speed_linear', () => {
+    const rgbs = [0, 1, 2, 3, 4].map((i) => grey(0.2 + 0.1 * i));
+    near(mapValue('speed', rgbs, [0, 1, 2, 3, 4], P), 0.1, 1e-6, 'speed');
+  });
+  test('accel_n2_null', () => {
+    eq(mapValue('accel', [grey(0.1), grey(0.3)], [0, 1], P), null, 'accel at N=2');
+    eq(mapValue('signif', [grey(0.1), grey(0.3)], [0, 1], P), null, 'signif at N=2');
+  });
+  test('accel_parabola', () => {
+    const rgbs = [0, 1, 2, 3, 4].map((i) => grey(0.1 + 0.01 * i * i));
+    near(mapValue('accel', rgbs, [0, 1, 2, 3, 4], P), 0.02, 1e-6, 'second derivative');
+  });
+  test('signif_spike', () => {
+    const rgbs = [0.5, 0.51, 0.49, 0.5, 0.5, 0.8].map(grey);
+    near(mapValue('signif', rgbs, [0, 1, 2, 3, 4, 5], P), 150, 1e-4, 'floor');
+    const noisy = [0.4, 0.6, 0.45, 0.55, 0.5, 0.8].map(grey);   // MAD 0.05 → σ 0.0741
+    near(mapValue('signif', noisy, [0, 1, 2, 3, 4, 5], P), 0.3 / (1.4826 * 0.05), 1e-4, 'noise');
+  });
+  test('appear_sign', () => {
+    near(mapValue('appear', [0.5, 0.5, 0.2].map(grey), [0, 1, 2], P), -0.3, 1e-9, 'darker is negative');
+  });
+  test('trail_fade', () => {
+    const t = [0, 1, 2, 3];
+    const newest = mapValue('trail', [0.5, 0.5, 0.5, 0.7].map(grey), t, P);
+    const oldest = mapValue('trail', [0.3, 0.5, 0.5, 0.5].map(grey), t, P);
+    if (!(newest > 3 * oldest)) throw new Error(`newest ${newest} vs oldest ${oldest}`);
+    near(mapValue('trail', [0.1, 0.2, 0.3, 0.4].map(grey), t, P), 0.1, 1e-9, 'steady change = change');
+  });
+  test('gap_change', () => {
+    near(mapValue('change', [0.2, 0.3, 0.4].map(grey), [0, 1, 3], P), 0.075, 1e-6, 'second pair per frame');
+  });
+  test('distance_speed_null', () => {
+    const rgbs = [grey(0.1), grey(0.2), grey(0.3)];
+    eq(mapValue('speed', rgbs, [0, 1, 2], { ...P, ch: 'rgbdist' }), null, 'rgbdist');
+    eq(mapValue('accel', rgbs, [0, 1, 2], { ...P, ch: 'hsvdist' }), null, 'hsvdist');
+    eq(mapValue('blink', rgbs, [0, 1, 2], P), null, 'blink');
+  });
+  test('hue_speed', () => {
+    // A saturated pixel turning 0.02 of the wheel a frame, across 0.
+    const rgbs = [0.96, 0.98, 0, 0.02, 0.04].map((h) => hsvToRgb(h, 1, 1));
+    near(mapValue('speed', rgbs, [0, 1, 2, 3, 4], { ...P, ch: 'hue' }), 0.02, 1e-6, 'unwrapped');
+    const dark = [0.96, 0.98, 0, 0.02, 0.04].map((h) => hsvToRgb(h, 1, 0.02));
+    if (!(Math.abs(mapValue('speed', dark, [0, 1, 2, 3, 4], { ...P, ch: 'hue' })) < 0.001)) throw new Error('dark hue speed too loud');
+  });
+  test('pct', () => {
+    near(percentile(Array.from({ length: 1000 }, (_, i) => i + 1), 99.5), 995, 1, 'p99.5');
+  });
+  test('smooth_gain', () => {
+    near(smoothGain(1, 2, 0.3, 0.3), 2 - Math.exp(-1), 1e-9, 'one time constant');
+    eq(smoothGain(0, 5, 0.016), 5, 'first value jumps');
+  });
+
   const MotionTests = {
     run(log = console.log) {
       let fail = 0;
@@ -176,7 +355,7 @@ const MotionCore = (() => {
       return fail === 0;
     },
   };
-  return { FrameRing, median, frameUnits, lsqWeights, ringNeedsRealloc, fitRect, viewToSource, fitCanvasMetrics, MotionTests };
+  return { CHANNELS, MAPS, rgbToHsv, hsvToRgb, hueDelta, hueChange, luma, vecOf, pairDiff, scalarSeries, mapValue, percentile, smoothGain, FrameRing, median, frameUnits, lsqWeights, ringNeedsRealloc, fitRect, viewToSource, fitCanvasMetrics, MotionTests };
 })();
 </script>
 </body>
