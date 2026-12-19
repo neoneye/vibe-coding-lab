@@ -6,13 +6,22 @@
 <title>Camera Motion Heatmap</title>
 <style>
 *, *::before, *::after { box-sizing: border-box; }
-body { margin: 0; background: #111214; color: #e6e4df; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+html, body { height: 100%; }
+body { margin: 0; background: #111214; color: #e6e4df; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; display: flex; flex-direction: column; }
+header { display: flex; align-items: baseline; gap: 14px; padding: 10px 16px 6px; }
+header h1 { font-size: 18px; margin: 0; font-weight: 650; }
+header .back { color: #9a968c; text-decoration: none; font-size: 13px; }
+.app { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; padding: 0 12px 8px; }
+.stage { position: relative; min-width: 0; min-height: 320px; background: #000; border-radius: 8px; overflow: hidden; }
+.stage canvas { position: absolute; left: 0; top: 0; display: block; }
+.panel { min-width: 0; overflow-y: auto; }
+.status { padding: 4px 16px 10px; color: #b9b4a8; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
 </style>
 </head>
 <body>
-<header><h1>Camera Motion Heatmap</h1></header>
+<header><a class="back" href="../">← Vibe Coding Lab</a><h1>Camera Motion Heatmap</h1></header>
 <div class="app">
-  <div class="stage"><canvas id="gl"></canvas></div>
+  <div class="stage" id="stage"><canvas id="gl"></canvas></div>
   <aside class="panel"></aside>
 </div>
 <div id="status" class="status"></div>
@@ -357,6 +366,504 @@ const MotionCore = (() => {
   };
   return { CHANNELS, MAPS, rgbToHsv, hsvToRgb, hueDelta, hueChange, luma, vecOf, pairDiff, scalarSeries, mapValue, percentile, smoothGain, FrameRing, median, frameUnits, lsqWeights, ringNeedsRealloc, fitRect, viewToSource, fitCanvasMetrics, MotionTests };
 })();
+</script>
+
+<script>
+// ===================== WebGL2 renderer =====================
+const MC = MotionCore;
+const CH_ID = Object.fromEntries(MC.CHANNELS.map((c, i) => [c, i]));
+const MAP_ID = Object.fromEntries(MC.MAPS.map((m, i) => [m, i]));
+const RING = 10, SMALL_DIV = 8;
+
+const GLSL_COMMON = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2DArray; precision highp sampler2D;
+`;
+const VS = `#version 300 es
+in vec2 aPos; out vec2 vUv;
+void main() { vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }`;
+
+// The synthetic demo scene, drawn into a ring layer. Rows go top-down (row 0 = top), as video uploads do.
+const FS_DEMO = GLSL_COMMON + `
+uniform float uFrame; uniform vec2 uSize; out vec4 o;
+float hash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
+vec3 hsv2rgb(vec3 c) { vec3 k = mod(vec3(5.0, 3.0, 1.0) + c.x * 6.0, 6.0); return c.z - c.z * c.y * clamp(min(k, 4.0 - k), 0.0, 1.0); }
+float disc(vec2 p, vec2 c, float r) { return 1.0 - smoothstep(r - 1.5, r + 1.5, length(p - c)); }
+float box(vec2 p, vec2 c, float h) { vec2 d = abs(p - c) - h; return 1.0 - smoothstep(-1.0, 1.0, max(d.x, d.y)); }
+void main() {
+  float s = uSize.x / 1920.0;
+  vec2 p = vec2(gl_FragCoord.x, gl_FragCoord.y) / s;   // scene px, top-down
+  float k = uFrame;
+  vec3 col = vec3(0.30 + 0.10 * p.y / 1080.0) + 0.05 * (hash(vec3(floor(p / 6.0), 1.0)) - 0.5);
+  float W = 2120.0;
+  col = mix(col, vec3(0.95), disc(p, vec2(mod(100.0 + 2.0 * k, W) - 100.0, 250.0), 26.0));
+  col = mix(col, vec3(0.95), disc(p, vec2(mod(300.0 + 8.0 * k, W) - 100.0, 400.0), 26.0));
+  col = mix(col, vec3(0.95), disc(p, vec2(mod(500.0 + 30.0 * k, W) - 100.0, 550.0), 26.0));
+  col = mix(col, vec3(0.95, 0.55, 0.15), disc(p, vec2(960.0 + 600.0 * sin(6.2831853 * k / 240.0), 720.0), 30.0));
+  col = mix(col, hsv2rgb(vec3(fract(k / 300.0), 0.8, 0.85)), box(p, vec2(1500.0, 880.0), 110.0));
+  col = mix(col, mod(floor(k / 20.0), 2.0) < 1.0 ? vec3(0.92) : col, box(p, vec2(420.0, 880.0), 90.0));
+  col += (hash(vec3(gl_FragCoord.xy, k + 7.0)) - 0.5) * (2.6 / 255.0);   // sensor noise, sigma about 1.5/255
+  o = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`;
+
+// Separable Gaussian: horizontal from a ring layer into a 2D texture, vertical from it into a ring layer.
+const FS_BLUR_H = GLSL_COMMON + `
+uniform sampler2DArray uSrc; uniform int uLayer; uniform int uR; uniform float uK[13]; out vec4 o;
+void main() {
+  ivec2 sz = textureSize(uSrc, 0).xy, p = ivec2(gl_FragCoord.xy); vec4 a = vec4(0.0);
+  for (int i = -6; i <= 6; i++) { if (i < -uR || i > uR) continue; a += uK[i + 6] * texelFetch(uSrc, ivec3(clamp(p.x + i, 0, sz.x - 1), p.y, uLayer), 0); }
+  o = a;
+}`;
+const FS_BLUR_V = GLSL_COMMON + `
+uniform sampler2D uSrc; uniform int uR; uniform float uK[13]; out vec4 o;
+void main() {
+  ivec2 sz = textureSize(uSrc, 0), p = ivec2(gl_FragCoord.xy); vec4 a = vec4(0.0);
+  for (int i = -6; i <= 6; i++) { if (i < -uR || i > uR) continue; a += uK[i + 6] * texelFetch(uSrc, ivec2(p.x, clamp(p.y + i, 0, sz.y - 1)), 0); }
+  o = a;
+}`;
+// Box-average one ring layer down to the small ring (4×4 bilinear taps = 8×8 pixels).
+const FS_DOWN = GLSL_COMMON + `
+uniform sampler2DArray uSrc; uniform int uLayer; out vec4 o;
+void main() {
+  vec2 big = vec2(textureSize(uSrc, 0).xy), small = big / ${SMALL_DIV}.0;
+  vec2 base = gl_FragCoord.xy * big / small - big / small * 0.5;
+  vec4 a = vec4(0.0);
+  for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) a += texture(uSrc, vec3((base + vec2(i, j) * 2.0 + 1.0) / big, float(uLayer)));
+  o = a / 16.0;
+}`;
+
+// Every map from the ring. uOut 0: raw value in .r (and 1 in .g where the map applies) for a float target;
+// uOut 1: the coloured heatmap. Mirrors MotionCore.mapValue exactly.
+const FS_MAP = GLSL_COMMON + `
+uniform sampler2DArray uRing; uniform ivec2 uSize;
+uniform int uSlots[10]; uniform float uSlope[10], uAccel[10], uTrailW[10], uGapInv[10];
+uniform int uN, uMap, uCh, uOut, uMirror, uNorm, uCmap, uOverlay, uBlinkOld;
+uniform float uFloor, uGain, uThresh, uThreshSig, uLogK, uSigRange, uOpacity;
+in vec2 vUv; out vec4 o;
+
+vec3 rgb2hsv(vec3 c) {
+  float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)), d = mx - mn, h = 0.0;
+  if (d > 0.0) {
+    if (mx == c.r) h = ((c.g - c.b) / d) / 6.0;
+    else if (mx == c.g) h = ((c.b - c.r) / d + 2.0) / 6.0;
+    else h = ((c.r - c.g) / d + 4.0) / 6.0;
+    if (h < 0.0) h += 1.0;
+  }
+  return vec3(h, mx > 0.0 ? d / mx : 0.0, mx);
+}
+float hueDelta(float a, float b) { float d = b - a; return d - floor(d + 0.5); }
+float luma(vec3 c) { return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b; }
+vec3 vecOf(vec3 c, int ch) {
+  if (ch == 4) return c / sqrt(3.0);
+  vec3 q = rgb2hsv(c); float a = 6.283185307179586 * q.x, k = 1.0 / sqrt(5.0);
+  return vec3(q.y * q.z * cos(a) * k, q.y * q.z * sin(a) * k, q.z * k);
+}
+float scalarOf(vec3 c, int ch) {
+  if (ch == 1) return c.r; if (ch == 2) return c.g; if (ch == 3) return c.b;
+  if (ch == 6) return rgb2hsv(c).y; if (ch == 7) return rgb2hsv(c).z;
+  return luma(c);
+}
+float pairDiff(vec3 a, vec3 b, int ch) {
+  if (ch == 4 || ch == 8) return distance(vecOf(a, ch), vecOf(b, ch));
+  if (ch == 5) { vec3 p = rgb2hsv(a), q = rgb2hsv(b); return abs(hueDelta(p.x, q.x)) * min(p.y, q.y) * min(p.z, q.z); }
+  return abs(scalarOf(b, ch) - scalarOf(a, ch));
+}
+float median9(float a[9], int m) {
+  for (int i = 1; i < 9; i++) { if (i >= m) break; float x = a[i]; int j = i - 1;
+    for (int k = 0; k < 9; k++) { if (j < 0 || a[j] <= x) break; a[j + 1] = a[j]; j--; } a[j + 1] = x; }
+  int h = m / 2;
+  float r = a[0];
+  for (int i = 0; i < 9; i++) { if (i == h) r = (m % 2 == 1) ? a[i] : 0.5 * (a[i - 1] + a[i]); }
+  return r;
+}
+
+// Inferno and viridis, polynomial fits by Matt Zucker (CC0).
+vec3 inferno(float t) {
+  const vec3 c0 = vec3(0.0002189403691192265, 0.001651004631001012, -0.01948089843709184);
+  const vec3 c1 = vec3(0.1065134194856116, 0.5639564367884091, 3.932712388889277);
+  const vec3 c2 = vec3(11.60249308247187, -3.972853965665698, -15.9423941062914);
+  const vec3 c3 = vec3(-41.70399613139459, 17.43639888205313, 44.35414519872813);
+  const vec3 c4 = vec3(77.162935699427, -33.40235894210092, -81.80730925738993);
+  const vec3 c5 = vec3(-71.31942824499214, 32.62606426397723, 73.20951985803202);
+  const vec3 c6 = vec3(25.13112622477341, -12.24266895238567, -23.07032500287172);
+  return c0 + t * (c1 + t * (c2 + t * (c3 + t * (c4 + t * (c5 + t * c6)))));
+}
+vec3 viridis(float t) {
+  const vec3 c0 = vec3(0.2777273272234177, 0.005407344544966578, 0.3340998053353061);
+  const vec3 c1 = vec3(0.1050930431085774, 1.404613529898575, 1.384590162594685);
+  const vec3 c2 = vec3(-0.3308618287255563, 0.214847559468213, 0.09509516302823659);
+  const vec3 c3 = vec3(-4.634230498983486, -5.799100973351585, -19.33244095627987);
+  const vec3 c4 = vec3(6.228269936347081, 14.17993336680509, 56.69055260068105);
+  const vec3 c5 = vec3(4.776384997670288, -13.74514537774601, -65.35303263337234);
+  const vec3 c6 = vec3(-5.435455855934631, 4.645852612178535, 26.3124352495832);
+  return c0 + t * (c1 + t * (c2 + t * (c3 + t * (c4 + t * (c5 + t * c6)))));
+}
+// Black at zero, red to yellow for positive, blue to cyan for negative (s in -1..1).
+vec3 diverging(float s) {
+  float x = abs(s);
+  vec3 hot = s >= 0.0 ? mix(vec3(0.85, 0.12, 0.08), vec3(1.0, 0.92, 0.55), smoothstep(0.5, 1.0, x))
+                      : mix(vec3(0.10, 0.35, 0.95), vec3(0.55, 0.95, 1.0), smoothstep(0.5, 1.0, x));
+  return hot * smoothstep(0.0, 0.5, x) + (x > 0.5 ? vec3(0.0) : vec3(0.0));
+}
+
+void main() {
+  vec2 uv = vUv; if (uMirror == 1) uv.x = 1.0 - uv.x;
+  ivec2 px = clamp(ivec2(floor(vec2(uv.x, 1.0 - uv.y) * vec2(uSize))), ivec2(0), uSize - 1);
+  int n = uN;
+  vec3 C[10];
+  for (int i = 0; i < 10; i++) { if (i >= n) break; C[i] = texelFetch(uRing, ivec3(px, uSlots[i]), 0).rgb; }
+  bool isDist = uCh == 4 || uCh == 8;
+  float val = 0.0; bool ok = true;
+  //MAP-BODY
+  if (uOut == 0) { o = vec4(val, ok ? 1.0 : 0.0, 0.0, 1.0); return; }
+
+  vec3 newest = C[n - 1];
+  if (uMap == 6) { o = vec4(uBlinkOld == 1 ? C[0] : newest, 1.0); return; }
+  if (!ok) { float st = mod(floor((gl_FragCoord.x + gl_FragCoord.y) / 14.0), 2.0); o = vec4(vec3(0.11 + 0.04 * st), 1.0); return; }
+  bool signedMap = !isDist && (uMap == 1 || uMap == 2 || uMap == 4 || uMap == 5);
+  float mag = abs(val), x;
+  if (uMap == 4) x = mag < uThreshSig ? 0.0 : mag / uSigRange;
+  else {
+    if (mag < uThresh) mag = 0.0;
+    x = uNorm == 2 ? log(1.0 + uLogK * mag * uGain) / log(1.0 + uLogK) : mag * uGain;
+  }
+  x = clamp(x, 0.0, 1.0);
+  int cm = uCmap == 0 ? (signedMap ? 4 : 2) : uCmap;   // 1 grey, 2 inferno, 3 viridis, 4 diverging
+  vec3 col = cm == 1 ? vec3(x) : cm == 2 ? inferno(x) : cm == 3 ? viridis(x) : diverging(signedMap ? sign(val) * x : x);
+  col = clamp(col, 0.0, 1.0);
+  if (uOverlay > 0) {
+    vec3 base = uOverlay == 1 ? vec3(luma(newest)) : newest;
+    col = mix(base * 0.55, col, uOpacity * clamp(x * 4.0, 0.0, 1.0));
+  }
+  o = vec4(col, 1.0);
+}`;
+
+const MAP_BODY_STUB = `
+  if (uMap == 0 || uMap == 3) {
+    float sum = 0.0;
+    for (int i = 0; i < 9; i++) { if (i >= n - 1) break;
+      float d = pairDiff(C[i], C[i + 1], uCh) * uGapInv[i];
+      sum += uMap == 0 ? d : uTrailW[i] * d; }
+    val = uMap == 0 ? sum / float(n - 1) : sum;
+  } else if (uMap == 6) {
+    ok = false;
+  } else {
+    float S[10];
+    if (!isDist) {
+      if (uCh == 5) {
+        vec3 hn = rgb2hsv(C[n - 1]); float wn = hn.y * hn.z;
+        for (int i = 0; i < 10; i++) { if (i >= n) break; vec3 q = rgb2hsv(C[i]); S[i] = hueDelta(hn.x, q.x) * sqrt(q.y * q.z * wn); }
+      } else for (int i = 0; i < 10; i++) { if (i >= n) break; S[i] = scalarOf(C[i], uCh); }
+    }
+    if (uMap == 1 || uMap == 2) {
+      if (isDist || (uMap == 2 && n < 3)) ok = false;
+      else for (int i = 0; i < 10; i++) { if (i >= n) break; val += (uMap == 1 ? uSlope[i] : uAccel[i]) * S[i]; }
+    } else {   // 4 significance, 5 appeared/vanished: the newest frame against the median of the older ones
+      int m = n - 1;
+      if (uMap == 4 && n < 3) ok = false;
+      else if (!isDist) {
+        float a[9];
+        for (int i = 0; i < 9; i++) a[i] = i < m ? S[i] : 0.0;
+        float med = median9(a, m), dev = S[n - 1] - med;
+        if (uMap == 5) val = dev;
+        else {
+          for (int i = 0; i < 9; i++) a[i] = i < m ? abs(S[i] - med) : 0.0;
+          val = dev / max(1.4826 * median9(a, m), uFloor);
+        }
+      } else {
+        vec3 V[9]; float ax[9], ay[9], az[9];
+        for (int i = 0; i < 9; i++) { V[i] = i < m ? vecOf(C[i], uCh) : vec3(0.0); ax[i] = V[i].x; ay[i] = V[i].y; az[i] = V[i].z; }
+        vec3 med = vec3(median9(ax, m), median9(ay, m), median9(az, m));
+        float d = distance(vecOf(C[n - 1], uCh), med);
+        if (uMap == 5) val = d;
+        else {
+          for (int i = 0; i < 9; i++) ax[i] = i < m ? distance(V[i], med) : 0.0;
+          val = d / max(1.4826 * median9(ax, m), uFloor);
+        }
+      }
+    }
+  }`;
+
+function createRenderer(canvas) {
+  const gl = canvas.getContext('webgl2', { antialias: false, premultipliedAlpha: false, alpha: false, preserveDrawingBuffer: false });
+  if (!gl) return null;
+  const floatOK = !!gl.getExtension('EXT_color_buffer_float');
+  const compile = (fsSrc) => {
+    const mk = (type, src) => { const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh) + '\n' + src.split('\n').map((l, i) => `${i + 1}: ${l}`).join('\n'));
+      return sh; };
+    const pr = gl.createProgram();
+    gl.attachShader(pr, mk(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, mk(gl.FRAGMENT_SHADER, fsSrc));
+    gl.bindAttribLocation(pr, 0, 'aPos'); gl.linkProgram(pr);
+    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
+    const u = {}; const nu = gl.getProgramParameter(pr, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < nu; i++) { const name = gl.getActiveUniform(pr, i).name.replace(/\[0\]$/, ''); u[name] = gl.getUniformLocation(pr, name); }
+    return { pr, u };
+  };
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+  const P = {
+    demo: compile(FS_DEMO), blurH: compile(FS_BLUR_H), blurV: compile(FS_BLUR_V), down: compile(FS_DOWN),
+    map: compile(FS_MAP.replace('//MAP-BODY', R_MAP_BODY())),
+  };
+  const fb = gl.createFramebuffer();
+  const R = { gl, floatOK, w: 0, h: 0, sw: 0, sh: 0, raw: null, blurred: null, small: null, tmp: null, blur: 0, cur: null };
+
+  const arrayTex = (w, h, filter) => {
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D_ARRAY, t);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, w, h, RING);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, filter], [gl.TEXTURE_MAG_FILTER, filter], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]])
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, v);
+    return t;
+  };
+  const tex2D = (w, h, fmt, type, internal) => {
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, internal, w, h);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]])
+      gl.texParameteri(gl.TEXTURE_2D, k, v);
+    return t;
+  };
+  const del = (t) => t && gl.deleteTexture(t);
+  const toLayer = (tex, layer, w, h) => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, tex, 0, layer);
+    gl.viewport(0, 0, w, h);
+  };
+  const to2D = (tex, w, h) => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.viewport(0, 0, w, h);
+  };
+  const quad = () => gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  const kernel = (r) => {
+    const k = new Float32Array(13); if (r <= 0) { k[6] = 1; return k; }
+    const sg = r / 2, R6 = Math.min(6, Math.ceil(3 * sg)); let s = 0;
+    for (let i = -R6; i <= R6; i++) { k[i + 6] = Math.exp(-(i * i) / (2 * sg * sg)); s += k[i + 6]; }
+    for (let i = 0; i < 13; i++) k[i] /= s;
+    return k;
+  };
+  R.kernel = kernel;
+  R.kernelRadius = (r) => (r <= 0 ? 0 : Math.min(6, Math.ceil(1.5 * r)));
+
+  R.alloc = (w, h) => {
+    del(R.raw); del(R.blurred); del(R.small); del(R.tmp);
+    R.w = w; R.h = h; R.sw = Math.max(1, Math.round(w / SMALL_DIV)); R.sh = Math.max(1, Math.round(h / SMALL_DIV));
+    R.raw = arrayTex(w, h, gl.LINEAR); R.small = arrayTex(R.sw, R.sh, gl.NEAREST);
+    R.blurred = null; R.tmp = null;
+    if (R.blur > 0) allocBlur();
+    R.cur = { w, h };
+  };
+  const allocBlur = () => { R.blurred = arrayTex(R.w, R.h, gl.LINEAR); R.tmp = tex2D(R.w, R.h, gl.RGBA, gl.UNSIGNED_BYTE, gl.RGBA8); };
+  R.workRing = () => (R.blur > 0 ? R.blurred : R.raw);
+
+  const blurLayer = (layer) => {
+    const k = kernel(R.blur), r = R.kernelRadius(R.blur);
+    gl.useProgram(P.blurH.pr); to2D(R.tmp, R.w, R.h);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, R.raw);
+    gl.uniform1i(P.blurH.u.uSrc, 0); gl.uniform1i(P.blurH.u.uLayer, layer); gl.uniform1i(P.blurH.u.uR, r); gl.uniform1fv(P.blurH.u.uK, k); quad();
+    gl.useProgram(P.blurV.pr); toLayer(R.blurred, layer, R.w, R.h);
+    gl.bindTexture(gl.TEXTURE_2D, R.tmp);
+    gl.uniform1i(P.blurV.u.uSrc, 0); gl.uniform1i(P.blurV.u.uR, r); gl.uniform1fv(P.blurV.u.uK, k); quad();
+  };
+  const downLayer = (layer) => {
+    gl.useProgram(P.down.pr); toLayer(R.small, layer, R.sw, R.sh);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, R.workRing());
+    gl.uniform1i(P.down.u.uSrc, 0); gl.uniform1i(P.down.u.uLayer, layer); quad();
+  };
+  // Puts a new frame into a ring layer: a <video> (camera or clip) or {demoFrame: k}.
+  R.pushFrame = (source, layer) => {
+    if (source && source.demoFrame !== undefined) {
+      gl.useProgram(P.demo.pr); toLayer(R.raw, layer, R.w, R.h);
+      gl.uniform1f(P.demo.u.uFrame, source.demoFrame); gl.uniform2f(P.demo.u.uSize, R.w, R.h); quad();
+    } else {
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, R.raw);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, R.w, R.h, 1, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    }
+    if (R.blur > 0) blurLayer(layer);
+    downLayer(layer);
+  };
+  R.setBlur = (b, layersInUse) => {
+    if (b === R.blur) return;
+    const had = R.blur > 0; R.blur = b;
+    if (b > 0 && !had && R.w) allocBlur();
+    if (b === 0 && had) { del(R.blurred); del(R.tmp); R.blurred = R.tmp = null; }
+    for (const l of layersInUse) { if (b > 0) blurLayer(l); downLayer(l); }   // works on a paused ring too
+  };
+
+  // Uniforms for a window of frames: slots oldest first, their times, the running frame duration.
+  R.windowUniforms = (slots, times, frameDur, fade) => {
+    const n = slots.length, t = MC.frameUnits(times, frameDur), w = MC.lsqWeights(t);
+    const pad = (a) => { const o = new Float32Array(10); o.set(Array.from(a).slice(0, 10)); return o; };
+    const gapInv = new Float32Array(10), trail = new Float32Array(10);
+    let ws = 0;
+    for (let i = 0; i + 1 < n; i++) { gapInv[i] = 1 / Math.max(1e-6, t[i + 1] - t[i]); trail[i] = fade ** (n - 2 - i); ws += trail[i]; }
+    for (let i = 0; i + 1 < n; i++) trail[i] /= ws || 1;
+    const sl = new Int32Array(10); sl.set(slots);
+    return { n, slots: sl, slope: pad(w.slope), accel: pad(w.accel), gapInv, trail };
+  };
+
+  // Draws a map into the bound framebuffer region. o: {map, ch, win, small, out, vx, vy, vw, vh, look}
+  R.drawMap = (o) => {
+    const u = P.map.u, L = o.look || {};
+    gl.useProgram(P.map.pr);
+    gl.viewport(o.vx, o.vy, o.vw, o.vh);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, o.small ? R.small : R.workRing());
+    gl.uniform1i(u.uRing, 0);
+    gl.uniform2i(u.uSize, o.small ? R.sw : R.w, o.small ? R.sh : R.h);
+    const W = o.win;
+    gl.uniform1iv(u.uSlots, W.slots); gl.uniform1fv(u.uSlope, W.slope); gl.uniform1fv(u.uAccel, W.accel);
+    gl.uniform1fv(u.uTrailW, W.trail); gl.uniform1fv(u.uGapInv, W.gapInv);
+    gl.uniform1i(u.uN, W.n); gl.uniform1i(u.uMap, MAP_ID[o.map]); gl.uniform1i(u.uCh, CH_ID[o.ch]); gl.uniform1i(u.uOut, o.out ?? 1);
+    gl.uniform1i(u.uMirror, L.mirror ? 1 : 0); gl.uniform1i(u.uNorm, L.norm === 'log' ? 2 : 0);
+    gl.uniform1i(u.uCmap, { auto: 0, grey: 1, inferno: 2, viridis: 3, diverging: 4 }[L.cmap || 'auto']);
+    gl.uniform1i(u.uOverlay, { none: 0, grey: 1, colour: 2 }[L.overlay || 'none']); gl.uniform1i(u.uBlinkOld, L.blinkOld ? 1 : 0);
+    gl.uniform1f(u.uFloor, L.noiseFloor ?? 1 / 255); gl.uniform1f(u.uGain, L.gain ?? 8); gl.uniform1f(u.uThresh, L.thresh ?? 0);
+    gl.uniform1f(u.uThreshSig, L.threshSig ?? 0); gl.uniform1f(u.uLogK, L.logK ?? 10); gl.uniform1f(u.uSigRange, L.sigRange ?? 6);
+    gl.uniform1f(u.uOpacity, L.opacity ?? 0.75);
+    quad();
+  };
+  R.bindCanvas = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); };
+
+  // Float target for raw map values (stats readback and the parity test).
+  R.floatTarget = (w, h) => {
+    const t = tex2D(w, h, gl.RGBA, gl.FLOAT, gl.RGBA32F), f = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    return { tex: t, fb: f, w, h, dispose() { gl.deleteTexture(t); gl.deleteFramebuffer(f); } };
+  };
+  R.drawRaw = (target, o) => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb);
+    R.drawMap({ ...o, out: 0, vx: 0, vy: 0, vw: target.w, vh: target.h });
+    const a = new Float32Array(target.w * target.h * 4);
+    gl.readPixels(0, 0, target.w, target.h, gl.RGBA, gl.FLOAT, a);
+    return a;
+  };
+  // RGBA bytes of one ring layer, row 0 = top of the picture.
+  R.readLayer = (layer, which) => {
+    toLayer(which === 'raw' ? R.raw : R.workRing(), layer, R.w, R.h);
+    const a = new Uint8Array(R.w * R.h * 4); gl.readPixels(0, 0, R.w, R.h, gl.RGBA, gl.UNSIGNED_BYTE, a); return a;
+  };
+  R.readPixelColumn = (layers, x, y) => layers.map((l) => {
+    toLayer(R.workRing(), l, R.w, R.h); const a = new Uint8Array(4); gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, a);
+    return [a[0] / 255, a[1] / 255, a[2] / 255];
+  });
+  return R;
+}
+function R_MAP_BODY() { return MAP_BODY_STUB; }
+
+// ===================== app =====================
+const $ = (id) => document.getElementById(id);
+const canvas = $('gl'), stage = $('stage');
+const S = {
+  map: 'change', ch: 'luma', n: 5, blur: 0, fade: 0.7, noiseFloor: 1 / 255,
+  norm: 'fixed', gain: 8, logK: 10, thresh: 0, threshSig: 0, sigRange: 6,
+  cmap: 'auto', overlay: 'grey', opacity: 0.75, blinkHz: 2, mirror: false, paused: false,
+};
+const ring = new MC.FrameRing(RING);
+let R = null, src = { kind: 'demo', w: 1920, h: 1080 }, demoK = 0, frameDur = 1 / 60;
+
+function fitCanvas() {
+  const r = stage.getBoundingClientRect(), m = MC.fitCanvasMetrics(r.width, r.height, window.devicePixelRatio || 1);
+  if (canvas.width !== m.bw || canvas.height !== m.bh) { canvas.width = m.bw; canvas.height = m.bh; }
+  canvas.style.width = m.cssW + 'px'; canvas.style.height = m.cssH + 'px';
+}
+function look() {
+  return { mirror: S.mirror, norm: S.norm, cmap: S.cmap, overlay: S.overlay, opacity: S.opacity, noiseFloor: S.noiseFloor,
+    gain: S.gain, thresh: S.thresh, threshSig: S.threshSig, logK: S.logK, sigRange: S.sigRange,
+    blinkOld: Math.floor(performance.now() / 1000 * S.blinkHz * 2) % 2 === 1 };
+}
+// The current window: up to N frames, oldest first. Fewer than 2 frames shows the newest picture.
+function currentWindow() {
+  const n = Math.min(S.n, ring.count);
+  return R.windowUniforms(ring.slotsOldestFirst(n), ring.timesOldestFirst(n), frameDur, S.fade);
+}
+function viewRect() {   // the image's rectangle inside the canvas, in backing px, GL y-up
+  const f = MC.fitRect({ x: 0, y: 0, w: canvas.width, h: canvas.height }, R.w, R.h);
+  return { vx: Math.round(f.x), vy: Math.round(canvas.height - f.y - f.h), vw: Math.round(f.w), vh: Math.round(f.h) };
+}
+function draw() {
+  const gl = R.gl; R.bindCanvas(); gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  if (!ring.count) return;
+  const win = currentWindow();
+  R.drawMap({ map: win.n < 2 ? 'blink' : S.map, ch: S.ch, win, ...viewRect(), look: win.n < 2 ? { ...look(), blinkOld: false } : look() });
+}
+function pushDemo() {
+  const { slot } = ring.push(demoK / 60, demoK + 1);
+  R.pushFrame({ demoFrame: demoK }, slot); demoK++;
+}
+function loop() {
+  fitCanvas();
+  if (!S.paused && src.kind === 'demo') pushDemo();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// ---------- debug handle ----------
+const __mh = window.__mh = {
+  S, ring, get R() { return R; },
+  set(k, v) { if (k === 'blur') { R.setBlur(v, ring.slotsOldestFirst(ring.count)); } S[k] = v; draw(); },
+  pause(b = true) { S.paused = b; },
+  step(k = 1) { for (let i = 0; i < k; i++) pushDemo(); draw(); },
+  // Large view's map value at the image centre (raw, via a 1×1 float render).
+  centreValue() {
+    const t = R.floatTarget(1, 1), win = currentWindow();
+    const gl = R.gl; gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
+    // A 1×1 viewport samples uv = 0.5, the centre pixel.
+    R.drawMap({ map: S.map, ch: S.ch, win, out: 0, vx: 0, vy: 0, vw: 1, vh: 1, look: look() });
+    const a = new Float32Array(4); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, a); t.dispose();
+    return a[1] ? a[0] : null;
+  },
+  // The shader against MotionCore.mapValue on demo frames, every map × channel.
+  selfTest(w = 96, h = 54, frames = 6) {
+    const was = { w: R.w, h: R.h, paused: S.paused, blur: R.blur, k: demoK };
+    S.paused = true;
+    R.alloc(w, h); ring.clear(); R.blur = 0;
+    for (let k = 0; k < frames; k++) { const { slot } = ring.push(k / 60, k + 1); R.pushFrame({ demoFrame: 37 + k * 3 }, slot); }
+    const slots = ring.slotsOldestFirst(frames), times = ring.timesOldestFirst(frames);
+    const layers = slots.map((l) => R.readLayer(l, 'raw'));
+    const win = R.windowUniforms(slots, times, 1 / 60, S.fade), t = R.floatTarget(w, h);
+    const perMap = {}; let maxErr = 0, worst = null;
+    for (const map of MC.MAPS) for (const ch of MC.CHANNELS) {
+      const gpu = R.drawRaw(t, { map, ch, win, look: { noiseFloor: S.noiseFloor } });
+      let err = 0;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const sy = h - 1 - y, i = (sy * w + x) * 4;   // float target row y holds picture row h−1−y
+        const rgbs = layers.map((L) => [L[i] / 255, L[i + 1] / 255, L[i + 2] / 255]);
+        const cpu = MC.mapValue(map, rgbs, times, { ch, fade: S.fade, noiseFloor: S.noiseFloor, frameDur: 1 / 60 });
+        const g = gpu[(y * w + x) * 4], okG = gpu[(y * w + x) * 4 + 1] > 0.5;
+        const e = cpu === null ? (okG ? Infinity : 0) : (!okG ? Infinity : Math.abs(g - cpu) / Math.max(1, Math.abs(cpu)));
+        if (e > err) { err = e; if (e > maxErr) worst = { map, ch, x, y: sy, g, cpu }; }
+      }
+      perMap[`${map}/${ch}`] = err; maxErr = Math.max(maxErr, err);
+    }
+    t.dispose();
+    // Blur: GPU against a CPU separable Gaussian of the same layer (within 1/255 rounding).
+    R.setBlur(2, slots);
+    const k = R.kernel(2), r = R.kernelRadius(2), L0 = layers[frames - 1], B = R.readLayer(slots[frames - 1]);
+    const at = (x, y, c) => L0[(Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x))) * 4 + c];
+    let blurErr = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) {
+      let v = 0; for (let j = -r; j <= r; j++) { let hsum = 0; for (let i = -r; i <= r; i++) hsum += k[i + 6] * at(x + i, y + j, c); v += k[j + 6] * Math.round(hsum) / 1; }
+      blurErr = Math.max(blurErr, Math.abs(v - B[(y * w + x) * 4 + c]));
+    }
+    R.setBlur(was.blur, []);
+    R.alloc(was.w, was.h); ring.clear(); S.paused = was.paused; demoK = was.k;
+    const ok = maxErr < 2e-3 && blurErr <= 1.01;
+    return { ok, maxErr, worst, blurErr, perMap };
+  },
+};
+
+function start() {
+  R = createRenderer(canvas);
+  if (!R) { $('status').textContent = 'This browser has no WebGL2.'; return; }
+  R.alloc(src.w, src.h);
+  new ResizeObserver(() => { fitCanvas(); draw(); }).observe(stage);
+  requestAnimationFrame(loop);
+}
+start();
 </script>
 </body>
 </html>
