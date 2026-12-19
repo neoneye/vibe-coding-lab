@@ -3620,99 +3620,103 @@ globalThis.SYNTH_WASM_BASE64 = "AGFzbQEAAAABvQItYAl/f39/f39/f38AYAF/AX1gAX8Bf2AD
             riffVoice: ['piano', { decay: 1.2, bright: 0.6, hard: 0.5, stiff: 0.5, detune: 3, knock: 0.2, release: 0.4, level: 0.9 }],
         });
 
-        // ---- an instrumental after three cuts from a song the owner had made: what the synths do there, done here
-        // Ole på vej: E minor, 140. Four bars go round: E minor, C, B, and in the fourth bar B steps down through A to G (seven
-        // sixteenths, five, four). Every chord is struck on every sixteenth and ducked by the kick; a pulse of the root in two octaves
-        // begins alone behind a low-pass that opens; a lead holds one note a bar and falls from it. Section B is the brighter turn: G,
-        // G with C on the last beat, B, B with A on the last beat.
+        // ---- an instrumental after three cuts from a song the owner had made elsewhere. All of it is in triplets: a row is a third of
+        // a beat (speed 8 at 140), twelve rows are a bar and a pattern is four bars. The effects that follow the song count four rows
+        // as a beat, so the Pump's "1/8 dotted" (three rows) is a beat here; an echo takes its time from its own tempo.
         function ole() {
-            const C4 = 60, T = 140;
-            const V = { // stabs, pulse (low, high), bass, pad
-                Em: [['E4', 'B4', 'G5'], ['E3', 'E4'], 'E2', ['E3', 'B3', 'G4']], C: [['C4', 'G4', 'E5'], ['C3', 'C4'], 'C2', ['C3', 'G3', 'E4']],
-                B: [['B3', 'F#4', 'D#5'], ['B2', 'B3'], 'B1', ['B2', 'F#3', 'D#4']], A: [['A3', 'E4', 'C#5'], ['A2', 'A3'], 'A1', ['A2', 'E3', 'C#4']],
-                G: [['G3', 'D4', 'B4'], ['G2', 'G3'], 'G1', ['G2', 'D3', 'B3']], H: [['G4', 'D5', 'B5'], ['G3', 'G4'], 'G2', ['G3', 'D4', 'B4']],
+            const C4 = 60, T = 140, EVERY_BEAT = 7;
+            // 'G3 18 C4 4 …': a note and how many rows it lasts ('.' is a rest)
+            const runs = (text) => text.replace(/\|/g, ' ').trim().split(/\s+/).flatMap((w, i, all) => (i % 2 ? [] : Array(+all[i + 1]).fill(w)));
+            // the riff: one note, struck again on every row and cut just before the next one (EC7). Where the note changes the
+            // voice's Glide bends it over, so it starts at the old pitch.
+            const riff = (text, up = 0, acc = [52, 50, 56]) => (p, t) => { const ns = runs(text); for (let r = 0; r < p.rows; r++) if (ns[r] !== '.') setCell(p, r, t, [midi(ns[r]) + up, 5, acc[r % 3] + 1, 0xE, 0xC7]); };
+            // I the way in, J the same with the last beat left to the burst, A and B the drop, N under the broken beat, M the breakdown
+            const R = { I: 'G3 48', J: 'G3 45 . 3', A: 'G3 18 C4 4 B3 2 | B3 19 A3 3 G3 2', B: 'G3 18 C4 3 D4 3 | D4 15 C4 3 B3 3 A3 3', N: 'G3 26 B3 17 A3 3 G3 2', M: '. 27 B3 16 A3 3 G3 2' };
+            const each = (f) => Object.fromEntries(Object.keys(R).map((s) => [s, f(R[s], s)]));
+            // the bass: struck where its note changes and at every bar, and where `again` says so
+            const bass = (text, again) => (p, t) => { const ns = runs(text); for (let r = 0; r < p.rows; r++) if (r % 12 === 0 || ns[r] !== ns[r - 1] || (again && again(r))) setCell(p, r, t, [midi(ns[r]), 3, (r % 3 === 2 ? 50 : 60) + 1, 0, 0]); };
+            // under the drop the bass is struck again on the last third of every beat of its second half: da-DUM with the kick
+            const drop = bass('E1 24 G1 24', (r) => r >= 24 && r % 3 === 2), calm = bass('E1 12 C2 12 G1 24');
+            // the lead: '^G5' is struck 21 semitones low and climbs to its note within the row (effect 1), '~F#5' slides there
+            // without being struck again (effect 3), slowly enough to take most of two rows, '=' ends the note
+            const lead = (text) => (p, t) => {
+                let at = 0;
+                text.replace(/\|/g, ' ').trim().split(/\s+/).forEach((w, r, all) => {
+                    if (w === '=') setCell(p, r, t, [NOTE_OFF, 0, 0, 0, 0]);
+                    else if (w[0] === '^') setCell(p, r, t, [(at = midi(w.slice(1))) - 21, 4, 57, 1, 0x30]);
+                    else if (w[0] === '~') {
+                        const to = midi(w.slice(1));
+                        setCell(p, r, t, [to, 0, 0, 3, Math.ceil(16 * Math.abs(to - at) / 11)]);
+                        if (all[r + 1] === '.') setCell(p, r + 1, t, [0, 0, 0, 3, 0]);
+                        at = to;
+                    }
+                });
             };
-            // a section's chords, one for every row: 'Em 16 C 16 …'
-            const rowsOf = (text) => text.trim().split(/\s+/).flatMap((w, i, all) => (i % 2 ? [] : Array(+all[i + 1]).fill(w)));
-            const S = { A: rowsOf('Em 16 C 16 B 16 B 7 A 5 G 4'), B: rowsOf('H 16 H 12 C 4 B 16 B 12 A 4') };
-            const each = (f) => Object.fromEntries(Object.keys(S).map((s) => [s, f(S[s], s)]));
-            const ACC = [58, 34, 44, 34, 52, 34, 44, 38]; // how hard each sixteenth of the gated chord is struck
-            const stabs = (ch) => [0, 1, 2].map((k) => (p, t) => { for (let r = 0; r < p.rows; r++) setCell(p, r, t, [midi(V[ch[r]][0][k]), 9, ACC[r % 8] + 1, 0, 0]); });
-            const pulse = (ch) => (p, t) => { for (let r = 0; r < p.rows; r++) setCell(p, r, t, [midi(V[ch[r]][1][r % 2 ? 1 : 0]), 8, (r % 4 === 0 ? 56 : r % 2 ? 36 : 46) + 1, 0, 0]); };
-            // the bass rolls: the three sixteenths after every kick
-            const bass = (ch) => (p, t) => { for (let r = 0; r < p.rows; r++) if (r % 4) setCell(p, r, t, [midi(V[ch[r]][2]), 6, [0, 44, 56, 48][r % 4] + 1, 0, 0]); };
-            const low = (ch) => (p, t) => { for (let r = 0; r < p.rows; r++) if (!r || ch[r] !== ch[r - 1]) setCell(p, r, t, [midi(V[ch[r]][2]), 6, 51, 0, 0]); };
-            const pad = (ch) => [0, 1, 2].map((k) => (p, t) => { for (let r = 0; r < p.rows; r++) if (!r || ch[r] !== ch[r - 1]) setCell(p, r, t, [midi(V[ch[r]][3][k]), 10, 46, 0, 0]); });
-            // the lead: a note, '~' before one slides to it without striking it again (effect 3), '=' ends it
-            const lead = (text) => (p, t) => text.split(/\s+/).filter((w) => w && w !== '|').forEach((w, r) => {
-                if (w === '=') setCell(p, r, t, [NOTE_OFF, 0, 0, 0, 0]);
-                else if (w[0] === '~') setCell(p, r, t, [midi(w.slice(1)), 0, 0, 3, 255]);
-                else if (w !== '.') setCell(p, r, t, [midi(w), 7, 55, 0, 0]);
-            });
-            const kit = hits({ K: [C4, 1, 64], k: [C4, 1, 50], C: [C4, 2, 58], S: [C4, 3, 50], h: [C4, 4, 36], g: [C4, 4, 18], o: [C4, 5, 44], X: [C4, 12, 60] });
-            const roll = (p, t) => { for (let r = 0; r < 64; r += r < 16 ? 4 : r < 32 ? 2 : 1) setCell(p, r, t, [C4, 3, Math.round(16 + 48 * (r / 63) ** 1.5) + 1, 0, 0]); };
+            const kit = hits({ K: [C4, 1, 64], k: [C4, 1, 40], m: [C4, 1, 52], C: [C4, 8, 56], h: [C4, 2, 34], g: [C4, 2, 24], X: [C4, 7, 62] });
+            // a kick part, and beside it (on the hats' track) a click with every full kick
+            const kicks = (text) => [kit(text), kit(text.replace(/[^K ]/g, '.').replace(/K/g, 'C'))];
+            // the roll: a kick on every row of the last two bars, each a little harder than the one before
+            const roll = (p, t) => { for (let r = 27; r < p.rows; r++) setCell(p, r, t, [C4, 1, Math.round(26 + 38 * ((r - 27) / 20) ** 1.3) + 1, 0, 0]); };
             const song = arrange({
-                // the kick: four to the bar, and one more on the last sixteenth before the round begins again
-                k: [0, kit(`${'K...'.repeat(15)}K..k`)], c: [1, kit('....C.......C...')], r: [1, roll], h: [2, kit('hgoghgog')],
-                b: [3, each(bass)], u: [3, each(low)],
-                // the slide itself is at once; the voice's Glide makes a fall of it, most of a second long, and a scoop up into every new note
-                l: [4, { A: lead('. . G5 . . . . . ~E5 . . . . . . . | = . E5 . . . ~B4 . . . . . . . . . | = . F#5 . . . . . ~D#5 . . . . . . . | D#5 . . . . ~C#5 . . . . ~B4 . . . . ='),
-                    B: lead('. . B5 . . . ~G5 . . . . . . . . . | = . G5 . . . . . ~E5 . . . . . . . | = . F#5 . . . . . ~D#5 . . . . . . . | = . D#5 . . . . . ~C#5 . . . . . . =') }],
-                q: [5, each(pulse)], s: [6, each(stabs)], a: [9, each(pad)],
-                z: [12, held('C4', 11, (x) => 0.1 + 0.85 * x * x, (x) => 0.04 + 0.5 * x * x)], x: [13, kit(`X${'.'.repeat(63)}`)],
-            }, `A:q A:q A:qa A:qaz
-                A:xkchbqs A:kchbqs B:xkchbqs B:kchbqs
-                A:xkchbsl A:kchbsl B:kchbqsl A:kchbqsl
-                A:xual A:ualq B:uasq A:asqrz
-                A:xkchbqsl A:kchbqsl B:xkchbqsl B:kchbqsl
-                A:xkchbqsl A:kchbqsl A:khbq A:qa A:q`, ['Kick', 'Clap', 'Snare', 'Hat', 'Open hat', 'Bass', 'Lead', 'Pulse', 'Stabs', 'Pad', 'Noise', 'Crash']);
+                k: [0, kicks('K..')], r: [0, roll],
+                // the broken beat: a bar of four, then pickups on the last third of a beat, and a run of three into the next round
+                v: [0, kicks('K..K..K..K.. K....k.....m ...........m K..K..K.kKkm')], w: [0, kicks('K..K..K..K.. K..K.....K.m K..K.kK..K.m K..K..K.kKkm')],
+                // the breakdown: one kick where the bass changes
+                o: [0, kicks(`K${'.'.repeat(11)}K${'.'.repeat(11)}K${'.'.repeat(23)}`)],
+                h: [1, kit('.gh')], b: [2, { A: drop, B: drop, N: calm, M: calm }],
+                l: [3, { M: lead('. . . . ^G5 . . . ~F#5 . ~E5 . | = . . ^E5 . . . . ~D5 . ~B4 . | ='), N: lead('. . . . ^G5 . . . ~F#5 . ~E5 . | = . . ^E5 . . . . ~D5 . ~B4 . | ='),
+                    A: lead('. . . . ^G5 . . . ~F#5 . ~E5 . | = . . ^E5 . . . . ~D5 . ~B4 . | ='), B: lead('. . . . ^B5 . . . ~A5 . ~G5 . | = . . ^G5 . . . . ~F#5 . ~E5 . | =') }],
+                q: [4, each((text) => riff(text))], e: [7, each((text) => riff(text, 12, [44, 40, 48]))],
+                // noise: air under the lead of the breakdown, and a rise into the second drop
+                n: [5, held('C4', 6, () => 1, (x) => (x < 0.5 ? 0.45 : 0))], z: [5, held('C4', 6, (x) => 0.1 + 0.85 * x * x, (x) => 0.04 + 0.5 * x * x)],
+                // the burst: on the last beat before the first drop
+                x: [6, kit(`${'.'.repeat(45)}X..`)],
+            }, `I:q J:qx
+                A:kbqh A:kbqh B:kbqh A:kbqh
+                N:vbqlh N:wbqlh N:vbqlh N:wbqlh
+                M:obqln M:obqlrz
+                A:kbqhe A:kbqhe B:kbqhel B:kbqhel A:kbqhel A:kbqhel
+                M:obqln I:q`, ['Kick', 'Hat', 'Bass', 'Lead', 'Riff', 'Noise', 'Burst', 'Click'], { I: 48, J: 48, A: 48, B: 48, N: 48, M: 48 });
             const { nodes, add } = patch(), ride = rider(song);
-            add('mod', 0, 0, 36, { tempo: T, tracks: 14 }, 'Ole på vej').song = song;
+            add('mod', 0, 0, 27, { tempo: T, speed: 8, tracks: 8 }, 'Ole på vej').song = song;
             const v = strip(add, [
-                ['Kick', 3, 1, 1, 'drum', { sound: 0, model: 1, decay: 0.5, tone: 0.65, level: 0.95 }],
-                ['Clap', 3, 2, 2, 'drum', { sound: 6, model: 1, level: 0.8 }],
-                ['Snare', 3, 2, 3, 'drum', { sound: 1, model: 1, decay: 0.4, tone: 0.6, level: 0.7 }],
-                ['Hat', 3, 3, 4, 'drum', { sound: 7, model: 1, decay: 0.3, level: 0.8 }],
-                ['Open', 3, 3, 5, 'drum', { sound: 8, model: 1, decay: 0.35, cut: 1, level: 0.7 }],
-                ['Crash', 3, 14, 12, 'drum', { sound: 9, model: 1, decay: 0.8, level: 0.35 }],
-                ['Bass', 3, 4, 6, 'analog', { wave: 0, second: 0.5, detune: 6, sub: 0.6, cutoff: 420, resonance: 0.2, envAmount: 2, envDecay: 0.1, attack: 0.002, decay: 0.16, sustain: 0.6, release: 0.05, level: 0.55 }],
-                // the lead: few saws, nearly a single voice, and a long glide, so that a slide is a fall and not a step
-                ['Lead', 3, 5, 7, 'sandstorm', { detune: 9, sides: 0.35, width: 0.6, octave: 0.15, cutoff: 1700, resonance: 0.25, envAmount: 0.8, envDecay: 0.4, glide: 380, attack: 0.03, decay: 0.5, sustain: 0.85, release: 0.25, level: 0.8 }],
-                ['Pulse', 3, 6, 8, 'sandstorm', { detune: 12, sides: 0.5, width: 0.7, octave: 0, cutoff: 500, resonance: 0.3, envAmount: 2.2, envDecay: 0.07, attack: 0.002, decay: 0.09, sustain: 0.15, release: 0.05, level: 0.6 }],
-                // the gated chord: many saws, struck again on every sixteenth and let go at once
-                ['Stabs', 3, 7, 9, 'sandstorm', { detune: 28, sides: 0.9, width: 1, octave: 0.5, cutoff: 1500, resonance: 0.15, envAmount: 1.4, envDecay: 0.08, attack: 0.002, decay: 0.08, sustain: 0.5, release: 0.03, level: 0.5 }, 3],
-                ['Pad', 3, 10, 10, 'sandstorm', { detune: 20, sides: 0.8, width: 1, octave: 0.2, cutoff: 700, resonance: 0.1, envAmount: 0.3, envDecay: 1, attack: 0.3, decay: 1.5, sustain: 0.85, release: 0.6, level: 0.3 }, 3],
-                ['Noise', 3, 13, 11, 'analog', { noise: 1, cutoff: 240, resonance: 0.3, envAmount: 0, ctlAmount: 4.2, attack: 0.003, decay: 1, sustain: 1, release: 1.2, level: 0.4 }],
+                // a long kick, tuned down to sit on the bass, and a tick on top of it
+                ['Kick', 3, 1, 1, 'drum', { sound: 0, model: 1, tune: -3, decay: 0.8, tone: 1, level: 0.85 }],
+                ['Hat', 3, 2, 2, 'drum', { sound: 7, model: 1, decay: 0.2, level: 0.4 }],
+                ['Click', 3, 2, 8, 'drum', { sound: 7, model: 1, decay: 0.05, tone: 0.8, level: 0.7 }],
+                ['Bass', 3, 3, 3, 'analog', { wave: 0, second: 0, sub: 0, cutoff: 130, resonance: 0.1, envAmount: 1.6, envDecay: 0.07, attack: 0.004, decay: 0.3, sustain: 0.85, release: 0.08, level: 0.8 }],
+                // the burst: noise that dies away by itself within a beat
+                ['Burst', 3, 7, 7, 'analog', { noise: 1, cutoff: 12000, resonance: 0.1, envAmount: 0, attack: 0.002, decay: 0.4, sustain: 0, release: 0.1, level: 1 }],
+                // the lead: a saw behind a low filter, so that little more than its first three partials is left
+                ['Lead', 3, 4, 4, 'analog', { wave: 0, second: 0, noise: 0.04, cutoff: 2200, resonance: 0.2, envAmount: 0.2, envDecay: 0.3, vibrato: 5, vibratoRate: 5.6, attack: 0.02, decay: 0.4, sustain: 0.85, release: 0.25, level: 0.8 }],
+                // the riff: saws close together, one note at a time, and 45 ms of Glide
+                ['Riff', 3, 5, 5, 'sandstorm', { detune: 22, sides: 1, width: 1, octave: 0.6, cutoff: 18000, resonance: 0.1, envAmount: 0.5, envDecay: 0.1, drive: 18, glide: 45, attack: 0.012, decay: 0.12, sustain: 0.6, release: 0.03, level: 0.9 }],
+                ['Riff high', 3, 8, 5, 'sandstorm', { detune: 18, sides: 0.8, width: 1, octave: 0.1, cutoff: 7000, resonance: 0.1, envAmount: 0.5, envDecay: 0.1, glide: 45, attack: 0.012, decay: 0.12, sustain: 0.6, release: 0.03, level: 0.3 }],
+                ['Noise', 3, 6, 6, 'analog', { noise: 1, cutoff: 300, resonance: 0.2, envAmount: 0, ctlAmount: 5.5, attack: 0.05, decay: 1, sustain: 1, release: 0.6, level: 0.4 }],
             ]);
             const r = rack(add, 4, [
-                [0, 3, ['dist', { mode: 0, drive: 5, tone: 9000 }, 'Kick drive']], [3, 3], [6, 3], [9, 3], [12, 3], [15, 3],
-                [18, 3, ['dist', { mode: 3, drive: 6, tone: 3600 }, 'Bass tube'], ['pump', { depth: 0.5, release: 120, tempo: T }, 'Bass pump']],
-                [21, 3, ['delay', { sync: 6, tempo: T, feedback: 0.4, tone: 3500, mix: 0.28 }, 'Lead echo']],
-                [24, 3, ['filter', { cutoff: 400, resonance: 0.3 }, 'Pulse low-pass'], ['delay', { sync: 6, tempo: T, feedback: 0.35, tone: 3000, mix: 0.2 }, 'Pulse echo']],
-                [27, 3, ['sweep', { position: -0.15, resonance: 0.2 }, 'Stab sweep'], ['pump', { depth: 0.75, release: 200, tempo: T }, 'Stab pump']],
-                [30, 3, ['filter', { cutoff: 1500, resonance: 0.05 }, 'Pad filter'], ['pump', { depth: 0.6, release: 240, tempo: T }, 'Pad pump']],
-                [33, 3],
+                [0, 3, ['dist', { mode: 0, drive: 6, tone: 12000 }, 'Kick drive']], [3, 3], [6, 3],
+                [9, 3, ['dist', { mode: 3, drive: 5, tone: 2500 }, 'Bass tube'], ['pump', { rate: EVERY_BEAT, depth: 0.7, hold: 40, release: 130, tempo: 105 }, 'Bass pump']],
+                [12, 3],
+                [15, 3, ['delay', { sync: 3, tempo: T, feedback: 0.3, tone: 3500, mix: 0.1 }, 'Lead echo'], ['ensemble', { rate: 0.5, depth: 2.5, width: 1, mix: 0.5 }, 'Lead ensemble']],
+                // the kick has the first third of every beat: the riff is pushed away there and is back for the other two
+                [18, 3, ['ensemble', { rate: 0.35, depth: 3, width: 1, mix: 0.35 }, 'Riff ensemble'], ['pump', { rate: EVERY_BEAT, depth: 0.9, hold: 70, release: 70, tempo: 105 }, 'Riff pump']],
+                [21, 3, ['pump', { rate: EVERY_BEAT, depth: 0.9, hold: 70, release: 70, tempo: 105 }, 'High pump']],
+                [24, 3],
             ]);
-            add('space', 0, 5, 12, { level1: 1, level2: 1.2, level3: 0.8, level4: 1.5, echo: 0, feedback: 0, size: 0.25, tone: 7000, reverb: 0.08 }, 'Drum room');
-            add('space', 12, 5, 9, { level1: 1.2, level2: 0.9, level3: 1.7, pan1: 0.2, pan2: -0.25, echo: 0, feedback: 0, size: 0.4, tone: 7000, reverb: 0.06 }, 'Tops + bass');
-            const hall = add('space', 21, 5, 6, { level1: 1.3, level2: 1.2, pan1: 0.1, pan2: -0.2, sync: 6, tempo: T, feedback: 0.3, echo: 0.08, size: 0.75, tone: 4500, reverb: 0.25 }, 'Hall');
-            add('space', 27, 5, 9, { level1: 2, level2: 1.3, level3: 1.2, sync: 6, tempo: T, feedback: 0.3, echo: 0.05, size: 0.7, tone: 5000, reverb: 0.2 }, 'Sky');
-            const desk = add('desk', 0, 6, 36, { level1: 1, level2: 1, level3: 1, level4: 1, glue: 0.35, volume: 0.45 });
-            // ---- the knobs: 4 the drop, 8 the lead, 12 the breakdown, 15 the roll, 16 everything, 22 the way out
-            ride(r['Pulse low-pass'], { cutoff: '0=300 3.9=5000 4!2500 12!700 14=700 15.9=6000 16!2500 22=2500 24.9=350', resonance: '0!0.35 4!0.15 12!0.3 16!0.15 22!0.3' });
-            ride(v.Stabs, { cutoff: '4=900 5.9=1500 6!1900 8!1400 12!500 14=500 15.9=3500 16!1700 19.9=2600 20!2000', envDecay: '4!0.08 14=0.05 15.9=0.2 16!0.08' });
-            ride(r['Stab sweep'], { position: '4!-0.25 5.9=-0.1 6!-0.05 8!-0.15 14=-0.45 15.9=0.1 16!-0.08 20!0' });
-            ride(r['Stab pump'], { depth: '4!0.75 14!0 16!0.75' });
-            ride(r['Pad filter'], { cutoff: '2=400 3.9=2500 12=600 15.9=4000 16!1500', resonance: '2!0.05 14=0.05 15.9=0.3 16!0.05' });
-            ride(r['Pad pump'], { depth: '0!0 4!0.6 12!0 16!0.6 23!0' });
-            ride(r['Bass pump'], { depth: '0!0.5 12!0 16!0.5' });
-            ride(v.Lead, { cutoff: '8=1500 11.9=2200 12!1300 13.9=2000 16!1900 21.9=2600' });
-            ride(r['Lead echo'], { mix: '8!0.28 12!0.4 16!0.26', feedback: '8!0.4 12!0.55 16!0.4' });
-            ride(hall, { reverb: '0!0.3 4!0.22 12!0.38 16!0.22 22!0.32', echo: '0!0.12 4!0.08 12!0.14 16!0.08' });
-            ride(desk, { width: '0!0.8 4!1 12!1.1 16!1.05 22!0.9', volume: '0!0.45 24=0.45 24.95=0.2' });
+            const low = add('space', 0, 5, 12, { level1: 0.7, level2: 0.7, level3: 1, level4: 1, pan2: 0.25, echo: 0, feedback: 0, size: 0.3, tone: 7000, reverb: 0.05 }, 'Drums + bass');
+            const hall = add('space', 12, 5, 12, { level1: 1.6, level2: 1.3, level3: 2, level4: 1.2, pan2: 0.1, sync: 3, tempo: T, feedback: 0.3, echo: 0.04, size: 0.6, tone: 6000, reverb: 0.16 }, 'Hall');
+            add('space', 24, 5, 3, { level1: 1, echo: 0, feedback: 0, size: 0.7, tone: 7000, reverb: 0.3 }, 'Air');
+            const desk = add('desk', 0, 6, 27, { level1: 1, level2: 1, level3: 1.6, glue: 0.35, volume: 0.6 });
+            // ---- the knobs: 2 the drop, 6 the broken beat, 10 the breakdown, 12 the second drop, 18 the way out
+            ride(v.Riff, { cutoff: '0=350 1.92=3800 2!18000 18=18000 19=6000 19.95=450', resonance: '0!0.35 2!0.1 19=0.1 19.9=0.35' });
+            ride(r['Riff pump'], { depth: '0!0 2!0.9 6!0 12!0.9 18!0', level: '0!1.3 2!1.25 10!1.6 12!1.25 18!1.6' });
+            ride(r['Bass pump'], { depth: '0!0 2!0.7 6!0 12!0.7 18!0' });
+            ride(hall, { reverb: '0!0.22 2!0.14 6!0.18 10!0.26 12!0.14 18!0.26', level3: '0!2 6!1.6 10!2' });
+            ride(low, { level4: '0!1 10!1.7 10.5!1.1 11!1.7 11.5!1.1 12!1 18!1.7 18.5!1.1' });
+            ride(desk, { volume: '0!0.6 19=0.6 19.95=0.25' });
             return nodes;
         }
-
         // ---- (end of the songs)
         return [
             { key: 'demo', name: 'Keyboard and microphone', build: demoPatch },

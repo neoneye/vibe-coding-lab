@@ -246,14 +246,19 @@ One is after the eurodance and trance singles of the late nineties, with a tune 
   low-pass. The piano alone (00), she sings no words, one long note a bar (02), drums and bass and he sings (06), the lead (08), a breakdown
   without drums (12) that ends in a snare roll (17), everything (18), the way out (24).
 
-One is an instrumental after three cuts from a song the owner had made elsewhere: what the synths do in those cuts, done with these nodes
-(the cuts were measured, sixteenth by sixteenth: the tempo, the chords, which sixteenths sound, how the lead moves):
+One is an instrumental after three cuts from a song the owner had made elsewhere: what the synths do in those cuts, done with these nodes.
+The cuts were measured (the notes on a grid of triplets, the partials of every sound, how wide it is, how loud each octave is), and then
+the song in the same way, until the two agreed:
 
-- **Ole på vej** (140 BPM, E minor, 25 positions, under three minutes). Four bars go round: E minor, C, B, and in the fourth bar B steps
-  down through A to G. Every chord is struck on every sixteenth and ducked by the kick, which gives the gated chord of the cuts; the bass
-  plays the three sixteenths after every kick; a lead holds one note a bar and falls from it, by the voice's Glide. A pulse of the root in
-  two octaves alone, behind a low-pass that opens (00), the drop (04), a brighter turn through G (06), the lead (08), a breakdown with
-  the lead over a held bass (12), a snare roll (15), everything (16), the way out (22).
+- **Ole på vej** (140 BPM, E minor, all in triplets, 20 positions, two and a quarter minutes). A row is a third of a beat here (speed 8),
+  twelve rows are a bar and a pattern is four bars of 48 rows; the Pump counts four rows as a beat, so its "1/8 dotted" is a beat. One
+  riff carries the song: a single note of a Sandstorm, struck on every row and cut just before the next (EC7): G for a bar and a half, up
+  to C, down to B, and at the end of the fourth bar through A to G. Where the note changes, 45 ms of Glide bend it over. The kick is long,
+  tuned down onto the bass, and has a tick on top; a Pump takes the riff away for the first third of every beat, so a kick and the two
+  notes after it make the gallop. The lead is a saw behind a low filter: it climbs into its note within a row (effect 1), holds it and
+  glides down two steps (effect 3). The riff alone on G behind a low-pass that opens, and a burst of noise on the last beat (00), the
+  drop (02), a broken beat with pickups, and the lead (06), a breakdown: one kick a bar, a held bass and the lead, then the riff (10), a
+  roll of kicks (11) into the drop again, with the riff an octave higher too, and the lead (12), the way out (18).
 
 The last two are for working to. Each holds one mood for seven or eight minutes, changes slowly, has no singer and nothing that asks
 to be listened to, and is dense enough to cover what goes on around you. They use the [Piano and Sandstorm](#modern-synth-parts) nodes:
