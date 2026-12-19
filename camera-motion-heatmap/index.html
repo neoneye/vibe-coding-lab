@@ -6,6 +6,7 @@
 <title>Camera Motion Heatmap</title>
 <style>
 *, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { height: 100%; }
 body { margin: 0; background: #111214; color: #e6e4df; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; display: flex; flex-direction: column; }
 header { display: flex; align-items: baseline; gap: 14px; padding: 10px 16px 6px; }
@@ -15,14 +16,53 @@ header .back { color: #9a968c; text-decoration: none; font-size: 13px; }
 .stage { position: relative; min-width: 0; min-height: 320px; background: #000; border-radius: 8px; overflow: hidden; }
 .stage canvas { position: absolute; left: 0; top: 0; display: block; }
 .panel { min-width: 0; overflow-y: auto; }
+.stage video { position: absolute; width: 2px; height: 2px; opacity: 0; pointer-events: none; left: 0; top: 0; }
+.notice { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: min(440px, 90%); background: #1e1f23f2; border: 1px solid #3a3b40; border-radius: 10px; padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; }
+.notice b { font-size: 15px; }
+.notice span { color: #c8c3b8; }
+.notice button { align-self: flex-end; }
+.drop { position: absolute; inset: 10px; border: 2px dashed #e0b25a; border-radius: 10px; display: flex; align-items: center; justify-content: center; color: #f3d9a0; font-size: 18px; background: #0008; pointer-events: none; }
+.box { background: #1a1b1e; border: 1px solid #2c2d32; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 8px; }
+.box h3 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #8d897f; font-weight: 600; }
+.seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.seg.two { grid-template-columns: 1fr 1fr; }
+button, select { font: inherit; font-size: 13px; color: #e6e4df; background: #26272c; border: 1px solid #3a3b40; border-radius: 6px; padding: 5px 8px; cursor: pointer; }
+button:hover:not(:disabled) { background: #303137; }
+button.on { background: #4a3a1c; border-color: #e0b25a; color: #fff; }
+button:disabled { opacity: 0.4; cursor: default; }
+.opts { display: flex; flex-direction: column; gap: 6px; }
+label { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #c8c3b8; }
+label select { min-width: 0; flex: 1; max-width: 170px; }
+label.check { justify-content: flex-start; }
+.note { margin: 0; color: #8d897f; font-size: 12px; }
+.note.err { color: #f0a08a; }
 .status { padding: 4px 16px 10px; color: #b9b4a8; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
 </style>
 </head>
 <body>
 <header><a class="back" href="../">← Vibe Coding Lab</a><h1>Camera Motion Heatmap</h1></header>
 <div class="app">
-  <div class="stage" id="stage"><canvas id="gl"></canvas></div>
-  <aside class="panel"></aside>
+  <div class="stage" id="stage"><canvas id="gl"></canvas>
+    <video id="video" playsinline muted></video>
+    <div class="notice" id="notice" hidden><b id="noticeTitle"></b><span id="noticeText"></span><button id="noticeOk">OK</button></div>
+    <div class="drop" id="drop" hidden>Drop the video to analyse it</div>
+  </div>
+  <aside class="panel" id="panel">
+    <section class="box"><h3>Source</h3>
+      <div class="seg" id="srcSeg"><button data-src="camera">Camera</button><button data-src="clip">Open clip…</button><button data-src="demo">Demo</button></div>
+      <input type="file" id="file" accept="video/*" hidden>
+      <div class="opts" id="camOpts" hidden>
+        <label>Prefer <select id="prefer"><option value="resolution">Resolution</option><option value="framerate">Frame rate</option></select></label>
+        <label id="devWrap" hidden>Camera <select id="device"></select></label>
+      </div>
+      <div class="opts" id="clipOpts" hidden>
+        <label>Speed <select id="rate"><option value="1">1×</option><option value="0.5">½×</option><option value="0.25">¼×</option></select></label>
+      </div>
+      <label class="check"><input type="checkbox" id="mirror"> Mirror the picture</label>
+      <div class="seg two"><button id="bPause">Pause</button><button id="bStep" title="One frame forward (.)">Step ▸</button></div>
+      <p class="note" id="srcNote"></p>
+    </section>
+  </aside>
 </div>
 <div id="status" class="status"></div>
 
@@ -32,13 +72,17 @@ const MotionCore = (() => {
   // The last frames, by GPU layer ("slot"), with their times and the frames missed between them.
   class FrameRing {
     constructor(capacity = 10) { this.capacity = capacity; this.times = new Float64Array(capacity); this.clear(); this.missedTotal = 0; }
-    clear() { this.head = -1; this.count = 0; this.lastPresented = undefined; }
-    // Returns the slot the frame goes into and how many frames were skipped since the last one.
-    push(time, presentedFrames) {
+    clear() { this.head = -1; this.count = 0; this.lastPresented = undefined; this.lastTime = undefined; }
+    // Returns the slot the frame goes into and how many frames were skipped since the last one:
+    // from a jump in presentedFrames, or a time gap of more than 1.5 frames, whichever says more.
+    push(time, presentedFrames, frameDur) {
       let missed = 0;
       if (presentedFrames !== undefined && this.lastPresented !== undefined && presentedFrames > this.lastPresented)
         missed = presentedFrames - this.lastPresented - 1;
+      if (frameDur > 0 && this.lastTime !== undefined && time - this.lastTime > 1.5 * frameDur)
+        missed = Math.max(missed, Math.round((time - this.lastTime) / frameDur) - 1);
       if (presentedFrames !== undefined) this.lastPresented = presentedFrames;
+      this.lastTime = time;
       this.missedTotal += missed;
       this.head = (this.head + 1) % this.capacity;
       this.times[this.head] = time;
@@ -225,6 +269,40 @@ const MotionCore = (() => {
   // Exponential approach to target with time constant tau (seconds); the first value jumps.
   const smoothGain = (prev, target, dt, tau = 0.3) => (prev > 0 ? target + (prev - target) * Math.exp(-dt / tau) : target);
 
+  // ---------- sources and status ----------
+  const MAP_LABELS = { change: 'Change', speed: 'Speed', accel: 'Acceleration', trail: 'Trail', signif: 'Significance', appear: 'Appeared / vanished', blink: 'Blink' };
+  const CH_LABELS = { luma: 'Brightness', r: 'Red', g: 'Green', b: 'Blue', rgbdist: 'RGB distance', hue: 'Hue', sat: 'Saturation', val: 'Value', hsvdist: 'HSV distance' };
+  const cameraConstraints = (prefer, deviceId) => {
+    const video = prefer === 'framerate'
+      ? { frameRate: { ideal: 120 }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+      : { width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 60 } };
+    if (deviceId) video.deviceId = { exact: deviceId };
+    return { audio: false, video };
+  };
+  // The frame duration as the median of the last few gaps between frames.
+  class GapStats {
+    constructor(size = 30) { this.size = size; this.gaps = []; }
+    push(dt) { if (!(dt > 0)) return; this.gaps.push(dt); if (this.gaps.length > this.size) this.gaps.shift(); }
+    clear() { this.gaps = []; }
+    frameDur() { return this.gaps.length ? median(this.gaps) : 0; }
+  }
+  // The time per frame across a gap in which presentedFrames advanced by more than one.
+  const perFrameGap = (dt, prevPresented, presented) =>
+    dt / (prevPresented !== undefined && presented !== undefined ? Math.max(1, presented - prevPresented) : 1);
+  // Where to seek for one frame forward: halfway into the next frame, or back to the start past the end.
+  // pending is the target of a step whose frame has not arrived yet, so quick clicks add up.
+  const stepTarget = (from, frameDur, duration, pending) => {
+    if (pending !== undefined && pending - 0.5 * frameDur > from) from = pending - 0.5 * frameDur;
+    const t = Math.round((from + 1.5 * frameDur) * 1e6) / 1e6;
+    return t < duration ? { time: t, wrap: false } : { time: 0, wrap: true };
+  };
+  const statusText = (s) => {
+    const parts = [{ camera: 'Camera', clip: 'Clip', demo: 'Demo' }[s.source] || s.source, `${s.w}×${s.h}`,
+      `${(s.fps || 0).toFixed(1)} fps`, `${s.missed} missed`, `N=${s.n}`, MAP_LABELS[s.map], CH_LABELS[s.ch]];
+    if (s.screenHz > 0 && s.fps > s.screenHz * 1.1) parts.push(`camera ${Math.round(s.fps)} fps > screen ${Math.round(s.screenHz)} Hz`);
+    if (s.held !== undefined && s.held < s.n) parts.push(`refilling ${s.held}/${s.n}`);
+    return parts.join(' · ');
+  };
   // ---------- tests ----------
   const T = [];
   const test = (name, fn) => T.push([name, fn]);
@@ -354,6 +432,47 @@ const MotionCore = (() => {
     eq(smoothGain(0, 5, 0.016), 5, 'first value jumps');
   });
 
+  test('ring_time_gap', () => {
+    const r = new FrameRing(10);
+    eq([r.push(0, undefined, 1 / 30).missed, r.push(1 / 30, undefined, 1 / 30).missed, r.push(4 / 30, undefined, 1 / 30).missed], [0, 0, 2], 'time gap');
+    const q = new FrameRing(10);   // presentedFrames and the time gap agree: count once
+    eq([q.push(0, 1, 1 / 30).missed, q.push(3 / 30, 4, 1 / 30).missed], [0, 2], 'both');
+    eq(new FrameRing(10).push(5, 9, 1 / 30).missed, 0, 'first frame after clear');
+  });
+  test('per_frame_gap', () => {
+    near(perFrameGap(0.6, 10, 28), 0.6 / 18, 1e-12, 'presented frames in between');
+    near(perFrameGap(1 / 30, undefined, 5), 1 / 30, 1e-12, 'unknown previous');
+    near(perFrameGap(1 / 30, 5, 5), 1 / 30, 1e-12, 'no advance (a step) counts as one');
+  });
+  test('step_target', () => {
+    eq(stepTarget(0.5, 0.04, 3), { time: 0.56, wrap: false }, 'inside the next frame');
+    eq(stepTarget(2.95, 0.04, 2.97), { time: 0, wrap: true }, 'past the end wraps to the start');
+    eq(stepTarget(0.5, 0.04, 3, 0.56), { time: 0.6, wrap: false }, 'a second click before the frame arrives goes one further');
+    eq(stepTarget(0.6, 0.04, 3, 0.56), { time: 0.66, wrap: false }, 'a stale pending target is ignored');
+  });
+  test('gap_stats', () => {
+    const g = new GapStats(30);
+    eq(g.frameDur(), 0, 'empty');
+    for (let i = 0; i < 20; i++) g.push(1 / 30);
+    for (let i = 0; i < 3; i++) g.push(2 / 30);
+    near(g.frameDur(), 1 / 30, 1e-12, 'median ignores the odd missed frame');
+    for (let i = 0; i < 40; i++) g.push(1 / 60);
+    near(g.frameDur(), 1 / 60, 1e-12, 'keeps only the last 30');
+    g.push(-1); g.push(0); near(g.frameDur(), 1 / 60, 1e-12, 'ignores non-positive gaps');
+  });
+  test('cam_constraints', () => {
+    eq(cameraConstraints('resolution'), { audio: false, video: { width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 60 } } }, 'resolution');
+    eq(cameraConstraints('framerate'), { audio: false, video: { frameRate: { ideal: 120 }, width: { ideal: 1920 }, height: { ideal: 1080 } } }, 'frame rate');
+    eq(cameraConstraints('resolution', 'abc').video.deviceId, { exact: 'abc' }, 'device');
+  });
+  test('status_text', () => {
+    const s = { source: 'camera', w: 3840, h: 2160, fps: 30, missed: 0, n: 5, map: 'signif', ch: 'luma' };
+    eq(statusText(s), 'Camera · 3840×2160 · 30.0 fps · 0 missed · N=5 · Significance · Brightness', 'plain');
+    eq(statusText({ ...s, fps: 120, screenHz: 60 }), 'Camera · 3840×2160 · 120.0 fps · 0 missed · N=5 · Significance · Brightness · camera 120 fps > screen 60 Hz', 'faster than screen');
+    eq(statusText({ ...s, fps: 60, screenHz: 60 }).includes('>'), false, 'equal rates');
+    eq(statusText({ ...s, source: 'clip', held: 2 }), 'Clip · 3840×2160 · 30.0 fps · 0 missed · N=5 · Significance · Brightness · refilling 2/5', 'refilling');
+  });
+
   const MotionTests = {
     run(log = console.log) {
       let fail = 0;
@@ -364,7 +483,7 @@ const MotionCore = (() => {
       return fail === 0;
     },
   };
-  return { CHANNELS, MAPS, rgbToHsv, hsvToRgb, hueDelta, hueChange, luma, vecOf, pairDiff, scalarSeries, mapValue, percentile, smoothGain, FrameRing, median, frameUnits, lsqWeights, ringNeedsRealloc, fitRect, viewToSource, fitCanvasMetrics, MotionTests };
+  return { MAP_LABELS, CH_LABELS, cameraConstraints, GapStats, perFrameGap, stepTarget, statusText, CHANNELS, MAPS, rgbToHsv, hsvToRgb, hueDelta, hueChange, luma, vecOf, pairDiff, scalarSeries, mapValue, percentile, smoothGain, FrameRing, median, frameUnits, lsqWeights, ringNeedsRealloc, fitRect, viewToSource, fitCanvasMetrics, MotionTests };
 })();
 </script>
 
@@ -755,14 +874,18 @@ function R_MAP_BODY() { return MAP_BODY_STUB; }
 
 // ===================== app =====================
 const $ = (id) => document.getElementById(id);
-const canvas = $('gl'), stage = $('stage');
+const canvas = $('gl'), stage = $('stage'), video = $('video');
 const S = {
   map: 'change', ch: 'luma', n: 5, blur: 0, fade: 0.7, noiseFloor: 1 / 255,
   norm: 'fixed', gain: 8, logK: 10, thresh: 0, threshSig: 0, sigRange: 6,
   cmap: 'auto', overlay: 'grey', opacity: 0.75, blinkHz: 2, mirror: false, paused: false,
+  prefer: 'resolution', deviceId: '', rate: 1,
 };
-const ring = new MC.FrameRing(RING);
-let R = null, src = { kind: 'demo', w: 1920, h: 1080 }, demoK = 0, frameDur = 1 / 60;
+const ring = new MC.FrameRing(RING), gaps = new MC.GapStats(30);
+let R = null, src = { kind: 'demo' }, demoK = 0, frameDur = 1 / 60;
+let stream = null, clipURL = null, pendingClear = false, stepping = false, pendingStep, stepFrom, stepQueue = 0, lastPF, camSettings = null;
+const rafGaps = new MC.GapStats(60); let lastRaf = 0;
+const hasRVFC = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
 
 function fitCanvas() {
   const r = stage.getBoundingClientRect(), m = MC.fitCanvasMetrics(r.width, r.height, window.devicePixelRatio || 1);
@@ -790,11 +913,188 @@ function draw() {
   const win = currentWindow();
   R.drawMap({ map: win.n < 2 ? 'blink' : S.map, ch: S.ch, win, ...viewRect(), look: win.n < 2 ? { ...look(), blinkOld: false } : look() });
 }
-function pushDemo() {
-  const { slot } = ring.push(demoK / 60, demoK + 1);
-  R.pushFrame({ demoFrame: demoK }, slot); demoK++;
+
+// ---------- frames in ----------
+function resetFrames(w, h) {
+  if (MC.ringNeedsRealloc(R.cur, w, h)) R.alloc(w, h);
+  ring.clear(); ring.missedTotal = 0; gaps.clear();
 }
-function loop() {
+function pushDemo() {
+  const { slot } = ring.push(demoK / 60, demoK + 1, 1 / 60);
+  R.pushFrame({ demoFrame: demoK }, slot); demoK++; frameDur = 1 / 60;
+}
+// Every frame the browser presents from the <video> (camera or clip) goes through here.
+function onVideoFrame(now, meta) {
+  watchVideo();
+  if (src.kind === 'demo' || (src.kind === 'camera' && S.paused)) return;
+  const w = video.videoWidth, h = video.videoHeight;
+  if (!w || !h) return;
+  if (MC.ringNeedsRealloc(R.cur, w, h)) { R.alloc(w, h); ring.clear(); gaps.clear(); }
+  const clip = src.kind === 'clip';
+  const t = clip ? meta.mediaTime : (meta.captureTime ?? meta.expectedDisplayTime ?? now) / 1000;
+  const pf = meta.presentedFrames, prevPF = lastPF; lastPF = pf;
+  if (ring.lastTime !== undefined) {
+    if (pendingClear || t < ring.lastTime - 1e-6) { ring.clear(); }   // a seek or the loop wrapping: frames are no longer adjacent
+    else if (Math.abs(t - ring.lastTime) < 1e-6) { pendingClear = false; return; }   // the same frame shown again (after a pause)
+    // presentedFrames corrects the frame duration while frames are being missed; seeks bump it, so not while stepping.
+    else gaps.push(clip && S.paused ? t - ring.lastTime : MC.perFrameGap(t - ring.lastTime, prevPF, pf));
+  }
+  pendingClear = false;
+  if (pendingStep !== undefined && t >= pendingStep - frameDur) { pendingStep = undefined; if (stepQueue > 0) { stepQueue--; setTimeout(step, 0); } }
+  if (gaps.frameDur() > 0) frameDur = gaps.frameDur();
+  // A clip's own timestamps say which frames are missing; for the camera presentedFrames helps too.
+  const { slot } = ring.push(t, clip ? undefined : pf, gaps.frameDur());
+  R.pushFrame(video, slot);
+  if (S.paused) draw();
+}
+// Exactly one callback is armed at a time, so no frame is pushed twice.
+let vfcHandle = 0, fallbackToken = 0, lastFallbackTime = -1;
+function watchVideo() {
+  if (hasRVFC) {
+    if (vfcHandle) video.cancelVideoFrameCallback(vfcHandle);
+    vfcHandle = video.requestVideoFrameCallback((now, meta) => { vfcHandle = 0; onVideoFrame(now, meta); });
+    return;
+  }
+  // Without requestVideoFrameCallback: look for a new frame on every screen refresh.
+  const token = ++fallbackToken;
+  const tick = (now) => {
+    if (token !== fallbackToken) return;
+    if (video.readyState >= 2 && video.currentTime !== lastFallbackTime) { lastFallbackTime = video.currentTime; onVideoFrame(now, { mediaTime: video.currentTime }); }
+    else requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+video.addEventListener('seeking', () => { if (!stepping) { pendingClear = true; pendingStep = stepFrom = undefined; stepQueue = 0; } });
+video.addEventListener('seeked', () => {
+  stepping = false;
+  // A seek that lands on the frame already shown (uneven frame times) brings no new frame: step on from its target.
+  // Only for the seek of the step still waiting (seeked can arrive after that step's frame did).
+  const target = pendingStep;
+  if (target !== undefined && Math.abs(video.currentTime - target) < 1e-4)
+    setTimeout(() => { if (pendingStep === target && video.paused) { stepQueue++; stepForce(); } }, 600);
+});
+function stepForce() { const t = pendingStep; pendingStep = undefined; stepQueue--; stepFrom = t; step(); }
+video.addEventListener('error', () => {
+  if (src.kind !== 'clip' || !video.getAttribute('src')) return;
+  notice('This clip will not play', 'The browser could not decode it. MP4 (H.264) and WebM usually work.');
+  useDemo();
+});
+
+// ---------- sources ----------
+function stopVideo() {
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  stream = null; camSettings = null; video.srcObject = null;
+  if (clipURL) URL.revokeObjectURL(clipURL);
+  clipURL = null; video.removeAttribute('src'); video.load();
+}
+function useDemo() {
+  stopVideo(); src = { kind: 'demo' }; S.paused = false; demoK = 0; resetFrames(1920, 1080); updateSourceUI();
+}
+async function useCamera(deviceId) {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    notice('No camera access here', window.isSecureContext === false
+      ? 'Browsers only allow the camera on https:// pages or on localhost. The demo keeps running.'
+      : 'This browser has no camera support. The demo keeps running.');
+    return;
+  }
+  let st;
+  try { st = await navigator.mediaDevices.getUserMedia(MC.cameraConstraints(S.prefer, deviceId)); }
+  catch (e) {
+    const denied = e.name === 'NotAllowedError' || e.name === 'SecurityError';
+    notice(denied ? 'Camera permission was refused' : 'Could not start the camera',
+      (denied ? 'Allow the camera in the browser\'s site settings and try again.'
+              : e.name === 'NotFoundError' ? 'No camera was found.' : String(e.message || e.name)) + ' The demo keeps running.');
+    return;
+  }
+  stopVideo(); stream = st; src = { kind: 'camera' }; S.paused = false;
+  const track = st.getVideoTracks()[0];
+  camSettings = track.getSettings(); S.deviceId = camSettings.deviceId || deviceId || '';
+  track.addEventListener('ended', () => { if (stream === st) { notice('The camera stopped', 'Another app may have taken it, or it was unplugged.'); useDemo(); } });
+  video.srcObject = st;
+  resetFrames(camSettings.width || 1280, camSettings.height || 720);
+  watchVideo();
+  try { await video.play(); } catch (e) { /* muted inline video plays; ignore an interrupted play() */ }
+  updateSourceUI(); fillDevices();
+}
+async function fillDevices() {
+  try {
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+    $('devWrap').hidden = cams.length < 2;
+    $('device').innerHTML = cams.map((d, i) => `<option value="${d.deviceId}">${(d.label || `Camera ${i + 1}`).replace(/</g, '&lt;')}</option>`).join('');
+    $('device').value = S.deviceId;
+  } catch (e) { $('devWrap').hidden = true; }
+}
+function useFile(file) {
+  if (!file) return;
+  stopVideo(); src = { kind: 'clip', name: file.name }; S.paused = false;
+  clipURL = URL.createObjectURL(file);
+  video.loop = true; video.muted = true; video.src = clipURL; video.playbackRate = S.rate;
+  ring.clear(); ring.missedTotal = 0; gaps.clear(); watchVideo();
+  video.play().catch(() => {});
+  updateSourceUI();
+}
+function setPaused(b) {
+  if (src.kind === 'clip') { pendingStep = stepFrom = undefined; stepQueue = 0; if (b) video.pause(); else video.play().catch(() => {}); }
+  S.paused = b; updateSourceUI();
+}
+function step() {
+  if (src.kind === 'demo') { S.paused = true; pushDemo(); draw(); }
+  else if (src.kind === 'clip') {
+    if (!video.paused) video.pause();
+    S.paused = true;
+    if (pendingStep !== undefined) { stepQueue++; updateSourceUI(); return; }   // one seek at a time, so no frame is skipped
+    const to = MC.stepTarget(ring.lastTime ?? video.currentTime, frameDur || 1 / 30, video.duration, stepFrom);
+    stepFrom = undefined;
+    stepping = !to.wrap;   // wrapping to the start is a jump back: the held frames are dropped
+    pendingStep = to.wrap ? undefined : to.time;
+    video.currentTime = to.time;
+  }
+  updateSourceUI();
+}
+
+// ---------- notices and source UI ----------
+function notice(title, text) { $('noticeTitle').textContent = title; $('noticeText').textContent = text; $('notice').hidden = false; }
+$('noticeOk').onclick = () => { $('notice').hidden = true; };
+function updateSourceUI() {
+  for (const b of $('srcSeg').children) b.classList.toggle('on', b.dataset.src === src.kind);
+  $('camOpts').hidden = src.kind !== 'camera'; $('clipOpts').hidden = src.kind !== 'clip';
+  $('bPause').textContent = S.paused ? 'Play' : 'Pause';
+  $('bStep').disabled = src.kind === 'camera';
+  $('srcNote').textContent = src.kind === 'camera' ? 'The video stays on your device. Nothing is recorded or sent.'
+    : src.kind === 'clip' ? `${src.name}. Slow it down if frames are missed.`
+    : 'A made-up scene: dots at 2, 8 and 30 px a frame, one that speeds up and slows down, a square that only changes hue, and one that blinks. Drop a video on the picture to analyse it.';
+}
+$('srcSeg').addEventListener('click', (e) => {
+  const k = e.target.dataset && e.target.dataset.src;
+  if (k === 'camera') useCamera(S.deviceId || undefined);
+  else if (k === 'clip') $('file').click();
+  else if (k === 'demo') useDemo();
+});
+$('file').addEventListener('change', (e) => { useFile(e.target.files[0]); e.target.value = ''; });
+$('prefer').addEventListener('change', (e) => { S.prefer = e.target.value; if (src.kind === 'camera') useCamera(S.deviceId || undefined); });
+$('device').addEventListener('change', (e) => useCamera(e.target.value));
+$('rate').addEventListener('change', (e) => { S.rate = +e.target.value; video.playbackRate = S.rate; });
+$('mirror').addEventListener('change', (e) => { S.mirror = e.target.checked; draw(); });
+$('bPause').onclick = () => setPaused(!S.paused);
+$('bStep').onclick = step;
+let dragDepth = 0;
+stage.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; $('drop').hidden = false; });
+stage.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('drop').hidden = true; } });
+stage.addEventListener('dragover', (e) => e.preventDefault());
+stage.addEventListener('drop', (e) => { e.preventDefault(); dragDepth = 0; $('drop').hidden = true; useFile(e.dataTransfer.files[0]); });
+
+// ---------- status ----------
+function statusNow() {
+  const fps = src.kind === 'demo' ? 60 : frameDur > 0 ? 1 / frameDur : 0;
+  const hz = rafGaps.frameDur() > 0 ? 1 / rafGaps.frameDur() : 0;
+  return MC.statusText({ source: src.kind, w: R.w, h: R.h, fps, missed: ring.missedTotal, n: S.n, map: S.map, ch: S.ch,
+    screenHz: src.kind === 'camera' ? hz : 0, held: ring.count });
+}
+setInterval(() => { if (R) $('status').textContent = statusNow(); }, 500);
+
+function loop(now) {
+  if (lastRaf) rafGaps.push((now - lastRaf) / 1000);
+  lastRaf = now;
   fitCanvas();
   if (!S.paused && src.kind === 'demo') pushDemo();
   draw();
@@ -805,8 +1105,9 @@ function loop() {
 const __mh = window.__mh = {
   S, ring, get R() { return R; },
   set(k, v) { if (k === 'blur') { R.setBlur(v, ring.slotsOldestFirst(ring.count)); } S[k] = v; draw(); },
-  pause(b = true) { S.paused = b; },
-  step(k = 1) { for (let i = 0; i < k; i++) pushDemo(); draw(); },
+  pause(b = true) { setPaused(b); },
+  step(k = 1) { for (let i = 0; i < k; i++) step(); },
+  useFile, useDemo, useCamera, video, statusNow,
   // Large view's map value at the image centre (raw, via a 1×1 float render).
   centreValue() {
     const t = R.floatTarget(1, 1), win = currentWindow();
@@ -859,7 +1160,7 @@ const __mh = window.__mh = {
 function start() {
   R = createRenderer(canvas);
   if (!R) { $('status').textContent = 'This browser has no WebGL2.'; return; }
-  R.alloc(src.w, src.h);
+  R.alloc(1920, 1080); updateSourceUI(); watchVideo();
   new ResizeObserver(() => { fitCanvas(); draw(); }).observe(stage);
   requestAnimationFrame(loop);
 }
