@@ -2164,6 +2164,7 @@ function syncBodies() {
 }
 
 const cam = { x: 0, y: 0 };
+let blend = 1, before = new Map(), stateBefore = null;  // see render()
 // In the garage the car stands in the middle of what the panel leaves free: beside it, or above it in a portrait window.
 function panelShift() {
   const panel = localRect(document.getElementById("panel"));
@@ -2174,7 +2175,8 @@ function panelShift() {
   return { x: 0, y: (view.h / 2 - middle) * perPixel + 1 };  // 1 m up: the legs and wheels below are taller than the cargo
 }
 function updateCamera(dt, snap) {
-  const s = sim.state();
+  const now = sim.state(), was = stateBefore && blend < 1 ? stateBefore : now;
+  const s = { x: was.x + (now.x - was.x) * blend, y: was.y + (now.y - was.y) * blend };
   const shift = panelShift();
   const tx = mode === "garage" ? s.x - shift.x : s.x + 2;
   const ty = Math.max(s.y + 0.5, sim.geom.minY - 2) - shift.y;
@@ -2183,8 +2185,35 @@ function updateCamera(dt, snap) {
   camera.position.set(cam.x, cam.y, 5);
 }
 
+// Physics takes 60 steps a second; a 120 Hz screen draws twice per step. Drawn as the last step left them, the bodies
+// stood still every other frame while the camera glided on, so the car jerked back and forth. Each frame is drawn
+// `blend` of the way from the step before the last one to the last one, bodies and camera alike.
+function eachMoving(fn) {
+  const walk = o => { if (o === flameGroup) return; fn(o); for (const c of o.children) walk(c); };  // the flame flickers on its own
+  for (const d of world.dynamic) walk(d.obj);
+}
+function keepBefore() {
+  syncBodies();
+  before = new Map();
+  eachMoving(o => before.set(o, [o.position.x, o.position.y, o.rotation.z, o.scale.x, o.scale.y]));
+  stateBefore = sim.state();
+}
+function blendBodies() {
+  if (blend >= 1) return;
+  const k = blend, mix = (a, b) => a + (b - a) * k;
+  eachMoving(o => {
+    const b = before.get(o);
+    if (!b) return;  // new since the last step (a rebuild, a broken hull)
+    o.position.x = mix(b[0], o.position.x); o.position.y = mix(b[1], o.position.y);
+    const turn = o.rotation.z - b[2];
+    o.rotation.z = b[2] + (turn - 2 * Math.PI * Math.round(turn / (2 * Math.PI))) * k;  // the short way round
+    o.scale.x = mix(b[3], o.scale.x); o.scale.y = mix(b[4], o.scale.y);
+  });
+}
+
 function render() {
   syncBodies();
+  blendBodies();
   renderer.render(scene, camera);
 }
 
@@ -2209,6 +2238,7 @@ const ui = {
 function rebuild() {
   if (sim) disposeWorld();
   sim = createSim(planck, level, values);
+  before = new Map(); stateBefore = null;
   buildWorld();
   updateCamera(0, true);
 }
@@ -2761,8 +2791,12 @@ function frame(now) {
   last = now;
   acc += dt;
   let n = 0;
-  while (acc >= STEP && n < 5) { tick(); acc -= STEP; n++; }
+  while (acc >= STEP && n < 5) {
+    if (acc < 2 * STEP || n === 4) keepBefore();  // the last step of this frame
+    tick(); acc -= STEP; n++;
+  }
   if (n === 5) acc = 0;  // drop the backlog after a stall instead of catching up
+  blend = n === 5 ? 1 : Math.min(1, acc / STEP);
   autoFrame(now);
   updateCamera(dt, false);
   drawEffects(dt);
@@ -2793,6 +2827,7 @@ window.__lithium = {
   get auto() { return auto; }, get values() { return values; }, startAuto,
   setValues(v) { values = VehicleConfig.clamp(v); syncSliders(); rebuild(); },
   step(n, input = {}) {
+    blend = 1;
     for (let i = 0; i < n; i++) {
       if (mode === "run") { const r = sim.step(input); afterStep(r); const res = monitor.update(1 / 60, sim.state()); if (res) { if (res === "win") winRun(); else endRun(res); break; } }
       else sim.step();
