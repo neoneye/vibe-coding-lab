@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera Motion Heatmap</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: #111214; color: #e6e4df; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+</style>
+</head>
+<body>
+<header><h1>Camera Motion Heatmap</h1></header>
+<div class="app">
+  <div class="stage"><canvas id="gl"></canvas></div>
+  <aside class="panel"></aside>
+</div>
+<div id="status" class="status"></div>
+
+<script id="shared-code">
+// Pure logic, also run by test.mjs under node.
+const MotionCore = (() => {
+  // The last frames, by GPU layer ("slot"), with their times and the frames missed between them.
+  class FrameRing {
+    constructor(capacity = 10) { this.capacity = capacity; this.times = new Float64Array(capacity); this.clear(); this.missedTotal = 0; }
+    clear() { this.head = -1; this.count = 0; this.lastPresented = undefined; }
+    // Returns the slot the frame goes into and how many frames were skipped since the last one.
+    push(time, presentedFrames) {
+      let missed = 0;
+      if (presentedFrames !== undefined && this.lastPresented !== undefined && presentedFrames > this.lastPresented)
+        missed = presentedFrames - this.lastPresented - 1;
+      if (presentedFrames !== undefined) this.lastPresented = presentedFrames;
+      this.missedTotal += missed;
+      this.head = (this.head + 1) % this.capacity;
+      this.times[this.head] = time;
+      this.count = Math.min(this.count + 1, this.capacity);
+      return { slot: this.head, missed };
+    }
+    slotsOldestFirst(n) {
+      n = Math.min(n, this.count);
+      const out = [];
+      for (let i = n - 1; i >= 0; i--) out.push((this.head - i + this.capacity) % this.capacity);
+      return out;
+    }
+    timesOldestFirst(n) { return this.slotsOldestFirst(n).map((s) => this.times[s]); }
+  }
+
+  const median = (a) => {
+    const b = Array.from(a).sort((x, y) => x - y), m = b.length >> 1;
+    return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2;
+  };
+  // Times in units of the median gap between frames, centred on their mean.
+  const frameUnits = (times) => {
+    const n = times.length;
+    const gaps = []; for (let i = 1; i < n; i++) gaps.push(times[i] - times[i - 1]);
+    const g = gaps.length && median(gaps) > 0 ? median(gaps) : 1;
+    const u = Array.from(times, (t) => (t - times[0]) / g);
+    const mean = u.reduce((s, x) => s + x, 0) / (n || 1);
+    return Float32Array.from(u, (x) => x - mean);
+  };
+
+  // Solves A x = b (k×k) by Gaussian elimination with partial pivoting.
+  const solve = (A, b) => {
+    const k = b.length, M = A.map((r, i) => [...r, b[i]]);
+    for (let c = 0; c < k; c++) {
+      let p = c; for (let r = c + 1; r < k; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+      [M[c], M[p]] = [M[p], M[c]];
+      for (let r = 0; r < k; r++) if (r !== c) {
+        const f = M[r][c] / M[c][c];
+        for (let j = c; j <= k; j++) M[r][j] -= f * M[c][j];
+      }
+    }
+    return M.map((r, i) => r[k] / r[i]);
+  };
+  // Weights w such that Σ w[i] f[i] is the least-squares slope (basis 1, t) and
+  // twice the t² coefficient of the least-squares parabola (basis 1, t, t²), at times t.
+  const lsqWeights = (t) => {
+    const n = t.length;
+    const rowOf = (k, j) => {   // row j of (XᵀX)⁻¹Xᵀ for the polynomial basis of degree k−1
+      const X = Array.from(t, (x) => Array.from({ length: k }, (_, d) => x ** d));
+      const XtX = Array.from({ length: k }, (_, a) => Array.from({ length: k }, (_, b) => X.reduce((s, r) => s + r[a] * r[b], 0)));
+      const e = Array.from({ length: k }, (_, i) => (i === j ? 1 : 0));
+      const z = solve(XtX, e);   // (XᵀX)⁻¹ is symmetric, so row j = solve(XᵀX, e_j)
+      return Float32Array.from(X, (r) => r.reduce((s, x, d) => s + x * z[d], 0));
+    };
+    const slope = n >= 2 ? rowOf(2, 1) : new Float32Array(n);
+    const accel = n >= 3 ? rowOf(3, 2).map((x) => 2 * x) : new Float32Array(n);
+    return { slope, accel };
+  };
+
+  const ringNeedsRealloc = (cur, w, h) => !cur || cur.w !== w || cur.h !== h;
+
+  // Where a source image of srcW×srcH sits inside a view rectangle (contained, centred).
+  const fitRect = (view, srcW, srcH) => {
+    const s = Math.min(view.w / srcW, view.h / srcH);
+    const w = srcW * s, h = srcH * s;
+    return { x: view.x + (view.w - w) / 2, y: view.y + (view.h - h) / 2, w, h, s };
+  };
+  // A point in css px to the source pixel under it, or null outside the image.
+  const viewToSource = (px, py, view, srcW, srcH, mirror) => {
+    const r = fitRect(view, srcW, srcH);
+    let u = (px - r.x) / r.s; const v = (py - r.y) / r.s;
+    if (u < 0 || v < 0 || u >= srcW || v >= srcH) return null;
+    if (mirror) u = srcW - u;
+    return { x: Math.min(srcW - 1, Math.floor(u)), y: Math.floor(v) };
+  };
+
+  // Backing store in device pixels, css size derived back so 1 backing px = 1 device px.
+  const fitCanvasMetrics = (cssW, cssH, dpr) => {
+    const bw = Math.max(1, Math.round(cssW * dpr)), bh = Math.max(1, Math.round(cssH * dpr));
+    return { bw, bh, cssW: bw / dpr, cssH: bh / dpr };
+  };
+
+  // ---------- tests ----------
+  const T = [];
+  const test = (name, fn) => T.push([name, fn]);
+  const near = (a, b, eps, what) => { if (!(Math.abs(a - b) <= eps)) throw new Error(`${what}: ${a} vs ${b}`); };
+  const eq = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} vs ${JSON.stringify(b)}`); };
+  const dot = (w, f) => w.reduce((s, x, i) => s + x * f[i], 0);
+
+  test('ring_missed', () => {
+    const r = new FrameRing(10);
+    eq([r.push(0, 1).missed, r.push(1 / 30, 2).missed, r.push(3 / 30, 4).missed], [0, 0, 1], 'missed');
+    eq(r.missedTotal, 1, 'missedTotal');
+    const q = new FrameRing(10);
+    eq([q.push(0).missed, q.push(1).missed], [0, 0], 'no presentedFrames');
+  });
+  test('ring_wrap', () => {
+    const r = new FrameRing(10); const slots = [];
+    for (let i = 0; i < 12; i++) slots.push(r.push(i / 30, i + 1).slot);
+    eq(r.slotsOldestFirst(5), slots.slice(7), 'last five slots');
+    eq(r.count, 10, 'count');
+    near(r.timesOldestFirst(2)[1], 11 / 30, 1e-12, 'newest time');
+  });
+  test('lsq_even', () => {
+    const t = frameUnits([0, 1, 2, 3, 4]); const w = lsqWeights(t);
+    const f = t.map((x) => 3 + 2 * x);
+    near(dot(w.slope, f), 2, 1e-6, 'slope'); near(dot(w.accel, f), 0, 1e-6, 'accel');
+  });
+  test('lsq_gap', () => {
+    const t = frameUnits([0, 1, 2, 4, 5]); const w = lsqWeights(t);
+    near(dot(w.accel, t.map((x) => 1 + 0.5 * x * x)), 1, 1e-6, 'accel');
+  });
+  test('lsq_units', () => {
+    const t = frameUnits([10, 10.5, 11, 11.5]);   // gap 0.5 s → 1 unit, centred
+    eq(Array.from(t), [-1.5, -0.5, 0.5, 1.5], 'units');
+  });
+  test('lsq_n2', () => {
+    const w = lsqWeights(frameUnits([0, 1]));
+    near(dot(w.slope, [0.25, 0.75]), 0.5, 1e-9, 'slope'); eq(Array.from(w.accel), [0, 0], 'accel zero');
+  });
+  test('view_letterbox', () => {
+    const v = { x: 0, y: 0, w: 800, h: 800 };
+    eq(viewToSource(400, 400, v, 1081, 607, false), { x: 540, y: 303 }, 'centre');
+    eq(viewToSource(400, 10, v, 1081, 607, false), null, 'letterbox bar');
+    eq(viewToSource(0, 400, v, 1081, 607, true), { x: 1080, y: 303 }, 'mirror left edge');
+    eq(viewToSource(799.9, 400, v, 1081, 607, true), { x: 0, y: 303 }, 'mirror right edge');
+  });
+  test('realloc', () => {
+    eq(ringNeedsRealloc({ w: 640, h: 480 }, 640, 480), false, 'same');
+    eq(ringNeedsRealloc({ w: 640, h: 480 }, 1280, 720), true, 'different');
+    eq(ringNeedsRealloc(null, 1280, 720), true, 'none yet');
+  });
+  test('canvas_metrics', () => {
+    const m = fitCanvasMetrics(801, 450, 2);
+    eq([m.bw, m.bh, m.cssW, m.cssH], [1602, 900, 801, 450], 'retina');
+  });
+
+  const MotionTests = {
+    run(log = console.log) {
+      let fail = 0;
+      for (const [name, fn] of T) {
+        try { fn(); } catch (e) { fail++; log(`FAIL ${name}: ${e.message}`); }
+      }
+      log(fail ? `${fail} of ${T.length} tests failed` : `all ${T.length} tests passed`);
+      return fail === 0;
+    },
+  };
+  return { FrameRing, median, frameUnits, lsqWeights, ringNeedsRealloc, fitRect, viewToSource, fitCanvasMetrics, MotionTests };
+})();
+</script>
+</body>
+</html>
