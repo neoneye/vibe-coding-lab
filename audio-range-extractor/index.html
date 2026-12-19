@@ -931,12 +931,11 @@ async function loadBytes(bytes, name) {
   if (info && info.kind === 'WAV') {
     // plain WAV is read here, so that the samples saved are the samples in the file
     try {
-      let audio = null;
       const pcm = A.decodeWavPcm(bytes, (nch, frames, sr) => {
-        audio = getCtx().createBuffer(nch, frames, sr);
-        return Array.from({ length: nch }, (_, c) => audio.getChannelData(c));
+        getCtx().createBuffer(nch, 1, sr);   // throws for a rate or channel count that could not be played
+        return Array.from({ length: nch }, () => new Float32Array(frames));
       });
-      if (pcm) { setBuffer({ name, kind: 'WAV', info, sampleRate: pcm.sampleRate, length: pcm.frames, ch: pcm.channels, audio, note: '' }); return; }
+      if (pcm) { setBuffer({ name, kind: 'WAV', info, sampleRate: pcm.sampleRate, length: pcm.frames, ch: pcm.channels, note: '' }); return; }
     } catch (e) { /* an odd rate or size: let the browser try */ }
   }
   const fallback = getCtx().sampleRate;
@@ -956,19 +955,20 @@ async function loadBytes(bytes, name) {
     throw new Error('this browser cannot decode it' + (info ? ' (' + info.kind + ')' : ''));
   }
   if (!audio || !audio.length) throw new Error('there is no sound in it');
+  // The arrays are taken once and the decoded buffer is never played: Firefox detaches the arrays
+  // of a buffer when it is handed to a source node (see playBuffer).
   const ch = [];
   for (let c = 0; c < audio.numberOfChannels; c++) ch.push(audio.getChannelData(c));
   if (info && info.bits === 16 && !info.float && info.sampleRate === rate) A.fixInt16Grid(ch);
   let note = '';
   if (!info || !info.sampleRate) note = 'decoded at ' + nf(rate) + ' Hz, the rate of this computer’s sound output';
   else if (info.sampleRate !== rate) note = 'the file is ' + nf(info.sampleRate) + ' Hz, decoded at ' + nf(rate) + ' Hz';
-  setBuffer({ name, kind: info ? info.kind : 'audio', info, sampleRate: audio.sampleRate, length: audio.length, ch, audio, note });
+  setBuffer({ name, kind: info ? info.kind : 'audio', info, sampleRate: audio.sampleRate, length: audio.length, ch, note });
 }
 
 function makeDemo() {
   const sr = 44100, len = Math.round(sr * 11.5);
-  const audio = getCtx().createBuffer(2, len, sr);
-  const L = audio.getChannelData(0), R = audio.getChannelData(1);
+  const L = new Float32Array(len), R = new Float32Array(len);
   const add = (t, f, dur, amp, pan, partials) => {
     const i0 = Math.round(t * sr), n = Math.min(len - i0, Math.round(dur * sr));
     const gl = Math.cos((pan + 1) * Math.PI / 4) * amp, gr = Math.sin((pan + 1) * Math.PI / 4) * amp;
@@ -997,7 +997,7 @@ function makeDemo() {
   const k = 0.8 / peak;
   for (let i = 0; i < len; i++) { L[i] *= k; R[i] *= k; }
   stopPlay();
-  setBuffer({ name: 'demo-melody.wav', kind: 'made here', info: null, sampleRate: sr, length: len, ch: [L, R], audio, note: '' });
+  setBuffer({ name: 'demo-melody.wav', kind: 'made here', info: null, sampleRate: sr, length: len, ch: [L, R], note: '' });
   setRange(Math.round(2.4 * sr), Math.round(6.6 * sr));
 }
 
@@ -1151,13 +1151,25 @@ function schedPass(P, t, pFrom, pTo) {
   if (fo > 0 && pTo > n - fo) curve(outFrom, pTo, t + (outFrom - pFrom) / sr);
 }
 
+// A buffer to play, holding a copy of samples lo..hi. The page keeps its samples in arrays of its own
+// (st.buf.ch) and plays copies: a browser may take the memory of a buffer that is given to a source
+// node, and Firefox then leaves every array got from getChannelData detached, with length 0.
+function playBuffer(lo, hi) {
+  const buf = st.buf;
+  const ab = getCtx().createBuffer(buf.ch.length, Math.max(1, hi - lo), buf.sampleRate);
+  for (let c = 0; c < buf.ch.length; c++) ab.copyToChannel(buf.ch[c].subarray(lo, hi), c);
+  return ab;
+}
+
 // mode: 'range' (the range, perhaps looped), 'hear' (a short listen at one edge), 'file' (the whole file from the cursor)
 function startPlay(from, to, opt) {
   stopPlay(true);
   const buf = st.buf, ctx = getCtx(), sr = buf.sampleRate;
   if (ctx.state === 'suspended') ctx.resume();
+  const loop = !!opt.loop && opt.mode === 'range';
+  const lo = loop ? Math.min(from, st.a) : from;           // the copy starts here; times given to the source count from it
   const src = ctx.createBufferSource();
-  src.buffer = buf.audio;
+  src.buffer = playBuffer(lo, loop ? Math.max(to, st.b) : to);
   const g = ctx.createGain();
   src.connect(g);
   let last = g;
@@ -1168,15 +1180,14 @@ function startPlay(from, to, opt) {
     last = m;
   }
   last.connect(ctx.destination);
-  const loop = !!opt.loop && opt.mode === 'range';
   const t0 = ctx.currentTime + 0.04;
   const P = { src, g, last, t0, from, to, a: st.a, b: st.b, loop, mode: opt.mode, kind: opt.kind || 'range', sr, n: st.b - st.a, fi: 0, fo: 0, timer: 0, k: 0 };
   if (loop) {
     src.loop = true;
-    src.loopStart = st.a / sr;
-    src.loopEnd = st.b / sr;
-    src.start(t0, from / sr);
-  } else src.start(t0, from / sr, (to - from) / sr);
+    src.loopStart = (st.a - lo) / sr;
+    src.loopEnd = (st.b - lo) / sr;
+    src.start(t0, (from - lo) / sr);
+  } else src.start(t0, 0, (to - from) / sr);
   if (opt.mode !== 'file') {
     const f = fadeSamples();
     P.fi = f.fi; P.fo = f.fo;
