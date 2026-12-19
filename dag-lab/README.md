@@ -250,7 +250,7 @@ One is an instrumental after three cuts from a song the owner had made elsewhere
 The cuts were measured (the notes on a grid of triplets, the partials of every sound, how wide it is, how loud each octave is), and then
 the song in the same way, until the two agreed:
 
-- **Ole på vej** (140 BPM, E minor, all in triplets, 20 positions, two and a quarter minutes). A row is a third of a beat here (speed 8),
+- **WIP - crap** (140 BPM, E minor, all in triplets, 20 positions, two and a quarter minutes). A row is a third of a beat here (speed 8),
   twelve rows are a bar and a pattern is four bars of 48 rows; the Pump counts four rows as a beat, so its "1/8 dotted" is a beat. One
   riff carries the song: a single note of a Sandstorm, struck on every row and cut just before the next (EC7): G for a bar and a half, up
   to C, down to B, and at the end of the fourth bar through A to G. Where the note changes, 45 ms of Glide bend it over. The kick is long,
