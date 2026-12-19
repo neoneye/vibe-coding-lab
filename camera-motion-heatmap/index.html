@@ -36,6 +36,25 @@ label select { min-width: 0; flex: 1; max-width: 170px; }
 label.check { justify-content: flex-start; }
 .note { margin: 0; color: #8d897f; font-size: 12px; }
 .note.err { color: #f0a08a; }
+.strip { position: absolute; left: 0; right: 0; bottom: 0; pointer-events: none; }
+.strip .cell { position: absolute; pointer-events: auto; cursor: pointer; border: 2px solid transparent; border-radius: 4px; }
+.strip .cell.on { border-color: #e0b25a; }
+.strip .cell:hover:not(.on) { border-color: #5a5b62; }
+.strip .lab { position: absolute; left: -2px; right: -2px; text-align: center; font-size: 11px; line-height: 1.2; color: #c8c3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.strip .cell.on .lab { color: #f3d9a0; }
+.strip .cell.na .lab { color: #77736b; }
+.mapname { font-size: 15px; font-weight: 650; }
+.sl { display: grid; grid-template-columns: 78px minmax(0, 1fr) 52px; align-items: center; gap: 6px; color: #c8c3b8; }
+.sl input { width: 100%; min-width: 0; accent-color: #e0b25a; }
+.sl output { text-align: right; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: #e6e4df; }
+.keys { padding: 0 4px; }
+@media (max-width: 760px) {
+  html, body { height: auto; }
+  .app { flex: none; grid-template-columns: minmax(0, 1fr); }
+  .stage { height: 62vh; min-height: 220px; }   /* fitted to the picture by fitCanvas */
+  .panel { overflow: visible; }
+  .strip .lab { font-size: 10px; }
+}
 .status { padding: 4px 16px 10px; color: #b9b4a8; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
 </style>
 </head>
@@ -46,6 +65,7 @@ label.check { justify-content: flex-start; }
     <video id="video" playsinline muted></video>
     <div class="notice" id="notice" hidden><b id="noticeTitle"></b><span id="noticeText"></span><button id="noticeOk">OK</button></div>
     <div class="drop" id="drop" hidden>Drop the video to analyse it</div>
+    <div class="strip" id="strip"></div>
   </div>
   <aside class="panel" id="panel">
     <section class="box"><h3>Source</h3>
@@ -62,6 +82,30 @@ label.check { justify-content: flex-start; }
       <div class="seg two"><button id="bPause">Pause</button><button id="bStep" title="One frame forward (.)">Step ▸</button></div>
       <p class="note" id="srcNote"></p>
     </section>
+    <section class="box"><h3>Map</h3>
+      <div class="mapname" id="mapName"></div>
+      <p class="note" id="mapDesc"></p>
+      <div class="sl"><span>Frames N</span><input type="range" id="n" min="2" max="10" step="1"><output id="nOut"></output></div>
+      <label>Channel <select id="ch"></select></label>
+      <div class="sl"><span>Blur</span><input type="range" id="blur" min="0" max="4" step="0.5"><output id="blurOut"></output></div>
+      <div class="sl" data-for="trail"><span>Fade</span><input type="range" id="fade" min="0.3" max="1" step="0.05"><output id="fadeOut"></output></div>
+      <div class="sl" data-for="signif"><span>Noise floor</span><input type="range" id="noiseFloor" min="0.5" max="10" step="0.5"><output id="noiseFloorOut"></output></div>
+      <div class="sl" data-for="blink"><span>Blink rate</span><input type="range" id="blinkHz" min="1" max="8" step="0.5"><output id="blinkHzOut"></output></div>
+    </section>
+    <section class="box"><h3>Scale</h3>
+      <div class="seg" id="normSeg"><button data-norm="auto">Auto</button><button data-norm="fixed">Fixed</button><button data-norm="log">Log</button></div>
+      <div class="sl" data-norm-only="fixed"><span>Gain</span><input type="range" id="gain" min="0" max="1000" step="1"><output id="gainOut"></output></div>
+      <div class="sl" data-norm-only="log"><span>Log k</span><input type="range" id="logK" min="1" max="100" step="1"><output id="logKOut"></output></div>
+      <div class="sl" data-not="signif"><span>Threshold</span><input type="range" id="thresh" min="0" max="0.2" step="0.002"><output id="threshOut"></output></div>
+      <div class="sl" data-for="signif"><span>Threshold</span><input type="range" id="threshSig" min="0" max="6" step="0.1"><output id="threshSigOut"></output></div>
+      <div class="sl" data-for="signif"><span>Range</span><input type="range" id="sigRange" min="1" max="20" step="0.5"><output id="sigRangeOut"></output></div>
+    </section>
+    <section class="box"><h3>Look</h3>
+      <label>Colours <select id="cmap"><option value="auto">Auto</option><option value="inferno">Inferno</option><option value="viridis">Viridis</option><option value="grey">Greyscale</option><option value="diverging">Red / blue</option></select></label>
+      <label>Show <select id="overlay"><option value="none">Map only</option><option value="grey">Over grey picture</option><option value="colour">Over colour picture</option></select></label>
+      <div class="sl" data-overlay><span>Opacity</span><input type="range" id="opacity" min="0" max="1" step="0.05"><output id="opacityOut"></output></div>
+    </section>
+    <p class="note keys">Keys: 1–7 map · space pause · . step</p>
   </aside>
 </div>
 <div id="status" class="status"></div>
@@ -267,7 +311,7 @@ const MotionCore = (() => {
     return i + 1 < a.length ? a[i] * (1 - f) + a[i + 1] * f : a[i];
   };
   // Exponential approach to target with time constant tau (seconds); the first value jumps.
-  const smoothGain = (prev, target, dt, tau = 0.3) => (prev > 0 ? target + (prev - target) * Math.exp(-dt / tau) : target);
+  const smoothGain = (prev, target, dt, tau = 0.3) => (prev > 0 ? target + (prev - target) * Math.exp(-Math.max(0, dt) / tau) : target);
 
   // ---------- sources and status ----------
   const MAP_LABELS = { change: 'Change', speed: 'Speed', accel: 'Acceleration', trail: 'Trail', signif: 'Significance', appear: 'Appeared / vanished', blink: 'Blink' };
@@ -295,6 +339,25 @@ const MotionCore = (() => {
     if (pending !== undefined && pending - 0.5 * frameDur > from) from = pending - 0.5 * frameDur;
     const t = Math.round((from + 1.5 * frameDur) * 1e6) / 1e6;
     return t < duration ? { time: t, wrap: false } : { time: 0, wrap: true };
+  };
+  // Why a map does not apply, or '' when it does.
+  const mapNote = (map, n, ch) => {
+    if ((map === 'speed' || map === 'accel') && DISTANCE.has(ch)) return 'needs one channel';
+    if ((map === 'accel' || map === 'signif') && n < 3) return 'needs N ≥ 3';
+    return '';
+  };
+  // Gain that puts the 99.5th percentile of a map's magnitudes at the top of the colour scale.
+  // A floor of 1/255 (one 8-bit step) keeps a perfectly still picture from blowing rounding up to full scale.
+  const autoGainTarget = (values, map) => 1 / Math.max(percentile(Array.from(values, Math.abs), 99.5), 1 / 255);
+  // The large view above, a row of thumbnails below (css px). The strip takes at most half the stage.
+  const stripLayout = (cssW, cssH, srcW, srcH, count) => {
+    const gap = 6, labelH = 18;
+    let tw = (cssW - gap * (count + 1)) / count, th = tw * srcH / srcW;
+    const maxTh = Math.max(16, Math.min(110, cssH / 2 - labelH - 2 * gap));
+    if (th > maxTh) { th = maxTh; tw = th * srcW / srcH; }
+    const stripH = Math.round(th + labelH + 2 * gap), total = count * tw + (count - 1) * gap, x0 = (cssW - total) / 2;
+    const thumbs = Array.from({ length: count }, (_, i) => ({ x: x0 + i * (tw + gap), y: cssH - stripH + gap, w: tw, h: th }));
+    return { view: { x: 0, y: 0, w: cssW, h: cssH - stripH }, stripH, thumbs, labelH };
   };
   const statusText = (s) => {
     const parts = [{ camera: 'Camera', clip: 'Clip', demo: 'Demo' }[s.source] || s.source, `${s.w}×${s.h}`,
@@ -430,6 +493,8 @@ const MotionCore = (() => {
   test('smooth_gain', () => {
     near(smoothGain(1, 2, 0.3, 0.3), 2 - Math.exp(-1), 1e-9, 'one time constant');
     eq(smoothGain(0, 5, 0.016), 5, 'first value jumps');
+    eq(smoothGain(1, 2, -5), 1, 'a clock going backwards changes nothing');
+    eq(smoothGain(1, 2, 1e9), 2, 'a long pause lands on the target');
   });
 
   test('ring_time_gap', () => {
@@ -449,6 +514,29 @@ const MotionCore = (() => {
     eq(stepTarget(2.95, 0.04, 2.97), { time: 0, wrap: true }, 'past the end wraps to the start');
     eq(stepTarget(0.5, 0.04, 3, 0.56), { time: 0.6, wrap: false }, 'a second click before the frame arrives goes one further');
     eq(stepTarget(0.6, 0.04, 3, 0.56), { time: 0.66, wrap: false }, 'a stale pending target is ignored');
+  });
+  test('map_note', () => {
+    eq(mapNote('accel', 2, 'luma'), 'needs N ≥ 3', 'accel N=2');
+    eq(mapNote('signif', 2, 'luma'), 'needs N ≥ 3', 'signif N=2');
+    eq(mapNote('speed', 5, 'rgbdist'), 'needs one channel', 'speed on a distance');
+    eq(mapNote('accel', 5, 'hsvdist'), 'needs one channel', 'accel on a distance');
+    eq(mapNote('signif', 5, 'hsvdist'), '', 'signif works on distances');
+    eq(mapNote('change', 2, 'hue'), '', 'change always');
+  });
+  test('auto_gain', () => {
+    near(autoGainTarget(Array.from({ length: 1000 }, (_, i) => (i + 1) / 1000), 'change'), 1 / 0.995, 1e-3, 'p99.5 maps to 1');
+    near(autoGainTarget(new Array(100).fill(0), 'change'), 255, 1e-9, 'floor of 1/255 on a still picture');
+    near(autoGainTarget([-0.5, 0.25], 'speed'), 1 / 0.49875, 1e-6, 'uses magnitudes');
+  });
+  test('strip_layout', () => {
+    const L = stripLayout(1400, 800, 1920, 1080, 7);
+    eq(L.thumbs.length, 7, 'seven thumbs');
+    eq(L.view.h + L.stripH, 800, 'view + strip fill the stage');
+    const t = L.thumbs[6];
+    if (!(t.x + t.w <= 1400 && L.thumbs[0].x >= 0)) throw new Error('thumbs inside the stage');
+    near(t.w / t.h, 1920 / 1080, 0.02, 'thumb keeps the picture shape');
+    const tiny = stripLayout(360, 500, 1080, 1920, 7);   // portrait clip on a phone
+    if (!(tiny.view.h >= 250)) throw new Error('view keeps at least half the stage');
   });
   test('gap_stats', () => {
     const g = new GapStats(30);
@@ -483,7 +571,7 @@ const MotionCore = (() => {
       return fail === 0;
     },
   };
-  return { MAP_LABELS, CH_LABELS, cameraConstraints, GapStats, perFrameGap, stepTarget, statusText, CHANNELS, MAPS, rgbToHsv, hsvToRgb, hueDelta, hueChange, luma, vecOf, pairDiff, scalarSeries, mapValue, percentile, smoothGain, FrameRing, median, frameUnits, lsqWeights, ringNeedsRealloc, fitRect, viewToSource, fitCanvasMetrics, MotionTests };
+  return { mapNote, autoGainTarget, stripLayout, MAP_LABELS, CH_LABELS, cameraConstraints, GapStats, perFrameGap, stepTarget, statusText, CHANNELS, MAPS, rgbToHsv, hsvToRgb, hueDelta, hueChange, luma, vecOf, pairDiff, scalarSeries, mapValue, percentile, smoothGain, FrameRing, median, frameUnits, lsqWeights, ringNeedsRealloc, fitRect, viewToSource, fitCanvasMetrics, MotionTests };
 })();
 </script>
 
@@ -518,7 +606,7 @@ void main() {
   col = mix(col, vec3(0.95), disc(p, vec2(mod(300.0 + 8.0 * k, W) - 100.0, 400.0), 26.0));
   col = mix(col, vec3(0.95), disc(p, vec2(mod(500.0 + 30.0 * k, W) - 100.0, 550.0), 26.0));
   col = mix(col, vec3(0.95, 0.55, 0.15), disc(p, vec2(960.0 + 600.0 * sin(6.2831853 * k / 240.0), 720.0), 30.0));
-  col = mix(col, hsv2rgb(vec3(fract(k / 300.0), 0.8, 0.85)), box(p, vec2(1500.0, 880.0), 110.0));
+  col = mix(col, hsv2rgb(vec3(fract(k / 90.0), 0.8, 0.85)), box(p, vec2(1500.0, 880.0), 110.0));
   col = mix(col, mod(floor(k / 20.0), 2.0) < 1.0 ? vec3(0.92) : col, box(p, vec2(420.0, 880.0), 90.0));
   col += (hash(vec3(gl_FragCoord.xy, k + 7.0)) - 0.5) * (2.6 / 255.0);   // sensor noise, sigma about 1.5/255
   o = vec4(clamp(col, 0.0, 1.0), 1.0);
@@ -877,7 +965,7 @@ const $ = (id) => document.getElementById(id);
 const canvas = $('gl'), stage = $('stage'), video = $('video');
 const S = {
   map: 'change', ch: 'luma', n: 5, blur: 0, fade: 0.7, noiseFloor: 1 / 255,
-  norm: 'fixed', gain: 8, logK: 10, thresh: 0, threshSig: 0, sigRange: 6,
+  norm: 'auto', gain: 8, logK: 10, thresh: 0, threshSig: 0, sigRange: 6,
   cmap: 'auto', overlay: 'grey', opacity: 0.75, blinkHz: 2, mirror: false, paused: false,
   prefer: 'resolution', deviceId: '', rate: 1,
 };
@@ -887,14 +975,25 @@ let stream = null, clipURL = null, pendingClear = false, stepping = false, pendi
 const rafGaps = new MC.GapStats(60); let lastRaf = 0;
 const hasRVFC = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
 
+let lay = null;   // stripLayout in css px
+const narrow = window.matchMedia('(max-width: 760px)');
 function fitCanvas() {
+  if (narrow.matches) {   // one column: the stage is as tall as the picture plus the strip
+    const w = stage.clientWidth, Lw = MC.stripLayout(w, 4000, R.w, R.h, MC.MAPS.length);
+    const want = Math.round(Math.min(w * R.h / R.w, window.innerHeight * 0.7) + Lw.stripH);
+    if (Math.abs(stage.clientHeight - want) > 1) stage.style.height = want + 'px';
+  } else if (stage.style.height) stage.style.height = '';
   const r = stage.getBoundingClientRect(), m = MC.fitCanvasMetrics(r.width, r.height, window.devicePixelRatio || 1);
   if (canvas.width !== m.bw || canvas.height !== m.bh) { canvas.width = m.bw; canvas.height = m.bh; }
   canvas.style.width = m.cssW + 'px'; canvas.style.height = m.cssH + 'px';
+  const L = MC.stripLayout(m.cssW, m.cssH, R.w, R.h, MC.MAPS.length);
+  if (!lay || JSON.stringify(L) !== JSON.stringify(lay)) { lay = L; placeStrip(); labelKey = ''; }
 }
-function look() {
+const autoGain = Object.fromEntries(MC.MAPS.map((m) => [m, 0]));
+const gainFor = (map) => (S.norm === 'fixed' ? S.gain : autoGain[map] || 8);
+function look(map = S.map) {
   return { mirror: S.mirror, norm: S.norm, cmap: S.cmap, overlay: S.overlay, opacity: S.opacity, noiseFloor: S.noiseFloor,
-    gain: S.gain, thresh: S.thresh, threshSig: S.threshSig, logK: S.logK, sigRange: S.sigRange,
+    gain: gainFor(map), thresh: S.thresh, threshSig: S.threshSig, logK: S.logK, sigRange: S.sigRange,
     blinkOld: Math.floor(performance.now() / 1000 * S.blinkHz * 2) % 2 === 1 };
 }
 // The current window: up to N frames, oldest first. Fewer than 2 frames shows the newest picture.
@@ -902,16 +1001,66 @@ function currentWindow() {
   const n = Math.min(S.n, ring.count);
   return R.windowUniforms(ring.slotsOldestFirst(n), ring.timesOldestFirst(n), frameDur, S.fade);
 }
-function viewRect() {   // the image's rectangle inside the canvas, in backing px, GL y-up
-  const f = MC.fitRect({ x: 0, y: 0, w: canvas.width, h: canvas.height }, R.w, R.h);
-  return { vx: Math.round(f.x), vy: Math.round(canvas.height - f.y - f.h), vw: Math.round(f.w), vh: Math.round(f.h) };
+const dpr = () => canvas.width / (lay ? parseFloat(canvas.style.width) : 1);
+function toGL(r) {   // a css-px rectangle in the stage to a GL viewport (backing px, y up)
+  const d = dpr();
+  return { vx: Math.round(r.x * d), vy: Math.round(canvas.height - (r.y + r.h) * d), vw: Math.round(r.w * d), vh: Math.round(r.h * d) };
 }
+function imageRect() { return MC.fitRect(lay.view, R.w, R.h); }   // the large picture, css px
 function draw() {
   const gl = R.gl; R.bindCanvas(); gl.viewport(0, 0, canvas.width, canvas.height);
   gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
-  if (!ring.count) return;
+  if (!ring.count || !lay) return;
+  const win = currentWindow(), plain = win.n < 2;
+  R.drawMap({ map: plain ? 'blink' : S.map, ch: S.ch, win, ...toGL(imageRect()), look: plain ? { ...look(), blinkOld: false } : look() });
+  MC.MAPS.forEach((m, i) => {
+    R.drawMap({ map: plain ? 'blink' : m, ch: S.ch, win, small: true, ...toGL(lay.thumbs[i]), look: plain ? { ...look(m), blinkOld: false } : look(m) });
+  });
+  updateStripLabels(win.n);
+}
+// Auto gain: one map a frame, from a 128×72 sample of its raw values.
+let statT = null, statIdx = 0; const statLast = {};
+function updateAutoGain(now) {
+  if (!ring.count || ring.count < 2) return;
   const win = currentWindow();
-  R.drawMap({ map: win.n < 2 ? 'blink' : S.map, ch: S.ch, win, ...viewRect(), look: win.n < 2 ? { ...look(), blinkOld: false } : look() });
+  for (let tries = 0; tries < MC.MAPS.length; tries++) {
+    const m = MC.MAPS[statIdx++ % MC.MAPS.length];
+    if (m === 'blink' || m === 'signif' || MC.mapNote(m, win.n, S.ch)) continue;
+    if (!statT) statT = R.floatTarget(128, 72);
+    const a = R.drawRaw(statT, { map: m, ch: S.ch, win, look: look(m) });
+    const vals = []; for (let i = 0; i < a.length; i += 4) if (a[i + 1] > 0.5) vals.push(a[i]);
+    const dt = statLast[m] ? (now - statLast[m]) / 1000 : 0; statLast[m] = now;
+    autoGain[m] = MC.smoothGain(autoGain[m], MC.autoGainTarget(vals, m), dt);
+    return;
+  }
+}
+
+// ---------- the thumbnail strip ----------
+const TINY = { change: 'Change', speed: 'Speed', accel: 'Accel.', trail: 'Trail', signif: 'Signif.', appear: 'Appear', blink: 'Blink' };
+const SHORT = { change: 'Change', speed: 'Speed', accel: 'Acceleration', trail: 'Trail', signif: 'Significance', appear: 'Appeared', blink: 'Blink' };
+const cells = MC.MAPS.map((m, i) => {
+  const c = document.createElement('div'); c.className = 'cell'; c.title = `${MC.MAP_LABELS[m]} (key ${i + 1})`;
+  c.innerHTML = '<div class="lab"></div>'; c.onclick = () => setMap(m);
+  $('strip').appendChild(c); return c;
+});
+function placeStrip() {
+  $('strip').style.height = lay.stripH + 'px';
+  const top = lay.view.h;
+  cells.forEach((c, i) => {
+    const t = lay.thumbs[i];
+    Object.assign(c.style, { left: t.x - 2 + 'px', top: t.y - top - 2 + 'px', width: t.w + 4 + 'px', height: t.h + 4 + 'px' });
+    c.firstChild.style.top = t.h + 4 + 'px';
+  });
+}
+let labelKey = '';
+function updateStripLabels(n) {
+  const key = `${n}|${S.ch}|${S.map}`; if (key === labelKey) return; labelKey = key;
+  MC.MAPS.forEach((m, i) => {
+    const note = MC.mapNote(m, n, S.ch);
+    cells[i].classList.toggle('on', m === S.map); cells[i].classList.toggle('na', !!note);
+    const small = lay && lay.thumbs[0].w < 80, name = small ? TINY[m] : SHORT[m];
+    cells[i].firstChild.textContent = note ? (small ? `${name} –` : `${name}: ${note}`) : small ? name : `${i + 1} ${name}`;
+  });
 }
 
 // ---------- frames in ----------
@@ -1083,6 +1232,70 @@ stage.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 
 stage.addEventListener('dragover', (e) => e.preventDefault());
 stage.addEventListener('drop', (e) => { e.preventDefault(); dragDepth = 0; $('drop').hidden = true; useFile(e.dataTransfer.files[0]); });
 
+// ---------- map and scale controls ----------
+const DESC = {
+  change: 'How much each pixel changed from one frame to the next, averaged over the N frames.',
+  speed: 'How fast each pixel is getting brighter (red) or darker (blue): the slope of a line fitted through the N frames against their real times.',
+  accel: 'Whether that change is speeding up (red) or slowing down (blue): the bend of a parabola fitted through the N frames.',
+  trail: 'All the change in the window, older frames fading, so moving things leave streaks behind them.',
+  signif: 'How far the newest frame is from the median of the older ones, in units of that pixel\'s own noise (σ). Flicker stays dark; real change lights up.',
+  appear: 'The newest frame against the median of the older ones: red where something appeared or got brighter, blue where it vanished or got darker.',
+  blink: 'Flips between the oldest and the newest frame of the window, like an astronomer\'s blink comparator.',
+};
+const gainToSlider = (g) => Math.round(1000 * Math.log(g) / Math.log(200));
+const sliderToGain = (v) => 200 ** (v / 1000);
+const SLIDERS = {
+  n: { fmt: (v) => String(v), parse: (v) => +v },
+  blur: { fmt: (v) => (v ? `${v} px` : 'off'), parse: (v) => +v },
+  fade: { fmt: (v) => v.toFixed(2), parse: (v) => +v },
+  noiseFloor: { fmt: (v) => `${(v * 255).toFixed(1)}/255`, parse: (v) => v / 255, toSlider: (v) => v * 255 },
+  blinkHz: { fmt: (v) => `${v} Hz`, parse: (v) => +v },
+  gain: { fmt: (v) => `×${v < 10 ? v.toFixed(1) : Math.round(v)}`, parse: (v) => sliderToGain(+v), toSlider: gainToSlider },
+  logK: { fmt: (v) => String(v), parse: (v) => +v },
+  thresh: { fmt: (v) => v.toFixed(3), parse: (v) => +v },
+  threshSig: { fmt: (v) => `${v.toFixed(1)} σ`, parse: (v) => +v },
+  sigRange: { fmt: (v) => `${v} σ`, parse: (v) => +v },
+  opacity: { fmt: (v) => v.toFixed(2), parse: (v) => +v },
+};
+function setValue(k, v) {
+  if (k === 'blur' && R) R.setBlur(v, ring.slotsOldestFirst(ring.count));
+  if (k === 'ch' || k === 'n' || k === 'blur') for (const m in autoGain) autoGain[m] = 0;   // old gains mean nothing now: jump to the next one
+  S[k] = v; syncControls(); draw();
+}
+for (const [k, o] of Object.entries(SLIDERS)) {
+  const el = $(k);
+  el.addEventListener('input', () => setValue(k, o.parse(el.value)));
+}
+$('ch').innerHTML = MC.CHANNELS.map((c) => `<option value="${c}">${MC.CH_LABELS[c]}</option>`).join('');
+$('ch').addEventListener('change', (e) => setValue('ch', e.target.value));
+for (const k of ['cmap', 'overlay']) $(k).addEventListener('change', (e) => setValue(k, e.target.value));
+$('normSeg').addEventListener('click', (e) => { if (e.target.dataset.norm) setValue('norm', e.target.dataset.norm); });
+function setMap(m) { S.map = m; syncControls(); draw(); }
+function syncControls() {
+  for (const [k, o] of Object.entries(SLIDERS)) {
+    $(k).value = o.toSlider ? o.toSlider(S[k]) : S[k];
+    $(k + 'Out').textContent = o.fmt(S[k]);
+  }
+  $('ch').value = S.ch; $('cmap').value = S.cmap; $('overlay').value = S.overlay;
+  for (const b of $('normSeg').children) b.classList.toggle('on', b.dataset.norm === S.norm);
+  for (const el of document.querySelectorAll('[data-for]')) el.hidden = el.dataset.for !== S.map;
+  for (const el of document.querySelectorAll('[data-not]')) el.hidden = el.dataset.not === S.map;
+  for (const el of document.querySelectorAll('[data-norm-only]')) el.hidden = el.dataset.normOnly !== S.norm || S.map === 'signif';
+  for (const el of document.querySelectorAll('[data-overlay]')) el.hidden = S.overlay === 'none';
+  $('normSeg').hidden = S.map === 'signif' || S.map === 'blink';
+  const note = MC.mapNote(S.map, S.n, S.ch);
+  $('mapName').textContent = MC.MAP_LABELS[S.map];
+  $('mapDesc').textContent = DESC[S.map] + (note ? ` It ${note.replace('needs one channel', 'needs a single channel, not a distance')} here.` : '');
+  labelKey = '';
+}
+document.addEventListener('keydown', (e) => {
+  if (e.target.matches('input, select, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
+  const i = '1234567'.indexOf(e.key);
+  if (i >= 0) { setMap(MC.MAPS[i]); e.preventDefault(); }
+  else if (e.key === ' ') { setPaused(!S.paused); e.preventDefault(); }
+  else if (e.key === '.') { if (src.kind !== 'camera') step(); e.preventDefault(); }
+});
+
 // ---------- status ----------
 function statusNow() {
   const fps = src.kind === 'demo' ? 60 : frameDur > 0 ? 1 / frameDur : 0;
@@ -1097,6 +1310,7 @@ function loop(now) {
   lastRaf = now;
   fitCanvas();
   if (!S.paused && src.kind === 'demo') pushDemo();
+  if (S.norm !== 'fixed') updateAutoGain(now);
   draw();
   requestAnimationFrame(loop);
 }
@@ -1104,10 +1318,12 @@ function loop(now) {
 // ---------- debug handle ----------
 const __mh = window.__mh = {
   S, ring, get R() { return R; },
-  set(k, v) { if (k === 'blur') { R.setBlur(v, ring.slotsOldestFirst(ring.count)); } S[k] = v; draw(); },
+  set(k, v) { if (k === 'map') setMap(v); else setValue(k, v); },
   pause(b = true) { setPaused(b); },
   step(k = 1) { for (let i = 0; i < k; i++) step(); },
-  useFile, useDemo, useCamera, video, statusNow,
+  useFile, useDemo, useCamera, video, statusNow, autoGain,
+  // Runs k frames of the main loop synchronously (screenshots in a pane whose animation is throttled).
+  tick(k = 1, dtMs = 1000 / 60) { for (let i = 0; i < k; i++) { this._t = (this._t || performance.now()) + dtMs; fitCanvas(); if (src.kind === 'demo') pushDemo(); if (S.norm !== 'fixed') updateAutoGain(this._t); draw(); } },
   // Large view's map value at the image centre (raw, via a 1×1 float render).
   centreValue() {
     const t = R.floatTarget(1, 1), win = currentWindow();
@@ -1160,7 +1376,7 @@ const __mh = window.__mh = {
 function start() {
   R = createRenderer(canvas);
   if (!R) { $('status').textContent = 'This browser has no WebGL2.'; return; }
-  R.alloc(1920, 1080); updateSourceUI(); watchVideo();
+  R.alloc(1920, 1080); updateSourceUI(); syncControls(); watchVideo(); fitCanvas();
   new ResizeObserver(() => { fitCanvas(); draw(); }).observe(stage);
   requestAnimationFrame(loop);
 }
