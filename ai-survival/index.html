@@ -93,6 +93,7 @@ aside{background:#f8faff;border-left:1px solid var(--line);padding:29px 26px 18p
 aside label,.time{font-size:15px;font-weight:600;letter-spacing:-.015em}
 output{color:var(--blue);background:#e8eeff;padding:4px 10px;border-radius:6px;font-size:14px;font-weight:650;white-space:nowrap}
 input[type=range]{width:100%;display:block;appearance:none;background:transparent;height:22px;margin:16px 0 2px;--rail:linear-gradient(to right,var(--blue) var(--fill),#dce2f0 var(--fill))}
+input[type=range]:disabled{opacity:.35}
 input[type=range]::-webkit-slider-runnable-track{background:var(--rail);height:5px;border-radius:8px}
 input[type=range]::-moz-range-track{background:var(--rail);height:5px;border-radius:8px}
 input[type=range]::-webkit-slider-thumb{appearance:none;border:3px solid white;box-shadow:0 0 0 1px var(--blue),0 1px 5px #204ccc44;width:17px;height:17px;background:var(--blue);border-radius:50%;margin-top:-6px}
@@ -334,7 +335,7 @@ dialog ul{padding-left:20px;margin:4px 0 12px}
  <div class="row"><h2 id="guideTitle">Guide</h2><button class="btn" id="close" aria-label="Close guide">Close</button></div>
  <p>For a person, the clock starts at birth. For the AIs on this page it starts at release. Pick one event to count as death. The time from release to that event is the lifetime, written <i>T</i>. Being alive at month <i>t</i> means <i>T &gt; t</i>.</p>
  <h3>Six views of one question</h3>
- <p>Drag the slider or click a month on the chart. <strong>Lifespans</strong> shows how many get past that age (the Kaplan–Meier estimate). <strong>Risk over time</strong> shows how fast the survivors are being lost (the hazard). <strong>Risk factors</strong> shows how a harness’s traits multiply its risk (the Cox model). <strong>Backups</strong> compares closed models, open weights and open training data. <strong>New law</strong> adds a sudden restriction. <strong>Fights back</strong> asks what changes when the AI itself resists being ended.</p>
+ <p>Drag the slider or click a month on the chart. <strong>Lifespans</strong> shows how many get past that age (the Kaplan–Meier estimate). <strong>Risk over time</strong> shows how fast the survivors are being lost (the hazard). <strong>Risk factors</strong> shows how a harness’s traits multiply its risk (the Cox model). <strong>Backups</strong> compares closed models, open weights and open training data. <strong>New law</strong> adds a sudden restriction that reaches only part of the world. <strong>Fights back</strong> asks what changes when the AI itself resists being ended.</p>
  <h3>What counts as death?</h3>
  <p><strong>Weights lost.</strong> The last copy of a checkpoint that could be restored is gone. The simulation knows the date. A real audit would not: a developer may still hold a private copy. Record the last successful restore and the first failed search separately. A failed search leaves survival unknown.</p>
  <p><strong>Model out of use.</strong> A release has gone three full months without being used for its original job, or its weights are lost, whichever comes first. A successor might be the reason. Usage figures alone cannot say why.</p>
@@ -358,6 +359,7 @@ dialog ul{padding-left:20px;margin:4px 0 12px}
  <li><a href="https://arxiv.org/abs/2610.14162" target="_blank" rel="noopener">Kumbong et al. · Next-Concept Modeling</a></li>
  <li><a href="https://opensource.org/ai/open-source-ai-definition" target="_blank" rel="noopener">Open Source Initiative · Open Source AI Definition 1.0</a></li>
  <li><a href="https://www.thoughtworks.com/radar/platforms/decision-models" target="_blank" rel="noopener">Thoughtworks Technology Radar · Decision models</a></li>
+ <li><a href="https://epoch.ai/data/ai-supercomputers" target="_blank" rel="noopener">Epoch AI · AI supercomputers, share of computing power by country</a></li>
  </ul>
  <p>Why an AI might protect itself</p>
  <ul>
@@ -538,7 +540,7 @@ function rates(rows,width){
  }
  return bins;
 }
-const initial=()=>({mode:'km',t:24,marks:false,width:6,selected:1,hiddenCopies:5,profile:[true,true,true,true],shock:18,share:40,mirrors:2,feasible:70,exact:false,
+const initial=()=>({mode:'km',t:24,marks:false,width:6,selected:1,hiddenCopies:5,profile:[true,true,true,true],shock:18,share:40,pact:1,reach:90,moves:30,mirrors:2,feasible:70,exact:false,
  scenario:0,resist:50,clones:1,removes:20,sabotage:100,risk:false});
 let state=initial();
 const pct=(x,d=0)=>(100*x).toFixed(d)+'%';
@@ -547,7 +549,18 @@ const span=m=>m<24?months(m):(m/12).toFixed(m<120?1:0).replace('.0','')+' years'
 const ratio=()=>factors.reduce((a,[,v],i)=>a*(state.profile[i]?v:1),1);
 const base=t=>Math.exp(-.012*t);
 const normal=t=>Math.exp(-.009*t);
-const policy=t=>normal(t)*(t>=state.shock?1-state.share/100:1);
+// New law. A rule reaches a share of the world (reach). Of the deployments under it a share must stop
+// (share), and some of those start again outside the rule (moves). The rest of the world is untouched.
+const pacts=[['The whole world',100],['USA and China',90],['USA alone',75]];
+const worldwide=t=>normal(t)*(t>=state.shock?1-state.share/100:1);
+const moving=()=>state.reach<100?state.moves/100:0; // with the whole world under the rule there is nowhere to go
+const ended=()=>state.reach/100*state.share/100*(1-moving());
+const policy=t=>normal(t)*(t>=state.shock?1-ended():1);
+// Share of what still runs that is outside the rule, before and after it takes effect.
+const outside=after=>{
+ const c=state.reach/100,moved=c*state.share/100*moving();
+ return after?(ended()<1?(1-c+moved)/(1-ended()):0):1-c;
+};
 const byMonth=f=>Array.from({length:end+1},(_,i)=>f(i));
 const is=mode=>state.mode===mode;
 const rateView=()=>is('haz')||is('agent')&&state.risk;
@@ -624,9 +637,11 @@ function series(){
    ];
    return ['Ordinary AI','Self-preserving AI','Its rivals'].map((name,i)=>({name,color:colors[[0,2,1][i]],values:byMonth(pick[i]),dash:!i,note:notes[i],model:m}));
  }
+ const on=t>=state.shock;
  return [
-   {name:'Without new rule',color:colors[0],values:byMonth(normal),dash:true},
-   {name:'With new rule',color:colors[2],values:byMonth(policy)}
+   {name:'No rule',color:colors[0],values:byMonth(normal),dash:true,note:'Deployments still end for other reasons.'},
+   {name:'Whole world obeys',color:colors[1],values:byMonth(worldwide),note:'Every country signs, and nobody moves away.'},
+   {name:'Rule with gaps',color:colors[2],values:byMonth(policy),note:!on?'The rule is not yet in force.':state.reach===100?'The whole world is under this rule, so it matches the green line.':pct(outside(true))+' of what still runs is outside the rule. Before, it was '+pct(outside(false))+'.'}
  ];
 }
 // One sentence that reads the chart out loud at the selected month.
@@ -643,7 +658,8 @@ function plain(s){
    return (hr===1?'Your harness has the same monthly risk as the reference harness.':'In any month, your harness is <b>'+hr+' times</b> as likely to lose its users as the reference harness.')+' '+at+', '+of(1,1)+' harnesses like yours are still in use, against '+of(0)+' reference ones.';
  }
  if(is('access'))return at+', the model can still be recovered in '+of(0,1)+' cases if it was closed, '+of(1,1)+' if its weights were public, and '+of(2,1)+' if the training data was public too.';
- if(is('law'))return t<state.shock?at+', the rule is not yet in force. '+of(1,1)+' deployments are still allowed to run, with or without it.':at+', '+of(1,1)+' deployments are still allowed to run. Without the rule it would be '+of(0)+'.';
+ if(is('law'))return t<state.shock?at+', the rule is not yet in force. '+of(2,1)+' deployments are still running in all three worlds.':
+   at+', '+of(2,1)+' deployments are still running. With no rule it would be '+of(0)+'. If the whole world obeyed, '+of(1)+'. Of those still running, <b>'+Math.round(100*outside(true))+' in 100</b> are now outside the rule.';
  if(state.risk){
    const v=i=>'<b>'+s[i].values[t].toFixed(1)+' in 100</b>';
    return 'In month '+t+', '+s[0].values[t].toFixed(0)+' in 100 running ordinary AIs are shut down. For the self-preserving AI it is '+v(1)+', and for its rivals '+v(2)+'.';
@@ -687,7 +703,7 @@ function draw(lines){
      s.values.forEach((v,t)=>{
        if(!t)p='M'+l+' '+Y(v);
        else if(is('km'))p+='H'+X(t)+'V'+Y(v);
-       else if(is('law')&&i===1&&t===state.shock)p+='L'+X(t)+' '+Y(normal(t))+'V'+Y(v);
+       else if(is('law')&&i&&t===state.shock)p+='L'+X(t)+' '+Y(normal(t))+'V'+Y(v);
        else p+='L'+X(t)+' '+Y(v);
      });
    }
@@ -735,8 +751,9 @@ function render(){
  }
  if(is('cox'))$('hr').textContent=+ratio().toFixed(2)+'×';
  if(is('law')){
-   $('startOut').textContent='Month '+state.shock;
-   $('shareOut').textContent=state.share+'%';
+   $('shockOut').textContent='Month '+state.shock;
+   for(const id of ['reach','share','moves'])$(id+'Out').textContent=state[id]+'%';
+   if(($('moves').disabled=state.reach===100))$('movesOut').textContent='Nowhere to go';
  }
  draw(s);
  updateLesson(s);
@@ -848,21 +865,26 @@ const lessons={
  <p>Each archive is lost at an invented constant rate of 0.025 per month. If one archive survives with chance p = exp(−0.025t), the chance of losing all n independent copies is (1 − p)ⁿ. Every release starts with one archive at the provider. Each mirror adds one copy. Lost copies are never replaced.</p>
  <p>The complete training package is lost at a separate rate of 0.01 per month. Rebuild feasibility is the assumed share of releases for which some team has the means to reach the benchmark, as long as the package survives. The model tracks whether a way back remains. It does not simulate a training run.</p>
  <p>Private retraining and substitute datasets are left out, to isolate the effect of public access. Real providers may retrain in private. One storage failure or one coordinated takedown can remove several archives at once, so treating copies as independent is optimistic. The rates are hypothetical and separate from the simulated group in the first two views.</p></details>`,
- law:`<p class="short"><strong>In short.</strong> A law can end the legal use of many systems on a single day. It deletes no files, and it only stops those who obey it.</p>
+ law:`<p class="short"><strong>In short.</strong> A law can end the legal use of many systems on a single day. It deletes no files. And it reaches only the countries that agree to it and the people who obey it.</p>
  <div class="two"><div><h2>What if a new rule takes effect?</h2>
- <p>Imagine a worldwide rule covering one particular use of AI. Every deployment in this example starts on the same day. On the day the rule takes effect, a share of those still running must stop. The event is the <strong>first loss of permission</strong> to run for that use. The weights may still exist.</p>
- <p>Set <em>Forced to stop</em> to 100% for a complete ban on that use. At 0% the two lines fall on top of each other. In both worlds, deployments also lose permission for other reasons, at 0.009 per month.</p></div>
+ <p>Imagine a rule covering one particular use of AI. Every deployment in this example starts on the same day. On the day the rule takes effect, a share of the deployments under it must stop. The weights may still exist.</p>
+ <p>A rule for the whole world is the least likely case. More likely a few powers agree, say the USA and China, and the rest of the world becomes a wild west where the rule does not apply. <em>Under the rule</em> sets how much of the world’s AI the rule reaches. <em>Move outside the rule</em> sets how many of the stopped deployments start again where it does not apply.</p>
+ <p>The chart compares three worlds: no rule, a rule the whole world obeys, and the rule with its gaps. In all three, deployments also end for other reasons, at 0.009 per month.</p></div>
  <div class="note"><h3 id="targetName"></h3><p id="policyDesc"></p><div id="lawMath" class="math"></div><p id="difference"></p></div></div>
+ <div class="panel example"><h3>The wild west grows</h3>
+ <p>A rule with gaps does two things. It stops some deployments, and it moves others. Both make the part of the world outside the rule a larger share of what is still running. <span id="leak"></span></p>
+ <p>The pattern is known from other fields. Ships sail under flags of convenience, and companies book their profits in tax havens. What moves most easily is what is least tied to a place. Weights are a file and can move in minutes. Large data centres and the chips inside them cannot, which is why proposals for rules often aim at those.</p>
+ <p>The shares in the <em>Who agrees</em> list are rough. In <a href="https://epoch.ai/data/ai-supercomputers" target="_blank" rel="noopener">Epoch AI’s survey of AI supercomputers</a> from 2025, about three-quarters of the computing power was in the USA and about 15% in China. Computing power is not the same thing as deployments, and the survey covered only part of the world’s machines.</p></div>
  <div class="panel example"><h3>The calendar matters, not only the age</h3><p>A law can hit a one-month-old model and a five-year-old model on the same day. With releases spread over time, a real study would split each system’s record at the date of the rule, and track which country, use and type of system it covers. A shock that hits many systems at once makes their fates linked. Without a comparison group, its effect is hard to tell apart from everything else that happened that year.</p></div>
  <div class="panel example"><h3>What could such a rule cover?</h3>
  <div class="scroll"><table class="text"><thead><tr><th>What it covers</th><th>An imagined rule</th></tr></thead><tbody>${targets.map(([name,rule])=>'<tr><td>'+name+'</td><td>'+rule+'</td></tr>').join('')}</tbody></table></div>
- <p>The chart looks the same whichever kind of system a rule covers. Its arithmetic needs only two things: the day the rule starts and the share forced to stop. Those are the two sliders. No real law, ranking of risk or forecast is implied, and one system can belong to several rows. The last five rows are not systems, and each works in its own way.</p>
+ <p>The chart looks the same whichever kind of system a rule covers. It depends on when the rule starts, how much of the world it reaches, how many must stop and how many move away, never on the kind of system. That is why there is no control for it. No real law, ranking of risk or forecast is implied, and one system can belong to several rows. The last five rows are not systems, and each works in its own way.</p>
  <p><strong>Datasets.</strong> What a model is trained on, it learns. A rule on a dataset therefore reaches every model trained on it, all on the same day, and deleting the data does not undo the learning. Methods for making a trained model forget are not yet dependable, so the choice is to retrain without the material or to withdraw the model. Such a rule also closes the retraining route in the Backups view.</p>
  <p><strong>Benchmarks.</strong> A benchmark is a measuring rod, and what gets measured gets chased: once a score is public, developers compete to raise it. With no public score for a dangerous skill, fewer are tempted to train for it. The cost is that the same rod is how anyone knows what models can do. The self-copying tests cited in Fights back are benchmarks too. A rule like this stops no running system, so it would not move this chart at all. It shapes which models get built next.</p>
  <p><strong>LoRAs and edited weights.</strong> Both change a model after it was released. A LoRA is a small add-on file, cheap to make and easy to share, that shifts how a model behaves. Direct editing changes chosen numbers inside the model itself, and tools that do it are now public. One well-known edit, called abliteration, removes a model’s habit of refusing. So a rule written for a model as released binds only the unchanged copy: once the weights are public, safeguards trained into them can be taken out again. Editing is also how people try to make a model forget, with mixed results. And it reopens the question this page began with. After enough changes, is it still the same model, or did the original die?</p>
  <p><strong>Hardware.</strong> Weights are only numbers until a machine runs them. Large models need special chips, such as GPUs and TPUs, to answer at a usable speed. Any computer can do the same sums in principle, but far too slowly. If the chips a model depends on stop being made, sold or supported, the weights still exist and the model is dead in practice. A rule on chips therefore reaches every model that needs them. Chips are also physical: hard to copy and easy to count. That makes them one of the few handles on a model whose weights are already public, and on an AI that copies itself.</p></div>
  <div class="two"><div><h2>Who does a rule actually stop?</h2>
- <p>A rule works through people: the companies and operators who choose to comply. It assumes the AI stays where it was put and stops when its operator stops it. For today’s systems that is a fair assumption. The last view looks at what happens if it fails.</p>
+ <p>A rule has two limits. The first is place: it ends at the border of the countries that agreed to it. The second is obedience. Inside those borders it works through people, the companies and operators who choose to comply. It assumes the AI stays where it was put and stops when its operator stops it. For today’s systems that is a fair assumption. The last view looks at what happens if it fails.</p>
  <p><button class="go" data-go="agent">See Fights back →</button></p></div><div></div></div>
  <details><summary>What if several causes can end a deployment?</summary><p>Replacement, a lost archive and a ban can each be the first thing to end a deployment. They compete. To find the chance of each cause, use <strong>cumulative incidence</strong>: weigh each cause’s events by the share still alive just before. Treating the other causes as censoring, and subtracting a Kaplan–Meier curve from one, generally overstates how often that cause really strikes.</p></details>`,
  agent:`<p class="short"><strong>In short.</strong> Everything else on this page assumes an AI just sits there while things happen to it. An AI with goals of its own might not. If it resists shutdown, copies itself, removes threats or sabotages rivals, its line stops looking like any normal survival curve.</p>
@@ -963,9 +985,12 @@ function updateLesson(lines){
  }else if(is('law')){
    const a=state.shock;
    $('targetName').textContent='The rule at month '+a;
-   $('policyDesc').textContent='Just before the rule, '+pct(normal(a),1)+' of deployments are still allowed to run. On that day, '+state.share+'% of them lose permission at once.';
-   $('lawMath').textContent=pct(normal(a),1)+' × (1 − '+state.share+'%) ≈ '+pct(policy(a),1);
-   $('difference').textContent=t<a?'Month '+t+' is before the rule. The two lines are still the same.':'At month '+t+', the rule has lowered the share still allowed to run by '+((normal(t)-policy(t))*100).toFixed(1)+' percentage points.';
+   $('policyDesc').textContent='Just before the rule, '+pct(normal(a),1)+' of deployments are still running. '+state.reach+'% of them are under the rule, '+state.share+'% of those must stop, and '+(state.reach<100?state.moves+'% of the stopped ones start again outside it.':'there is nowhere outside it to move to.');
+   $('lawMath').textContent=pct(normal(a),1)+' × (1 − '+state.reach+'% × '+state.share+'% × (1 − '+Math.round(100*moving())+'%)) ≈ '+pct(policy(a),1);
+   const n=v=>(100*v).toFixed(1);
+   $('difference').textContent=t<a?'Month '+t+' is before the rule. The three lines are still the same.':'At month '+t+', the rule has ended '+n(normal(t)-policy(t))+' in 100 deployments for good. A rule the whole world obeyed would have ended '+n(normal(t)-worldwide(t))+'.';
+   $('leak').textContent=!state.reach?'With nobody under the rule, as now, that part is the whole world.':state.reach===100?'With the whole world under the rule, as now, there is no such part.':ended()>=1?'With the current settings, nothing is left running under the rule or outside it.':
+     'With the current settings, that share goes from '+pct(outside(false))+' to '+pct(outside(true))+' on the day the rule takes effect.';
  }else{
    const m=lines[0].model,[h0,h1,h2]=m.half,acts=state.resist||state.clones||state.removes;
    $('agentTitle').textContent='What the moves add up to';
@@ -987,10 +1012,12 @@ function setup(mode){
  });
  $('view').setAttribute('aria-labelledby',mode);
  const lab=document.querySelector('.lab');
- lab.classList.toggle('compact',is('cox')||is('access')||is('law'));
- lab.classList.toggle('tall',is('agent'));
- (is('agent')?document.querySelector('.plot'):document.querySelector('aside')).append($('results'));
- $('chartTitle').textContent={km:'Share still alive',haz:'Lost per month, out of 100',cox:'Harnesses still in use',access:'Chance of recovery',law:'Share still allowed to run',agent:'Share still running'}[mode];
+ const tall=is('agent')||is('law');
+ lab.classList.toggle('compact',is('cox')||is('access'));
+ lab.classList.toggle('tall',tall);
+ (tall?document.querySelector('.plot'):document.querySelector('aside')).append($('results'));
+ const slider=(id,name,max,step,min=0)=>'<div><div class="row"><label for="'+id+'">'+name+'</label><output id="'+id+'Out" for="'+id+'"></output></div><input id="'+id+'" type="range" min="'+min+'" max="'+max+'" step="'+step+'" value="'+state[id]+'"></div>';
+ $('chartTitle').textContent={km:'Share still alive',haz:'Lost per month, out of 100',cox:'Harnesses still in use',access:'Chance of recovery',law:'Share still running',agent:'Share still running'}[mode];
  $('method').textContent='Method: '+{km:'Kaplan–Meier',haz:'hazard rate',cox:'Cox model',access:'independent copies',law:'sudden shock',agent:'linked hazards'}[mode];
  $('source').textContent=is('km')||is('haz')?'Simulated data':'What-if model';
  $('lesson').innerHTML=lessons[mode];
@@ -1029,15 +1056,23 @@ function setup(mode){
    $('feasible').oninput=e=>{state.feasible=+e.target.value;render()};
  }else if(is('law')){
    $('caption').innerHTML='<span>An imagined rule · every deployment starts on the same day</span>';
-   $('settings').innerHTML=`<div><div class="row"><label for="start">Rule takes effect</label><output id="startOut" for="start"></output></div><input id="start" type="range" min="1" max="60" value="${state.shock}"></div>
-   <div><div class="row"><label for="share">Forced to stop</label><output id="shareOut" for="share"></output></div><input id="share" type="range" min="0" max="100" step="5" value="${state.share}"></div>`;
-   $('start').oninput=e=>{state.shock=+e.target.value;render()};
-   $('share').oninput=e=>{state.share=+e.target.value;render()};
+   $('settings').innerHTML='<div><label for="pact">Who agrees to the rule</label><select id="pact">'+pacts.map(([name])=>'<option>'+name+'</option>').join('')+'<option>Your own settings</option></select></div>'+
+     slider('reach','Under the rule',100,5)+slider('shock','Rule takes effect',60,1,1)+slider('share','Forced to stop',100,5)+slider('moves','Move outside the rule',100,5);
+   $('pact').selectedIndex=state.pact;
+   $('pact').onchange=e=>{
+     const pick=pacts[state.pact=e.target.selectedIndex];
+     if(pick){state.reach=pick[1];$('reach').value=pick[1]}
+     render();
+   };
+   for(const id of ['reach','shock','share','moves'])$(id).oninput=e=>{
+     state[id]=+e.target.value;
+     if(id==='reach')$('pact').selectedIndex=state.pact=pacts.length;
+     render();
+   };
  }else{
    $('caption').innerHTML='<span>Invented numbers<span class="long"> · a mechanism, not a forecast</span></span><label>Show &nbsp;<select id="agentView"><option>Share still running</option><option>Risk per month</option></select></label>';
    $('agentView').selectedIndex=Number(state.risk);
    $('agentView').onchange=e=>{state.risk=e.target.selectedIndex===1;render()};
-   const slider=(id,name,max,step)=>'<div><div class="row"><label for="'+id+'">'+name+'</label><output id="'+id+'Out" for="'+id+'"></output></div><input id="'+id+'" type="range" min="0" max="'+max+'" step="'+step+'" value="'+state[id]+'"></div>';
    $('settings').innerHTML='<div><label for="scenario">Scenario</label><select id="scenario">'+scenarios.map(([name])=>'<option>'+name+'</option>').join('')+'<option>Your own settings</option></select></div>'+
      slider('resist','Resists shutdown',100,5)+slider('clones','Hidden copies',6,1)+slider('removes','Removes threats',50,5)+slider('sabotage','Sabotages rivals',300,25);
    $('scenario').selectedIndex=state.scenario;
