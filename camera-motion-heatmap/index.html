@@ -111,7 +111,7 @@ label.check { justify-content: flex-start; }
       <label>Channel <select id="ch"></select></label>
       <div class="sl"><span>Blur</span><input type="range" id="blur" min="0" max="4" step="0.5"><output id="blurOut"></output></div>
       <div class="sl" data-for="trail"><span>Fade</span><input type="range" id="fade" min="0.3" max="1" step="0.05"><output id="fadeOut"></output></div>
-      <div class="sl" data-for="signif"><span>Noise floor</span><input type="range" id="noiseFloor" min="0.5" max="10" step="0.5"><output id="noiseFloorOut"></output></div>
+      <div class="sl" data-for="signif" data-also-ch="hue" title="The pixel noise: Significance divides by at least this, and in Hue, colour weaker than 4–8 times it counts for nothing"><span>Noise floor</span><input type="range" id="noiseFloor" min="0.5" max="10" step="0.5"><output id="noiseFloorOut"></output></div>
       <div class="sl" data-for="blink"><span>Blink rate</span><input type="range" id="blinkHz" min="1" max="8" step="0.5"><output id="blinkHzOut"></output></div>
     </section>
     <section class="box"><h3>Scale</h3>
@@ -258,8 +258,13 @@ const MotionCore = (() => {
   };
   // From h1 to h2 the short way round the colour wheel, in turns (−0.5..0.5).
   const hueDelta = (h1, h2) => { const d = h2 - h1; return d - Math.floor(d + 0.5); };
-  // Hue only means something on coloured, lit pixels: weight by saturation and value.
-  const hueChange = (a, b) => Math.abs(hueDelta(a[0], b[0])) * Math.min(a[1], b[1]) * Math.min(a[2], b[2]);
+  // Hue only means something on coloured, lit pixels: weight by saturation and value. Sensor noise gives a grey
+  // or dark pixel a little chroma (s·v = max − min) with a random hue, so chroma under 4–8 noise floors counts
+  // for nothing (a smooth step between).
+  const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const hueGate = (chroma, sg) => (sg > 0 ? smoothstep(4 * sg, 8 * sg, chroma) : 1);
+  const hueChange = (a, b, sg = 0) => Math.abs(hueDelta(a[0], b[0])) * Math.min(a[1], b[1]) * Math.min(a[2], b[2])
+    * hueGate(Math.min(a[1] * a[2], b[1] * b[2]), sg);
 
   const luma = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
   // A point for the distance channels, scaled so the largest distance is 1.
@@ -277,18 +282,19 @@ const MotionCore = (() => {
     }
   };
   // How much one pixel differs between two frames (≥ 0) in a channel.
-  const pairDiff = (A, B, ch) => {
+  const pairDiff = (A, B, ch, sg = 0) => {
     if (DISTANCE.has(ch)) return dist(vecOf(A, ch), vecOf(B, ch));
-    if (ch === 'hue') return hueChange(rgbToHsv(...A), rgbToHsv(...B));
+    if (ch === 'hue') return hueChange(rgbToHsv(...A), rgbToHsv(...B), sg);
     return Math.abs(scalarOf(B, ch) - scalarOf(A, ch));
   };
   // One number per frame for the fitted and median maps, or null for the distance channels.
   // Hue becomes the turn from the newest frame's hue, weighted by how coloured both pixels are.
-  const scalarSeries = (rgbs, ch) => {
+  const scalarSeries = (rgbs, ch, sg = 0) => {
     if (DISTANCE.has(ch)) return null;
     if (ch !== 'hue') return rgbs.map((c) => scalarOf(c, ch));
-    const hsv = rgbs.map((c) => rgbToHsv(...c)), nw = hsv[hsv.length - 1], wn = nw[1] * nw[2];
-    return hsv.map((q) => hueDelta(nw[0], q[0]) * Math.sqrt(q[1] * q[2] * wn));
+    const hsv = rgbs.map((c) => rgbToHsv(...c)), w = (q) => q[1] * q[2] * hueGate(q[1] * q[2], sg);
+    const nw = hsv[hsv.length - 1], wn = w(nw);
+    return hsv.map((q) => hueDelta(nw[0], q[0]) * Math.sqrt(w(q) * wn));
   };
 
   // The value of a map at one pixel, from its colour in each frame (oldest first) and their times.
@@ -297,8 +303,8 @@ const MotionCore = (() => {
     const ch = p.ch || 'luma', n = rgbs.length, fade = p.fade ?? 0.7, floor = p.noiseFloor ?? 0.004;
     const t = frameUnits(times, p.frameDur);
     const pairs = [];
-    for (let i = 0; i + 1 < n; i++) pairs.push(pairDiff(rgbs[i], rgbs[i + 1], ch) / Math.max(1e-6, t[i + 1] - t[i]));
-    const series = scalarSeries(rgbs, ch);
+    for (let i = 0; i + 1 < n; i++) pairs.push(pairDiff(rgbs[i], rgbs[i + 1], ch, floor) / Math.max(1e-6, t[i + 1] - t[i]));
+    const series = scalarSeries(rgbs, ch, floor);
     switch (map) {
       case 'change': return pairs.reduce((s, x) => s + x, 0) / pairs.length;
       case 'trail': {
@@ -368,6 +374,13 @@ const MotionCore = (() => {
   };
   // The start of the frame on grid g that time t falls in.
   const gridStart = (t, g) => Math.round(Math.floor(t / g + 1e-3) * g * 1e6) / 1e6;
+  // The frame duration to count a camera's misses by. Frames reach the page at most once per screen refresh, so
+  // when the measured rate sits at the screen's and the camera says it runs faster, the frames in between were
+  // skipped: count by the camera's own rate. Otherwise the measured rate (a camera slows down in dim light).
+  const cameraFrameDur = (measured, settingsFps, screenHz) => {
+    const capped = settingsFps > 0 && screenHz > 0 && settingsFps > screenHz * 1.1 && Math.abs(measured * screenHz - 1) < 0.1;
+    return { fd: capped ? 1 / settingsFps : measured, capped };
+  };
   // Where to seek for one frame forward, or back to the start past the end. From a frame's own start time
   // (Chromium's mediaTime) that is halfway into the next frame; from a time inside a frame (Firefox reports the
   // seek target) it is one whole frame on, which keeps every step at the same place in the next frame.
@@ -417,7 +430,7 @@ const MotionCore = (() => {
   const statusText = (s) => {
     const parts = [{ camera: 'Camera', clip: 'Clip', demo: 'Demo' }[s.source] || s.source, `${s.w}×${s.h}`,
       `${(s.fps || 0).toFixed(1)} fps`, `${s.missed} missed`, `N=${s.n}`, MAP_LABELS[s.map], CH_LABELS[s.ch]];
-    if (s.screenHz > 0 && s.fps > s.screenHz * 1.1) parts.push(`camera ${Math.round(s.fps)} fps > screen ${Math.round(s.screenHz)} Hz`);
+    if (s.screenHz > 0 && s.cameraFps > s.screenHz * 1.1) parts.push(`camera ${Math.round(s.cameraFps)} fps > screen ${Math.round(s.screenHz)} Hz`);
     if (s.held !== undefined && s.held < s.n) parts.push(`refilling ${s.held}/${s.n}`);
     return parts.join(' · ');
   };
@@ -638,9 +651,29 @@ const MotionCore = (() => {
   test('status_text', () => {
     const s = { source: 'camera', w: 3840, h: 2160, fps: 30, missed: 0, n: 5, map: 'signif', ch: 'luma' };
     eq(statusText(s), 'Camera · 3840×2160 · 30.0 fps · 0 missed · N=5 · Significance · Brightness', 'plain');
-    eq(statusText({ ...s, fps: 120, screenHz: 60 }), 'Camera · 3840×2160 · 120.0 fps · 0 missed · N=5 · Significance · Brightness · camera 120 fps > screen 60 Hz', 'faster than screen');
-    eq(statusText({ ...s, fps: 60, screenHz: 60 }).includes('>'), false, 'equal rates');
+    // The frames arrive at most once per screen refresh, so the delivered rate is 60 and the camera's own rate says 120.
+    eq(statusText({ ...s, fps: 60, cameraFps: 120, screenHz: 60 }), 'Camera · 3840×2160 · 60.0 fps · 0 missed · N=5 · Significance · Brightness · camera 120 fps > screen 60 Hz', 'faster than screen');
+    eq(statusText({ ...s, fps: 60, cameraFps: 60, screenHz: 60 }).includes('>'), false, 'equal rates');
     eq(statusText({ ...s, source: 'clip', held: 2 }), 'Clip · 3840×2160 · 30.0 fps · 0 missed · N=5 · Significance · Brightness · refilling 2/5', 'refilling');
+  });
+
+  test('camera_frame_dur', () => {
+    eq(cameraFrameDur(1 / 60, 120, 60), { fd: 1 / 120, capped: true }, 'a 120 fps camera on a 60 Hz screen: count the frames in between as missed');
+    eq(cameraFrameDur(1 / 30, 30, 60), { fd: 1 / 30, capped: false }, 'slower than the screen: measured');
+    eq(cameraFrameDur(1 / 15, 30, 60), { fd: 1 / 15, capped: false }, 'low light, slower than asked: measured, no false misses');
+    eq(cameraFrameDur(1 / 60, undefined, 60), { fd: 1 / 60, capped: false }, 'rate unknown');
+    eq(cameraFrameDur(1 / 60, 60, 60), { fd: 1 / 60, capped: false }, 'same as the screen');
+    eq(cameraFrameDur(1 / 60, 120, 0), { fd: 1 / 60, capped: false }, 'screen rate not measured yet');
+  });
+  test('hue_noise_gate', () => {
+    const sg = 1 / 255;   // noise floor
+    // A grey pixel with sensor noise has a little chroma (s·v = max − min ≈ 2/255) and a random hue.
+    eq(hueChange([0.1, 0.02, 0.4], [0.7, 0.02, 0.4], sg), 0, 'grey with noise: no hue change');
+    eq(hueChange([0.1, 0.2, 0.02], [0.7, 0.2, 0.02], sg), 0, 'dark with noise: no hue change');
+    near(hueChange([0, 1, 1], [0.25, 1, 1], sg), 0.25, 1e-9, 'saturated quarter turn unchanged');
+    const noisy = [[0.5, 0.5, 0.508], [0.5, 0.506, 0.5], [0.507, 0.5, 0.5]];
+    eq(scalarSeries(noisy, 'hue', sg).every((x) => x === 0), true, 'series on noisy grey is flat');
+    near(scalarSeries([[1, 0, 0], [1, 1, 0]], 'hue', sg)[0], -1 / 6, 1e-9, 'series on colour unchanged');
   });
 
   const MotionTests = {
@@ -653,7 +686,7 @@ const MotionCore = (() => {
       return fail === 0;
     },
   };
-  return { flipRows, loupeCrop, mapNote, autoGainTarget, stripLayout, MAP_LABELS, CH_LABELS, cameraConstraints, GapStats, perFrameGap, stepTarget, snapFrameDur, gridStart, statusText, CHANNELS, MAPS, rgbToHsv, hsvToRgb, hueDelta, hueChange, luma, vecOf, pairDiff, scalarSeries, mapValue, percentile, smoothGain, FrameRing, median, frameUnits, lsqWeights, ringNeedsRealloc, fitRect, viewToSource, fitCanvasMetrics, MotionTests };
+  return { flipRows, loupeCrop, mapNote, autoGainTarget, stripLayout, MAP_LABELS, CH_LABELS, cameraConstraints, GapStats, perFrameGap, stepTarget, snapFrameDur, gridStart, cameraFrameDur, statusText, CHANNELS, MAPS, rgbToHsv, hsvToRgb, hueDelta, hueChange, luma, vecOf, pairDiff, scalarSeries, mapValue, percentile, smoothGain, FrameRing, median, frameUnits, lsqWeights, ringNeedsRealloc, fitRect, viewToSource, fitCanvasMetrics, MotionTests };
 })();
 </script>
 
@@ -752,9 +785,10 @@ float scalarOf(vec3 c, int ch) {
   if (ch == 6) return rgb2hsv(c).y; if (ch == 7) return rgb2hsv(c).z;
   return luma(c);
 }
+float hueGate(float c) { return uFloor > 0.0 ? smoothstep(4.0 * uFloor, 8.0 * uFloor, c) : 1.0; }
 float pairDiff(vec3 a, vec3 b, int ch) {
   if (ch == 4 || ch == 8) return distance(vecOf(a, ch), vecOf(b, ch));
-  if (ch == 5) { vec3 p = rgb2hsv(a), q = rgb2hsv(b); return abs(hueDelta(p.x, q.x)) * min(p.y, q.y) * min(p.z, q.z); }
+  if (ch == 5) { vec3 p = rgb2hsv(a), q = rgb2hsv(b); return abs(hueDelta(p.x, q.x)) * min(p.y, q.y) * min(p.z, q.z) * hueGate(min(p.y * p.z, q.y * q.z)); }
   return abs(scalarOf(b, ch) - scalarOf(a, ch));
 }
 float median9(float a[9], int m) {
@@ -840,8 +874,8 @@ const MAP_BODY_STUB = `
     float S[10];
     if (!isDist) {
       if (uCh == 5) {
-        vec3 hn = rgb2hsv(C[n - 1]); float wn = hn.y * hn.z;
-        for (int i = 0; i < 10; i++) { if (i >= n) break; vec3 q = rgb2hsv(C[i]); S[i] = hueDelta(hn.x, q.x) * sqrt(q.y * q.z * wn); }
+        vec3 hn = rgb2hsv(C[n - 1]); float wn = hn.y * hn.z * hueGate(hn.y * hn.z);
+        for (int i = 0; i < 10; i++) { if (i >= n) break; vec3 q = rgb2hsv(C[i]); float c = q.y * q.z; S[i] = hueDelta(hn.x, q.x) * sqrt(c * hueGate(c) * wn); }
       } else for (int i = 0; i < 10; i++) { if (i >= n) break; S[i] = scalarOf(C[i], uCh); }
     }
     if (uMap == 1 || uMap == 2) {
@@ -1141,7 +1175,7 @@ function drawProbe(win, plain) {
   R.bindCanvas();
   const p = { ch: S.ch, fade: S.fade, noiseFloor: S.noiseFloor, frameDur };
   const val = win.n >= 2 ? MC.mapValue(S.map, rgbs, times, p) : null;
-  let series = MC.scalarSeries(rgbs, S.ch), unit = MC.CH_LABELS[S.ch];
+  let series = MC.scalarSeries(rgbs, S.ch, S.noiseFloor), unit = MC.CH_LABELS[S.ch];
   if (!series) { const vn = MC.vecOf(rgbs[rgbs.length - 1], S.ch); series = rgbs.map((c) => { const v = MC.vecOf(c, S.ch); return Math.hypot(v[0] - vn[0], v[1] - vn[1], v[2] - vn[2]); }); unit += ' from newest'; }
   else if (S.ch === 'hue') unit = 'hue turn from newest';
   sparkline($('probeCv'), series, MC.frameUnits(times, frameDur));
@@ -1262,7 +1296,16 @@ function onVideoFrame(now, meta) {
   seekTarget = undefined;
   // There, a clip at a standard frame rate gets its frame's start time back from the frame grid.
   if (afterSeek && timeIsTarget && frameDur) { const g = MC.snapFrameDur(frameDur); if (g !== frameDur) t = MC.gridStart(t, g); }
+  if (!clip && camSettings) {   // the camera's own rate, read again: it changes with the light or another app
+    const fr = stream && stream.getVideoTracks()[0];
+    if (fr && fr.getSettings) camSettings = fr.getSettings();
+  }
+  const camFd = !clip && frameDur > 0 ? MC.cameraFrameDur(frameDur, camSettings && camSettings.frameRate, rafGaps.frameDur() > 0 ? 1 / rafGaps.frameDur() : 0) : null;
   if (ring.lastTime !== undefined) {
+    // A camera gap longer than the ring (the tab was hidden, the camera stalled): count it, start the window afresh.
+    if (!clip && !pendingClear && camFd && t - ring.lastTime > (ring.capacity + 0.5) * camFd.fd) {
+      ring.missedTotal += Math.round((t - ring.lastTime) / camFd.fd) - 1; pendingClear = true;
+    }
     if (pendingClear || t < ring.lastTime - 1e-6) { ring.clear(); }   // a seek or the loop wrapping: frames are no longer adjacent
     else if (Math.abs(t - ring.lastTime) < 1e-6) { pendingClear = false; return; }   // the same frame shown again (after a pause)
     // presentedFrames corrects the frame duration while frames are being missed; seeks bump it, so not while stepping.
@@ -1272,7 +1315,7 @@ function onVideoFrame(now, meta) {
   if (pendingStep !== undefined && t >= pendingStep - frameDur) { pendingStep = undefined; if (stepQueue > 0) { stepQueue--; setTimeout(step, 0); } }
   if (gaps.frameDur() > 0) frameDur = gaps.frameDur();
   // A clip's own timestamps say which frames are missing; for the camera presentedFrames helps too.
-  const { slot } = ring.push(t, clip ? undefined : pf, gaps.frameDur());
+  const { slot } = ring.push(t, clip ? undefined : pf, camFd && camFd.capped ? camFd.fd : gaps.frameDur());
   R.pushFrame(video, slot);
   if (S.paused) draw();
 }
@@ -1295,7 +1338,7 @@ function watchVideo() {
 }
 video.addEventListener('seeking', () => { seekTarget = video.currentTime; if (!stepping) { pendingClear = true; pendingStep = stepFrom = undefined; stepQueue = 0; } });
 video.addEventListener('seeked', () => {
-  stepping = false;
+  if (!video.seeking) stepping = false;   // a late seeked must not end the next step's seek
   // A seek that lands on the frame already shown (uneven frame times) brings no new frame: step on from its target.
   // Only for the seek of the step still waiting (seeked can arrive after that step's frame did).
   const target = pendingStep;
@@ -1311,6 +1354,7 @@ video.addEventListener('error', () => {
 
 // ---------- sources ----------
 function stopVideo() {
+  pendingStep = stepFrom = seekTarget = undefined; stepQueue = 0; stepping = false; pendingClear = true; lastPF = undefined;
   if (stream) stream.getTracks().forEach((t) => t.stop());
   stream = null; camSettings = null; video.srcObject = null;
   if (clipURL) URL.revokeObjectURL(clipURL);
@@ -1326,9 +1370,15 @@ async function useCamera(deviceId) {
       : 'This browser has no camera support. The demo keeps running.');
     return;
   }
+  // Many phones cannot open a second camera while one is live: let the old one go first.
+  const hadCamera = src.kind === 'camera';
+  if (hadCamera) { stopVideo(); src = { kind: 'demo' }; S.paused = false; }
   let st;
   try { st = await navigator.mediaDevices.getUserMedia(MC.cameraConstraints(S.prefer, deviceId)); }
   catch (e) {
+    // A remembered camera that is gone (unplugged): any camera will do.
+    if (deviceId && (e.name === 'OverconstrainedError' || e.name === 'NotFoundError')) { S.deviceId = ''; return useCamera(); }
+    if (hadCamera) useDemo();
     const denied = e.name === 'NotAllowedError' || e.name === 'SecurityError';
     notice(denied ? 'Camera permission was refused' : 'Could not start the camera',
       (denied ? 'Allow the camera in the browser\'s site settings and try again.'
@@ -1338,7 +1388,7 @@ async function useCamera(deviceId) {
   stopVideo(); stream = st; src = { kind: 'camera' }; S.paused = false;
   const track = st.getVideoTracks()[0];
   camSettings = track.getSettings(); S.deviceId = camSettings.deviceId || deviceId || '';
-  track.addEventListener('ended', () => { if (stream === st) { notice('The camera stopped', 'Another app may have taken it, or it was unplugged.'); useDemo(); } });
+  track.addEventListener('ended', () => { if (stream === st) { S.deviceId = ''; notice('The camera stopped', 'Another app may have taken it, or it was unplugged.'); useDemo(); } });
   video.srcObject = st;
   resetFrames(camSettings.width || 1280, camSettings.height || 720);
   watchVideo();
@@ -1363,6 +1413,8 @@ function useFile(file) {
   updateSourceUI();
 }
 function setPaused(b) {
+  // The camera ran on while paused: start the window afresh, and don't count what passed as missed.
+  if (src.kind === 'camera' && !b && S.paused) { pendingClear = true; lastPF = undefined; }
   if (src.kind === 'clip') { pendingStep = stepFrom = undefined; stepQueue = 0; if (b) video.pause(); else video.play().catch(() => {}); }
   S.paused = b; updateSourceUI();
 }
@@ -1462,7 +1514,7 @@ function syncControls() {
   }
   $('ch').value = S.ch; $('cmap').value = S.cmap; $('overlay').value = S.overlay; $('loupeOn').checked = S.loupe;
   for (const b of $('normSeg').children) b.classList.toggle('on', b.dataset.norm === S.norm);
-  for (const el of document.querySelectorAll('[data-for]')) el.hidden = el.dataset.for !== S.map;
+  for (const el of document.querySelectorAll('[data-for]')) el.hidden = el.dataset.for !== S.map && !(el.dataset.alsoCh === S.ch);
   for (const el of document.querySelectorAll('[data-not]')) el.hidden = el.dataset.not === S.map;
   for (const el of document.querySelectorAll('[data-norm-only]')) el.hidden = el.dataset.normOnly !== S.norm || S.map === 'signif';
   for (const el of document.querySelectorAll('[data-overlay]')) el.hidden = S.overlay === 'none';
@@ -1486,7 +1538,7 @@ function statusNow() {
   const fps = src.kind === 'demo' ? 60 : frameDur > 0 ? 1 / frameDur : 0;
   const hz = rafGaps.frameDur() > 0 ? 1 / rafGaps.frameDur() : 0;
   return MC.statusText({ source: src.kind, w: R.w, h: R.h, fps, missed: ring.missedTotal, n: S.n, map: S.map, ch: S.ch,
-    screenHz: src.kind === 'camera' ? hz : 0, held: ring.count });
+    screenHz: src.kind === 'camera' ? hz : 0, cameraFps: src.kind === 'camera' && camSettings ? camSettings.frameRate : 0, held: ring.count });
 }
 setInterval(() => { if (R) $('status').textContent = statusNow(); }, 500);
 
