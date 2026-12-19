@@ -14,7 +14,7 @@ header h1 { font-size: 18px; margin: 0; font-weight: 650; }
 header .back { color: #9a968c; text-decoration: none; font-size: 13px; }
 .app { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; padding: 0 12px 8px; }
 .stage { position: relative; min-width: 0; min-height: 320px; background: #000; border-radius: 8px; overflow: hidden; }
-.stage canvas { position: absolute; left: 0; top: 0; display: block; }
+.stage > canvas { position: absolute; left: 0; top: 0; display: block; }
 .panel { min-width: 0; overflow-y: auto; }
 .stage video { position: absolute; width: 2px; height: 2px; opacity: 0; pointer-events: none; left: 0; top: 0; }
 .notice { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: min(440px, 90%); background: #1e1f23f2; border: 1px solid #3a3b40; border-radius: 10px; padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; }
@@ -55,6 +55,11 @@ label.check { justify-content: flex-start; }
   .panel { overflow: visible; }
   .strip .lab { font-size: 10px; }
 }
+.loupe { position: absolute; border: 2px solid #e0b25a; border-radius: 3px; pointer-events: none; box-shadow: 0 2px 10px #0009; }
+.loupe::after { content: ''; position: absolute; left: 50%; top: 50%; width: 9px; height: 9px; transform: translate(-50%, -50%); border: 1px solid #fff; mix-blend-mode: difference; }
+.probe { position: absolute; pointer-events: none; background: #18191ceb; border: 1px solid #3a3b40; border-radius: 6px; padding: 6px 8px; width: 200px; }
+.probe canvas { display: block; width: 184px; height: 64px; }
+.probe div { font: 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; color: #d8d3c8; margin-top: 3px; white-space: pre; }
 .status { padding: 4px 16px 10px; color: #b9b4a8; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
 </style>
 </head>
@@ -66,6 +71,8 @@ label.check { justify-content: flex-start; }
     <div class="notice" id="notice" hidden><b id="noticeTitle"></b><span id="noticeText"></span><button id="noticeOk">OK</button></div>
     <div class="drop" id="drop" hidden>Drop the video to analyse it</div>
     <div class="strip" id="strip"></div>
+    <div class="loupe" id="loupe" hidden></div>
+    <div class="probe" id="probe" hidden><canvas id="probeCv"></canvas><div id="probeText"></div></div>
   </div>
   <aside class="panel" id="panel">
     <section class="box"><h3>Source</h3>
@@ -104,8 +111,11 @@ label.check { justify-content: flex-start; }
       <label>Colours <select id="cmap"><option value="auto">Auto</option><option value="inferno">Inferno</option><option value="viridis">Viridis</option><option value="grey">Greyscale</option><option value="diverging">Red / blue</option></select></label>
       <label>Show <select id="overlay"><option value="none">Map only</option><option value="grey">Over grey picture</option><option value="colour">Over colour picture</option></select></label>
       <div class="sl" data-overlay><span>Opacity</span><input type="range" id="opacity" min="0" max="1" step="0.05"><output id="opacityOut"></output></div>
+      <label class="check"><input type="checkbox" id="loupeOn" checked> Loupe under the pointer</label>
+      <div class="sl"><span>Zoom</span><input type="range" id="zoom" min="2" max="16" step="1"><output id="zoomOut"></output></div>
+      <button id="bSave">Save PNG</button>
     </section>
-    <p class="note keys">Keys: 1–7 map · space pause · . step</p>
+    <p class="note keys">Keys: 1–7 map · space pause · . step · L loupe · scroll to zoom the loupe</p>
   </aside>
 </div>
 <div id="status" class="status"></div>
@@ -359,6 +369,19 @@ const MotionCore = (() => {
     const thumbs = Array.from({ length: count }, (_, i) => ({ x: x0 + i * (tw + gap), y: cssH - stripH + gap, w: tw, h: th }));
     return { view: { x: 0, y: 0, w: cssW, h: cssH - stripH }, stripH, thumbs, labelH };
   };
+  // readPixels gives the bottom row first; a PNG wants the top row first.
+  const flipRows = (u8, w, h) => {
+    const out = new Uint8Array(u8.length), row = w * 4;
+    for (let y = 0; y < h; y++) out.set(u8.subarray(y * row, (y + 1) * row), (h - 1 - y) * row);
+    return out;
+  };
+  // The part of the picture (in its 0..1 screen coordinates, v up) that a loupe of L css px at a zoom shows
+  // around the pointer at (px, py) css px, for a picture drawn in rect r.
+  const loupeCrop = (px, py, r, L, zoom) => {
+    const w = L / zoom / r.w, h = L / zoom / r.h;
+    const u = (px - r.x) / r.w, v = 1 - (py - r.y) / r.h;
+    return { x: u - w / 2, y: v - h / 2, w, h };
+  };
   const statusText = (s) => {
     const parts = [{ camera: 'Camera', clip: 'Clip', demo: 'Demo' }[s.source] || s.source, `${s.w}×${s.h}`,
       `${(s.fps || 0).toFixed(1)} fps`, `${s.missed} missed`, `N=${s.n}`, MAP_LABELS[s.map], CH_LABELS[s.ch]];
@@ -538,6 +561,19 @@ const MotionCore = (() => {
     const tiny = stripLayout(360, 500, 1080, 1920, 7);   // portrait clip on a phone
     if (!(tiny.view.h >= 250)) throw new Error('view keeps at least half the stage');
   });
+  test('png_flip', () => {
+    const a = Uint8Array.from([1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4]);   // 2×2: rows [1 2] [3 4]
+    eq(Array.from(flipRows(a, 2, 2)), [3, 3, 3, 3, 4, 4, 4, 4, 1, 1, 1, 1, 2, 2, 2, 2], 'rows swapped');
+    eq(Array.from(a.slice(0, 4)), [1, 1, 1, 1], 'input untouched');
+  });
+  test('loupe_crop', () => {
+    // A 1000×500 picture shown at 500×250 css px; a 100 px loupe at 4× covers 25 css px = 50 source px.
+    const c = loupeCrop(250, 125, { x: 0, y: 0, w: 500, h: 250 }, 100, 4);
+    near(c.w, 0.05, 1e-12, 'width in picture units'); near(c.h, 0.1, 1e-12, 'height');
+    near(c.x + c.w / 2, 0.5, 1e-12, 'centred x'); near(c.y + c.h / 2, 0.5, 1e-12, 'centred y (GL, bottom up)');
+    const top = loupeCrop(250, 0, { x: 0, y: 0, w: 500, h: 250 }, 100, 4);
+    near(top.y + top.h / 2, 1, 1e-12, 'top edge of the picture is v = 1');
+  });
   test('gap_stats', () => {
     const g = new GapStats(30);
     eq(g.frameDur(), 0, 'empty');
@@ -571,7 +607,7 @@ const MotionCore = (() => {
       return fail === 0;
     },
   };
-  return { mapNote, autoGainTarget, stripLayout, MAP_LABELS, CH_LABELS, cameraConstraints, GapStats, perFrameGap, stepTarget, statusText, CHANNELS, MAPS, rgbToHsv, hsvToRgb, hueDelta, hueChange, luma, vecOf, pairDiff, scalarSeries, mapValue, percentile, smoothGain, FrameRing, median, frameUnits, lsqWeights, ringNeedsRealloc, fitRect, viewToSource, fitCanvasMetrics, MotionTests };
+  return { flipRows, loupeCrop, mapNote, autoGainTarget, stripLayout, MAP_LABELS, CH_LABELS, cameraConstraints, GapStats, perFrameGap, stepTarget, statusText, CHANNELS, MAPS, rgbToHsv, hsvToRgb, hueDelta, hueChange, luma, vecOf, pairDiff, scalarSeries, mapValue, percentile, smoothGain, FrameRing, median, frameUnits, lsqWeights, ringNeedsRealloc, fitRect, viewToSource, fitCanvasMetrics, MotionTests };
 })();
 </script>
 
@@ -645,6 +681,7 @@ uniform sampler2DArray uRing; uniform ivec2 uSize;
 uniform int uSlots[10]; uniform float uSlope[10], uAccel[10], uTrailW[10], uGapInv[10];
 uniform int uN, uMap, uCh, uOut, uMirror, uNorm, uCmap, uOverlay, uBlinkOld;
 uniform float uFloor, uGain, uThresh, uThreshSig, uLogK, uSigRange, uOpacity;
+uniform vec4 uCrop;   // the part of the picture drawn: x, y, w, h in screen uv (v up)
 in vec2 vUv; out vec4 o;
 
 vec3 rgb2hsv(vec3 c) {
@@ -713,7 +750,7 @@ vec3 diverging(float s) {
 }
 
 void main() {
-  vec2 uv = vUv; if (uMirror == 1) uv.x = 1.0 - uv.x;
+  vec2 uv = uCrop.xy + vUv * uCrop.zw; if (uMirror == 1) uv.x = 1.0 - uv.x;
   ivec2 px = clamp(ivec2(floor(vec2(uv.x, 1.0 - uv.y) * vec2(uSize))), ivec2(0), uSize - 1);
   int n = uN;
   vec3 C[10];
@@ -930,9 +967,19 @@ function createRenderer(canvas) {
     gl.uniform1f(u.uFloor, L.noiseFloor ?? 1 / 255); gl.uniform1f(u.uGain, L.gain ?? 8); gl.uniform1f(u.uThresh, L.thresh ?? 0);
     gl.uniform1f(u.uThreshSig, L.threshSig ?? 0); gl.uniform1f(u.uLogK, L.logK ?? 10); gl.uniform1f(u.uSigRange, L.sigRange ?? 6);
     gl.uniform1f(u.uOpacity, L.opacity ?? 0.75);
+    const c = o.crop || { x: 0, y: 0, w: 1, h: 1 }; gl.uniform4f(u.uCrop, c.x, c.y, c.w, c.h);
     quad();
   };
   R.bindCanvas = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); };
+  // The map at source resolution in a clean offscreen framebuffer, as RGBA rows top first.
+  R.renderImage = (o) => {
+    const t = tex2D(R.w, R.h, gl.RGBA, gl.UNSIGNED_BYTE, gl.RGBA8), f = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    R.drawMap({ ...o, vx: 0, vy: 0, vw: R.w, vh: R.h });
+    const a = new Uint8Array(R.w * R.h * 4); gl.readPixels(0, 0, R.w, R.h, gl.RGBA, gl.UNSIGNED_BYTE, a);
+    gl.deleteFramebuffer(f); gl.deleteTexture(t);
+    return MC.flipRows(a, R.w, R.h);
+  };
 
   // Float target for raw map values (stats readback and the parity test).
   R.floatTarget = (w, h) => {
@@ -967,7 +1014,7 @@ const S = {
   map: 'change', ch: 'luma', n: 5, blur: 0, fade: 0.7, noiseFloor: 1 / 255,
   norm: 'auto', gain: 8, logK: 10, thresh: 0, threshSig: 0, sigRange: 6,
   cmap: 'auto', overlay: 'grey', opacity: 0.75, blinkHz: 2, mirror: false, paused: false,
-  prefer: 'resolution', deviceId: '', rate: 1,
+  prefer: 'resolution', deviceId: '', rate: 1, loupe: true, zoom: 6,
 };
 const ring = new MC.FrameRing(RING), gaps = new MC.GapStats(30);
 let R = null, src = { kind: 'demo' }, demoK = 0, frameDur = 1 / 60;
@@ -1017,6 +1064,87 @@ function draw() {
     R.drawMap({ map: plain ? 'blink' : m, ch: S.ch, win, small: true, ...toGL(lay.thumbs[i]), look: plain ? { ...look(m), blinkOld: false } : look(m) });
   });
   updateStripLabels(win.n);
+  if (pointer) drawProbe(win, plain);
+}
+
+// ---------- probe and loupe ----------
+let pointer = null;   // {x, y} css px in the stage
+const LOUPE = 180;
+function drawProbe(win, plain) {
+  const r = imageRect(), sp = MC.viewToSource(pointer.x, pointer.y, lay.view, R.w, R.h, S.mirror);
+  if (!sp || pointer.y > lay.view.h) { $('probe').hidden = $('loupe').hidden = true; return; }
+  // Card position: right of and below the pointer, flipped to stay in the view.
+  const cardH = (S.loupe ? LOUPE + 6 : 0) + 104, cardW = 204;
+  let cx = pointer.x + 22, cy = pointer.y + 22;
+  if (cx + cardW > lay.view.w) cx = pointer.x - 22 - cardW;
+  if (cy + cardH > lay.view.h) cy = Math.max(4, pointer.y - 22 - cardH);
+  if (S.loupe) {
+    const box = { x: cx + 12, y: cy, w: LOUPE, h: LOUPE };
+    Object.assign($('loupe').style, { left: box.x - 2 + 'px', top: box.y - 2 + 'px', width: box.w + 4 + 'px', height: box.h + 4 + 'px' });
+    $('loupe').hidden = false;
+    const map = plain ? 'blink' : S.map;
+    R.bindCanvas();
+    R.drawMap({ map, ch: S.ch, win, ...toGL(box), crop: MC.loupeCrop(pointer.x, pointer.y, r, LOUPE, S.zoom),   // zoom relative to the picture on screen
+      look: plain ? { ...look(), blinkOld: false } : look() });
+  } else $('loupe').hidden = true;
+  const pr = $('probe'); pr.hidden = false;
+  Object.assign(pr.style, { left: cx + 'px', top: cy + (S.loupe ? LOUPE + 6 : 0) + 'px' });
+  // The pixel's colour in each frame of the window, and the map value computed from them.
+  const slots = ring.slotsOldestFirst(win.n), times = ring.timesOldestFirst(win.n);
+  const rgbs = R.readPixelColumn(slots, sp.x, sp.y);
+  R.bindCanvas();
+  const p = { ch: S.ch, fade: S.fade, noiseFloor: S.noiseFloor, frameDur };
+  const val = win.n >= 2 ? MC.mapValue(S.map, rgbs, times, p) : null;
+  let series = MC.scalarSeries(rgbs, S.ch), unit = MC.CH_LABELS[S.ch];
+  if (!series) { const vn = MC.vecOf(rgbs[rgbs.length - 1], S.ch); series = rgbs.map((c) => { const v = MC.vecOf(c, S.ch); return Math.hypot(v[0] - vn[0], v[1] - vn[1], v[2] - vn[2]); }); unit += ' from newest'; }
+  else if (S.ch === 'hue') unit = 'hue turn from newest';
+  sparkline($('probeCv'), series, MC.frameUnits(times, frameDur));
+  const fmt = (v) => (v === null ? '—' : Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 1 ? v.toFixed(2) : v.toFixed(4));
+  $('probeText').textContent = `pixel ${sp.x}, ${sp.y}   ${win.n} frames\n${unit}\n${MC.MAP_LABELS[S.map]}: ${S.map === 'blink' ? '—' : fmt(val)}${S.map === 'signif' && val !== null ? ' σ' : ''}`;
+}
+function sparkline(cv, ys, ts) {
+  const d = window.devicePixelRatio || 1, W = 184, H = 64;
+  if (cv.width !== W * d) { cv.width = W * d; cv.height = H * d; }
+  const g = cv.getContext('2d'); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, W, H);
+  g.fillStyle = '#0e0f11'; g.fillRect(0, 0, W, H);
+  if (ys.length < 1) return;
+  let lo = Math.min(...ys), hi = Math.max(...ys);
+  if (hi - lo < 4 / 255) { const m = (hi + lo) / 2; lo = m - 2 / 255; hi = m + 2 / 255; }
+  const t0 = ts[0], t1 = ts[ts.length - 1] > t0 ? ts[ts.length - 1] : t0 + 1;
+  const X = (t) => 8 + (W - 16) * (t - t0) / (t1 - t0), Y = (v) => H - 8 - (H - 16) * (v - lo) / (hi - lo);
+  g.strokeStyle = '#e0b25a'; g.lineWidth = 1.5; g.beginPath();
+  ys.forEach((v, i) => { const gap = i > 0 && ts[i] - ts[i - 1] > 1.5; if (i === 0 || gap) g.moveTo(X(ts[i]), Y(v)); else g.lineTo(X(ts[i]), Y(v)); });
+  g.stroke();
+  g.fillStyle = '#f3d9a0';
+  ys.forEach((v, i) => { g.beginPath(); g.arc(X(ts[i]), Y(v), 2.2, 0, 7); g.fill(); });
+  for (let i = 1; i < ts.length; i++) if (ts[i] - ts[i - 1] > 1.5) {   // a missed frame: dashed bridge
+    g.strokeStyle = '#8d897f'; g.setLineDash([2, 3]); g.beginPath(); g.moveTo(X(ts[i - 1]), Y(ys[i - 1])); g.lineTo(X(ts[i]), Y(ys[i])); g.stroke(); g.setLineDash([]);
+  }
+}
+stage.addEventListener('pointermove', (e) => { const b = stage.getBoundingClientRect(); pointer = { x: e.clientX - b.left, y: e.clientY - b.top }; if (S.paused) draw(); });
+stage.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') { pointer = null; $('probe').hidden = $('loupe').hidden = true; if (S.paused) draw(); } });
+stage.addEventListener('wheel', (e) => {
+  if (!pointer || !S.loupe) return;
+  e.preventDefault(); setValue('zoom', Math.max(2, Math.min(16, S.zoom + (e.deltaY < 0 ? 1 : -1))));
+}, { passive: false });
+
+// ---------- PNG export ----------
+function pngCanvas() {
+  const win = currentWindow(), plain = win.n < 2;
+  const px = R.renderImage({ map: plain ? 'blink' : S.map, ch: S.ch, win, look: plain ? { ...look(), blinkOld: false } : look() });
+  R.bindCanvas();
+  const c = document.createElement('canvas'); c.width = R.w; c.height = R.h;
+  c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer), R.w, R.h), 0, 0);
+  return c;
+}
+function savePNG() {
+  if (!ring.count) return;
+  const c = pngCanvas();
+  c.toBlob((b) => {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(b);
+    a.download = `motion-${S.map}-${S.ch}-N${Math.min(S.n, ring.count)}.png`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }, 'image/png');
 }
 // Auto gain: one map a frame, from a 128×72 sample of its raw values.
 let statT = null, statIdx = 0; const statLast = {};
@@ -1256,6 +1384,7 @@ const SLIDERS = {
   threshSig: { fmt: (v) => `${v.toFixed(1)} σ`, parse: (v) => +v },
   sigRange: { fmt: (v) => `${v} σ`, parse: (v) => +v },
   opacity: { fmt: (v) => v.toFixed(2), parse: (v) => +v },
+  zoom: { fmt: (v) => `${v}×`, parse: (v) => +v },
 };
 function setValue(k, v) {
   if (k === 'blur' && R) R.setBlur(v, ring.slotsOldestFirst(ring.count));
@@ -1269,6 +1398,8 @@ for (const [k, o] of Object.entries(SLIDERS)) {
 $('ch').innerHTML = MC.CHANNELS.map((c) => `<option value="${c}">${MC.CH_LABELS[c]}</option>`).join('');
 $('ch').addEventListener('change', (e) => setValue('ch', e.target.value));
 for (const k of ['cmap', 'overlay']) $(k).addEventListener('change', (e) => setValue(k, e.target.value));
+$('loupeOn').addEventListener('change', (e) => setValue('loupe', e.target.checked));
+$('bSave').onclick = savePNG;
 $('normSeg').addEventListener('click', (e) => { if (e.target.dataset.norm) setValue('norm', e.target.dataset.norm); });
 function setMap(m) { S.map = m; syncControls(); draw(); }
 function syncControls() {
@@ -1276,7 +1407,7 @@ function syncControls() {
     $(k).value = o.toSlider ? o.toSlider(S[k]) : S[k];
     $(k + 'Out').textContent = o.fmt(S[k]);
   }
-  $('ch').value = S.ch; $('cmap').value = S.cmap; $('overlay').value = S.overlay;
+  $('ch').value = S.ch; $('cmap').value = S.cmap; $('overlay').value = S.overlay; $('loupeOn').checked = S.loupe;
   for (const b of $('normSeg').children) b.classList.toggle('on', b.dataset.norm === S.norm);
   for (const el of document.querySelectorAll('[data-for]')) el.hidden = el.dataset.for !== S.map;
   for (const el of document.querySelectorAll('[data-not]')) el.hidden = el.dataset.not === S.map;
@@ -1294,6 +1425,7 @@ document.addEventListener('keydown', (e) => {
   if (i >= 0) { setMap(MC.MAPS[i]); e.preventDefault(); }
   else if (e.key === ' ') { setPaused(!S.paused); e.preventDefault(); }
   else if (e.key === '.') { if (src.kind !== 'camera') step(); e.preventDefault(); }
+  else if (e.key === 'l' || e.key === 'L') { setValue('loupe', !S.loupe); e.preventDefault(); }
 });
 
 // ---------- status ----------
@@ -1322,6 +1454,8 @@ const __mh = window.__mh = {
   pause(b = true) { setPaused(b); },
   step(k = 1) { for (let i = 0; i < k; i++) step(); },
   useFile, useDemo, useCamera, video, statusNow, autoGain,
+  savePngDataURL() { return pngCanvas().toDataURL('image/png'); },
+  probeAt(x, y) { pointer = { x, y }; draw(); return $('probeText').textContent; },
   // Runs k frames of the main loop synchronously (screenshots in a pane whose animation is throttled).
   tick(k = 1, dtMs = 1000 / 60) { for (let i = 0; i < k; i++) { this._t = (this._t || performance.now()) + dtMs; fitCanvas(); if (src.kind === 'demo') pushDemo(); if (S.norm !== 'fixed') updateAutoGain(this._t); draw(); } },
   // Large view's map value at the image centre (raw, via a 1×1 float render).
