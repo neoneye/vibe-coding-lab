@@ -2395,7 +2395,7 @@ function createBotWorker(onResult) {
 // --------------------------------------------------------------------------
 const PLAYER_COLOR = { player1: "#34c759", player2: "#0a84ff" };
 const snakeSprites = document.getElementById("snakeSprites");
-const HEAD_COLUMN = { up: 2, right: 3, down: 4, left: 5 };
+const closedHeads = document.createElement("canvas");
 snakeSprites.addEventListener("load", render);
 const AUTO_STEP_MS = 150; // pacing for bot-vs-bot games; JS computes are fast
 
@@ -2413,6 +2413,9 @@ const app = {
 
 const canvas = document.getElementById("board");
 const ctx = canvas.getContext("2d");
+const scenery = document.createElement("canvas");
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+reducedMotion.addEventListener("change", render);
 const statusEl = document.getElementById("status");
 const worker = createBotWorker(onBotResult);
 
@@ -2587,6 +2590,7 @@ function togglePause() {
   app.paused = !app.paused;
   updateButtons();
   updateStatus();
+  render();
   if (!app.paused) tryStep();
 }
 
@@ -2595,6 +2599,7 @@ function singleStep() {
   app.paused = true;
   app.stepOnceRequested = true;
   updateButtons();
+  render();
   tryStep();
 }
 
@@ -2630,23 +2635,79 @@ function tileSize(level) {
   return Math.max(8, Math.floor(Math.min(maxW / level.size.x, maxH / level.size.y)));
 }
 
+// Keep transient effects out of the game state. Both local and network moves
+// pass through here, as do redraws of the same turn when a bot finishes.
+let lastState = null;
+let bursts = [];
+let animationFrame;
+
+function trackPickups(gs, now) {
+  if (reducedMotion.matches || gs.numberOfSteps === 0 || gs.numberOfSteps < lastState?.numberOfSteps) {
+    bursts = [];
+  } else if (lastState?.foodPosition && gs.numberOfSteps === lastState.numberOfSteps + 1) {
+    for (const player of [gs.player1, gs.player2]) {
+      if (player.isInstalled && posEq(player.snakeBody.head.position, lastState.foodPosition)) {
+        bursts.push({ pos: lastState.foodPosition, id: player.id, start: now });
+      }
+    }
+  }
+  lastState = gs;
+}
+
 function render() {
   if (!app.env) return;
   const gs = app.env.gameState;
+  const now = performance.now();
+  trackPickups(gs, now);
+
   const level = gsLevel(gs);
   const tile = tileSize(level);
   const scale = window.devicePixelRatio || 1;
   const width = level.size.x * tile, height = level.size.y * tile;
   canvas.style.width = width + "px";
   canvas.style.height = height + "px";
-  canvas.width = Math.round(width * scale);
-  canvas.height = Math.round(height * scale);
-  ctx.scale(canvas.width / width, canvas.height / height);
-  ctx.imageSmoothingQuality = "high";
+  for (const layer of [canvas, scenery]) {
+    if (layer.width !== Math.round(width * scale)) layer.width = Math.round(width * scale);
+    if (layer.height !== Math.round(height * scale)) layer.height = Math.round(height * scale);
+    const context = layer.getContext("2d");
+    context.setTransform(layer.width / width, 0, 0, layer.height / height, 0, 0);
+    context.imageSmoothingQuality = "high";
+  }
   // Grid y is bottom-up; canvas y is top-down.
   const cx = (p) => p.x * tile + tile / 2;
   const cy = (p) => (level.size.y - 1 - p.y) * tile + tile / 2;
 
+  // Only rebuild the board, paths and bodies when the game or layout changes.
+  drawScenery(scenery.getContext("2d"), gs, level, tile, cx, cy);
+  cancelAnimationFrame(animationFrame);
+  const moving = !reducedMotion.matches && !app.gameOverMessage &&
+    !(app.paused && app.env.stepControlMode === "stepAutonomous");
+  let lastFrame = -Infinity;
+  function animate(time) {
+    // Pace idle chewing at about 30 fps. Use every frame for the brief flash.
+    if (!bursts.length && time - lastFrame < 32) {
+      animationFrame = requestAnimationFrame(animate);
+      return;
+    }
+    lastFrame = time;
+    ctx.drawImage(scenery, 0, 0, width, height);
+    if (gs.foodPosition) drawFood(cx(gs.foodPosition), cy(gs.foodPosition), tile, moving ? time : 0);
+    bursts = bursts.filter(b => time - b.start < BURST_MS);
+    for (const burst of bursts) {
+      drawBurst(cx(burst.pos), cy(burst.pos), tile, Math.max(0, time - burst.start) / BURST_MS);
+    }
+    for (const player of [gs.player1, gs.player2]) {
+      if (!player.isInstalled) continue;
+      const { head } = player.snakeBody;
+      drawHead(player, cx(head.position), cy(head.position), tile, time, moving);
+    }
+    if (moving || bursts.length) animationFrame = requestAnimationFrame(animate);
+  }
+  animate(now);
+}
+
+function drawScenery(ctx, gs, level, tile, cx, cy) {
+  const width = level.size.x * tile, height = level.size.y * tile;
   ctx.fillStyle = "#101012";
   ctx.fillRect(0, 0, width, height);
   for (let y = 0; y < level.size.y; y++) {
@@ -2662,30 +2723,22 @@ function render() {
     }
   }
 
-  if (gs.foodPosition) {
-    ctx.fillStyle = "#ff453a";
-    ctx.beginPath();
-    ctx.arc(cx(gs.foodPosition), cy(gs.foodPosition), tile * 0.32, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
   // The planned path starts at the head's center. Keep it behind the eyes.
   if (app.showPath) {
     for (const key of ["player1", "player2"]) {
       const p = gs[key];
       if (!playerIsBot(p) || !playerIsAlive(p)) continue;
-      drawPlannedPath(p.botPlannedPath, gs.foodPosition, PLAYER_COLOR[key], tile, cx, cy);
+      drawPlannedPath(ctx, p.botPlannedPath, gs.foodPosition, PLAYER_COLOR[key], tile, cx, cy);
     }
   }
   for (const player of [gs.player1, gs.player2]) {
-    if (player.isInstalled) drawSnake(player, tile, cx, cy);
+    if (player.isInstalled) drawBody(ctx, player, tile, cx, cy);
   }
 }
 
 // SwiftSnakeEngine's SnakeBodyNode uses a 40-point spine on a 100-point grid.
-function drawSnake(player, tile, cx, cy) {
-  const { fifo, head } = player.snakeBody;
-  const parts = fifo.array;
+function drawBody(ctx, player, tile, cx, cy) {
+  const parts = player.snakeBody.fifo.array;
   const size = snakeSprites.naturalHeight / 2;
   if (!size || !parts.length) return;
   const row = player.id === "player1" ? 0 : 1;
@@ -2712,14 +2765,124 @@ function drawSnake(player, tile, cx, cy) {
     if (part.content === "food") sprite(1, part.position, tile);
     else sprite(0, part.position, tile * 0.7);
   }
-  sprite(HEAD_COLUMN[head.direction], head.position, tile);
+  ctx.restore();
+}
+
+// Join the backs of opposite-facing sprites. This fills the original mouth
+// without rotating the lighting or redrawing the eyes. Two poses per color.
+function prepareHeads(size) {
+  closedHeads.width = closedHeads.height = 2 * size;
+  const c = closedHeads.getContext("2d");
+  for (const y of [0, size]) {
+    const half = size / 2;
+    c.drawImage(snakeSprites, 4 * size, y, size, half, 0, y, size, half);
+    c.drawImage(snakeSprites, 2 * size, y + half, size, half, 0, y + half, size, half);
+    c.drawImage(snakeSprites, 3 * size, y, half, size, size, y, half, size);
+    c.drawImage(snakeSprites, 5 * size + half, y, half, size, size + half, y, half, size);
+  }
+}
+
+function drawHead(player, x, y, tile, time, moving) {
+  const size = snakeSprites.naturalHeight / 2;
+  if (!size) return;
+  if (closedHeads.width !== size * 2 || closedHeads.height !== size * 2) prepareHeads(size);
+  const { dx, dy } = DIRECTION_DELTA[player.snakeBody.head.direction];
+  const row = player.id === "player1" ? 0 : 1;
+  const phase = (time + row * 100) / 420;
+  let open = moving && playerIsAlive(player) ? 0.55 + 0.45 * Math.cos(phase * 2 * Math.PI) : 1;
+  const bite = bursts.findLast(b => b.id === player.id);
+  const age = bite ? Math.max(0, time - bite.start) : Infinity;
+  // Snap shut on contact, then ease back into the chewing rhythm.
+  if (age < 250) {
+    open = Math.max(0, 1 - age / 80) + open * Math.max(0, (age - 110) / 140);
+  }
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(tile, tile);
+  if (!playerIsAlive(player)) ctx.globalAlpha = 0.25;
+  const jaw = 0.32 * open;
+  ctx.beginPath();
+  ctx.rect(-0.5, -0.5, 1, 1);
+  ctx.moveTo(dx * 0.18, -dy * 0.18);
+  ctx.lineTo(dx * 0.62 + dy * jaw, -dy * 0.62 + dx * jaw);
+  ctx.lineTo(dx * 0.62 - dy * jaw, -dy * 0.62 - dx * jaw);
+  ctx.closePath();
+  ctx.clip("evenodd");
+  ctx.drawImage(closedHeads, Math.abs(dx) * size, row * size, size, size, -0.5, -0.5, 1, 1);
+  // A streak of hot food between the eyes, visible even on a human turn
+  // where the head can stay over the explosion until the next keypress.
+  if (bite && age < 150 && posEq(bite.pos, player.snakeBody.head.position)) {
+    ctx.rotate(Math.atan2(-dy, dx));
+    ctx.translate(0.21 - age / 500, 0);
+    ctx.globalAlpha = Math.sin(Math.PI * age / 150);
+    disc(-0.23, 0, 0.036, "#ff8512");
+    disc(0.19, 0, 0.054, "#ff8512");
+    ctx.scale(1, 0.36);
+    disc(0, 0, 0.24, "#ff7100aa");
+    disc(0, 0, 0.19, "#ffb212");
+    disc(-0.04, 0, 0.105, "#ffea70");
+  }
+  ctx.restore();
+}
+
+function disc(x, y, radius, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, 2 * Math.PI);
+  ctx.fill();
+}
+
+function drawFood(x, y, tile, time) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(tile, tile);
+  const pulse = 0.5 + 0.5 * Math.sin(time * 2 * Math.PI / 1100);
+  disc(0, 0, 0.58 + pulse * 0.16, `rgba(255, 32, 18, ${0.28 - pulse * 0.19})`);
+  disc(0, 0, 0.48, "#050300");
+  disc(0, 0, 0.45, "#cfaa47");
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath();
+    ctx.arc(0, 0, 0.398, -Math.PI / 3, 0);
+    ctx.arc(0, 0, 0.11, 0, -Math.PI / 3, true);
+    ctx.closePath();
+    ctx.fillStyle = "#050300";
+    ctx.fill();
+    ctx.rotate(2 * Math.PI / 3);
+  }
+  disc(0, 0, 0.081, "#050300");
+  ctx.restore();
+}
+
+const BURST_MS = 340;
+function drawBurst(x, y, tile, t) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(tile, tile);
+  // Add red light to the swallowed-food sprite, keeping its star visible.
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = Math.min(1, (1 - t) * 4);
+  const spread = 1 - (1 - t) ** 2;
+  for (let i = 0; i < 28; i++) {
+    const angle = i * 2.4 + x / tile + y / tile;
+    const distance = 0.18 + spread * (0.56 + 0.32 * Math.sin(i * 19.7));
+    const r = (0.025 + (i % 5) * 0.011) * (1.25 - 0.6 * t);
+    const px = Math.cos(angle) * distance, py = Math.sin(angle) * distance;
+    disc(px, py, r * 1.65, "#ff160033");
+    disc(px, py, r, "#ff3020e0");
+  }
+  ctx.scale(1, 0.23 + spread * 0.77);
+  const glow = ctx.createRadialGradient(0, 0, 0.28, 0, 0, 0.64);
+  glow.addColorStop(0, "#ff2300");
+  glow.addColorStop(0.45, "#ff0a00d0");
+  glow.addColorStop(1, "#ff000000");
+  disc(0, 0, 0.64, glow);
   ctx.restore();
 }
 
 // Port of AppShared/IngameView/PlannedPathView.swift: the segment leading to
 // the food is high confidence (thick, bright); anything past the simulated
 // food pickup is speculative (thin, 30% opacity).
-function drawPlannedPath(path, foodPosition, color, tile, cx, cy) {
+function drawPlannedPath(ctx, path, foodPosition, color, tile, cx, cy) {
   if (!path || path.length < 2) return;
   let highConfidenceCount = 0;
   for (let i = 0; i < path.length; i++) {
