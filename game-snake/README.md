@@ -7,9 +7,9 @@ no server or build step needed. The MCTS runs in a Web Worker so the UI stays
 responsive.
 
 Each player can be Human, Bot, or Off — so human vs human, human vs AI, and
-AI vs AI all work. The **Show AI path** toggle draws the route the bot is
-plotting: bright and thick up to the food, thin and faint for the speculative
-moves beyond it.
+AI vs AI all work. The **Show AI path** toggle draws each bot's best predicted
+route in its own color. The line starts wide at the head and narrows toward
+the last predicted move as the forecast becomes less certain.
 
 When a human is playing, the game is turn-based: it waits for your key each
 step, and **undo** lets you backtrack out of certain death — that's the puzzle.

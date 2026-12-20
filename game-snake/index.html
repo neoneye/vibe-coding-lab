@@ -1899,7 +1899,7 @@ class HybridBot {
         return { movement: foodPlan.movements[0], path: foodPlan.path };
       }
     }
-    // Planned path while stalling: the route back to the own tail (thin line).
+    // While stalling, show the route back to the snake's own tail.
     const tail = best.next.fifo.array[0].position;
     const tailPath = bfsPath(level, [vacateMap(best.next, 0), ...oppMaps], best.next.head.position, tail);
     const path = tailPath ? [body.head.position, ...tailPath] : [body.head.position, best.next.head.position];
@@ -2733,7 +2733,7 @@ function drawScenery(ctx, gs, level, tile, cx, cy) {
     for (const key of ["player1", "player2"]) {
       const p = gs[key];
       if (!playerIsBot(p) || !playerIsAlive(p)) continue;
-      drawPlannedPath(ctx, p.botPlannedPath, gs.foodPosition, PLAYER_COLOR[key], tile, cx, cy);
+      drawPlannedPath(ctx, p.botPlannedPath, p.snakeBody.head.position, PLAYER_COLOR[key], tile, cx, cy);
     }
   }
   for (const player of [gs.player1, gs.player2]) {
@@ -2958,33 +2958,35 @@ function drawBurst(x, y, tile, t) {
   ctx.restore();
 }
 
-// Port of AppShared/IngameView/PlannedPathView.swift: the segment leading to
-// the food is high confidence (thick, bright); anything past the simulated
-// food pickup is speculative (thin, 30% opacity).
-function drawPlannedPath(ctx, path, foodPosition, color, tile, cx, cy) {
+// Taper along the whole prediction, including moves beyond the current food.
+function drawPlannedPath(ctx, path, head, color, tile, cx, cy) {
   if (!path || path.length < 2) return;
-  let highConfidenceCount = 0;
-  for (let i = 0; i < path.length; i++) {
-    if (foodPosition && posEq(path[i], foodPosition)) { highConfidenceCount = i; break; }
+  // While the worker thinks, the first move of the previous plan is already done.
+  const start = posEq(path[0], head) ? 0 : 1;
+  const end = path.length - 1;
+  if (start >= end || !posEq(path[start], head)) return;
+
+  const baseWidth = Math.max(2, tile * 0.2);
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.globalAlpha = 0.8;
+  ctx.beginPath();
+  // Trace both edges as one polygon. On a right-angle turn the offset
+  // extends along both axes, keeping the corners square and seamless.
+  for (const side of [1, -1]) {
+    for (let i = side === 1 ? start : end; i >= start && i <= end; i += side) {
+      const prev = path[Math.max(start, i - 1)];
+      const next = path[Math.min(end, i + 1)];
+      const dx = Math.sign(next.x - prev.x);
+      const dy = Math.sign(next.y - prev.y);
+      const remaining = (end - i) / (end - start);
+      const offset = side * (1 + (baseWidth - 1) * remaining) / 2;
+      ctx.lineTo(cx(path[i]) + dy * offset, cy(path[i]) + dx * offset);
+    }
   }
-  const leftEnd = Math.min(highConfidenceCount + 1, path.length);
-  const rightBegin = Math.min(highConfidenceCount, path.length);
-  const stroke = (positions, width, alpha, cap) => {
-    if (positions.length < 2) return;
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width;
-    ctx.lineCap = cap;
-    ctx.lineJoin = cap === "round" ? "round" : "miter";
-    ctx.beginPath();
-    ctx.moveTo(cx(positions[0]), cy(positions[0]));
-    for (let i = 1; i < positions.length; i++) ctx.lineTo(cx(positions[i]), cy(positions[i]));
-    ctx.stroke();
-    ctx.restore();
-  };
-  stroke(path.slice(rightBegin), 1, 0.3, "square");                       // low confidence
-  stroke(path.slice(0, leftEnd), Math.max(tile * 0.3, 1), 1, "round");    // high confidence
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
 }
 
 // --------------------------------------------------------------------------
