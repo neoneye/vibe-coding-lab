@@ -2414,6 +2414,7 @@ const app = {
 const canvas = document.getElementById("board");
 const ctx = canvas.getContext("2d");
 const scenery = document.createElement("canvas");
+const deadSnake = document.createElement("canvas");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 reducedMotion.addEventListener("change", render);
 const statusEl = document.getElementById("status");
@@ -2701,7 +2702,7 @@ function render() {
       drawBurst(cx(burst.pos), cy(burst.pos), tile, Math.max(0, time - burst.start) / BURST_MS);
     }
     for (const player of [gs.player1, gs.player2]) {
-      if (!player.isInstalled) continue;
+      if (!playerIsAlive(player)) continue;
       const { head } = player.snakeBody;
       drawHead(player, cx(head.position), cy(head.position), tile, time, moving, gs);
     }
@@ -2736,7 +2737,23 @@ function drawScenery(ctx, gs, level, tile, cx, cy) {
     }
   }
   for (const player of [gs.player1, gs.player2]) {
-    if (player.isInstalled) drawBody(ctx, player, tile, cx, cy);
+    if (!player.isInstalled) continue;
+    if (playerIsAlive(player)) {
+      drawBody(ctx, player, tile, cx, cy);
+      continue;
+    }
+    // Flatten the dead snake first so overlapping parts fade only once.
+    if (deadSnake.width !== scenery.width) deadSnake.width = scenery.width;
+    if (deadSnake.height !== scenery.height) deadSnake.height = scenery.height;
+    const scratch = deadSnake.getContext("2d");
+    scratch.setTransform(ctx.getTransform());
+    scratch.imageSmoothingQuality = "high";
+    scratch.clearRect(0, 0, width, height);
+    drawBody(scratch, player, tile, cx, cy);
+    ctx.save();
+    ctx.globalAlpha = 0.25;
+    ctx.drawImage(deadSnake, 0, 0, width, height);
+    ctx.restore();
   }
 }
 
@@ -2752,7 +2769,6 @@ function drawBody(ctx, player, tile, cx, cy) {
   };
 
   ctx.save();
-  if (!playerIsAlive(player)) ctx.globalAlpha = 0.25;
   ctx.strokeStyle = "#000";
   ctx.lineWidth = tile * 0.4;
   ctx.beginPath();
@@ -2768,6 +2784,12 @@ function drawBody(ctx, player, tile, cx, cy) {
     const part = parts[i];
     if (part.content === "food") sprite(1, part.position, tile);
     else sprite(0, part.position, tile * 0.7);
+  }
+  // Only live heads are animated separately.
+  if (!playerIsAlive(player)) {
+    const { head } = player.snakeBody;
+    const column = { up: 2, right: 3, down: 4, left: 5 }[head.direction];
+    sprite(column, head.position, tile);
   }
   ctx.restore();
 }
@@ -2835,7 +2857,7 @@ function drawHead(player, x, y, tile, time, moving, gs) {
   const { dx, dy } = DIRECTION_DELTA[head.direction];
   const row = player.id === "player1" ? 0 : 1;
   const phase = (time + row * 100) / 420;
-  let open = moving && playerIsAlive(player) ? 0.55 + 0.45 * Math.cos(phase * 2 * Math.PI) : 1;
+  let open = moving ? 0.55 + 0.45 * Math.cos(phase * 2 * Math.PI) : 1;
   const bite = bursts.findLast(b => b.id === player.id);
   const age = bite ? Math.max(0, time - bite.start) : Infinity;
   // Snap shut on contact, then ease back into the chewing rhythm.
@@ -2845,11 +2867,10 @@ function drawHead(player, x, y, tile, time, moving, gs) {
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(tile, tile);
-  if (!playerIsAlive(player)) ctx.globalAlpha = 0.25;
   // Share a period so the two flicks never drift back into sync.
   const stagger = player.id === "player2" && playerIsAlive(gs.player1) ? TONGUE_PERIOD_MS / 2 : 0;
   const idle = time - idleSince - TONGUE_DELAY_MS - stagger;
-  if (moving && playerIsAlive(player) && idle > 0) {
+  if (moving && idle > 0) {
     const t = (idle % TONGUE_PERIOD_MS) / 760;
     if (t < 1) {
       const reach = Math.min(1, t * 5, (1 - t) * 5);
@@ -2866,7 +2887,7 @@ function drawHead(player, x, y, tile, time, moving, gs) {
   ctx.closePath();
   ctx.clip("evenodd");
   ctx.drawImage(closedHeads, Math.abs(dx) * size, row * size, size, size, -0.5, -0.5, 1, 1);
-  if (gs.foodPosition && playerIsAlive(player)) drawEyes(head.position, gs.foodPosition, dx, dy);
+  if (gs.foodPosition) drawEyes(head.position, gs.foodPosition, dx, dy);
   // A streak of hot food between the eyes, visible even on a human turn
   // where the head can stay over the explosion until the next keypress.
   if (bite && age < 150 && posEq(bite.pos, player.snakeBody.head.position)) {
