@@ -2430,6 +2430,7 @@ function newGame() {
   const role2 = document.getElementById("role2").value;
   app.env = new GameEnvironment(gameStateCreate(levelName, role1, role2));
   app.env.reset();
+  lastState = null;
   app.requestSerial++;
   app.inflight = { player1: null, player2: null };
   app.pendingHuman = { player1: "dontMove", player2: "dontMove" };
@@ -2638,10 +2639,13 @@ function tileSize(level) {
 // Keep transient effects out of the game state. Both local and network moves
 // pass through here, as do redraws of the same turn when a bot finishes.
 let lastState = null;
+let idleSince = 0;
 let bursts = [];
 let animationFrame;
 
-function trackPickups(gs, now) {
+function trackTurn(gs, now) {
+  // All living snakes step together. Bot replies and redraws don't break idle.
+  if (gs.numberOfSteps !== lastState?.numberOfSteps) idleSince = now;
   if (reducedMotion.matches || gs.numberOfSteps === 0 || gs.numberOfSteps < lastState?.numberOfSteps) {
     bursts = [];
   } else if (lastState?.foodPosition && gs.numberOfSteps === lastState.numberOfSteps + 1) {
@@ -2658,7 +2662,7 @@ function render() {
   if (!app.env) return;
   const gs = app.env.gameState;
   const now = performance.now();
-  trackPickups(gs, now);
+  trackTurn(gs, now);
 
   const level = gsLevel(gs);
   const tile = tileSize(level);
@@ -2699,7 +2703,7 @@ function render() {
     for (const player of [gs.player1, gs.player2]) {
       if (!player.isInstalled) continue;
       const { head } = player.snakeBody;
-      drawHead(player, cx(head.position), cy(head.position), tile, time, moving);
+      drawHead(player, cx(head.position), cy(head.position), tile, time, moving, gs);
     }
     if (moving || bursts.length) animationFrame = requestAnimationFrame(animate);
   }
@@ -2782,11 +2786,53 @@ function prepareHeads(size) {
   }
 }
 
-function drawHead(player, x, y, tile, time, moving) {
+function drawEyes(head, food, dx, dy) {
+  // The atlas eyes sit across the head, perpendicular to its direction.
+  for (const side of [-0.16, 0.16]) {
+    const x = dy * side, y = dx * side;
+    const vx = food.x - head.x - x, vy = head.y - food.y - y;
+    const offset = 0.047 / Math.hypot(vx, vy);
+    const px = x + vx * offset, py = y + vy * offset;
+    disc(x, y, 0.137, "#101015");
+    disc(x, y, 0.119, "#fffef3");
+    disc(px, py, 0.073, "#08080e");
+    disc(px - 0.024, py - 0.027, 0.018, "#fff");
+  }
+}
+
+const TONGUE_DELAY_MS = 10000;
+const TONGUE_PERIOD_MS = 2600;
+function drawTongue(dx, dy, t, reach) {
+  ctx.save();
+  ctx.rotate(Math.atan2(-dy, dx));
+  // Flick twice, with a little sideways movement at the fork.
+  const wave = Math.sin(t * Math.PI * 6);
+  const tip = 0.18 + reach * (0.78 + 0.08 * Math.sin(t * Math.PI * 4));
+  const fork = tip - reach * 0.23;
+  const bend = 0.055 * wave * reach;
+  ctx.beginPath();
+  ctx.moveTo(0.15, 0);
+  ctx.quadraticCurveTo(0.34, -bend, fork, bend);
+  for (const side of [-1, 1]) {
+    ctx.moveTo(fork, bend);
+    ctx.quadraticCurveTo(tip - 0.08 * reach, bend, tip, bend + side * 0.117 * reach);
+  }
+  ctx.lineCap = "round";
+  ctx.lineWidth = 0.084;
+  ctx.strokeStyle = "#690f29";
+  ctx.stroke();
+  ctx.lineWidth = 0.054;
+  ctx.strokeStyle = "#ff4461";
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawHead(player, x, y, tile, time, moving, gs) {
   const size = snakeSprites.naturalHeight / 2;
   if (!size) return;
   if (closedHeads.width !== size * 2 || closedHeads.height !== size * 2) prepareHeads(size);
-  const { dx, dy } = DIRECTION_DELTA[player.snakeBody.head.direction];
+  const { head } = player.snakeBody;
+  const { dx, dy } = DIRECTION_DELTA[head.direction];
   const row = player.id === "player1" ? 0 : 1;
   const phase = (time + row * 100) / 420;
   let open = moving && playerIsAlive(player) ? 0.55 + 0.45 * Math.cos(phase * 2 * Math.PI) : 1;
@@ -2800,6 +2846,17 @@ function drawHead(player, x, y, tile, time, moving) {
   ctx.translate(x, y);
   ctx.scale(tile, tile);
   if (!playerIsAlive(player)) ctx.globalAlpha = 0.25;
+  // Share a period so the two flicks never drift back into sync.
+  const stagger = player.id === "player2" && playerIsAlive(gs.player1) ? TONGUE_PERIOD_MS / 2 : 0;
+  const idle = time - idleSince - TONGUE_DELAY_MS - stagger;
+  if (moving && playerIsAlive(player) && idle > 0) {
+    const t = (idle % TONGUE_PERIOD_MS) / 760;
+    if (t < 1) {
+      const reach = Math.min(1, t * 5, (1 - t) * 5);
+      open += (0.65 - open) * reach;
+      drawTongue(dx, dy, t, reach);
+    }
+  }
   const jaw = 0.32 * open;
   ctx.beginPath();
   ctx.rect(-0.5, -0.5, 1, 1);
@@ -2809,6 +2866,7 @@ function drawHead(player, x, y, tile, time, moving) {
   ctx.closePath();
   ctx.clip("evenodd");
   ctx.drawImage(closedHeads, Math.abs(dx) * size, row * size, size, size, -0.5, -0.5, 1, 1);
+  if (gs.foodPosition && playerIsAlive(player)) drawEyes(head.position, gs.foodPosition, dx, dy);
   // A streak of hot food between the eyes, visible even on a human turn
   // where the head can stay over the explosion until the next keypress.
   if (bite && age < 150 && posEq(bite.pos, player.snakeBody.head.position)) {
@@ -3096,6 +3154,7 @@ function netStart() {
 function netBegin(level, seed) {
   net.link = netCreate(level, seed); net.note = "";
   app.env = net.link.env;
+  lastState = null;
   app.requestSerial++;   // drop anything the bots were still working out
   app.inflight = { player1: null, player2: null };
   app.pendingHuman = { player1: "dontMove", player2: "dontMove" };
