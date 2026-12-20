@@ -551,7 +551,7 @@ instead of gliding up from 0.
   Backspace to delete.
 - The inspector shows the selected node's name, parameters (slider plus a number field), inputs with the
   output pickers, outputs, and a scope of the picked output.
-- The toolbar shows an output meter, DSP load (render time against the real-time budget) and the engine path.
+- The toolbar shows an output meter, DSP load (render time against the real-time budget); hover DSP load to see the engine path.
 - The patch autosaves to localStorage and reloads; Projects ▾ saves it to a file and opens one.
 
 ## Engine paths
