@@ -48,11 +48,13 @@ To decode the example, bits 4–7 contain 5 − 2 = 3 ones. Bits 6–7 contain 3
 
 With **Float stream** off, the four predicted fractions guide later decisions. After each decision, training feeds back both source bits and generation feeds back the sampled bit and its inferred partner. Noise applies independently to the two feedback bits. Accuracy covers all eight bits. The table shows direct and inferred accuracy separately, along with MAE for each predicted count.
 
-T1–T4 and bounds precede the four counts. The whole-byte count is already included, so the separate **Count** checkbox is hidden. **Retry** applies to the four direct decisions. By default, shuffling changes position IDs while preserving the output order.
+T1–T4 and bounds precede the four counts. The whole-byte count is already included, so the separate **Count** checkbox is hidden. **Retry** applies to the four direct decisions. With **Float stream** off, **Shuffle position encodings** changes position IDs while preserving execution order.
 
 ## Float stream
 
-Enable **Float stream** under **Prediction mode** for any of the three architectures. **Shuffle output order** applies one seeded permutation to every byte. Switch it off for counts first, then direct bits. The preview shows the actual order and clean values for the letter `A`. **Retry** keeps the last position ID and is a control for each direct bit, outside the data stream.
+Enable **Float stream** under **Prediction mode** for any of the three architectures. **Shuffle execution order** changes the order in which the model receives position IDs during training, prompt warm-up and generation. The seed picks one order that repeats for every byte. Switch it off to run in position ID order.
+
+**Output positions** keeps the cards in fixed ID order. **Step** shows when each position runs, starting at 0. The value below it is the clean target for the letter `A`. With **8 bits**, T1–T4, both bounds, Count and seed 42, Bit 2 stays at ID 9 and runs first. The model receives IDs 9, 2, 3, 10 and so on. **Retry** keeps the last position ID and is a control for each direct bit, outside the data stream.
 
 For example, use the default split groups, enable T1–T4, both bounds and Retry, then shuffle with seed 42. The first four targets for `A` are Count 4–5 (0), T3 (0.5), T4 (0.5) and Bit 0 (1). When predicting T4 the model has already seen the first two values. The last value of one byte enters history before the first prediction of the next byte.
 
@@ -179,6 +181,8 @@ done
 
 ## Float stream benchmark on Frankenstein
 
+These measurements predate the change to fixed position IDs. The shuffled float runs used the execution step as the model input ID. The current version keeps the same task sequence and sends each task’s own ID, so a seeded rerun may give different results.
+
 The [native Rust benchmark](rust/examples/float_stream.rs) trains on the first 90% of the book before the Gutenberg end marker. It uses 512 fixed 16-byte prompts from the remaining 10%. For each prompt the model generates all positions of the following byte at temperature zero before seeing any part of the target. Each cell gives **bit accuracy / exact byte accuracy**, averaged over seeds 42, 43 and 44.
 
 | Architecture | Updates | Original feedback | Shuffled floats | Ordered floats |
@@ -192,7 +196,7 @@ All runs used **4 counts + 4 bits**, default groups, T1–T4, both bounds, 10% r
 
 The early Forward-Forward gain with shuffled floats disappeared at 20,000 updates. Ordered floats matched more exact bytes, but the continuations remained repetitive. Always choosing the training majority at each bit position (byte 0x60) scored 2,978 of 4,096 bits, or 72.71%, on the same prompts. None of the three-seed averages beat that simple baseline. The [full results](float-stream.csv) include a 96-byte sample after `I was ` for every run at temperature 0.8 with sampling seed 42. Control characters appear as dots and invalid UTF-8 as �.
 
-Run from this directory to reproduce the comparison. The CSV modes `bits`, `float` and `ordered_float` correspond to the three columns above.
+Run from this directory to repeat the comparison with the current model. The CSV modes `bits`, `float` and `ordered_float` correspond to the three columns above.
 
 ```sh
 for seed in 42 43 44; do

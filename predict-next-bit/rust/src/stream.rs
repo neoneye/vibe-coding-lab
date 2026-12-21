@@ -47,6 +47,7 @@ pub struct Layout {
     /// Indices into the canonical tasks and metrics, in execution order.
     pub order: Vec<usize>,
     pub tasks: Vec<Task>,
+    /// Input ID for each task in display order, followed by optional Retry.
     pub positions: Vec<usize>,
     pub aux: usize,
     pub retry: bool,
@@ -104,7 +105,12 @@ impl Layout {
                 let last = positions.iter().position(|&id| id == tasks.len()).unwrap();
                 positions.swap(last, tasks.len());
             }
+            // The seeded permutation assigns execution steps to tasks.
+            // Keep each task's original input ID as it moves between steps.
             order.sort_unstable_by_key(|&i| positions[i]);
+            for (id, position) in positions.iter_mut().enumerate() {
+                *position = id;
+            }
         }
         Self {
             float_stream,

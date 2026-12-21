@@ -573,6 +573,24 @@ mod tests {
     }
 
     #[test]
+    fn float_execution_shuffles_input_ids_with_fixed_task_meanings() {
+        let flags = FLOAT_STREAM | 0x7f;
+        let ordered = Layout::new(flags, false, 42);
+        let shuffled = Layout::new(flags, true, 42);
+        assert_eq!(ordered.tasks, shuffled.tasks);
+        assert_eq!(ordered.positions, shuffled.positions);
+        assert_eq!(ordered.order, (0..15).collect::<Vec<_>>());
+        let inputs: Vec<_> = shuffled
+            .order
+            .iter()
+            .map(|&i| shuffled.positions[i])
+            .collect();
+        assert_eq!(inputs, [9, 2, 3, 10, 6, 13, 7, 0, 5, 4, 1, 8, 12, 11, 14]);
+        assert_eq!(shuffled.tasks[inputs[0]], Task::Bit(2));
+        assert_eq!(shuffled.tasks[0], Task::Transition(1));
+    }
+
+    #[test]
     fn float_feedback_uses_prompt_then_predictions_in_shuffled_order() {
         for arch in ALL {
             for flags in [0, 255, 0x1bf, 0xffff] {
@@ -598,7 +616,7 @@ mod tests {
                     let pos = j % layout.tasks.len();
                     let i = layout.order[pos];
                     assert_eq!(task, layout.tasks[i]);
-                    assert_eq!(layout.positions[i], pos);
+                    assert_eq!(layout.positions[i], i);
                     if b == 0 {
                         assert_eq!(v, task.target(b'A'));
                     } else if matches!(task, Task::Bit(_)) {

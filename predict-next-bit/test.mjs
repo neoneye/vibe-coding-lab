@@ -49,10 +49,14 @@ for (const [arch,limit] of [[0,16],[1,6],[2,6]]) {
 // Shuffled stream for A with every extra, including the separate Retry slot.
 const floats = 1 << 16;
 assert.equal(wasm.positions(floats|0x1bf,true,42),15);
-const preview=read(29);
-const order=preview.slice(0,14).map((_,i)=>i).sort((a,b)=>preview[a]-preview[b]);
-assert.equal(preview[14],14);
+const preview=read(15+14+14);
+const order=preview.slice(29);
+assert.deepEqual(preview.slice(0,15),Array.from({length:15},(_,i)=>i));
+assert.deepEqual(order,[9,2,3,10,6,13,7,0,5,4,1,8,12,11]);
 assert.deepEqual(order.map(i=>preview[i+15]),[0,.5,.5,1,.25,1,.25,.5,.25,.25,.25,.5,0,0]);
+assert.equal(wasm.positions(floats|0x1bf,false,42),15);
+assert.deepEqual(read(29),preview.slice(0,29));
+assert.deepEqual(read(43).slice(29),Array.from({length:14},(_,i)=>i));
 
 const weights = [];
 for (const arch of [0,1,2]) {

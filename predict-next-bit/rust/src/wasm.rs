@@ -159,6 +159,8 @@ pub extern "C" fn positions(flags: u32, shuffle: bool, seed: u32) -> usize {
         if layout.float_stream {
             s.report
                 .extend(layout.tasks.iter().map(|task| task.target(b'A')));
+            // Execution order excludes Retry, which is a per-bit control.
+            s.report.extend(layout.order.iter().map(|&i| i as f32));
         }
         layout.positions.len()
     })
