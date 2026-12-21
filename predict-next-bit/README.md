@@ -37,7 +37,7 @@ The **Recent trend** chart plots individual reports, with the most recent on the
 
 ### Extra predictions
 
-Enable any of **T1–T4**, **Min T1**, **Max T1**, **Min ones**, **Max ones**, **Balance**, **Min balance**, **Max balance** or **Count** in the sidebar. The **Extra predictions** table on the **KPIs** tab compares each enabled count separately. It also includes all four counts in split mode. Select a measure above the table or track a single output in **Recent trend**.
+Enable any of **T1–T4**, **Min T1**, **Max T1**, **Ones**, **Min ones**, **Max ones**, **Balance**, **Min balance** or **Max balance** in the sidebar. The **Extra predictions** table on the **KPIs** tab compares each enabled count separately. It also includes all four counts in split mode. Select a measure above the table or track a single output in **Recent trend**.
 
 * **Rounded count accuracy** measures how often the nearest whole count matches the target. Halfway values round up.
 * **Error in count units** gives the mean absolute error before rounding, in transitions for T1–T4 and their bounds, units of A − B for balance, and set bits for other counts.
@@ -106,13 +106,13 @@ To decode the example, bits 4–7 contain 5 − 2 = 3 ones. Bits 6–7 contain 3
 
 With **Float stream** off, the four predicted fractions guide later decisions. After each decision, training feeds back both source bits and generation feeds back the sampled bit and its inferred partner. Noise applies independently to the two feedback bits. Accuracy covers all eight bits. The table shows direct and inferred accuracy separately, along with MAE for each predicted count.
 
-Enabled extras other than Retry precede the four counts. The whole-byte count is already included, so the separate **Count** checkbox is hidden. **Retry** applies to the four direct decisions. With **Float stream** off, **Shuffle position encodings** changes position IDs while preserving execution order.
+Enabled extras other than Retry precede the four counts. The whole-byte count **Ones** is included automatically. **Min ones** and **Max ones** remain optional. **Retry** applies to the four direct decisions. With **Float stream** off, **Shuffle position encodings** changes position IDs while preserving execution order.
 
 ## Float stream
 
 Enable **Float stream** under **Prediction mode** for any of the three architectures. **Shuffle execution order** changes the order in which the model receives position IDs during training, prompt warm-up and generation. The seed picks one order that repeats for every byte. Switch it off to run in position ID order.
 
-**Output positions** keeps the cards in fixed ID order. **Step** shows when each position runs, starting at 0. The value below it is the clean target for the letter `A`. With **8 bits**, T1–T4, both ones bounds, Count and seed 42, Bit 2 stays at ID 9 and runs first. The model receives IDs 9, 2, 3, 10 and so on. **Retry** keeps the last position ID and is a control for each direct bit, outside the data stream.
+**Output positions** keeps the cards in fixed ID order. **Step** shows when each position runs, starting at 0. The value below it is the clean target for the letter `A`. With **8 bits**, T1–T4, both ones bounds, Ones and seed 42, Bit 2 stays at ID 9 and runs first. The model receives IDs 9, 2, 3, 10 and so on. **Retry** keeps the last position ID and is a control for each direct bit, outside the data stream.
 
 For example, use the default split groups, enable T1–T4, both ones bounds and Retry, then shuffle with seed 42. The first four targets for `A` are Count 4–5 (0), T3 (0.5), T4 (0.5) and Bit 0 (1). When predicting T4 the model has already seen the first two values. The last value of one byte enters history before the first prediction of the next byte.
 
@@ -187,9 +187,9 @@ With **Float stream** off, both prediction modes use the partial byte as an inpu
 
 **T1–T4** count circular 0 → 1 transitions at distances 1–4 and divide by four. For `01010101`, T1 is 1 and T2 is 0.
 
-**Count**, **Min ones** and **Max ones** all target the fraction of ones. For `11010011`, the target is 5/8. Min penalizes underestimates four times as heavily as overestimates. Max reverses this weighting.
+**Ones** (formerly **Count**), **Min ones** and **Max ones** all target the fraction of ones. For `11010011`, the target is 5/8. Min penalizes underestimates four times as heavily as overestimates. Max reverses this weighting.
 
-In **8 bits** mode with all extra predictions enabled, the 21 position labels are T1–T4, Min T1, Max T1, Min ones, Max ones, Balance, Min balance, Max balance, Count, bits 0–7 and Retry. With **Float stream** off, Shuffle permutes input IDs once using the seed and preserves prediction order. Each model sees earlier predicted hints, with no gradients through those estimates. The true counts are only loss targets.
+In **8 bits** mode with all extra predictions enabled, the 21 position labels are T1–T4, Min T1, Max T1, Min ones, Max ones, Balance, Min balance, Max balance, Ones, bits 0–7 and Retry. With **Float stream** off, Shuffle permutes input IDs once using the seed and preserves prediction order. Each model sees earlier predicted hints, with no gradients through those estimates. The true counts are only loss targets.
 
 **Retry** is a shared decision position reused per bit. Forward-Forward recomputes goodness with the proposed probability and attempt index as feedback. Transformers insert one causal Retry token per bit before revealing that bit. Its outputs supply three successive corrections to the bit logit and their gates. Gates learn from the reduction in squared error and a cost of 0.02 times the retry number. Only training can randomly override a stop. A retried bit counts once for accuracy and loss.
 
@@ -205,7 +205,7 @@ cargo test --manifest-path rust/Cargo.toml
 cargo run --release --manifest-path rust/Cargo.toml --example sample -- 10000
 ```
 
-The example trains all three models on Frankenstein, then prints samples and cumulative training statistics. Its first argument sets the number of updates per model. The optional second argument is a decimal mask. Bits 0 to 7 enable T1, T2, T3, T4, Min, Max, Count and Retry respectively. Set bit 8 (mask 256) for **4 counts + 4 bits**. Bits 9–11 select the alternate half and pairs. Bits 12–15 select the odd bit in each pair. For example, use `10000 256` for the split layout above.
+The example trains all three models on Frankenstein, then prints samples and cumulative training statistics. Its first argument sets the number of updates per model. The optional second argument is a decimal mask. Bits 0 to 7 enable T1, T2, T3, T4, Min ones, Max ones, Ones and Retry respectively. Set bit 8 (mask 256) for **4 counts + 4 bits**. Bits 9–11 select the alternate half and pairs. Bits 12–15 select the odd bit in each pair. For example, use `10000 256` for the split layout above.
 
 If the macOS linker reports an unknown `arm64e.x1` architecture in the macOS 27.2 SDK, these native checks also work with the installed 26.5 SDK. Set `export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk` in the current terminal before the native Cargo commands. The browser build runs independently of that SDK.
 

@@ -278,6 +278,17 @@ console.log("Embedded WASM passed layouts, training, pause and resume, corpus ch
 // Run the page's actual arithmetic on uneven reporting intervals.
 const core=html.slice(html.indexOf("// Add raw counts"),html.indexOf("const tabs="));
 const {reportMetrics,addReport,leaders}=runInNewContext(core+"\n({reportMetrics,addReport,leaders})");
+// Group related rows without changing the order of the WASM report.
+const layoutCode=html.slice(html.indexOf("const extras="),html.indexOf("const url="))+
+  html.slice(html.indexOf("function predictionPlan()"),html.indexOf("const formatBytes="));
+for(const mode of ["bits","split"]){
+  const fields={predictionMode:{value:mode},branch0:{value:"Bits 0–3"},branch1:{value:"Bits 0–1"},branch2:{value:"Bits 4–5"}};
+  const enabled=["opt4","opt5","opt6","opt19"];
+  const layout=runInNewContext(layoutCode+"predictionPlan()",{$:id=>fields[id]??{checked:enabled.includes(id),selectedIndex:0}});
+  const groups=mode==="split"?["Count 0–3","Count 0–1","Count 4–5"]:[];
+  assert.deepEqual([...layout.hints],["Min ones","Max ones","Balance","Ones",...groups]);
+  assert.deepEqual([...layout.metricHints],["Ones","Min ones","Max ones","Balance",...groups]);
+}
 const plan={hints:["Min ones"],bounds:["Min ones"]};
 const short=[8,4,2,0,0,0.125,1,1,4/64,0,0,0,1,1,0];
 const long=[24,24,1,0,0,0.25,0,0,0,1,2,4/64,2,0,1];
@@ -309,7 +320,7 @@ for(const arch of [0,1,2]){
     if(flags&minBalance){hints.push("Min balance");bounds.push("Min balance");}
     if(flags&maxBalance){hints.push("Max balance");bounds.push("Max balance");}
     if(split)hints.push("all","half","left","right");
-    else if(flags&64)hints.push("Count");
+    else if(flags&64)hints.push("Ones");
     write(book);
     assert.ok(init(arch,16,2,4,42,flags,true,0.1));
     assert.equal(wasm.train(5,0.003,0.05),1);

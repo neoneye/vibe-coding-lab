@@ -11,7 +11,7 @@
 <meta property="og:title" content="Predict Next Bit">
 <meta property="og:url" content="https://neoneye.github.io/vibe-coding-lab/predict-next-bit/">
 <meta property="og:description" content="Watch Forward-Forward, Transformer and Looped Transformer models learn to generate text one bit at a time. Train locally in Rust and WebAssembly.">
-<meta property="og:image" content="https://neoneye.github.io/vibe-coding-lab/predict-next-bit/screenshot1.png?v=75dfbd3f">
+<meta property="og:image" content="https://neoneye.github.io/vibe-coding-lab/predict-next-bit/screenshot1.png?v=2e79ba8c">
 <meta property="og:image:width" content="1440">
 <meta property="og:image:height" content="2513">
 <meta property="og:image:alt" content="Screenshot of Predict Next Bit">
@@ -75,7 +75,8 @@ fieldset{border:0;margin:0;padding:0;min-width:0}
 .two{margin-bottom:12px}
 .box{display:block;border:1px solid var(--line);border-radius:6px;color:var(--ink);padding:7px 8px;cursor:pointer;font-size:13px;font-weight:450}
 .box:has(:checked){background:#eaf6ef;border-color:#91bda9}
-.box:has(#opt19){grid-column:1/-1;display:flex;align-items:center}
+.box:has(#opt6,#opt19),#includedOnes{grid-column:1/-1;display:flex;align-items:center}
+#includedOnes{cursor:default;background:#f3f5f4}
 .box .formula{margin-left:auto;font:12px var(--mono);color:var(--sub)}
 .box:has(#opt20,#opt21){padding-inline:5px;font-size:12px}
 .four .box{font-size:12px;text-align:center;padding:7px 1px}
@@ -348,7 +349,8 @@ a{color:var(--accent)}
 <p><b>Shuffle rates</b> uses each training noise level once per five updates, in a new random order each cycle. This averages 6.2%. Turn it off to resume the fixed slider value. Generation has its own independent slider.</p>
 <p>To compare samples with the same weights and random seed, pause with Live samples on and move the Generation slider. Turn off rate shuffling and set both sliders to zero for clean feedback.</p>
 <p><b>Forward-Forward</b> uses the last eight bits or one byte’s worth of floats and a leaky memory. Each layer learns locally from its squared activations. <b>Transformer</b> applies distinct causal attention blocks. <b>Looped Transformer</b> repeats one block with shared weights.</p>
-<p><b>T1–T4</b> predict circular 0 → 1 transitions at distances 1–4, divided by four. <b>Count</b> predicts the fraction of ones. <b>Min T1</b> and <b>Max T1</b> each predict the same adjacent transition count as T1, even with T1 off.</p>
+<p><b>T1–T4</b> predict circular 0 → 1 transitions at distances 1–4, divided by four. <b>Min T1</b> and <b>Max T1</b> each predict the same adjacent transition count as T1, even with T1 off.</p>
+<p><b>Ones</b>, <b>Min ones</b> and <b>Max ones</b> each predict the fraction of bits set to 1 in the whole byte. The four-count mode always includes Ones.</p>
 <p><b>Balance</b> compares the number of ones in the left four bits (A, bits 7–4) with the right four (B, bits 3–0). The target is (A − B + 4) / 8. Equal counts give 0.5. For 11010011, A is 3 and B is 2, giving 0.625. <b>Min balance</b> and <b>Max balance</b> use this same target independently.</p>
 <p>For T1, ones and balance, a Min prediction pays 4× for an underestimate and a Max prediction pays 4× for an overestimate. The other direction costs 1×. Exact predictions cost zero. Each prediction helps the later positions.</p>
 <p><b>Retry</b> gives each bit up to three more attempts, costing 0.02, 0.04 and 0.06 in squared error. Random retries happen during training only. Each bit uses the same Retry position.</p>
@@ -439,13 +441,13 @@ const models=[
   {name:"Transformer",desc:"Causal attention · distinct blocks",color:"#415bb6",tint:"#e9edff",path:"M4 6h31v13H4zM9 19v4h30V10h-4M14 23v4h30V14h-5M10 12h4m4 0h4m4 0h4"},
   {name:"Looped Transformer",desc:"Causal attention · shared block",color:"#aa522b",tint:"#fceee4",path:"M13 10h22v11H13zM10 6q-8 9 0 18h23q11-3 7-14M38 5H17l4-3M17 5l4 4"}
 ];
-// Flag bit and label in the same order as Rust Layout. Bits 8–16 already
-// select split groups and Float stream. Preserve saved opt0 through opt7.
+// Flag bits stay fixed. Group related controls and metrics in display order.
 const extras=[
   [0,"T1"],[1,"T2"],[2,"T3"],[3,"T4"],
-  [17,"Min T1"],[18,"Max T1"],[4,"Min ones"],[5,"Max ones"],
+  [17,"Min T1"],[18,"Max T1"],
+  [6,"Ones"],[4,"Min ones"],[5,"Max ones"],
   [19,"Balance"],[20,"Min balance"],[21,"Max balance"],
-  [6,"Count"],[7,"Retry"]
+  [7,"Retry"]
 ];
 const url=URL.createObjectURL(new Blob([$("worker").textContent],{type:"text/javascript"}));
 let moduleWasm, preview, book, corpus, jobs=[], mode="loading", sampleOffset=0;
@@ -460,21 +462,26 @@ function predictionPlan(){
   const retry=$("opt7").checked;
   const enabled=extras.filter(([i])=>$("opt"+i).checked && !(split && i===6));
   let flags=enabled.reduce((v,[i])=>v|(1<<i),0);
-  const hints=enabled.filter(([i])=>i!==7).map(([,name])=>name);
+  // Rust reports Ones after the other extras, before any split groups.
+  // Keep the model's position IDs and report offsets independent of the UI.
+  const hints=enabled.filter(([i])=>i!==6 && i!==7).map(([,name])=>name);
+  if(split || (flags&64))hints.push("Ones");
+  const metricHints=extras.map(([,name])=>name).filter(name=>hints.includes(name));
   const bounds=hints.filter(name=>name.startsWith("Min ") || name.startsWith("Max "));
   const bits=[];
   if(split){
     flags|=256;
     for(let i=0;i<7;i++)flags|=$("branch"+i).selectedIndex<<(9+i);
-    hints.push("Count 0–7");
-    for(let i=0;i<3;i++)hints.push($("branch"+i).value.replace("Bits","Count"));
+    const groups=[0,1,2].map(i=>$("branch"+i).value.replace("Bits","Count"));
+    hints.push(...groups);
+    metricHints.push(...groups);
     for(let i=0;i<4;i++)bits.push(2*i+$("branch"+(3+i)).selectedIndex);
   }else{
     for(let k=0;k<8;k++)bits.push(k);
   }
   const floats=$("floatStream").checked;
   if(floats)flags|=1<<16;
-  return {split,retry,flags,hints,bits,floats,bounds};
+  return {split,retry,flags,hints,metricHints,bits,floats,bounds};
 }
 const formatBytes=n=>n<1024?fmt(n)+" B":(n/1024).toFixed(1)+" KB";
 const play='<svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor"><path d="M1 1l10 6-10 6z"/></svg>';
@@ -545,9 +552,11 @@ for(const [i,m] of models.entries()){
   };
 }
 for(const [i,label] of extras){
-  const formula=i===19?'<small class="formula" aria-hidden="true">(A − B + 4) / 8</small>':"";
+  const expression=i===6?"Set bits / 8":i===19?"(A − B + 4) / 8":"";
+  const formula=expression?`<small class="formula" aria-hidden="true">${expression}</small>`:"";
   $(i<4?"transitions":"extras").insertAdjacentHTML("beforeend",`<label class="box"><input type="checkbox" id="opt${i}">${label}${formula}</label>`);
 }
+$("opt6").closest("label").insertAdjacentHTML("afterend",'<div id="includedOnes" class="box" hidden>Ones<small class="formula">Included in split mode</small></div>');
 
 // Persist controls only. Uploaded text and worker state stay in memory.
 const storageKey="predict-next-bit.settings.v1";
@@ -565,7 +574,9 @@ function restoreSettings(){
     return;
   }
   if(!saved || typeof saved!=="object")return;
-  if(typeof saved.trendMetric==="string")preferences.trendMetric=saved.trendMetric;
+  if(typeof saved.trendMetric==="string"){
+    preferences.trendMetric=saved.trendMetric.replace(/^Count(?: 0–7)? (?=MAE|count MAE|rounded )/,"Ones ");
+  }
   preferences.shakespeare=saved.shakespeare===true;
   for(const el of controls){
     const value=saved[el.id];
@@ -639,13 +650,14 @@ function renderCards(){
   }).join("")||'<p class="help">Choose at least one architecture to train.</p>';
 }
 function layout(){
-  const {split,retry,flags,hints,bits,floats}=predictionPlan();
+  const {split,retry,flags,hints,metricHints,bits,floats}=predictionPlan();
   $("shuffleLabel").textContent=floats?"Shuffle execution order":"Shuffle position encodings";
   $("noiseHelp").textContent=floats
     ?"Replace selected history values with the same count or bit from a random byte."
     :"Replace selected bits in the model’s history with a random 0 or 1. About half change value.";
   $("splitSettings").hidden=!split;
   $("opt6").closest("label").hidden=split;
+  $("includedOnes").hidden=!split;
   const inferred="Inferred bits · "+bits.map(k=>k^1).join(", ");
   $("inferred").textContent=split?inferred:"";
   $("randomRow").hidden=!retry;
@@ -674,7 +686,7 @@ function layout(){
   $("positionHelp").textContent=orderHelp+(split?inferred+".":floats?"":"Bits are sampled from 0 to 7.")+(retry?" Retry is reused for each direct bit.":"");
   $("results").hidden=!hints.length&&!retry;
   $("head").innerHTML="<tr><th>Training metrics</th>"+selected().map(i=>"<th>"+models[i].name+"</th>").join("")+"</tr>";
-  const rows=hints.map(x=>x+" MAE");
+  const rows=metricHints.map(x=>x+" MAE");
   if(split)rows.push("Direct bit accuracy","Inferred bit accuracy");
   if(retry)rows.push("Model retries","Random retries");
   $("metrics").innerHTML=rows.map((x,r)=>`<tr><td>${x}</td>${selected().map(i=>`<td id="r${r}m${i}">—</td>`).join("")}</tr>`).join("");
@@ -721,7 +733,7 @@ function receive(job,data){
     const h=job.history;
     h.push(acc);if(h.length>80)h.shift();
     $("line"+i).setAttribute("points",h.map((v,k)=>(k*140/Math.max(1,h.length-1))+","+Math.min(25,2+44*(1-v))).join(" "));
-    const stats=job.plan.hints.map(name=>report.scores[name+" MAE"].toFixed(4));
+    const stats=job.plan.metricHints.map(name=>report.scores[name+" MAE"].toFixed(4));
     if(job.plan.split)stats.push(percent(report.scores["Direct accuracy"]),percent(report.scores["Inferred accuracy"]));
     if(job.plan.retry)stats.push(report.scores["Model retries"].toFixed(2),report.scores["Random retries"].toFixed(2));
     stats.forEach((v,r)=>$("r"+r+"m"+i).textContent=v);
@@ -1021,7 +1033,7 @@ function renderKpis(){
   const primary=["Bit accuracy","Direct loss",...plan.bounds.map(b=>b+" penalty")];
   if(plan.split)primary.push("Direct accuracy","Inferred accuracy");
   const metric=$("extraMetric").value;
-  const extra=plan.hints.map(name=>name+" "+metric);
+  const extra=plan.metricHints.map(name=>name+" "+metric);
   const retry=plan.retry?["Model retries","Random retries"]:[];
   $("extraMetric").hidden=$("extraHelp").hidden=!plan.hints.length;
   $("retryHelp").hidden=!plan.retry;
@@ -1032,14 +1044,14 @@ function renderKpis(){
     "Each column shows the bytes scored in the selected window. Training accuracy can benefit from earlier correct targets.";
   $("leaders").innerHTML=rows.length?comparison(rows,primary):"";
   $("otherKpis").hidden=!(extra.length || retry.length) || !rows.length;
-  $("extraScores").innerHTML=$("otherKpis").hidden?"":comparison(rows,[...extra,...retry],[...plan.hints,...retry]);
+  $("extraScores").innerHTML=$("otherKpis").hidden?"":comparison(rows,[...extra,...retry],[...plan.metricHints,...retry]);
   $("bounds").innerHTML=plan.bounds.length?plan.bounds.map(name=>boundPanel(name,rows)).join("")+
     `<p class="help" style="grid-column:1/-1;margin:0">Bars show how often unrounded predictions fall below, exactly on or above the true count. Miss is the mean distance in that direction. Each penalty is the sum of weighted squared errors in that direction divided by all bytes. Errors are divided by 4 for T1 or 8 for ones and balance before squaring. Orange costs 4× and blue costs 1×.</p>`:
     '<section class="panel"><h3>Min and Max penalties</h3><p class="help">'+(jobs.length?"Reset to enable":"Enable")+' Min or Max for T1, ones or balance under Extra predictions to compare undershoots, overshoots and penalties.</p></section>';
   const directions=plan.bounds.flatMap(name=>["undershoot","overshoot"].flatMap(side=>[
     name+" "+side+" rate",name+" "+side+" penalty"
   ]));
-  const groups=[["Training",primary],...plan.hints.map(name=>[name,Object.keys(extraDescriptions).map(metric=>name+" "+metric)]),
+  const groups=[["Training",primary],...plan.metricHints.map(name=>[name,Object.keys(extraDescriptions).map(metric=>name+" "+metric)]),
     ["Unrounded bounds",directions],["Retry",retry]];
   const trend=$("trendMetric"),names=groups.flatMap(([,metrics])=>metrics);
   if(names.join("|")!==trend.dataset.names){
