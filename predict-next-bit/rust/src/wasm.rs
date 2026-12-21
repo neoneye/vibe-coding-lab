@@ -68,6 +68,22 @@ pub extern "C" fn init(
 }
 
 #[no_mangle]
+pub extern "C" fn tune(
+    bytes: usize,
+    explore: f32,
+    threshold: f32,
+    memory_rate: f32,
+    weight_decay: f32,
+) -> bool {
+    STATE.with_borrow_mut(|s| {
+        s.session.as_mut().is_some_and(|net| {
+            net.tune(bytes, explore, threshold, memory_rate, weight_decay)
+                .is_ok()
+        })
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn replace_corpus() -> bool {
     STATE.with_borrow_mut(|s| {
         let Some(net) = &mut s.session else {

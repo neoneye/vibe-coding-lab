@@ -63,24 +63,9 @@ impl Input {
 
 impl Transformer {
     pub fn new(layout: &Layout, config: &Config, rng: &mut Rng) -> Self {
-        let (width, depth, bytes) = (config.width, config.depth, config.bytes);
+        let (width, depth) = (config.width, config.depth);
         let looped = config.arch == Architecture::Looped;
-        let direct = layout.tasks.len() - layout.aux;
-        let steps = bytes * (layout.tasks.len() + direct * layout.retry as usize);
-        let mask = Rc::new(
-            (0..steps)
-                .map(|i| Seg {
-                    start: i,
-                    len: 1,
-                    prefix: i,
-                })
-                .collect(),
-        );
-        let rope = Rc::new(Rope::new(
-            &(0..steps).collect::<Vec<_>>(),
-            width / config.heads,
-            10000.,
-        ));
+        let (mask, rope) = Self::context(layout, config);
         let hints = if layout.float_stream { 0 } else { layout.aux };
         let outputs = (1 + hints).max(if layout.retry { LIMIT * 2 } else { 1 });
         let mut table = |n: usize| Param::normal(n * width, 0.02, rng);
@@ -106,6 +91,30 @@ impl Transformer {
                 .map(|_| Block::new(width, config.heads, depth, rng))
                 .collect(),
         }
+    }
+
+    fn context(layout: &Layout, config: &Config) -> (Rc<Vec<Seg>>, Rc<Rope>) {
+        let direct = layout.tasks.len() - layout.aux;
+        let steps = config.bytes * (layout.tasks.len() + direct * layout.retry as usize);
+        let mask = Rc::new(
+            (0..steps)
+                .map(|i| Seg {
+                    start: i,
+                    len: 1,
+                    prefix: i,
+                })
+                .collect(),
+        );
+        let rope = Rc::new(Rope::new(
+            &(0..steps).collect::<Vec<_>>(),
+            config.width / config.heads,
+            10000.,
+        ));
+        (mask, rope)
+    }
+
+    pub fn resize_context(&mut self, layout: &Layout, config: &Config) {
+        (self.mask, self.rope) = Self::context(layout, config);
     }
 
     fn batch(&self, inputs: &[Input]) -> (Tape, Id) {

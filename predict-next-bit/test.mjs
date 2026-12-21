@@ -1,5 +1,6 @@
 // Exercise the embedded build without a web server or JavaScript ML runtime.
 import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { gunzipSync } from "node:zlib";
 import assert from "node:assert/strict";
 
@@ -17,6 +18,7 @@ const read = n => Array.from(new Float32Array(wasm.memory.buffer, wasm.report(),
 const init = (...args) => wasm.init(...args,2.5,0.3,2,0.01);
 write(book);
 assert.equal(wasm.replace_corpus(),0);
+assert.equal(wasm.tune(4,0,2.5,0.3,0.01),0);
 
 for (let flags = 0; flags < 256; flags++) {
   const n = 8 + flags.toString(2).split("1").length - 1;
@@ -110,6 +112,33 @@ for (const arch of [0,1,2]) {
   const shuffled=run([20],0,true);
   assert.deepEqual(run([3,5,8,4],1,true),shuffled);
   assert.notDeepEqual(run([20],1,false),shuffled);
+  // A pause and a round trip through other settings must preserve trained
+  // weights, optimizer moments, chunk selection, noise cycle and retry RNG.
+  const resume = (edit) => {
+    write(book);
+    assert.ok(init(arch,16,2,4,42,floats|0x1bf,true,0.1));
+    assert.equal(wasm.train(7,0.003,0,true),1);
+    edit();
+    assert.equal(wasm.train(6,0.0007,0,true),1);
+    return read(16);
+  };
+  const uninterrupted=resume(()=>{});
+  assert.deepEqual(resume(()=>{
+    assert.equal(wasm.tune(8,1,1.5,0.6,0.25),1);
+    assert.equal(wasm.tune(4,0.1,2.5,0.3,0.01),1);
+    assert.equal(wasm.tune(0,0,1.5,0.6,0.25),0);
+    assert.equal(wasm.tune(8,1.1,1.5,0.6,0.25),0);
+    assert.equal(wasm.tune(8,1,0,0.6,2),0);
+  }),uninterrupted);
+  assert.notDeepEqual(resume(()=>assert.equal(wasm.tune(4,0.1,1.5,0.6,0.25),1)),uninterrupted);
+  const resized=resume(()=>assert.equal(wasm.tune(8,1,2.5,0.3,0.01),1));
+  assert.equal(resized[0],6*8*8);
+  assert.equal(resized[3],6*8*4*3);
+  assert.ok(resized.every(Number.isFinite));
+  assert.equal(sample(0).length,32);
+  assert.equal(wasm.tune(4,0,2.5,0.3,0.01),1);
+  assert.equal(wasm.train(2,0.001,0),1);
+  assert.equal(read(1)[0],2*4*8);
   // Replacing a corpus with identical bytes must preserve optimizer and RNG state.
   const continuation = replacement => {
     write(book);
@@ -160,4 +189,44 @@ for (const arch of [0,1,2]) {
   }
 }
 assert.ok(weights[2]<weights[1]);
-console.log("Embedded WASM passed position layouts, training, corpus changes, retries and generation for all three models.");
+// Let the actual page worker run one batch per click. Compare against
+// direct WASM calls with the same seed, two chunk sizes and two rates.
+const workerCode=html.split('<script id="worker" type="text/plain">')[1].split('</script>')[0];
+for(const id of [0,1,2]){
+  let now=0;
+  const messages=[];
+  const worker={
+    onmessage:null,
+    postMessage:data=>messages.push(structuredClone(data)),
+    performance:{now:()=>now+=100},
+    setTimeout:()=>0, clearTimeout:()=>{}
+  };
+  runInNewContext(workerCode,worker);
+  const send=data=>worker.onmessage({data});
+  const config={id,width:16,depth:2,bytes:4,seed:42,flags:0,shuffle:true,random:0,
+    threshold:2.5,memory:0.3,heads:2,decay:0.01,rate:0.003,aux:0,split:false};
+  const sample={trainNoise:0.05,cycleNoise:false,live:false};
+  const tuning={bytes:8,random:0,threshold:2.2,memory:0.5,decay:0.02,rate:0.0007};
+  send({type:"init",config:{...config},module,corpus:book});
+  send({type:"train",sample});
+  send({type:"pause"});
+  send({type:"train",sample,tuning});
+  send({type:"pause"});
+  const batch=id===0?8:1;
+  const reports=messages.filter(m=>m.type==="stats");
+  assert.deepEqual(reports.map(m=>m.processed),[batch*4,batch*12]);
+  assert.equal(reports[1].steps,2*batch);
+  write(book);
+  assert.ok(init(id,16,2,4,42,0,true,0));
+  assert.equal(wasm.train(batch,0.003,0.05),1);
+  assert.equal(wasm.tune(8,0,2.2,0.5,0.02),1);
+  assert.equal(wasm.train(batch,0.0007,0.05),1);
+  assert.deepEqual(reports[1].totals,read(5));
+  // The Transformer batch has one step, so the new rate first affects
+  // predictions in the following batch.
+  send({type:"train",sample});
+  send({type:"pause"});
+  assert.equal(wasm.train(batch,0.0007,0.05),1);
+  assert.deepEqual(messages.filter(m=>m.type==="stats").at(-1).totals,read(5));
+}
+console.log("Embedded WASM passed layouts, training, pause and resume, corpus changes, retries and generation for all three models.");

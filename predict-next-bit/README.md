@@ -21,7 +21,7 @@ You can also open [index.html](index.html) directly in a modern browser. It incl
 1. Start with **Frankenstein** or choose **Use Shakespeare** on localhost. When opening the HTML directly, pick [shakespeare.txt](train/shakespeare.txt) using the file picker. You can also drop your own files. Multiple files form a single byte stream.
 2. Select the architectures to compare. Expand their **Model settings** to tune them independently, or click **Train all** to start with the defaults. Each card reports steps and bytes processed.
 3. Watch **Generated text**. Live samples reuse a fixed sampling seed so you can see the effect of training. **Generate** changes that seed. Lower the temperature to favor more likely bits. Zero always picks the more likely bit.
-4. **Pause** retains the weights. **Resume** continues training. **Reset** discards the weights and unlocks the settings. Try enabling **Count** and rerun with the same seed and prompt.
+4. Click **Pause**, expand a model under **Model settings** and adjust the learning rate. **Resume** applies edits on the next training update. **Reset** discards learned weights and unlocks all settings.
 
 Bit accuracy and loss cover the most recent training interval. Loss is measured in nats per directly predicted bit. Lower mean absolute error (MAE) means more accurate count predictions. These are training metrics. A high bit accuracy can still produce garbled text.
 
@@ -73,6 +73,19 @@ While training or paused, click **Training text**, drop files onto the page, or 
 
 Training continues on the current text while the new one loads. Each model finishes its current batch and starts a fresh reporting interval when it switches. Weights, optimizer state, step counts, total bytes processed and accuracy history carry over. A paused model waits for **Resume**. Use **Reset** to start with fresh weights on the selected text.
 
+## Pause and adjust training
+
+**Pause** waits for each model to finish its current work. When **Resume** appears, the available fields become editable. The model keeps its weights, optimizer state, random sequences, counters and accuracy history. Generating while paused uses the current model. Training edits take effect on **Resume**.
+
+| While paused | What you can change |
+| --- | --- |
+| All models | Learning rate and chunk size in bytes. Use **Copy learning rate to selected** to set just the rate across models. |
+| Forward-Forward | Goodness threshold and memory α |
+| Both Transformers | Weight decay |
+| Retry enabled | Random retry chance for all selected models |
+
+A new chunk size changes the training excerpt length and the amount of prompt used for generation. The Transformers also resize their attention window. The byte counter keeps the actual total across all chunk sizes. Changing the architecture, width, depth, heads, seed or output layout requires **Reset**. Training text and noise controls remain available while running.
+
 ## Model settings
 
 Each architecture has its own width (32), layers or loops (2), chunk size (16 bytes), seed (42) and learning rate (0.003). **Reset** keeps your settings and discards the learned weights.
@@ -87,15 +100,19 @@ Forward-Forward supports **1–16 layers**. Transformer supports 1–6 layers an
 
 Use the same seed and chunk size for matching training excerpts at each step. The seed also controls model initialization, noise, shuffled position labels and sampling. When seeds differ and shuffling is on, **Output positions** shows a row for each model. The corpus, extra predictions, noise controls and generation controls stay shared.
 
-## Input noise
+## Temperature and feedback noise
+
+**Temperature** controls the choice of each direct bit. At zero, the model always takes the more likely bit. Higher temperatures make less likely bits easier to sample. **Feedback noise** acts after that choice. For example, the model might write a 1, then receive a 0 in its history when it makes its next prediction. The written 1 stays in the output.
+
+To explore sampling alone, leave **During generation** at 0% and vary temperature. To explore recovery from errors, set temperature to 0 and increase generation noise.
 
 Both sliders run from 0% to 100% and take effect without a reset. Each bit gets one chance to be replaced by an independent random 0 or 1 as it enters the model’s history. The replacement can match the original. At 5% noise, about 2.5% of the bits actually change. In float mode, each selected value is replaced by the corresponding target for an independent random byte.
 
-- **Training** defaults to **5%**. The model learns from a noisy history while the original text supplies every target, including counts and transitions.
+- **During training** defaults to **5%**. The model learns from a noisy history while the original text supplies every target, including counts and transitions.
 - **Shuffle 1%, 2%, 4%, 8%, 16%** uses one rate per training update. Every five updates, the model draws a new random order of all five rates. The average is **6.2%**. Models with the same seed use the same order. Uncheck to return to the slider value. Rechecking resumes the cycle.
-- **Generation** defaults to **0%**. Only the copy of the value fed back into the model can change. The prompt and bytes already generated stay intact.
+- **During generation** defaults to **0%**. Only the copy of the value fed back into the model can change. The prompt and bytes already generated stay intact.
 
-To compare continuations, leave **Live samples** on, pause training, and adjust **Generation**. The weights and sampling seed stay fixed. Return the slider to zero to reproduce the clean sample. To compare training rates from scratch, reset between runs and keep the seed, training data and step count the same.
+To compare continuations, leave **Live samples** on, pause training, and adjust **During generation**. The weights and sampling seed stay fixed. Return the slider to zero to reproduce the clean sample. To compare training rates from scratch, reset between runs and keep the seed, training data and step count the same.
 
 ## How predictions work
 

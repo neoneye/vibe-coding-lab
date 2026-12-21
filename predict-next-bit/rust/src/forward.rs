@@ -67,6 +67,12 @@ impl Forward {
             memory_rate: config.memory_rate,
         }
     }
+
+    pub fn tune(&mut self, threshold: f32, memory_rate: f32) {
+        self.theta = threshold;
+        self.memory_rate = memory_rate;
+    }
+
     pub fn memory(&self) -> Vec<f32> {
         vec![0.; self.carry * self.layers.len()]
     }

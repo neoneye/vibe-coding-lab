@@ -133,13 +133,12 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(c: Config, corpus: Vec<u8>) -> Result<Self, &'static str> {
+    fn validate(c: Config) -> Result<(), &'static str> {
         let max_depth = match c.arch {
             Architecture::Forward => 16,
             Architecture::Transformer | Architecture::Looped => 6,
         };
-        if corpus.is_empty()
-            || !(8..=96).contains(&c.width)
+        if !(8..=96).contains(&c.width)
             || !c.width.is_multiple_of(4)
             || !(1..=max_depth).contains(&c.depth)
             || !(1..=32).contains(&c.bytes)
@@ -159,6 +158,46 @@ impl Session {
         {
             return Err("Each head needs an even width. Weight decay must be between 0 and 1.");
         }
+        Ok(())
+    }
+
+    /// Apply only settings that preserve the model's parameter layout.
+    /// No optimizer moments, weights or random streams are restarted.
+    pub fn tune(
+        &mut self,
+        bytes: usize,
+        explore: f32,
+        threshold: f32,
+        memory_rate: f32,
+        weight_decay: f32,
+    ) -> Result<(), &'static str> {
+        let c = Config {
+            bytes,
+            explore,
+            threshold,
+            memory_rate,
+            weight_decay,
+            ..self.config
+        };
+        Self::validate(c)?;
+        match &mut self.model {
+            Model::Forward(m) => m.tune(threshold, memory_rate),
+            Model::Attention(m) => {
+                self.optimizer.weight_decay = weight_decay;
+                if c.bytes != self.config.bytes {
+                    m.resize_context(&self.layout, &c);
+                }
+            }
+        }
+        self.config = c;
+        Ok(())
+    }
+
+    pub fn new(c: Config, corpus: Vec<u8>) -> Result<Self, &'static str> {
+        if corpus.is_empty() {
+            return Err("Supply training data.");
+        }
+        Self::validate(c)?;
         let layout = Layout::new(c.flags, c.shuffle, c.seed);
         let mut rng = Rng::new(c.seed);
         let mut model = match c.arch {
