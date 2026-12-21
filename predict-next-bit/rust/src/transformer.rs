@@ -242,20 +242,60 @@ impl Transformer {
         z
     }
 
+    fn append_inputs(inputs: &mut Vec<Input>, layout: &Layout, h: History, i: usize) {
+        inputs.push(Input::new(layout, h, i));
+        if layout.retry && i >= layout.aux {
+            inputs.push(Input::new(layout, h, layout.tasks.len()));
+        }
+    }
+
     fn inputs(layout: &Layout, bytes: &[u8], noise: &mut FeedbackNoise) -> Vec<Input> {
         let mut inputs = Vec::new();
         let mut h = History::default();
         for &byte in bytes {
             for &i in &layout.order {
                 let task = layout.tasks[i];
-                inputs.push(Input::new(layout, h, i));
-                if layout.retry && i >= layout.aux {
-                    inputs.push(Input::new(layout, h, layout.tasks.len()));
-                }
-                h.teach(layout, byte, task, noise);
+                Self::append_inputs(&mut inputs, layout, h, i);
+                h.feed(layout, byte, task, task.target(byte), noise);
             }
         }
         inputs
+    }
+
+    // With predicted feedback each input depends on the preceding result.
+    // Decode once in execution order, including training Retry decisions.
+    // Replay the saved inputs as a batch for backpropagation, treating the
+    // feedback scalars as constants. Targets and stats are counted once.
+    fn predicted_inputs(
+        &self,
+        layout: &Layout,
+        bytes: &[u8],
+        noise: &mut FeedbackNoise,
+        t: &mut Training<'_>,
+    ) -> (Vec<Input>, Vec<f32>) {
+        let mut caches = self.caches();
+        let mut h = History::default();
+        let mut inputs = Vec::with_capacity(self.mask.len());
+        let mut grad = vec![0.; self.mask.len() * self.outputs];
+        let mut row = Vec::with_capacity(2 * self.outputs);
+        for &byte in bytes {
+            t.byte(layout, byte, |t, i, hints| {
+                let start = inputs.len();
+                Self::append_inputs(&mut inputs, layout, h, i);
+                row.clear();
+                for &input in &inputs[start..] {
+                    row.extend(self.incremental(input, &mut caches));
+                }
+                let offset = start * self.outputs;
+                let d = &mut grad[offset..offset + row.len()];
+                let z = self.decode(layout, i, &row, hints, Some((t, d)));
+                let task = layout.tasks[i];
+                let value = t.feedback.value(task, t.target, z);
+                h.feed(layout, byte, task, value, noise);
+                z
+            });
+        }
+        (inputs, grad)
     }
 
     pub fn train(
@@ -265,8 +305,26 @@ impl Transformer {
         noise: &mut FeedbackNoise,
         t: &mut Training<'_>,
     ) {
-        let (mut tape, out) = self.batch(&Self::inputs(layout, bytes, noise));
-        let rows = tape.val(out);
+        let (mut tape, out, grad) = if t.feedback == BitFeedback::Original {
+            let (tape, out) = self.batch(&Self::inputs(layout, bytes, noise));
+            let grad = self.batch_grad(layout, bytes, t, tape.val(out));
+            (tape, out, grad)
+        } else {
+            let (inputs, grad) = self.predicted_inputs(layout, bytes, noise, t);
+            let (tape, out) = self.batch(&inputs);
+            (tape, out, grad)
+        };
+        tape.backward_with_grad(out, grad);
+        pull_grads(self, &tape);
+    }
+
+    fn batch_grad(
+        &self,
+        layout: &Layout,
+        bytes: &[u8],
+        t: &mut Training<'_>,
+        rows: &[f32],
+    ) -> Vec<f32> {
         let mut grad = vec![0.; rows.len()];
         let mut offset = 0;
         for &byte in bytes {
@@ -288,8 +346,7 @@ impl Transformer {
                 z
             });
         }
-        tape.backward_with_grad(out, grad);
-        pull_grads(self, &tape);
+        grad
     }
 }
 

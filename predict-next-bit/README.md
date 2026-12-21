@@ -116,10 +116,24 @@ Enable **Float stream** under **Prediction mode** for any of the three architect
 
 For example, use the default split groups, enable T1–T4, both ones bounds and Retry, then shuffle with seed 42. The first four targets for `A` are Count 4–5 (0), T3 (0.5), T4 (0.5) and Bit 0 (1). When predicting T4 the model has already seen the first two values. The last value of one byte enters history before the first prediction of the next byte.
 
-* Training and prompt warm-up encode each source byte as normalized values in that order. Training can corrupt the history using the noise controls. Each prediction is made before its target enters history.
-* Generation feeds back the model’s continuous estimates and sampled 0/1 bits. Split mode reconstructs the missing bits after the full set of predictions. Those inferred bits never become additional inputs.
+* Prompt warm-up uses the source values in execution order. By default, training feeds back each true value after the prediction.
+* By default, generation feeds back the model’s continuous estimates and sampled 0/1 bits. Split mode reconstructs the missing bits after the full set of predictions. Those inferred bits never become additional inputs.
 * Forward-Forward uses a rolling window of one byte’s worth of values and updates recurrent memory after every item. The Transformers project the previous scalar into a learned vector and add the current position embedding. Both center values using `2x − 1`.
 * Training accuracy can benefit from earlier correct counts in the same byte. Use the held-out comparison below to judge what happens when the model supplies all its own values.
+
+### Bit feedback
+
+With **Float stream** enabled, open **Generated text → Bit feedback**. The two menus change what the next step receives, even during a run. They apply to all eight direct bits in **8 bits** and the four direct bits in **4 counts + 4 bits**. Counts, bounds, inferred bits and prompt warm-up keep their usual behavior.
+
+| Choice | During training | During generation |
+| --- | --- | --- |
+| Default | True bit from the text | Sampled bit written to the output |
+| Raw float | Predicted probability of 1 | Predicted probability of 1 |
+| Rounded 0/1 | 1 if the probability is at least 0.5, otherwise 0 | Same threshold |
+
+For example, after Retry the model might predict 0.73 and temperature sampling might write 0. The next step receives 0 with **Sampled bit**, 0.73 with **Raw float** or 1 with **Rounded 0/1**. The probability is taken before temperature. Feedback noise applies last. Set both noise sliders to zero and turn off noise shuffling to isolate the effect.
+
+Training always scores against the true targets. With predicted feedback, each Transformer makes a sequential pass to collect the inputs, then replays them for the gradient update. Feedback values are held constant during that update. This costs extra training time. Forward-Forward already predicts sequentially.
 
 ## Saved settings
 

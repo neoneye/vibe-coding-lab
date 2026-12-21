@@ -9,7 +9,7 @@ use ncm::{
     rng::Rng,
 };
 use stream::{sigmoid, FeedbackNoise, History, NoiseCycle};
-pub use stream::{Layout, Stats, Task, FLOAT_STREAM};
+pub use stream::{BitFeedback, Layout, Stats, Task, FLOAT_STREAM};
 use transformer::Transformer;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,6 +33,8 @@ pub struct Config {
     pub flags: u32,
     pub shuffle: bool,
     pub explore: f32,
+    pub training_feedback: BitFeedback,
+    pub generation_feedback: BitFeedback,
     pub training_noise: f32,
     pub cycle_noise: bool,
     pub generation_noise: f32,
@@ -53,6 +55,8 @@ impl Default for Config {
             flags: 0,
             shuffle: true,
             explore: 0.1,
+            training_feedback: BitFeedback::Original,
+            generation_feedback: BitFeedback::Original,
             training_noise: 0.05,
             cycle_noise: false,
             generation_noise: 0.,
@@ -62,6 +66,7 @@ impl Default for Config {
 
 struct Training<'a> {
     stats: &'a mut Stats,
+    feedback: BitFeedback,
     target: f32,
     scale: f32,
     rng: &'a mut Rng,
@@ -247,6 +252,11 @@ impl Session {
         let layout = &self.layout;
         let mut t = Training {
             stats,
+            feedback: if layout.float_stream {
+                c.training_feedback
+            } else {
+                BitFeedback::Original
+            },
             target: 0.,
             scale: 1. / (c.bytes * layout.tasks.len()) as f32,
             rng: &mut self.retry_rng,
@@ -261,7 +271,9 @@ impl Session {
                 for &byte in &chunk {
                     t.byte(layout, byte, |t, i, hints| {
                         let z = m.step(layout, h, &mut memory, i, hints, Some(t));
-                        h.teach(layout, byte, layout.tasks[i], &mut self.noise);
+                        let task = layout.tasks[i];
+                        let value = t.feedback.value(task, t.target, z);
+                        h.feed(layout, byte, task, value, &mut self.noise);
                         z
                     });
                 }
@@ -317,7 +329,13 @@ impl Session {
                         _ => sigmoid(z),
                     };
                     values[i] = v;
-                    h.push_float(feedback(b, task, v));
+                    // Keep the sampled bit for split reconstruction, even with soft feedback.
+                    let history = if b < prompt.len() {
+                        v
+                    } else {
+                        self.config.generation_feedback.value(task, v, z)
+                    };
+                    h.push_float(feedback(b, task, history));
                 } else if let Task::Bit(k) = task {
                     let bit = choose(b, k, z);
                     assert!(bit <= 1, "feedback must be a bit");
@@ -630,6 +648,84 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn predicted_bit_feedback_matches_sequential_inference_and_keeps_true_targets() {
+        for arch in ALL {
+            for mode in [BitFeedback::Probability, BitFeedback::Rounded] {
+                let text = b"ABC";
+                let config = Config {
+                    arch,
+                    bytes: text.len(),
+                    flags: FLOAT_STREAM | 128, // shuffled bits and Retry
+                    training_noise: 0.,
+                    explore: 0.,
+                    training_feedback: mode,
+                    generation_feedback: mode,
+                    ..Config::default()
+                };
+                let mut model = Session::new(config, text.to_vec()).unwrap();
+                let mut predictions = vec![];
+                let mut observed = vec![];
+                // Deliberately write the less likely bit to distinguish it from feedback.
+                model.stream_with_feedback(
+                    text.len(),
+                    &[],
+                    |b, k, z| {
+                        predictions.push((b, k, z));
+                        (z < 0.) as u8
+                    },
+                    |_, _, v| {
+                        observed.push(v);
+                        v
+                    },
+                );
+                let mut expected = Stats::default();
+                for (&(b, k, z), &v) in predictions.iter().zip(&observed) {
+                    let p = sigmoid(z);
+                    assert_eq!(
+                        v,
+                        if mode == BitFeedback::Probability {
+                            p
+                        } else {
+                            p.round()
+                        }
+                    );
+                    expected.record(&model.layout, k as usize, z, text[b], &[]);
+                }
+                let mut stats = Stats::default();
+                model.train(0.003, &mut stats).unwrap();
+                assert_eq!(stats.bits, 8 * text.len());
+                assert_eq!(stats.correct, expected.correct);
+                assert!((stats.loss - expected.loss).abs() < 1e-5);
+            }
+        }
+    }
+
+    #[test]
+    fn bit_feedback_preserves_prompt_and_auxiliary_values() {
+        for mode in [BitFeedback::Probability, BitFeedback::Rounded] {
+            let config = Config {
+                flags: FLOAT_STREAM | 255,
+                generation_feedback: mode,
+                ..Config::default()
+            };
+            let mut model = Session::new(config, vec![b'A']).unwrap();
+            model.stream_with_feedback(
+                2,
+                b"A",
+                |_, k, _| (b'A' >> k) & 1,
+                |b, task, v| {
+                    if b == 0 {
+                        assert_eq!(v, task.target(b'A'));
+                    } else if !matches!(task, Task::Bit(_)) {
+                        assert!(v > 0. && v < 1.);
+                    }
+                    v
+                },
+            );
         }
     }
 

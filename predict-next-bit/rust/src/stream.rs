@@ -270,6 +270,28 @@ impl FeedbackNoise {
     }
 }
 
+/// History only. Targets, written bits and auxiliary values stay independent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BitFeedback {
+    /// True bit during training, sampled bit during generation.
+    Original,
+    Probability,
+    Rounded,
+}
+
+impl BitFeedback {
+    pub(crate) fn value(self, task: Task, original: f32, logit: f32) -> f32 {
+        if !matches!(task, Task::Bit(_)) {
+            return original;
+        }
+        match self {
+            Self::Original => original,
+            Self::Probability => sigmoid(logit),
+            Self::Rounded => sigmoid(logit).round(),
+        }
+    }
+}
+
 #[derive(Default, Clone, Copy, Debug, PartialEq)]
 pub struct History {
     /// Most recent scalar first. Centered so empty history contributes zero.
@@ -284,9 +306,16 @@ impl History {
         self.floats[0] = 2. * value - 1.;
     }
 
-    pub fn teach(&mut self, layout: &Layout, byte: u8, task: Task, noise: &mut FeedbackNoise) {
+    pub fn feed(
+        &mut self,
+        layout: &Layout,
+        byte: u8,
+        task: Task,
+        value: f32,
+        noise: &mut FeedbackNoise,
+    ) {
         if layout.float_stream {
-            self.push_float(noise.scalar(task, task.target(byte)));
+            self.push_float(noise.scalar(task, value));
         } else if let Task::Bit(k) = task {
             self.observe(layout, byte, k, noise);
         }

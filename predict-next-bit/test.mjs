@@ -273,6 +273,37 @@ for(const id of [0,1,2]){
   assert.equal(wasm.train(batch,0.0007,0.05),1);
   assert.deepEqual(messages.filter(m=>m.type==="stats").at(-1).totals,read(5));
 }
+// Live feedback controls reach the worker independently of temperature and noise.
+for (const id of [0,1,2]) {
+  const flags=floats|0x81; // T1 and Retry
+  const config={id,width:16,depth:2,bytes:4,seed:42,flags,shuffle:true,random:1,
+    threshold:2.5,memory:0.3,heads:2,decay:0.01,rate:0.003,aux:1,boundCount:0,split:false};
+  const sample={trainNoise:0,cycleNoise:false,live:false,genNoise:0,prompt:"A",length:32,temp:0.8,seed:42};
+  const messages=[];
+  let now=0;
+  const worker={TextEncoder,TextDecoder,postMessage:data=>messages.push(structuredClone(data)),performance:{now:()=>now+=100},
+    setTimeout:()=>0,clearTimeout:()=>{},onmessage:null};
+  runInNewContext(workerCode,worker);
+  const send=data=>worker.onmessage({data});
+  send({type:"init",config,module,corpus:book});
+  write(book);
+  assert.ok(init(id,16,2,4,42,flags,true,1));
+  for (const trainFeedback of [1,2,0]) {
+    send({type:"train",sample:{...sample,trainFeedback}});
+    send({type:"pause"});
+    const batch=id===0?8:1;
+    assert.equal(wasm.train(batch,config.rate,0,false,trainFeedback),1);
+    const totals=messages.filter(m=>m.type==="stats").at(-1).totals;
+    assert.deepEqual(totals,read(9));
+    assert.equal(totals[3],3*8*4*batch); // each forced retry counted once
+    for (const genFeedback of [1,2,0]) {
+      send({type:"generate",sample:{...sample,genFeedback}});
+      write(Buffer.from(sample.prompt));
+      const ptr=wasm.sample(sample.length,sample.temp,sample.seed,0,genFeedback);
+      assert.equal(messages.at(-1).text,new TextDecoder().decode(new Uint8Array(wasm.memory.buffer,ptr,sample.length)));
+    }
+  }
+}
 console.log("Embedded WASM passed layouts, training, pause and resume, corpus changes, retries and generation for all three models.");
 
 // Run the page's actual arithmetic on uneven reporting intervals.

@@ -136,8 +136,16 @@ pub extern "C" fn report() -> *const f32 {
     STATE.with_borrow(|s| s.report.as_ptr())
 }
 
+fn bit_feedback(mode: u32) -> BitFeedback {
+    match mode {
+        1 => BitFeedback::Probability,
+        2 => BitFeedback::Rounded,
+        _ => BitFeedback::Original,
+    }
+}
+
 #[no_mangle]
-pub extern "C" fn train(steps: usize, lr: f32, noise: f32, cycle: bool) -> bool {
+pub extern "C" fn train(steps: usize, lr: f32, noise: f32, cycle: bool, feedback: u32) -> bool {
     STATE.with_borrow_mut(|s| {
         let Some(net) = &mut s.session else {
             return false;
@@ -145,6 +153,7 @@ pub extern "C" fn train(steps: usize, lr: f32, noise: f32, cycle: bool) -> bool 
         if !(0.0..=1.0).contains(&noise) {
             return false;
         }
+        net.config.training_feedback = bit_feedback(feedback);
         net.config.training_noise = noise;
         net.config.cycle_noise = cycle;
         let mut stats = Stats::default();
@@ -185,7 +194,7 @@ pub extern "C" fn train(steps: usize, lr: f32, noise: f32, cycle: bool) -> bool 
 }
 
 #[no_mangle]
-pub extern "C" fn sample(len: usize, temp: f32, seed: u32, noise: f32) -> *const u8 {
+pub extern "C" fn sample(len: usize, temp: f32, seed: u32, noise: f32, feedback: u32) -> *const u8 {
     STATE.with_borrow_mut(|s| {
         let Some(net) = &mut s.session else {
             return std::ptr::null();
@@ -193,6 +202,7 @@ pub extern "C" fn sample(len: usize, temp: f32, seed: u32, noise: f32) -> *const
         if !(0.0..=1.0).contains(&noise) {
             return std::ptr::null();
         }
+        net.config.generation_feedback = bit_feedback(feedback);
         net.config.generation_noise = noise;
         s.sample = net.generate(&s.input, len, temp, seed as u64);
         s.sample.as_ptr()
