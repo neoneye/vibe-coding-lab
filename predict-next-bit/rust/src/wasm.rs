@@ -30,6 +30,10 @@ pub extern "C" fn init(
     flags: u32,
     shuffle: bool,
     explore: f32,
+    threshold: f32,
+    memory_rate: f32,
+    heads: usize,
+    weight_decay: f32,
 ) -> usize {
     STATE.with_borrow_mut(|s| {
         let arch = match arch {
@@ -47,6 +51,10 @@ pub extern "C" fn init(
             flags,
             shuffle,
             explore,
+            threshold,
+            memory_rate,
+            heads,
+            weight_decay,
             ..Config::default()
         };
         let Ok(net) = Session::new(c, std::mem::take(&mut s.input)) else {

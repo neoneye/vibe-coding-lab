@@ -25,6 +25,10 @@ pub struct Config {
     pub width: usize,
     pub depth: usize,
     pub bytes: usize,
+    pub threshold: f32,
+    pub memory_rate: f32,
+    pub heads: usize,
+    pub weight_decay: f32,
     pub seed: u64,
     pub flags: u32,
     pub shuffle: bool,
@@ -41,6 +45,10 @@ impl Default for Config {
             width: 32,
             depth: 2,
             bytes: 16,
+            threshold: 2.5,
+            memory_rate: 0.3,
+            heads: 2,
+            weight_decay: 0.01,
             seed: 42,
             flags: 0,
             shuffle: true,
@@ -110,23 +118,24 @@ impl Session {
         {
             return Err("Check training data, dimensions, retry rate or noise rate.");
         }
+        if c.arch == Architecture::Forward {
+            if !(0.001..=100.).contains(&c.threshold) || !(0.0..=1.0).contains(&c.memory_rate) {
+                return Err("Check the goodness threshold and memory rate.");
+            }
+        } else if !(1..=c.width / 2).contains(&c.heads)
+            || !c.width.is_multiple_of(2 * c.heads)
+            || !(0.0..=1.0).contains(&c.weight_decay)
+        {
+            return Err("Each head needs an even width. Weight decay must be between 0 and 1.");
+        }
         let layout = Layout::new(c.flags, c.shuffle, c.seed);
         let mut rng = Rng::new(c.seed);
         let mut model = match c.arch {
-            Architecture::Forward => {
-                Model::Forward(Forward::new(&layout, c.width, c.depth, &mut rng))
-            }
-            _ => Model::Attention(Box::new(Transformer::new(
-                &layout,
-                c.width,
-                c.depth,
-                c.bytes,
-                c.arch == Architecture::Looped,
-                &mut rng,
-            ))),
+            Architecture::Forward => Model::Forward(Forward::new(&layout, &c, &mut rng)),
+            _ => Model::Attention(Box::new(Transformer::new(&layout, &c, &mut rng))),
         };
         let params = count(model.params());
-        let mut optimizer = AdamW::new(0.01);
+        let mut optimizer = AdamW::new(c.weight_decay);
         if c.arch == Architecture::Forward {
             optimizer.beta2 = 0.999;
             optimizer.weight_decay = 0.;

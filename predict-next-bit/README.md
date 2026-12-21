@@ -19,11 +19,23 @@ You can also open [index.html](index.html) directly in a modern browser. It incl
 ## First run
 
 1. Start with **Frankenstein** or choose **Use Shakespeare** on localhost. When opening the HTML directly, pick [shakespeare.txt](train/shakespeare.txt) using the file picker. You can also drop your own files. Multiple files form a single byte stream.
-2. Select the architectures to compare. Click **Train all** to start all three. Each worker uses the same seed and draws the same sequence of random chunks. The models run at different speeds, so compare step counts to see how much text each has processed.
+2. Select the architectures to compare. Expand their **Model settings** to tune them independently, or click **Train all** to start with the defaults. Each card reports steps and bytes processed.
 3. Watch **Generated text**. Live samples reuse a fixed sampling seed so you can see the effect of training. **Generate** changes that seed. Lower the temperature to favor more likely bits. Zero always picks the more likely bit.
 4. **Pause** retains the weights. **Resume** continues training. **Reset** discards the weights and unlocks the settings. Try enabling **Count** and rerun with the same seed and prompt.
 
 Bit accuracy and loss cover the most recent training interval. Loss is measured in nats per bit. Lower mean absolute error (MAE) means more accurate auxiliary predictions. These are training metrics. A high bit accuracy can still produce garbled text.
+
+## Model settings
+
+Each architecture has its own width (32), layers or loops (2), chunk size (16 bytes), seed (42) and learning rate (0.003). **Copy shared fields to selected** copies these five values from the expanded model to the other selected models. **Reset** keeps your settings and discards the learned weights.
+
+| Model | Additional settings | What they control |
+| --- | --- | --- |
+| Forward-Forward | Threshold θ (2.5), Memory α (0.3) | Each layer compares its goodness with θ. After each bit, α sets the fraction of memory replaced with current activity. Zero disables this memory, and one replaces it entirely. |
+| Transformer | Heads (2), Weight decay (0.01) | Attention splits the width among heads. Each layer has separate weights. AdamW shrinks weights during training, with zero disabling decay. |
+| Looped Transformer | Heads (2), Weight decay (0.01) | The same controls apply to a single block that runs once per loop with shared weights. |
+
+Use the same seed and chunk size for matching training excerpts at each step. The seed also controls model initialization, noise, shuffled position labels and sampling. When seeds differ and shuffling is on, **Output positions** shows a row for each model. The corpus, extra predictions, noise controls and generation controls stay shared.
 
 ## Input noise
 
@@ -39,8 +51,8 @@ To compare continuations, leave **Live samples** on, pause training, and adjust 
 
 Each byte consists of eight binary decisions, least significant bit first. The source for feedback is the actual bit during training and the sampled bit during generation. The noise setting applies before that bit enters history. Both paths use the partial byte as an input lookup. Samples are unrestricted bytes, so invalid UTF-8 is possible.
 
-* Forward-Forward uses a rolling eight-bit lookup, position input, partial byte, and leaky recurrent activations. ReLU layers train locally on squared activation norms with a goodness threshold of 2.5. The summed goodness margins give the bit logit. This bit-stream adaptation uses Adam.
-* The causal Transformer uses the preceding bit, position and partial byte embeddings, rotary attention, two heads, pre-normalization, GELU and AdamW. The looped variant applies the same block at each depth. Both keep independent key/value caches per depth and use the same chunk length for the attention window.
+* Forward-Forward uses a rolling eight-bit lookup, position input, partial byte, and leaky recurrent activations. ReLU layers train locally on squared activation norms. The summed goodness margins give the bit logit. This bit-stream adaptation uses Adam.
+* The causal Transformer uses the preceding bit, position and partial byte embeddings, rotary attention, pre-normalization, GELU and AdamW. Both Transformer variants keep independent key/value caches per depth and use their own chunk length for the attention window.
 
 ## Optional predictions
 

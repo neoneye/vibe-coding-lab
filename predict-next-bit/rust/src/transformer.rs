@@ -1,6 +1,6 @@
 //! Causal decoder. The looped variant reuses one block's parameters at
 //! every depth, with a distinct KV cache for each application.
-use super::{stream::*, Training};
+use super::{stream::*, Architecture, Config, Training};
 use ncm::{
     block::{incremental::Cache, Block},
     ops::{layernorm_fwd, linear_fwd, Rope, Seg},
@@ -59,14 +59,9 @@ impl Input {
 }
 
 impl Transformer {
-    pub fn new(
-        layout: &Layout,
-        width: usize,
-        depth: usize,
-        bytes: usize,
-        looped: bool,
-        rng: &mut Rng,
-    ) -> Self {
+    pub fn new(layout: &Layout, config: &Config, rng: &mut Rng) -> Self {
+        let (width, depth, bytes) = (config.width, config.depth, config.bytes);
+        let looped = config.arch == Architecture::Looped;
         let steps = bytes * (layout.tasks.len() + 8 * layout.retry as usize);
         let mask = Rc::new(
             (0..steps)
@@ -79,7 +74,7 @@ impl Transformer {
         );
         let rope = Rc::new(Rope::new(
             &(0..steps).collect::<Vec<_>>(),
-            width / 2,
+            width / config.heads,
             10000.,
         ));
         let outputs = (1 + layout.aux).max(if layout.retry { LIMIT * 2 } else { 1 });
@@ -96,7 +91,7 @@ impl Transformer {
             gain: Param::ones(width),
             head: table(outputs),
             blocks: (0..if looped { 1 } else { depth })
-                .map(|_| Block::new(width, 2, depth, rng))
+                .map(|_| Block::new(width, config.heads, depth, rng))
                 .collect(),
         }
     }
@@ -278,9 +273,22 @@ mod tests {
     #[test]
     fn causal_batch_matches_cached_inference_including_retry_positions() {
         for looped in [false, true] {
-            for flags in [0, 255] {
+            for (flags, heads) in [(0, 1), (255, 2), (255, 4), (0, 8)] {
                 let layout = Layout::new(flags, true, 11);
-                let m = Transformer::new(&layout, 16, 3, 3, looped, &mut Rng::new(1));
+                let config = Config {
+                    arch: if looped {
+                        Architecture::Looped
+                    } else {
+                        Architecture::Transformer
+                    },
+                    width: 16,
+                    depth: 3,
+                    bytes: 3,
+                    heads,
+                    ..Config::default()
+                };
+                let m = Transformer::new(&layout, &config, &mut Rng::new(1));
+                assert_eq!(m.blocks[0].heads, heads);
                 assert_eq!(m.blocks.len(), if looped { 1 } else { 3 });
                 let mut clean = FeedbackNoise::new(1, 0.);
                 let inputs = Transformer::inputs(&layout, b"one", &mut clean);

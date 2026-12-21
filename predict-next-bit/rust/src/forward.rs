@@ -17,6 +17,7 @@ pub struct Forward {
     width: usize,
     carry: usize,
     theta: f32,
+    memory_rate: f32,
 }
 
 impl Params for Forward {
@@ -36,7 +37,8 @@ struct Pass {
 }
 
 impl Forward {
-    pub fn new(layout: &Layout, width: usize, depth: usize, rng: &mut Rng) -> Self {
+    pub fn new(layout: &Layout, config: &super::Config, rng: &mut Rng) -> Self {
+        let (width, depth) = (config.width, config.depth);
         let carry = width / 4;
         let mut inputs = 256
             + 128
@@ -44,7 +46,7 @@ impl Forward {
             + layout.aux
             + 2 * layout.retry as usize
             + carry * depth;
-        let theta = 2.5;
+        let theta = config.threshold;
         let mut layers = Vec::new();
         for l in 0..depth {
             // Expected squared ReLU norm near theta for three active
@@ -61,6 +63,7 @@ impl Forward {
             width,
             carry,
             theta,
+            memory_rate: config.memory_rate,
         }
     }
     pub fn memory(&self) -> Vec<f32> {
@@ -191,7 +194,7 @@ impl Forward {
         if pos >= layout.aux {
             for (dst, a) in memory.chunks_mut(self.carry).zip(&pass.acts) {
                 for (s, &v) in dst.iter_mut().zip(a) {
-                    *s = 0.7 * *s + 0.3 * v;
+                    *s = (1. - self.memory_rate) * *s + self.memory_rate * v;
                 }
             }
         }

@@ -14,6 +14,7 @@ const write = bytes => {
   new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
 };
 const read = n => Array.from(new Float32Array(wasm.memory.buffer, wasm.report(), n));
+const init = (...args) => wasm.init(...args,2.5,0.3,2,0.01);
 
 for (let flags = 0; flags < 256; flags++) {
   const n = 8 + flags.toString(2).split("1").length - 1;
@@ -27,7 +28,7 @@ for (let flags = 0; flags < 256; flags++) {
 const weights = [];
 for (const arch of [0,1,2]) {
   write(book);
-  weights.push(wasm.init(arch,32,2,8,42,255,true,1));
+  weights.push(init(arch,32,2,8,42,255,true,1));
   assert.ok(weights[arch] > 0);
   assert.equal(wasm.train(8,0.003,0.05),1);
   const [bits,correct,loss,retries,random,...errors] = read(12);
@@ -53,7 +54,7 @@ for (const arch of [0,1,2]) {
   // Grouping updates into worker calls must not restart a shuffle.
   const run = (batches,rate,cycle) => {
     write(book);
-    assert.ok(wasm.init(arch,16,2,4,42,0,true,0.1));
+    assert.ok(init(arch,16,2,4,42,0,true,0.1));
     for (const n of batches) assert.equal(wasm.train(n,0.003,rate,cycle),1);
     return sample(0);
   };
@@ -61,11 +62,35 @@ for (const arch of [0,1,2]) {
   assert.deepEqual(run([3,5,8,4],1,true),shuffled);
   assert.notDeepEqual(run([20],1,false),shuffled);
   write(Buffer.from("Z"));
-  assert.ok(wasm.init(arch,16,2,4,42,0,true,0.1));
+  assert.ok(init(arch,16,2,4,42,0,true,0.1));
   assert.equal(wasm.train(120,0.005,0),1);
   write(Buffer.from("ZZ"));
   const ptr = wasm.sample(5,0,42,0);
   assert.equal(Buffer.from(wasm.memory.buffer,ptr,5).toString(),"ZZZZZ");
+  // Change one architecture-specific setting at a time with the same seed.
+  const lossFor = (threshold=2.5,memory=0.3,heads=2,decay=0.01) => {
+    write(book);
+    if(!wasm.init(arch,16,2,4,42,0,true,0,threshold,memory,heads,decay))return null;
+    assert.equal(wasm.train(5,0.003,0),1);
+    const loss=read(3)[2];
+    assert.ok(Number.isFinite(loss));
+    return loss;
+  };
+  const base=lossFor();
+  assert.ok(base>0);
+  const variants=arch===0 ? [[1.5],[2.5,0]] : [[2.5,0.3,4],[2.5,0.3,2,0.5]];
+  for(const options of variants){
+    const loss=lossFor(...options);
+    assert.ok(loss>0);
+    assert.notEqual(loss,base);
+  }
+  if(arch===0){
+    assert.equal(lossFor(0),null);
+    assert.equal(lossFor(2.5,1.1),null);
+  }else{
+    assert.equal(lossFor(2.5,0.3,3),null);
+    assert.equal(lossFor(2.5,0.3,2,-1),null);
+  }
 }
 assert.ok(weights[2]<weights[1]);
 console.log("Embedded WASM passed all position layouts, training, retries and generation for all three models.");
