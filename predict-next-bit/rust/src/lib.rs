@@ -1,3 +1,4 @@
+mod alphabet;
 mod forward;
 mod stream;
 mod transformer;
@@ -34,6 +35,7 @@ pub struct Config {
     pub shuffle: bool,
     pub explore: f32,
     pub training_feedback: BitFeedback,
+    pub predicted_counts: bool,
     pub generation_feedback: BitFeedback,
     pub training_noise: f32,
     pub cycle_noise: bool,
@@ -56,6 +58,7 @@ impl Default for Config {
             shuffle: true,
             explore: 0.1,
             training_feedback: BitFeedback::Original,
+            predicted_counts: false,
             generation_feedback: BitFeedback::Original,
             training_noise: 0.05,
             cycle_noise: false,
@@ -67,6 +70,7 @@ impl Default for Config {
 struct Training<'a> {
     stats: &'a mut Stats,
     feedback: BitFeedback,
+    predicted_counts: bool,
     target: f32,
     scale: f32,
     rng: &'a mut Rng,
@@ -74,6 +78,14 @@ struct Training<'a> {
 }
 
 impl Training<'_> {
+    fn feedback_value(&self, task: Task, z: f32) -> f32 {
+        if self.predicted_counts && !matches!(task, Task::Bit(_)) {
+            sigmoid(z)
+        } else {
+            self.feedback.value(task, self.target, z)
+        }
+    }
+
     /// A shuffled bit may precede the counts needed to infer its partner.
     /// Keep predictions in canonical slots and score only after the last item.
     fn byte(
@@ -132,6 +144,13 @@ impl Model {
     }
 }
 
+#[derive(Clone, Default)]
+struct Context {
+    h: History,
+    memory: Vec<f32>,
+    caches: Vec<ncm::block::incremental::Cache>,
+}
+
 pub struct Session {
     model: Model,
     optimizer: AdamW,
@@ -139,6 +158,7 @@ pub struct Session {
     pub params: usize,
     config: Config,
     corpus: Vec<u8>,
+    alphabet: Vec<u8>,
     chunks: Rng,
     retry_rng: Rng,
     noise: FeedbackNoise,
@@ -225,6 +245,7 @@ impl Session {
             layout,
             params,
             config: c,
+            alphabet: alphabet::contexts(&corpus),
             corpus,
             chunks: Rng::new(c.seed ^ 11),
             retry_rng: Rng::new(c.seed ^ 17),
@@ -252,6 +273,7 @@ impl Session {
         let layout = &self.layout;
         let mut t = Training {
             stats,
+            predicted_counts: layout.float_stream && layout.aux > 0 && c.predicted_counts,
             feedback: if layout.float_stream {
                 c.training_feedback
             } else {
@@ -272,7 +294,7 @@ impl Session {
                     t.byte(layout, byte, |t, i, hints| {
                         let z = m.step(layout, h, &mut memory, i, hints, Some(t));
                         let task = layout.tasks[i];
-                        let value = t.feedback.value(task, t.target, z);
+                        let value = t.feedback_value(task, z);
                         h.feed(layout, byte, task, value, &mut self.noise);
                         z
                     });
@@ -303,77 +325,108 @@ impl Session {
         mut choose: impl FnMut(usize, u8, f32) -> u8,
         mut feedback: impl FnMut(usize, Task, f32) -> f32,
     ) {
-        let mut h = History::default();
-        let mut memory = match &self.model {
-            Model::Forward(m) => m.memory(),
-            _ => vec![],
-        };
-        let mut caches = match &self.model {
-            Model::Attention(m) => m.caches(),
-            _ => vec![],
-        };
-        let layout = &self.layout;
+        let mut state = self.new_context();
         for b in 0..bytes {
-            let mut hints = Vec::with_capacity(layout.aux);
-            let mut values = [0.; stream::MAX_ITEMS];
-            for &i in &layout.order {
-                let task = layout.tasks[i];
-                let z = match &mut self.model {
-                    Model::Forward(m) => m.step(layout, h, &mut memory, i, &hints, None),
-                    Model::Attention(m) => m.step(layout, h, &mut caches, i, &hints),
+            self.advance(
+                &mut state,
+                prompt.get(b).copied(),
+                |k, z| choose(b, k, z),
+                |task, v| feedback(b, task, v),
+            );
+        }
+    }
+
+    fn new_context(&self) -> Context {
+        let mut state = Context::default();
+        match &self.model {
+            Model::Forward(m) => state.memory = m.memory(),
+            Model::Attention(m) => state.caches = m.caches(),
+        }
+        state
+    }
+
+    /// Run one byte in execution order. Keep predictions in canonical slots
+    /// separately from the feedback used for subsequent positions.
+    fn advance(
+        &mut self,
+        state: &mut Context,
+        known_byte: Option<u8>,
+        mut choose: impl FnMut(u8, f32) -> u8,
+        mut feedback: impl FnMut(Task, f32) -> f32,
+    ) -> [f32; stream::MAX_ITEMS] {
+        let layout = &self.layout;
+        let mut known = 0;
+        let mut values = [0.; stream::MAX_ITEMS];
+        let mut forecasts = [0.; stream::MAX_ITEMS];
+        for &i in &layout.order {
+            let task = layout.tasks[i];
+            let z = match &mut self.model {
+                Model::Forward(m) => m.step(
+                    layout,
+                    state.h,
+                    &mut state.memory,
+                    i,
+                    &forecasts[..known],
+                    None,
+                ),
+                Model::Attention(m) => {
+                    m.step(layout, state.h, &mut state.caches, i, &forecasts[..known])
+                }
+            };
+            forecasts[i] = sigmoid(z);
+            if layout.float_stream {
+                let v = match (task, known_byte) {
+                    (Task::Bit(k), _) => choose(k, z) as f32,
+                    (_, Some(byte)) => task.target(byte),
+                    _ => forecasts[i],
                 };
-                if layout.float_stream {
-                    let v = match task {
-                        Task::Bit(k) => choose(b, k, z) as f32,
-                        _ if b < prompt.len() => task.target(prompt[b]),
-                        _ => sigmoid(z),
-                    };
-                    values[i] = v;
-                    // Keep the sampled bit for split reconstruction, even with soft feedback.
-                    let history = if b < prompt.len() {
-                        v
-                    } else {
-                        self.config.generation_feedback.value(task, v, z)
-                    };
-                    h.push_float(feedback(b, task, history));
-                } else if let Task::Bit(k) = task {
-                    let bit = choose(b, k, z);
-                    assert!(bit <= 1, "feedback must be a bit");
-                    let mut pair = bit << k;
-                    if layout.split {
-                        let inferred = layout.partner(&hints, k, bit);
-                        let fixed = if inferred == 1 {
-                            f32::INFINITY
-                        } else {
-                            f32::NEG_INFINITY
-                        };
-                        let other = choose(b, k ^ 1, fixed);
-                        assert!(other <= 1, "feedback must be a bit");
-                        pair |= other << (k ^ 1);
-                    }
-                    for j in layout.feedback_bits(k) {
-                        h.push(feedback(b, Task::Bit(j), ((pair >> j) & 1) as f32) as u8, j);
-                    }
+                values[i] = v;
+                // Keep the sampled bit for split reconstruction, even with soft feedback.
+                let history = if known_byte.is_some() {
+                    v
                 } else {
-                    hints.push(sigmoid(z));
+                    self.config.generation_feedback.value(task, v, z)
+                };
+                state.h.push_float(feedback(task, history));
+            } else if let Task::Bit(k) = task {
+                let bit = choose(k, z);
+                assert!(bit <= 1, "feedback must be a bit");
+                let mut pair = bit << k;
+                if layout.split {
+                    let inferred = layout.partner(&forecasts, k, bit);
+                    let fixed = if inferred == 1 {
+                        f32::INFINITY
+                    } else {
+                        f32::NEG_INFINITY
+                    };
+                    let other = choose(k ^ 1, fixed);
+                    assert!(other <= 1, "feedback must be a bit");
+                    pair |= other << (k ^ 1);
                 }
-            }
-            if layout.float_stream && layout.split {
-                for (i, &task) in layout.tasks.iter().enumerate().skip(layout.aux) {
-                    let Task::Bit(k) = task else { unreachable!() };
-                    let bit = layout.partner(&values, k, values[i] as u8);
-                    choose(
-                        b,
-                        k ^ 1,
-                        if bit == 1 {
-                            f32::INFINITY
-                        } else {
-                            f32::NEG_INFINITY
-                        },
-                    );
+                for j in layout.feedback_bits(k) {
+                    state
+                        .h
+                        .push(feedback(Task::Bit(j), ((pair >> j) & 1) as f32) as u8, j);
                 }
+            } else {
+                known += 1;
             }
         }
+        if layout.float_stream && layout.split {
+            for (i, &task) in layout.tasks.iter().enumerate().skip(layout.aux) {
+                let Task::Bit(k) = task else { unreachable!() };
+                let bit = layout.partner(&values, k, values[i] as u8);
+                choose(
+                    k ^ 1,
+                    if bit == 1 {
+                        f32::INFINITY
+                    } else {
+                        f32::NEG_INFINITY
+                    },
+                );
+            }
+        }
+        forecasts
     }
 
     pub fn generate(&mut self, prompt: &[u8], len: usize, temp: f32, seed: u64) -> Vec<u8> {
@@ -648,6 +701,42 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn predicted_counts_match_inference_with_true_bits_and_clean_targets() {
+        for arch in ALL {
+            let text = b"ABZ";
+            let config = Config {
+                arch,
+                bytes: text.len(),
+                flags: FLOAT_STREAM | 0x7f,
+                predicted_counts: true,
+                training_noise: 0.,
+                ..Config::default()
+            };
+            let mut session = Session::new(config, text.to_vec()).unwrap();
+            let mut expected = Stats::default();
+            let mut state = session.new_context();
+            for &byte in text {
+                // Inference sees predicted counts and only the bits already visited.
+                let predictions =
+                    session.advance(&mut state, None, |k, _| (byte >> k) & 1, |_, v| v);
+                for (i, &task) in session.layout.tasks.iter().enumerate() {
+                    let p = predictions[i];
+                    let target = task.target(byte);
+                    if matches!(task, Task::Bit(_)) {
+                        expected.loss -= if target == 1. { p.ln() } else { (1. - p).ln() };
+                    } else {
+                        expected.errors[i] += (p - target).abs();
+                    }
+                }
+            }
+            let mut actual = Stats::default();
+            session.train(0.003, &mut actual).unwrap();
+            assert!((actual.loss - expected.loss).abs() < 1e-4);
+            assert_eq!(expected.errors, actual.errors);
         }
     }
 

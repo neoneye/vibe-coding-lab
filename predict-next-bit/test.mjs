@@ -290,18 +290,18 @@ for (const id of [0,1,2]) {
   send({type:"init",config,module,corpus:book});
   write(book);
   assert.ok(init(id,16,2,4,42,flags,true,1));
-  for (const trainFeedback of [1,2,0]) {
-    send({type:"train",sample:{...sample,trainFeedback}});
+  for (const [trainFeedback,predictedCounts] of [[1,false],[2,false],[0,false],[0,true]]) {
+    send({type:"train",sample:{...sample,trainFeedback,predictedCounts}});
     send({type:"pause"});
     const batch=id===0?8:1;
-    assert.equal(wasm.train(batch,config.rate,0,false,trainFeedback),1);
+    assert.equal(wasm.train(batch,config.rate,0,false,trainFeedback,predictedCounts),1);
     const totals=messages.filter(m=>m.type==="stats").at(-1).totals;
     assert.deepEqual(totals,read(9));
     assert.equal(totals[3],3*8*4*batch); // each forced retry counted once
-    for (const genFeedback of [1,2,0]) {
-      send({type:"generate",sample:{...sample,genFeedback}});
+    for (const alphabet of [false,true]) for (const genFeedback of [1,2,0]) {
+      send({type:"generate",sample:{...sample,genFeedback,alphabet}});
       write(Buffer.from(sample.prompt));
-      const ptr=wasm.sample(sample.length,sample.temp,sample.seed,0,genFeedback);
+      const ptr=wasm.sample(sample.length,sample.temp,sample.seed,0,genFeedback,alphabet);
       assert.equal(messages.at(-1).text,new TextDecoder().decode(new Uint8Array(wasm.memory.buffer,ptr,sample.length)));
     }
   }

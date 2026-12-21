@@ -290,7 +290,7 @@ impl Transformer {
                 let d = &mut grad[offset..offset + row.len()];
                 let z = self.decode(layout, i, &row, hints, Some((t, d)));
                 let task = layout.tasks[i];
-                let value = t.feedback.value(task, t.target, z);
+                let value = t.feedback_value(task, z);
                 h.feed(layout, byte, task, value, noise);
                 z
             });
@@ -305,7 +305,7 @@ impl Transformer {
         noise: &mut FeedbackNoise,
         t: &mut Training<'_>,
     ) {
-        let (mut tape, out, grad) = if t.feedback == BitFeedback::Original {
+        let (mut tape, out, grad) = if t.feedback == BitFeedback::Original && !t.predicted_counts {
             let (tape, out) = self.batch(&Self::inputs(layout, bytes, noise));
             let grad = self.batch_grad(layout, bytes, t, tape.val(out));
             (tape, out, grad)

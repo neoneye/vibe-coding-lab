@@ -60,7 +60,7 @@ impl Task {
     }
 
     /// Weight on squared error for an emitted bound, shared with the KPI report.
-    fn bound_weight(self, error: f32) -> f32 {
+    pub(super) fn bound_weight(self, error: f32) -> f32 {
         match self {
             Self::Min | Self::MinT1 | Self::MinBalance if error < 0. => 4.,
             Self::Max | Self::MaxT1 | Self::MaxBalance if error > 0. => 4.,
@@ -177,6 +177,10 @@ impl Layout {
     /// Recover the missing member of a pair using only the model's estimates
     /// and the chosen binary output. Keep fractional counts until the last step.
     pub fn partner(&self, hints: &[f32], k: u8, chosen: u8) -> u8 {
+        (self.pair_count(hints, k) - chosen as f32 >= 0.5) as u8
+    }
+
+    pub(super) fn pair_count(&self, hints: &[f32], k: u8) -> f32 {
         let base = self.aux - 4;
         let child = |index: usize, parent: f32| {
             let Task::Group(start, len) = self.tasks[base + index] else {
@@ -190,8 +194,7 @@ impl Layout {
             }
         };
         let half = child(1, hints[base] * 8.);
-        let pair = child(2 + (k / 4) as usize, half);
-        (pair - chosen as f32 >= 0.5) as u8
+        child(2 + (k / 4) as usize, half)
     }
 
     /// Commit a completed pair together, always in low-to-high bit order.
@@ -234,6 +237,7 @@ impl NoiseCycle {
 
 /// Randomize a bit once as it enters history. A separate stream keeps the
 /// noise pattern independent of model, retries, chunk selection and sampling.
+#[derive(Clone)]
 pub struct FeedbackNoise {
     rng: Rng,
     pub rate: f32,

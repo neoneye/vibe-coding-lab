@@ -3,7 +3,7 @@ use super::{Block, Rope, Seg, F};
 use crate::ops::{attn_fwd, axpy, gelu_fwd, layernorm_fwd, linear_fwd, rmsnorm_fwd};
 
 /// Use a fresh cache per sequence and per depth, even for weight-tied layers.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Cache {
     keys: Vec<F>,
     values: Vec<F>,

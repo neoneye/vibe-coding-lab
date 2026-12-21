@@ -4,6 +4,8 @@ Train a Forward-Forward network, a Transformer and a Looped Transformer on the s
 
 Rust handles training and sampling. The page runs the compiled WebAssembly in a separate browser worker for each model. The browser handles the controls and live display. Your files stay on your machine.
 
+Use [Forward-Forward Goodness](../forward-forward-goodness/) as the reference when investigating differences. Predict Next Bit keeps sequential bit prediction for all three architectures. The reference predicts multiple outputs from a shared previous byte. The Rust tests check candidate scores against its **8 bits** and **4 counts + 4 bits** modes at revision `68b5db0`. The reference’s Triangle mode, whole-byte retries and Muon optimizer are separate experiments.
+
 ## Run on localhost
 
 From the repository root (`vibe-coding-lab`), run the following command with Python 3.
@@ -20,7 +22,7 @@ You can also open [index.html](index.html) directly in a modern browser. It incl
 
 1. Start with **Frankenstein** or choose **Use Shakespeare** on localhost. When opening the HTML directly, pick [shakespeare.txt](train/shakespeare.txt) using the file picker. You can also drop your own files. Multiple files form a single byte stream.
 2. Select the architectures to compare. Expand their **Model settings** to tune them independently, or click **Train all** to start with the defaults. Each card reports steps and bytes processed.
-3. Watch **Generated text**. Live samples reuse a fixed sampling seed so you can see the effect of training. **Generate** changes that seed. Lower the temperature to favor more likely bits. Zero always picks the more likely bit.
+3. Watch **Generated text**. Live samples reuse a fixed sampling seed so you can see the effect of training. **Generate** changes that seed. At temperature zero the highest scoring byte wins with **Use training alphabet** enabled. Turn that option off to choose the more likely bit at each step.
 4. Click **Pause**, expand a model under **Model settings** and adjust the learning rate. **Resume** applies edits on the next training update. **Reset** discards learned weights and unlocks all settings.
 
 Bit accuracy and loss cover the most recent training interval. Loss is measured in nats per directly predicted bit. Lower mean absolute error (MAE) means more accurate count predictions. These are training metrics. A high bit accuracy can still produce garbled text.
@@ -126,10 +128,10 @@ Enable **Float stream** under **Prediction mode** for any of the three architect
 
 **Output positions** keeps the cards in fixed ID order. **Step** shows when each position runs, starting at 0. The value below it is the clean target for the letter `A`. With **8 bits**, T1–T4, both ones bounds, Ones and seed 42, Bit 2 stays at ID 9 and runs first. The model receives IDs 9, 2, 3, 10 and so on. **Retry** keeps the last position ID and is a control for each direct bit, outside the data stream.
 
-For example, use the default split groups, enable T1–T4, both ones bounds and Retry, then shuffle with seed 42. The first four targets for `A` are Count 4–5 (0), T3 (0.5), T4 (0.5) and Bit 0 (1). When predicting T4 the model has already seen the first two values. The last value of one byte enters history before the first prediction of the next byte.
+For example, use the default split groups, enable T1–T4, both ones bounds and Retry, then shuffle with seed 42. The first four targets for `A` are Count 4–5 (0), T3 (0.5), T4 (0.5) and Bit 0 (1). When predicting T4 during prompt warm-up the model has already seen the first two values. The last value of one byte enters history before the first prediction of the next byte.
 
-* Prompt warm-up uses the source values in execution order. By default, training feeds back each true value after the prediction.
-* By default, generation feeds back the model’s continuous estimates and sampled 0/1 bits. Split mode reconstructs the missing bits after the full set of predictions. Those inferred bits never become additional inputs.
+* Prompt warm-up uses the source values in execution order. The page defaults to ground truth for bits and the model’s estimates for counts, transitions, balance and bounds. Turn off **Use predicted counts during training** to supply true counts again. Those values can reveal information about later bits that the model will have to predict for itself during generation. The loss target stays the same in both cases.
+* While drafting a byte, generation feeds back the model’s continuous estimates and sampled 0/1 bits by default. Split mode reconstructs the missing bits after the full set of predictions. Those inferred bits never become additional inputs.
 * Forward-Forward uses a rolling window of one byte’s worth of values and updates recurrent memory after every item. The Transformers project the previous scalar into a learned vector and add the current position embedding. Both center values using `2x − 1`.
 * Training accuracy can benefit from earlier correct counts in the same byte. Use the held-out comparison below to judge what happens when the model supplies all its own values.
 
@@ -139,11 +141,11 @@ With **Float stream** enabled, open **Generated text → Bit feedback**. The two
 
 | Choice | During training | During generation |
 | --- | --- | --- |
-| Default | **Ground truth** uses the bit from the training text | **Sampled bit** uses the bit written to the output |
+| Default | **Ground truth** uses the bit from the training text | **Sampled draft bit** uses the provisional bit, or **Sampled bit** uses the written bit with the alphabet off |
 | Predicted probability | Predicted probability of 1 | Predicted probability of 1 |
 | Predicted bit | 1 if the probability is at least 0.5, otherwise 0 | Same threshold |
 
-For example, after Retry the model might predict 0.73 and temperature sampling might write 0. The next step receives 0 with **Sampled bit**, 0.73 with **Predicted probability** or 1 with **Predicted bit**. The probability is taken before temperature. Feedback noise applies last. Set both noise sliders to zero and turn off noise shuffling to isolate the effect.
+For example, after Retry the model might predict 0.73 and temperature sampling might pick 0. The next step within the byte receives 0 with sampled feedback, 0.73 with **Predicted probability** or 1 with **Predicted bit**. The probability is taken before temperature. Feedback noise applies last. Set both noise sliders to zero and turn off noise shuffling to isolate the effect.
 
 Training always scores against the true targets. With predicted feedback, each Transformer makes a sequential pass to collect the inputs, then replays them for the gradient update. Feedback values are held constant during that update. This costs extra training time. Forward-Forward already predicts sequentially.
 
@@ -188,9 +190,32 @@ Forward-Forward supports **1–16 layers**. Transformer supports 1–6 layers an
 
 Use the same seed and chunk size for matching training excerpts at each step. The seed also controls model initialization, noise, shuffled position labels and sampling. When seeds differ and shuffling is on, **Output positions** shows a row for each model. The corpus, extra predictions, noise controls and generation controls stay shared.
 
+## Choosing the next byte
+
+**Use training alphabet** is on by default in the browser. Change it while paused with **Live samples** on to compare both samplers with the same weights. The setting affects generation only.
+
+1. Draft a byte one position at a time using the selected bit feedback, Retry and execution order. Save the probability for each bit. In split mode, infer the partner probability by subtracting the direct bit probability from the predicted pair count and clipping to 0–1.
+2. As in the reference, consider each distinct byte that has a successor in the training text. For a one-byte file, use that single byte. Sum the eight log probabilities for each candidate and subtract squared errors for transitions, bounds and balance, including the 4× directional penalties. The structural counts already inform the bits. Changing the training text updates the alphabet immediately.
+3. Draw a byte from these scores using temperature. Replay that chosen byte through the original context in execution order with generation noise. The next prediction then sees the selected byte even with **Predicted probability** feedback. The draft used a temporary copy of memory. This costs a second pass during generation and approximates candidate probabilities using one draft shared by all candidates.
+
+Turn off the alphabet to write individual bits directly and keep the original feedback across byte boundaries. Both methods work on bytes, so a sequence can still have invalid UTF-8.
+
+### Forward-Forward comparison
+
+Run `node compare-feedback.mjs` in this directory to repeat the comparison with the embedded WASM. The script trains on the first 90% of Shakespeare and evaluates 1,024 evenly spaced prompts of 16 bytes from the remaining 10%. Each run uses 83,072 updates, 16 bytes per update, width 32, depth 2, learning rate 0.003, shuffled Float stream, ground truth bits and cycling noise. The 17 positions are the eight bits plus T1, Ones, Balance and both bounds for each. The model uses predicted probabilities during generation with zero feedback noise.
+
+| Training counts | Sampler | Exact next byte | Distinct bytes per 32 | Adjacent repeats |
+| --- | --- | ---: | ---: | ---: |
+| Ground truth | Direct bits | 9.8% | 3.59 | 43.6% |
+| Ground truth | Training alphabet | 12.6% | 3.70 | 31.3% |
+| Predicted | Direct bits | 13.2% | 3.43 | 26.5% |
+| Predicted | Training alphabet | 15.8% | 4.82 | 1.2% |
+
+Results average seeds 42–44. Each seed also changes execution order. Exact matches use temperature zero. Always guessing a space scored 166/1,024 (16.2%). The other columns use 32 continuations of 32 bytes per seed after `To be ` at temperature 0.15. Adjacent repeats count equal neighboring bytes. This misses longer cycles such as `hehehehe`. Fewer repeats alone do not establish that the text is readable.
+
 ## Temperature and feedback noise
 
-**Temperature** controls the choice of each direct bit. At zero, the model always takes the more likely bit. Higher temperatures make less likely bits easier to sample. **Feedback noise** acts after that choice. For example, the model might write a 1, then receive a 0 in its history when it makes its next prediction. The written 1 stays in the output.
+**Temperature** controls sampled bits and, with the training alphabet enabled, the final byte selection. At zero, the model takes the more likely bit at each step and the highest scoring candidate for the final selection. Higher temperatures make less likely bits easier to sample. **Feedback noise** acts after that choice. For example, the model might write a 1, then receive a 0 in its history when it makes its next prediction. The written 1 stays in the output.
 
 To explore sampling alone, leave **During generation** at 0% and vary temperature. To explore recovery from errors, set temperature to 0 and increase generation noise.
 

@@ -14,6 +14,8 @@ struct Layer {
 
 pub struct Forward {
     layers: Vec<Layer>,
+    // Reuse activation buffers across all positions, bytes and chunks.
+    passes: Vec<Pass>,
     width: usize,
     carry: usize,
     theta: f32,
@@ -60,6 +62,14 @@ impl Forward {
             inputs = width;
         }
         Self {
+            passes: (0..if layout.retry { 3 } else { 1 })
+                .map(|_| Pass {
+                    features: Vec::with_capacity(5 + layout.tasks.len() + carry * depth),
+                    acts: vec![vec![0.; width]; depth],
+                    goodness: vec![0.; depth],
+                    logit: 0.,
+                })
+                .collect(),
             layers,
             width,
             carry,
@@ -78,15 +88,21 @@ impl Forward {
     }
 
     fn forward(
-        &self,
+        &mut self,
+        slot: usize,
         layout: &Layout,
         h: History,
         memory: &[f32],
-        pos: usize,
         hints: &[f32],
-        feedback: Option<(f32, usize)>,
-    ) -> Pass {
-        let mut features = Vec::with_capacity(5 + layout.tasks.len() + memory.len());
+        (pos, feedback): (usize, Option<(f32, usize)>),
+    ) -> f32 {
+        let Pass {
+            features,
+            acts,
+            goodness,
+            logit: result,
+        } = &mut self.passes[slot];
+        features.clear();
         let base = if layout.float_stream {
             // One byte's worth of rolling history, including across boundaries.
             let n = layout.tasks.len();
@@ -118,42 +134,38 @@ impl Forward {
             }
         }
         let w = self.width;
-        let mut acts: Vec<Vec<f32>> = Vec::with_capacity(self.layers.len());
-        let mut goodness: Vec<f32> = Vec::with_capacity(self.layers.len());
         for (l, layer) in self.layers.iter().enumerate() {
-            let mut a = layer.bias.w.clone();
+            let (prev, rest) = acts.split_at_mut(l);
+            let a = &mut rest[0];
+            a.copy_from_slice(&layer.bias.w);
             let weights = &layer.weights.w;
             if l == 0 {
-                for &(i, v) in &features {
-                    axpy(v, &weights[i * w..(i + 1) * w], &mut a);
+                for &(i, v) in features.iter() {
+                    axpy(v, &weights[i * w..(i + 1) * w], a);
                 }
             } else {
                 let norm = goodness[l - 1].sqrt() + 1e-8;
-                for (&v, row) in acts[l - 1].iter().zip(weights.chunks_exact(w)) {
+                for (&v, row) in prev[l - 1].iter().zip(weights.chunks_exact(w)) {
                     if v > 0. {
-                        axpy(v / norm, row, &mut a);
+                        axpy(v / norm, row, a);
                     }
                 }
             }
-            for v in &mut a {
+            for v in a.iter_mut() {
                 *v = v.max(0.);
             }
-            goodness.push(dot(&a, &a));
-            acts.push(a);
+            goodness[l] = dot(a, a);
         }
         let mut logit = goodness.iter().map(|g| g - self.theta).sum::<f32>();
         if pos < layout.aux {
             logit /= self.layers.len() as f32;
         }
-        Pass {
-            features,
-            acts,
-            goodness,
-            logit,
-        }
+        *result = logit;
+        logit
     }
 
-    fn learn(&mut self, pass: &Pass, task: Task, y: f32, scale: f32) {
+    fn learn(&mut self, slot: usize, task: Task, y: f32, scale: f32) {
+        let pass = &self.passes[slot];
         let w = self.width;
         for (l, layer) in self.layers.iter_mut().enumerate() {
             let p = sigmoid(pass.goodness[l] - self.theta);
@@ -186,30 +198,39 @@ impl Forward {
         mut train: Option<&mut super::Training<'_>>,
     ) -> f32 {
         let task = layout.tasks[pos];
-        let mut pass = self.forward(layout, h, memory, pos, hints, None);
+        // Keep the accepted pass available until the gate accepts its replacement.
+        let (mut current, gate, mut next) = (0, 1, 2);
+        self.forward(current, layout, h, memory, hints, (pos, None));
         if layout.retry && pos >= layout.aux {
             for n in 1..=LIMIT {
-                let p = sigmoid(pass.logit);
+                let p = sigmoid(self.passes[current].logit);
                 let feedback = Some((p, n));
-                let gate = self.forward(layout, h, memory, layout.tasks.len(), hints, feedback);
-                let again = gate.logit > 0.;
+                let again = self.forward(
+                    gate,
+                    layout,
+                    h,
+                    memory,
+                    hints,
+                    (layout.tasks.len(), feedback),
+                ) > 0.;
                 if !again && train.is_none() {
                     break;
                 }
-                let candidate = self.forward(layout, h, memory, pos, hints, feedback);
+                let candidate = self.forward(next, layout, h, memory, hints, (pos, feedback));
                 if let Some(t) = &mut train {
-                    let (target, weight) = gate_target(p, sigmoid(candidate.logit), t.target, n);
-                    self.learn(&gate, Task::Retry, target, weight * t.scale);
+                    let (target, weight) = gate_target(p, sigmoid(candidate), t.target, n);
+                    self.learn(gate, Task::Retry, target, weight * t.scale);
                     if !t.accept(again) {
                         break;
                     }
                 }
-                pass = candidate;
+                std::mem::swap(&mut current, &mut next);
             }
         }
         if let Some(t) = &mut train {
-            self.learn(&pass, task, t.target, t.scale);
+            self.learn(current, task, t.target, t.scale);
         }
+        let pass = &self.passes[current];
         if layout.float_stream || pos >= layout.aux {
             for (dst, a) in memory.chunks_mut(self.carry).zip(&pass.acts) {
                 for (s, &v) in dst.iter_mut().zip(a) {

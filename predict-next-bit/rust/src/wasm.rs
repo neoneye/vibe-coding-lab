@@ -123,11 +123,7 @@ pub extern "C" fn replace_corpus() -> bool {
         let Some(net) = &mut s.session else {
             return false;
         };
-        if s.input.is_empty() {
-            return false;
-        }
-        net.corpus = std::mem::take(&mut s.input);
-        true
+        net.replace_corpus(std::mem::take(&mut s.input))
     })
 }
 
@@ -145,7 +141,14 @@ fn bit_feedback(mode: u32) -> BitFeedback {
 }
 
 #[no_mangle]
-pub extern "C" fn train(steps: usize, lr: f32, noise: f32, cycle: bool, feedback: u32) -> bool {
+pub extern "C" fn train(
+    steps: usize,
+    lr: f32,
+    noise: f32,
+    cycle: bool,
+    feedback: u32,
+    predicted_counts: bool,
+) -> bool {
     STATE.with_borrow_mut(|s| {
         let Some(net) = &mut s.session else {
             return false;
@@ -154,6 +157,7 @@ pub extern "C" fn train(steps: usize, lr: f32, noise: f32, cycle: bool, feedback
             return false;
         }
         net.config.training_feedback = bit_feedback(feedback);
+        net.config.predicted_counts = predicted_counts;
         net.config.training_noise = noise;
         net.config.cycle_noise = cycle;
         let mut stats = Stats::default();
@@ -194,7 +198,14 @@ pub extern "C" fn train(steps: usize, lr: f32, noise: f32, cycle: bool, feedback
 }
 
 #[no_mangle]
-pub extern "C" fn sample(len: usize, temp: f32, seed: u32, noise: f32, feedback: u32) -> *const u8 {
+pub extern "C" fn sample(
+    len: usize,
+    temp: f32,
+    seed: u32,
+    noise: f32,
+    feedback: u32,
+    alphabet: bool,
+) -> *const u8 {
     STATE.with_borrow_mut(|s| {
         let Some(net) = &mut s.session else {
             return std::ptr::null();
@@ -204,7 +215,11 @@ pub extern "C" fn sample(len: usize, temp: f32, seed: u32, noise: f32, feedback:
         }
         net.config.generation_feedback = bit_feedback(feedback);
         net.config.generation_noise = noise;
-        s.sample = net.generate(&s.input, len, temp, seed as u64);
+        s.sample = if alphabet {
+            net.generate_alphabet(&s.input, len, temp, seed as u64)
+        } else {
+            net.generate(&s.input, len, temp, seed as u64)
+        };
         s.sample.as_ptr()
     })
 }
