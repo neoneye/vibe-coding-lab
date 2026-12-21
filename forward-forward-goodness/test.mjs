@@ -373,6 +373,114 @@ assert.equal(legacy.baseStart,0);
 assert.equal(legacy.positions[8].extra.name,"T2");
 assert.deepEqual(Array.from(legacy.codes[0x55]),[0.5,0.5,0.5,0.5,1,1,1,1,0,0]);
 assert.equal(model.layout("tree","scalar",[1],[],9).countInputs,4);
+
+// One retry flips all eight predictions from 1 to 0. Only the accepted
+// attempt advances the byte stream and contributes to the bit statistics.
+vm.runInContext(`
+  net = buildNet(1,1,1,0,"none","onehot",[],[],true);
+  net.layers[0].W.fill(0);
+  net.layers[0].b[0] = 1.5;
+  net.layers[0].W[8] = 0.75;
+  net.layers[0].W[net.feedbackStart+8] = -2;
+  seqBytes = Uint8Array.of(65,0);
+`,model);
+const noState = new Float32Array(0);
+const attempt = model.predictAttempt(65,noState);
+assert(attempt.scores[8]>0 && attempt.scores[0]>0);
+const accepted = model.step(65,noState);
+assert.equal(accepted.retries,1);
+assert(accepted.scores[8]<0 && accepted.scores[0]<0);
+const once = newCursor();
+advanceByte(once);
+assert.equal(once.i,1);
+assert.equal(once.total,9);
+assert.equal(once.retried,1);
+assert.equal(once.retries,1);
+assert.equal(once.randomRetries,0);
+assert.equal(once.gs.length,8);
+assert(once.bc.slice(0,8).every(n=>n===1));
+assert(once.gW[0][8]<0); // A helpful retry is rewarded.
+vm.runInContext("seqBytes[1]=255",model);
+const worse = newCursor();
+advanceByte(worse);
+assert.equal(worse.retries,1); // The actual target cannot affect the decision.
+assert(worse.gW[0][8]>0);
+assert.equal(model.serializeNet().retry,true);
+assert.equal(model.serializeNet().version,13);
+
+// Make the network stop on the first attempt. Training can explore the
+// second prediction and actually use it, while inference must still stop.
+vm.runInContext("net.layers[0].W[8]=0; seqBytes[1]=0",model);
+assert.equal(model.step(65,noState).retries,0);
+const draws = [0.09,0.10];
+const explored = newCursor();
+advanceByte(explored,()=>draws.shift());
+assert.equal(draws.length,0);
+assert.equal(explored.randomRetries,1);
+assert.equal(explored.retries,1);
+assert.equal(explored.i,1);
+assert.equal(explored.total,9);
+assert(explored.bc.slice(0,8).every(n=>n===1));
+const skipped = newCursor();
+advanceByte(skipped,()=>0.5);
+assert.equal(skipped.retries,0);
+assert(skipped.bc.slice(0,8).every(n=>n===0));
+vm.runInContext("randomRetryChance=1",model);
+const forced = newCursor();
+advanceByte(forced,()=>0.99);
+assert.equal(forced.retries,3);
+assert.equal(forced.randomRetries,3);
+assert.equal(forced.retried,1);
+assert.equal(forced.total,9);
+assert.equal(model.step(65,noState).retries,0);
+const finished = finishChunk(forced);
+let result = finished.next();
+while (!result.done) result=finished.next();
+assert.equal(result.value.randomRetries,3);
+vm.runInContext("randomRetryChance=0",model);
+const disabled = newCursor();
+advanceByte(disabled,()=>0);
+assert.equal(disabled.retries,0);
+vm.runInContext("randomRetryChance=0.1; net.layers[0].b[0]=1.5",model);
+
+// A constant positive decision cannot loop forever. For identical estimates,
+// the cost is the only decision gradient and grows with each retry.
+vm.runInContext("net.layers[0].W.fill(0)",model);
+const costs = [];
+const capped = model.step(65,noState,(a,b)=>{
+  const c = newCursor();
+  model.trainRetry(c,65,255,a,b);
+  costs.push(c.gW[0][8]);
+});
+assert.equal(capped.retries,3);
+assert.equal(capped.randomRetries,0);
+assert.equal(costs.length,3);
+assert(costs[0]>0 && costs[0]<costs[1] && costs[1]<costs[2]);
+assert.deepEqual([1,2,3].map(model.retryCost),[0.02,0.04,0.06]);
+vm.runInContext("net.layers[0].W[8]=-1.5",model);
+assert.equal(model.step(65,noState).retries,0);
+for (const mode of ["none","parity","count","tree","square","triangle"]){
+  for (const pos of ["scalar","onehot"]){
+    const net=buildNet(2,4,1,2,mode,pos,[1,4],["min","max"],true);
+    model.applyPositionOrder(net,model.shuffledOrder(net.bits));
+    model.network=net;
+    vm.runInContext("net=network",model);
+    assert.equal(net.bits,net.baseBits+5);
+    assert(!net.positions.at(-1).isCount);
+    if (net.codes) assert.equal(net.codes[0].length,net.bits-1);
+    const c=newCursor();
+    const st=model.step(65,c.state);
+    advanceByte(c);
+    assert.equal(c.retries,st.retries);
+    assert.deepEqual(c.state,st.next);
+    assert.equal(c.total,net.bits);
+    assert(c.loss.every(Number.isFinite));
+    assert(c.gW.every(g=>g.every(Number.isFinite)));
+    for (const _ of finishChunk(c)) {}
+    assert(net.layers.every(l=>l.W.every(Number.isFinite)));
+    assert.equal(sampleSequence(3).length,3);
+  }
+}
 // A stale fractional layer count used to create one layer and zero loss
 // series, which stopped the animation loop on the very first report.
 const field = (value, defaultValue, min, max="") =>
@@ -380,7 +488,7 @@ const field = (value, defaultValue, min, max="") =>
 Object.assign(elements, {
   layers:field("0.005", "2", "1", "6"), width:field("64", "64", "4", "1024"),
   rec:field("20", "20", "0"), batch:field("64", "64", "2"),
-  bits:{value:"triangle", setAttribute(){}}, position:{value:"scalar"},
+  bits:{value:"triangle", setAttribute(){}}, position:{value:"scalar"}, retry:{checked:true},
   opt:{value:"muon"}, lr:{value:"0.01"}, theta:{value:"0.010"}, alpha:{value:"0.3"}
 });
 model.document.getElementById = id => elements[id] ??= {textContent:"",style:{}};
@@ -404,4 +512,6 @@ assert.equal(+elements.layers.value, 2);
 assert.equal(vm.runInContext("lossChart.data.datasets.length", model), 2);
 assert(vm.runInContext("lossChart.data.datasets.every(d => Number.isFinite(d.data[0]))", model));
 assert.match(elements.checksumStats.textContent, /Latest 0\./);
-console.log("Passed byte encodings, training, sampling, first report, chart metrics and shuffled positions and all 64 transition and count subsets.");
+assert.match(elements.bitTable.innerHTML, /retries\/byte/);
+assert.match(elements.bitTable.innerHTML, /random · \d+ model-requested/);
+console.log("Passed byte encodings, training, sampling, retries, first report, chart metrics, shuffled positions and all 64 transition and count subsets.");

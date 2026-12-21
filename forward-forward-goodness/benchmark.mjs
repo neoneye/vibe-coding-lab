@@ -1,4 +1,4 @@
-// node forward-forward-goodness/benchmark.mjs [seed] [updates] [none|parity|count|tree|square|triangle] [scalar|onehot] [optional outputs, e.g. 1,4,min,max] [shuffle]
+// node forward-forward-goodness/benchmark.mjs [seed] [updates] [none|parity|count|tree|square|triangle] [scalar|onehot] [optional outputs, e.g. 1,4,min,max,retry] [shuffle]
 // Use the actual page model with reproducible training chunks and no rendering.
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
@@ -7,7 +7,8 @@ const seed = Number(process.argv[2] ?? 1);
 const position = process.argv[5] ?? "scalar";
 assert(["scalar", "onehot"].includes(position));
 const options = process.argv[6] ? process.argv[6].split(",") : [];
-const transitions = options.filter(key=>key!=="min" && key!=="max").map(Number).sort((a,b)=>a-b);
+const transitions = options.filter(key=>!["min","max","retry"].includes(key)).map(Number).sort((a,b)=>a-b);
+const retry = options.includes("retry");
 const bounds = ["min","max"].filter(key=>options.includes(key));
 const shuffle = process.argv[7] === "shuffle";
 const updates = Number(process.argv[3] ?? 6000);
@@ -33,12 +34,15 @@ function random(seed) {
 function evaluate(config, alphabet, step, checksumTarget, countPenalty, treeTarget, pairScore, extraPenalty) {
   const {checksum, dataStart, codes, baseStart, baseBits, extras, extraStart} = config;
   const extraErrors = extras.map(()=>0);
+  let retries = 0, retried = 0;
   let state = new Float32Array(40);
   let correct = 0, high = 0, byte = 0, rawByte = 0, parity = 0, countError = 0;
   const n = test.length - 1;
   for (let i = 0; i < n; i++) {
     const cur = test[i], actual = test[i+1];
     const st = step(cur, state);
+    retries += st.retries;
+    if (st.retries) retried++;
     state = st.next; // Teacher forcing, carrying state through the held-out text.
     extras.forEach((extra,j)=>{
       extraErrors[j] += Math.abs(st.counts[extraStart+j] - extra.targets[actual]);
@@ -109,13 +113,14 @@ function evaluate(config, alphabet, step, checksumTarget, countPenalty, treeTarg
   const transitionMAE = Object.fromEntries(transitions.map((k,i)=>["T"+k,extraErrors[i]/n]));
   const boundMAE = Object.fromEntries(bounds.map((key,i)=>[key,extraErrors[transitions.length+i]/n]));
   return { ...(transitions.length ? {transitionMAE} : {}), ...(bounds.length ? {boundMAE} : {}),
+    ...(retry ? {retriedFraction:retried/n, retriesPerByte:retries/n} : {}),
     bit: correct / (8*n), highNibble: high / n, byte: (checksum === "count" ? rawByte : byte) / n,
     byteWithCountPenalty: checksum === "count" ? byte / n : null,
     byteWithoutRescoring: rawByte / n, parityAccuracy: checksum === "parity" ? parity / n : null,
     countMAE: codes || checksum === "count" || checksum === "tree" ? countError / n : null };
 }
 
-const run = new Function("Math", "train", "checksum", "updates", "chunkRandom", "evaluate", "seed", "position", "transitions", "bounds", "shuffleRandom", code + `
+const run = new Function("Math", "train", "checksum", "updates", "chunkRandom", "evaluate", "seed", "position", "transitions", "bounds", "retry", "shuffleRandom", "retryRandom", code + `
   seqBytes = train;
   ctxBytes = [...new Set(train.subarray(0, -1))].sort((a,b) => a-b);
   hp = { opt: "muon", lr: 0.01, batch: 64 };
@@ -148,9 +153,9 @@ const run = new Function("Math", "train", "checksum", "updates", "chunkRandom", 
     net.layers[1].W.set(reference.layers[1].W);
   }
   // Extend the chosen baseline without reinitializing shared input columns.
-  if (transitions.length || bounds.length) {
+  if (transitions.length || bounds.length || retry) {
     const reference = net;
-    net = buildNet(2, 64, 64, 20, checksum, position, transitions, bounds);
+    net = buildNet(2, 64, 64, 20, checksum, position, transitions, bounds, retry);
     const src = reference.layers[0], dst = net.layers[0];
     for (let i=0; i<64; i++){
       const row = src.W.subarray(i*src.inDim, (i+1)*src.inDim);
@@ -165,20 +170,26 @@ const run = new Function("Math", "train", "checksum", "updates", "chunkRandom", 
   net.alpha = 0.3;
   net.theta = calibrateTheta();
   Math.random = chunkRandom;
+  let trainingRandomRetries = 0, trainingModelRetries = 0;
   const t = performance.now();
   for (let u = 0; u < updates; u++) {
     const c = newCursor();
-    while (c.i < c.len-1) advanceByte(c);
+    while (c.i < c.len-1) advanceByte(c, retryRandom);
+    trainingRandomRetries += c.randomRetries;
+    trainingModelRetries += c.retries - c.randomRetries;
     for (const _ of finishChunk(c)) {}
     if ((u+1) % 1500 === 0) console.error(seed, checksum, u+1, Math.round((performance.now()-t)/1000), "s");
   }
   const seconds = (performance.now() - t) / 1000;
-  return { seconds, bits:net.bits, positionOrder:net.positionOrder, ...evaluate(net, ctxBytes, step, checksumTarget, countPenalty, treeTarget, pairScore, extraPenalty) };
+  return { seconds, bits:net.bits, positionOrder:net.positionOrder,
+    ...(retry ? {randomRetryChance, trainingRandomRetries, trainingModelRetries} : {}),
+    ...evaluate(net, ctxBytes, step, checksumTarget, countPenalty, treeTarget, pairScore, extraPenalty) };
 `);
 const modes = ["none", "parity", "count", "tree", "square", "triangle"];
 for (const checksum of process.argv[4] ? [process.argv[4]] : modes) {
   assert(modes.includes(checksum));
   const metrics = run(Object.assign(Object.create(Math), { random: random(seed) }),
-    train, checksum, updates, random(seed + 100000), evaluate, seed, position, transitions, bounds, shuffle ? random(seed+200000) : null);
+    train, checksum, updates, random(seed + 100000), evaluate, seed, position, transitions, bounds, retry,
+    shuffle ? random(seed+200000) : null, random(seed+300000));
   console.log(JSON.stringify({ seed, position, checksum, updates, trainBytes: train.length, testPairs: test.length-1, ...metrics }));
 }

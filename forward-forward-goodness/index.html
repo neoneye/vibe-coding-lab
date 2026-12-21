@@ -39,6 +39,8 @@
   .checks { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; border:0; margin:12px 0 0; padding:0; min-width:0; }
   .checks[hidden] { display:none; }
   #bounds { grid-template-columns:1fr 1fr; }
+  #retryChance { width:100%; margin:0; accent-color:var(--acc); }
+  #retryPercent { float:right; color:var(--ink); }
   .checks legend { color:var(--muted); font-size:12px; padding:0 0 4px; }
   .checks label { display:flex; align-items:center; justify-content:center; gap:5px; margin:0; padding:7px 0; color:var(--ink); background:#10141c; border:1px solid var(--line); border-radius:6px; cursor:pointer; }
   .checks label:has(:checked) { background:#192f4b; border-color:var(--acc); }
@@ -155,6 +157,13 @@
       <label><input type="checkbox" value="max">Max ones</label>
     </fieldset>
     <div class="hint" id="boundHint">Both predict the total ones divided by 8. For 11010011 the target is 5/8. Min penalizes underestimates 4× more, Max penalizes overestimates 4× more. Exact predictions cost zero.</div>
+    <label><input type="checkbox" id="retry" autocomplete="off" aria-describedby="retryHint"> Retry</label>
+    <div class="hint" id="retryHint">A final 1 asks for another attempt at the same byte using the previous predictions. Up to three retries cost 0.02, 0.04 and 0.06 in squared error, respectively.</div>
+    <div id="retryTraining" hidden>
+      <label for="retryChance">Random retry chance <output id="retryPercent" for="retryChance"></output></label>
+      <input type="range" id="retryChance" min="0" max="100" step="1" value="10" aria-describedby="retryTrainingHint">
+      <div class="hint" id="retryTrainingHint">During training, each 0 has this chance of triggering another attempt. Generation follows the model’s decision.</div>
+    </div>
     <label for="position">Position input</label>
     <select id="position" aria-describedby="positionHint">
       <option value="scalar" selected>Float · normalized position</option>
@@ -393,7 +402,11 @@ function decodePairs(counts, table, extras = []){
   for (let b=0; b<8; b++) bits[b] = (bits[b] + ((first>>b)&1)) / ties;
   return bits;
 }
-function layout(checksum, position = "scalar", transitions = [], bounds = [], version = 12){
+const MAX_RETRIES = 3;
+let randomRetryChance = 0.10;
+function retryCost(n){ return 0.02*n; }
+function layout(checksum, position = "scalar", transitions = [], bounds = [], version = 13, retry = false){
+  if (typeof retry !== "boolean" || (retry && version<13)) throw new Error("Invalid Retry setting.");
   if (!Array.isArray(transitions) || transitions.some((k,i) =>
       !Number.isInteger(k) || k<1 || k>4 || (i>0 && k<=transitions[i-1])))
     throw new Error("Transition distances must be unique and in ascending order from 1 to 4.");
@@ -405,12 +418,13 @@ function layout(checksum, position = "scalar", transitions = [], bounds = [], ve
   const baseBits = tree || checksum === "none" ? 8 : 9;
   const legacyRuns = version === 11 && bounds.length > 0;
   const extras = optionalOutputs(transitions, bounds, legacyRuns);
-  const bits = baseBits + extras.length;
+  const predictionCount = baseBits + extras.length;
+  const bits = predictionCount + Number(retry);
   // Versions 8 and 9 trained on transitions after the base outputs.
   const extraStart = version < 10 && extras.length ? baseBits : 0;
   const baseStart = extraStart ? 0 : extras.length;
   const dataStart = baseStart + (checksum === "count" ? 1 : 0);
-  const countOutputs = codes ? bits : tree ? baseStart + 4 : dataStart;
+  const countOutputs = codes ? predictionCount : tree ? baseStart + 4 : dataStart;
   const scalar = position === "scalar";
   const byteStart = scalar ? 1 : bits;
   // Keep the original float inputs for weights trained before version 9.
@@ -424,15 +438,16 @@ function layout(checksum, position = "scalar", transitions = [], bounds = [], ve
   });
   // Extend the codebook for decoding and sampling without changing the base tables.
   if (codes && extras.length) codes = codes.map((row, byte) => {
-    const targets = new Float64Array(bits);
+    const targets = new Float64Array(predictionCount);
     targets.set(row, baseStart);
     targets.set(extras.map(extra=>extra.targets[byte]), extraStart);
     return targets;
   });
   // Only counts used by a later pass need input weights.
-  const countInputs = Math.min(bits-1, countOutputs);
-  const inputs = byteStart + 256 + countInputs;
-  return { checksum, tree, codes, bits, baseBits, baseStart, transitions, bounds, extras, extraStart, legacyRuns, legacyPositions,
+  const countInputs = Math.min(predictionCount-1, countOutputs);
+  const feedbackStart = byteStart + 256 + countInputs;
+  const inputs = feedbackStart + (retry ? predictionCount + 1 : 0);
+  return { checksum, tree, codes, bits, predictionCount, retry, feedbackStart, baseBits, baseStart, transitions, bounds, extras, extraStart, legacyRuns, legacyPositions,
     dataStart, position, positions, byteStart, countInputs, countOutputs, inputs };
 }
 
@@ -531,8 +546,8 @@ function renderFileTable(){
 // =================== network ===================
 function he(out, inn){ const w = new Float32Array(out*inn), s = Math.sqrt(2/inn);
   for (let i=0;i<w.length;i++) w[i] = (Math.random()*2-1)*s; return w; }
-function buildNet(L, W, theta, R, checksum, position, transitions, bounds){
-  const config = layout(checksum, position, transitions, bounds);
+function buildNet(L, W, theta, R, checksum, position, transitions, bounds, retry){
+  const config = layout(checksum, position, transitions, bounds, undefined, retry);
   const layers = []; let inDim = config.inputs + R*L;
   for (let l=0; l<L; l++){ const outDim = W;
     layers.push({ inDim, outDim, W: he(outDim, inDim), b: new Float32Array(outDim), opt: {} });
@@ -543,7 +558,7 @@ function calibrateTheta(){
   const L = net.layers.length, zero = new Float32Array(net.R*L);
   let sumG = 0, cnt = 0; const t0 = performance.now();
   for (let i=0; i<ctxBytes.length && cnt<512; i++){
-    const st = step(ctxBytes[i], zero);
+    const st = predictAttempt(ctxBytes[i], zero);
     for (let p=0; p<net.bits; p++){
       let g=0; for (let l=0;l<L;l++) g += st.allActs[p][l].G;
       sumG += g/L; cnt++; }
@@ -551,18 +566,20 @@ function calibrateTheta(){
   }
   return cnt ? sumG/cnt : 1;
 }
-function forward(byte, p, state, counts){
+function forward(byte, p, state, counts, feedback){
   const ls = net.layers, idxB = net.byteStart + byte, RL = net.R * ls.length;
   const {column, value} = net.positions[p];
   const acts = new Array(ls.length);
   const L0 = ls[0], in0 = L0.inDim, a0 = new Float32Array(L0.outDim); let g0 = 0;
   for (let i=0; i<L0.outDim; i++){
     let z = L0.b[i] + L0.W[i*in0+column]*value + L0.W[i*in0+idxB];
-    for (let j=0; j<net.countInputs && j<p; j++)
-      z += L0.W[i*in0 + net.inputs - net.countInputs + j]*counts[j];
+    for (let j=0; j<net.countInputs && j<p && j<counts.length; j++)
+      z += L0.W[i*in0 + net.byteStart + 256 + j]*counts[j];
+    if (feedback) for (let j=0; j<feedback.length; j++)
+      z += L0.W[i*in0 + net.feedbackStart + j]*feedback[j];
     if (RL){ const base = i*in0 + net.inputs; for (let r=0;r<RL;r++) z += L0.W[base+r]*state[r]; }
     const a = z>0 ? z : 0; a0[i]=a; g0 += a*a; }
-  acts[0] = { a:a0, G:g0, input:null };
+  acts[0] = { a:a0, G:g0, input:null, feedback };
   let norm = Math.sqrt(g0) + EPS, x = new Float32Array(L0.outDim);
   for (let i=0;i<L0.outDim;i++) x[i] = a0[i]/norm;
   for (let l=1; l<ls.length; l++){
@@ -576,24 +593,53 @@ function forward(byte, p, state, counts){
   let score = 0; for (let l=0;l<ls.length;l++) score += acts[l].G - net.theta;
   return { acts, score };
 }
-function step(cur, state){
+function predictAttempt(cur, state, retries = 0, previous = null){
   const R = net.R, L = net.layers.length, a = net.alpha;
   const scores = new Float64Array(net.bits), allActs = new Array(net.bits);
   const next = R>0 ? new Float32Array(R*L) : EMPTY;
   // Each pass sees only earlier predicted counts, detached from their gradients.
   const counts = net.extraStart || net.checksum === "boundary" ? new Float64Array(net.bits)
     : net.countOutputs ? new Float64Array(net.countOutputs) : EMPTY;
-  for (let p=0; p<net.bits; p++){
-    const f = forward(cur, p, state, counts);
+  const predictions = net.retry ? new Float64Array(net.predictionCount+1) : null;
+  for (let p=0; p<net.predictionCount; p++){
+    const f = forward(cur, p, state, counts, previous);
     if (net.positions[p].isCount) counts[p] = sigmoid(f.score / L);
+    if (predictions) predictions[p] = net.positions[p].isCount ? counts[p] : sigmoid(f.score);
     scores[p] = f.score; allActs[p] = f.acts;
     if (R>0) for (let l=0;l<L;l++){ const av=f.acts[l].a, off=l*R; for (let r=0;r<R;r++) next[off+r]+=av[r]; } }
-  if (R>0) for (let k=0;k<next.length;k++) next[k] = (1-a)*state[k] + a*(next[k]/net.bits);
+  if (R>0) for (let k=0;k<next.length;k++) next[k] = (1-a)*state[k] + a*(next[k]/net.predictionCount);
+  if (net.retry && retries < MAX_RETRIES){
+    const p = net.predictionCount;
+    predictions[p] = (retries+1)/MAX_RETRIES;
+    const f = forward(cur, p, state, EMPTY, predictions);
+    scores[p] = f.score; allActs[p] = f.acts;
+  }
+  return { scores, next, allActs, counts, predictions, retries };
+}
+function step(cur, state, trainDecision, retryRandom = Math.random){
+  let st = predictAttempt(cur, state);
+  let randomRetries = 0;
+  // Training probes one attempt ahead to learn the value of retrying.
+  // Sometimes take that attempt even when the model would have stopped.
+  while (net.retry && st.retries < MAX_RETRIES){
+    const again = st.scores[net.predictionCount] > 0;
+    if (!again && !trainDecision) break;
+    const explore = !again && randomRetryChance > 0 && retryRandom() < randomRetryChance;
+    const candidate = predictAttempt(cur, state, st.retries+1, st.predictions);
+    if (trainDecision) trainDecision(st, candidate);
+    if (!again && !explore) break;
+    if (explore) randomRetries++;
+    st = candidate;
+  }
+  st.randomRetries = randomRetries;
+  const {counts, scores} = st;
   const start = net.baseStart;
   const count = net.checksum==="boundary" ? counts[start+8] : net.countOutputs > start ? counts[start] : null;
   const decoded = net.codes ? decodePairs(counts, net.codes, net.extras) : net.tree
     ? inferTreeBits(counts.subarray(start), scores.slice(start+4,start+8).map(sigmoid)) : null;
-  return { scores, next, allActs, counts, count, decoded };
+  st.count = count;
+  st.decoded = decoded;
+  return st;
 }
 // =================== optimizers ===================
 // Each update works on a BLOCK of a weight matrix: rows 0..rows-1, columns c0..c1-1 of a
@@ -700,51 +746,92 @@ function newCursor(){
     gs: [], w1: [], w0: [],
     ...newWin(L) };
 }
-// process exactly one byte of the chunk into the cursor.
-function advanceByte(C){
+function predictionTarget(cur, next, p){
+  const {extra} = net.positions[p], bit = p - net.dataStart;
+  if (extra) return extra.targets[next];
+  if (net.codes) return net.codes[next][p];
+  if (net.tree) return treeTarget(next, p-net.baseStart);
+  return bit<0 || bit===8 ? checksumTarget(cur, next, net.checksum) : (next>>bit)&1;
+}
+
+// Local Forward-Forward updates. Estimates fed into another pass are detached.
+function trainOutput(C, cur, st, p, target, scale = 1){
   const ls = net.layers, L = ls.length, R = net.R;
+  const {extra} = net.positions[p], acts = st.allActs[p];
+  const feedback = acts[0].feedback;
+  const priorCount = p===net.predictionCount ? 0 : Math.min(p, net.countInputs);
+  let gtot = 0;
+  for (let l=0; l<L; l++){
+    const G = acts[l].G, a = acts[l].a, s = sigmoid(G - net.theta); gtot += G;
+    const z = G - net.theta;
+    const delta = s - target;
+    let gG = delta;
+    if (extra?.direction){
+      // Asymmetric squared error on this layer's normalized prediction.
+      const weight = errorWeight(extra,delta);
+      C.loss[l] += weight * delta**2;
+      gG = 2 * weight * delta * s * (1-s);
+    } else {
+      C.loss[l] += scale * (softplus(z) - target*z);
+      gG *= scale;
+    }
+    const gWl = C.gW[l], gbl = C.gb[l], inn = ls[l].inDim;
+    if (l === 0){
+      const {column, value} = net.positions[p];
+      for (let k=0;k<a.length;k++){ const dz = gG*2*a[k]; if (dz===0) continue;
+        gbl[k] += dz; gWl[k*inn+column] += dz*value; gWl[k*inn+net.byteStart+cur] += dz;
+        for (let j=0; j<priorCount; j++)
+          gWl[k*inn + net.byteStart + 256 + j] += dz*st.counts[j];
+        if (feedback) for (let j=0; j<feedback.length; j++)
+          gWl[k*inn + net.feedbackStart + j] += dz*feedback[j];
+        const base = k*inn + net.inputs; for (let r=0;r<R*L;r++) gWl[base+r] += dz*C.state[r]; }
+    } else {
+      const input = acts[l].input;
+      for (let k=0;k<a.length;k++){ const dz = gG*2*a[k]; if (dz===0) continue;
+        gbl[k] += dz; const b0=k*inn; for (let j=0;j<inn;j++) gWl[b0+j] += dz*input[j]; }
+    }
+  }
+  return gtot;
+}
+
+function attemptError(st,cur,next){
+  let error=0;
+  for (let p=0; p<net.predictionCount; p++){
+    const delta = st.predictions[p] - predictionTarget(cur,next,p);
+    const extra = net.positions[p].extra;
+    error += (extra ? errorWeight(extra,delta) : 1)*delta**2;
+  }
+  return error;
+}
+
+function trainRetry(C,cur,next,st,candidate){
+  const gain = attemptError(st,cur,next) - attemptError(candidate,cur,next);
+  const cost = retryCost(candidate.retries);
+  // A positive gain rewards retrying. Cost and any regression reward stopping.
+  // This weighted cross-entropy favors a 1 only when gain exceeds cost.
+  const scale = Math.abs(gain)+cost;
+  trainOutput(C,cur,st,net.predictionCount,Math.max(0,gain)/scale,scale);
+}
+
+// Count exactly one accepted byte, regardless of how often the model reconsidered.
+function advanceByte(C, retryRandom){
   const cur = seqBytes[C.start+C.i], next = seqBytes[C.start+C.i+1];
-  const st = step(cur, C.state);
-  for (let p=0; p<net.bits; p++){
-    const bit = p - net.dataStart;
-    const auxiliary = bit < 0 || bit === 8;
-    const {extra, isCount} = net.positions[p];
-    const target = extra ? extra.targets[next]
-      : net.codes ? net.codes[next][p] : net.tree ? treeTarget(next, p-net.baseStart)
-      : auxiliary ? checksumTarget(cur, next, net.checksum) : (next>>bit)&1;
-    const acts = st.allActs[p];
+  const st = step(cur, C.state, net.retry ? (a,b)=>trainRetry(C,cur,next,a,b) : null, retryRandom);
+  if (net.retry){
+    C.total++;
+    C.bt[net.predictionCount]++;
+    C.retries += st.retries;
+    C.randomRetries += st.randomRetries;
+    if (st.retries) C.retried++;
+  }
+  for (let p=0; p<net.predictionCount; p++){
+    const target = predictionTarget(cur,next,p);
+    const isCount = net.positions[p].isCount;
     C.total++; C.bt[p]++;
     if (isCount) C.countError[p] += Math.abs(st.counts[p] - target);
     else if ((st.scores[p]>0 ? 1 : 0) === target){ C.bc[p]++; }
-    let gtot = 0;
-    for (let l=0; l<L; l++){
-      const G = acts[l].G, a = acts[l].a, s = sigmoid(G - net.theta); gtot += G;
-      const z = G - net.theta;
-      const delta = s - target;
-      let gG = delta;
-      if (extra?.direction){
-        // Asymmetric squared error on this layer's normalized prediction.
-        const weight = errorWeight(extra,delta);
-        C.loss[l] += weight * delta**2;
-        gG = 2 * weight * delta * s * (1-s);
-      } else {
-        C.loss[l] += softplus(z) - target*z;
-      }
-      const gWl = C.gW[l], gbl = C.gb[l], inn = ls[l].inDim;
-      if (l === 0){
-        const {column, value} = net.positions[p];
-        for (let k=0;k<a.length;k++){ const dz = gG*2*a[k]; if (dz===0) continue;
-          gbl[k] += dz; gWl[k*inn+column] += dz*value; gWl[k*inn+net.byteStart+cur] += dz;
-          for (let j=0; j<net.countInputs && j<p; j++)
-            gWl[k*inn + net.inputs - net.countInputs + j] += dz*st.counts[j];
-          const base = k*inn + net.inputs; for (let r=0;r<R*L;r++) gWl[base+r] += dz*C.state[r]; }
-      } else {
-        const input = acts[l].input;
-        for (let k=0;k<a.length;k++){ const dz = gG*2*a[k]; if (dz===0) continue;
-          gbl[k] += dz; const b0=k*inn; for (let j=0;j<inn;j++) gWl[b0+j] += dz*input[j]; }
-      }
-    }
-    if (isCount) continue; // Only binary targets belong in the 0/1 histogram.
+    const gtot = trainOutput(C,cur,st,p,target);
+    if (isCount) continue;
     C.gs.push(gtot); C.w1.push(target); C.w0.push(1-target);
     if (target){ C.bg1[p]+=gtot; C.bn1[p]++; } else { C.bg0[p]+=gtot; C.bn0[p]++; }
   }
@@ -766,7 +853,8 @@ function* finishChunk(C){
     net.t++; for (let l=0;l<L;l++) yield* stepLayer(ls[l], l, C.gW[l], C.gb[l], hp.opt, hp.lr);
   }
   return { gs:C.gs, w1:C.w1, w0:C.w0, bc:C.bc, bt:C.bt, bg1:C.bg1, bn1:C.bn1,
-    bg0:C.bg0, bn0:C.bn0, loss:C.loss, countError:C.countError, decodedCorrect:C.decodedCorrect, total:C.total };
+    bg0:C.bg0, bn0:C.bn0, loss:C.loss, countError:C.countError, decodedCorrect:C.decodedCorrect,
+    retries:C.retries, randomRetries:C.randomRetries, retried:C.retried, total:C.total };
 }
 function binHist(gs, w1, w0){
   const BINS = 30; let lo=Infinity, hi=-Infinity;
@@ -835,8 +923,8 @@ function sampleSequence(len, maxMs){
 function genLine(len, maxMs){ const o = sampleSequence(len, maxMs); return o==null ? null : renderSeed(P.seed) + o; }
 
 function serializeNet(){
-  const version = net.legacyPositions ? 8 : net.extraStart ? 9 : net.legacyRuns ? 11 : 12;
-  return { version, positionOrder:net.positionOrder, ...(net.legacyRuns ? {runs:net.bounds} : {bounds:net.bounds}),
+  const version = net.legacyPositions ? 8 : net.extraStart ? 9 : net.legacyRuns ? 11 : net.retry ? 13 : 12;
+  return { version, retry:net.retry, positionOrder:net.positionOrder, ...(net.legacyRuns ? {runs:net.bounds} : {bounds:net.bounds}),
     transitions:net.transitions, position:net.position, checksum:net.checksum, bits:net.bits, R:net.R, theta:net.theta, alpha:net.alpha,
     layers: net.layers.map(l => ({ inDim:l.inDim, outDim:l.outDim,
       W: Array.from(l.W), b: Array.from(l.b) })),
@@ -847,7 +935,7 @@ function importNet(obj){
   const checksum = obj.version === 3 && obj.checksum === "count" ? "boundary"
     : obj.checksum ?? (bits === 9 ? "parity" : "none");
   const position = obj.position ?? "onehot"; // Versions 1–4 used one column per pass.
-  const config = layout(checksum, position, obj.transitions, obj.version===11 ? obj.runs : obj.bounds, obj.version);
+  const config = layout(checksum, position, obj.transitions, obj.version===11 ? obj.runs : obj.bounds, obj.version, obj.retry);
   if (obj.version>=12 && obj.positionOrder !== undefined) applyPositionOrder(config, obj.positionOrder);
   if (!["scalar","onehot"].includes(position) || !["none", "parity", "count", "boundary", "tree", "square", "triangle"].includes(checksum) || bits !== config.bits ||
       obj.layers[0].inDim !== config.inputs + obj.R*obj.layers.length)
@@ -863,6 +951,7 @@ function importNet(obj){
   $("bits").value = net.checksum;
   $("position").value = net.position;
   $("shuffle").checked = !!net.positionOrder;
+  $("retry").checked = net.retry;
   for (const box of transitionBoxes) box.checked = net.transitions.includes(+box.value);
   for (const box of boundBoxes) box.checked = net.bounds.includes(box.value);
   clearCharts();
@@ -961,7 +1050,7 @@ function configurePositions(config){
 }
 function selectedLayout(){
   if (net) return net;
-  const config = layout($("bits").value, $("position").value, selectedTransitions(), selectedBounds());
+  const config = layout($("bits").value, $("position").value, selectedTransitions(), selectedBounds(), undefined, $("retry").checked);
   configurePositions(config);
   return config;
 }
@@ -972,12 +1061,20 @@ function renderBitTable(perBit, stats, config = selectedLayout()){
   const rows = config.positions.map(({column, value, extra, isCount}, p) => {
     const base = p - config.baseStart;
     const bit = p - config.dataStart;
-    const label = extra ? extra.label : config.codes && base>=4 ? "pair " + pairEdges[config.checksum][base-4].join(" + ")
+    const retry = p===config.predictionCount;
+    const label = retry ? "Retry" : extra ? extra.label : config.codes && base>=4 ? "pair " + pairEdges[config.checksum][base-4].join(" + ")
       : config.tree ? treeLabels[base] : isCount ? "checksum" : bit===8 ? "parity" : `bit ${bit}${bit===0?" (LSB)":bit===7?" (MSB)":""}`;
     const width = extra ? extra.width : config.tree ? (treeWidths[base] ?? 2) : 8;
     const input = config.position === "scalar" ? value.toFixed(3) : `one-hot ${column}`;
     const item = `<tr><td>${p}</td><td>${input}</td><td>${label}</td>`;
     const b = perBit?.[p];
+    if (retry){
+      const summary = b ? `${stats.retried.toLocaleString()} of ${b.total.toLocaleString()} bytes retried · ` +
+        `${stats.randomRetries.toLocaleString()} random · ${(stats.retries-stats.randomRetries).toLocaleString()} model-requested · ` +
+        `${(stats.retries/b.total).toLocaleString(undefined,{maximumSignificantDigits:3})} retries/byte`
+        : "0 = accept · 1 = retry";
+      return item + `<td colspan="${config.codes ? 3 : 4}">${summary}</td></tr>`;
+    }
     if (config.codes){
       const mae = b ? stats.countError[p]/b.total : null;
       return item + `<td>÷ ${width}</td><td>${b ? mae.toFixed(4) : "–"}</td><td>${b ? (width*mae).toFixed(3) : "–"}</td></tr>`;
@@ -1022,6 +1119,7 @@ function setButtons(){
   $("bits").disabled = hasModel;
   $("position").disabled = hasModel;
   $("shuffle").disabled = hasModel;
+  $("retry").disabled = hasModel;
   $("transitions").disabled = hasModel;
   $("bounds").disabled = hasModel;
   $("reset").disabled = !hasModel;
@@ -1083,6 +1181,7 @@ function refreshParams(){
   $("transitionLegend").textContent = config.extraStart
     ? "Transition counts · last in this imported model" : "Transition counts · predicted first";
   $("bounds").hidden = $("boundHint").hidden = config.legacyRuns;
+  $("retryTraining").hidden = !config.retry;
   $("positionHint").textContent = `${bits} outputs · items 0–${bits-1}. ` +
     (config.positionOrder ? "The shuffled inputs shown in the table stay fixed for this model."
       : position === "onehot" ? "Each output has its own one-hot column."
@@ -1134,7 +1233,7 @@ function liveStatus(){
 function newWin(L){
   const perBit = () => new Float64Array(net.bits);
   return { bc:perBit(), bt:perBit(), bg1:perBit(), bn1:perBit(), bg0:perBit(), bn0:perBit(),
-    loss:new Float64Array(L), countError:perBit(), decodedCorrect:new Float64Array(8), total:0 };
+    loss:new Float64Array(L), countError:perBit(), decodedCorrect:new Float64Array(8), retries:0, randomRetries:0, retried:0, total:0 };
 }
 
 function foldChunk(r, L){
@@ -1146,6 +1245,7 @@ function foldChunk(r, L){
   for (let l=0;l<L;l++) win.loss[l]+=r.loss[l];
   for (let p=0;p<net.bits;p++) win.countError[p]+=r.countError[p];
   if (net.tree) for (let i=0;i<8;i++) win.decodedCorrect[i]+=r.decodedCorrect[i];
+  win.retries+=r.retries; win.randomRetries+=r.randomRetries; win.retried+=r.retried;
   win.total+=r.total;
 }
 
@@ -1209,11 +1309,11 @@ function startTrain(){
   const checksum = $("bits").value, position = $("position").value, transitions = selectedTransitions(), bounds = selectedBounds();
   const { L, W, R, batch } = trainingSizes(true);
   hp = { lr:+$("lr").value, batch, opt:$("opt").value };
-  const keep = net && net.checksum===checksum && net.position===position &&
+  const keep = net && net.checksum===checksum && net.position===position && net.retry===$("retry").checked &&
     net.transitions.join()===transitions.join() && net.bounds.join()===bounds.join() &&
     net.layers.length===L && net.layers[0].outDim===W && net.R===R;
   if (!keep){
-    net = buildNet(L, W, +$("theta").value, R, checksum, position, transitions, bounds);
+    net = buildNet(L, W, +$("theta").value, R, checksum, position, transitions, bounds, $("retry").checked);
     configurePositions(net);
     net.theta = calibrateTheta();
     trainMs = 0; trainBytes = 0; trainChunks = 0; histN = 0; histPos = 0;
@@ -1232,6 +1332,12 @@ function startTrain(){
 function stopLoop(){ running = false; cursor = null; if (rafId){ cancelAnimationFrame(rafId); rafId = 0; } }
 
 // =================== input wiring ===================
+function updateRetryChance(){
+  randomRetryChance = $("retryChance").valueAsNumber/100;
+  $("retryPercent").value = $("retryChance").value+"%";
+}
+$("retryChance").addEventListener("input", updateRetryChance);
+updateRetryChance();
 const transitionBoxes = Array.from($("transitions").querySelectorAll("input"));
 const boundBoxes = Array.from($("bounds").querySelectorAll("input"));
 function selectedTransitions(){ return transitionBoxes.filter(box=>box.checked).map(box=>+box.value); }
@@ -1270,7 +1376,7 @@ $("qShak").addEventListener("click", ()=>quickLoad("train/shakespeare.txt"));
 let thetaTouched = false;
 $("theta").addEventListener("input", ()=>thetaTouched = true);
 $("width").addEventListener("input", ()=>{ if (!thetaTouched) $("theta").value = $("width").value; });
-["layers","width","rec","bits","position","shuffle"].forEach(id => $(id).addEventListener("input", refreshParams));
+["layers","width","rec","bits","position","shuffle","retry"].forEach(id => $(id).addEventListener("input", refreshParams));
 $("bits").addEventListener("change", resetChecksumChart);
 
 // optimizer menu: each has its own sensible learning rate, filled in unless you typed your own;

@@ -1,5 +1,21 @@
 # Does a checksum improve next-byte prediction on Frankenstein?
 
+## Retry
+
+Add `retry` to the optional outputs to give the model a final binary decision for each byte. This example turns it on for Triangle with float positions.
+
+```sh
+node forward-forward-goodness/benchmark.mjs 1 6000 triangle scalar retry
+```
+
+An output of 0 requests acceptance. A 1 repeats the same byte with the previous predictions and the retry number divided by three as extra inputs. The original context stays fixed. Only the accepted attempt updates recurrent memory and contributes to accuracy and MAE. After three retries the model accepts the last attempt.
+
+During training, each 0 has a 10% chance of triggering a random retry. The simulator’s **Random retry chance** slider adjusts this probability live, from 0% for model decisions alone to 100% for three retries on every byte. A random retry uses the same byte and the same increasing costs as a model-requested retry. The training target still depends on whether the extra attempt improved the prediction enough to cover its cost.
+
+Training compares two consecutive attempts using the sum of squared errors across the prediction outputs, including the Min and Max weights. The first, second and third retries cost 0.02, 0.04 and 0.06 respectively. Each layer learns the decision with weighted binary cross-entropy. An improvement adds weight to retrying. Any regression and the retry cost add weight to stopping. The model learns to request another attempt when its expected improvement exceeds the cost.
+
+Training evaluates one alternative even after a stop to learn what the decision was worth. Only attempts actually taken count as retries. The benchmark uses a separate seeded random stream for the 10% training chance so chunk selection stays reproducible. It reports `trainingRandomRetries` and `trainingModelRetries` separately. Generation and held-out evaluation only run model-requested retries. The benchmark reports `retriedFraction` and `retriesPerByte` over the held-out text.
+
 ## Optional counts and shuffled positions
 
 Use a comma-separated list of optional outputs. The first example enables T1 and T4. The second adds both estimates of the total number of ones and shuffles the float inputs.
