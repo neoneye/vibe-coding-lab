@@ -31,10 +31,10 @@ for (let byte = 0; byte < 256; byte++) {
 const noisy = model.inferTreeBits([0,1,1,0],[1,0,1,0]);
 assert(noisy.every(p => p>=0 && p<=1));
 // Old weights still need the exact float inputs they were trained with.
-assert.deepEqual(Array.from(model.layout("tree","scalar",[],7).positions, p=>p.value),
+assert.deepEqual(Array.from(model.layout("tree","scalar",[],[],7).positions, p=>p.value),
   [0,0.125,0.25,0.375,0.5,0.625,0.75,1]);
-assert.equal(model.layout("triangle","scalar",[1],8).positions[7].value, 8/9);
-assert.equal(model.layout("none","scalar",[],8).positions[7].value, 7/8);
+assert.equal(model.layout("triangle","scalar",[1],[],8).positions[7].value, 8/9);
+assert.equal(model.layout("none","scalar",[],[],8).positions[7].value, 7/8);
 
 for (const checksum of ["none", "parity", "count", "tree", "square", "triangle"]) {
   const bits = checksum === "parity" || checksum === "count" ? 9 : 8;
@@ -235,20 +235,32 @@ assert.deepEqual([1,2,3,4].map(k=>model.transitionCount(0x55,k)), [1,0,1,0]);
 
 const elements = {bitTable:{}, inferred:{}};
 model.document = {getElementById: id=>elements[id]};
-for (let mask=0; mask<16; mask++){
+const both = model.layout("triangle","scalar",[],["min","max"]);
+for (let byte=0; byte<256; byte++){
+  const lengths = [];
+  let size = 0;
+  for (let b=0;b<=8;b++){
+    if (byte & (1<<b)) size++;
+    else if (size) { lengths.push(size); size=0; }
+  }
+  if (!lengths.length) lengths.push(0);
+  assert.deepEqual(Array.from(both.codes[byte].slice(0,2)),[Math.min(...lengths)/8,Math.max(...lengths)/8]);
+}
+for (let mask=0; mask<64; mask++){
+  const runs = ["min","max"].filter((key,i)=>mask & (16<<i));
   const distances = [1,2,3,4].filter(k=>mask & (1<<(k-1)));
   for (const mode of ["none","parity","count","tree","square","triangle"]) {
     for (const position of ["scalar","onehot"]){
-      const net = buildNet(1,1,1,0,mode,position,distances);
+      const net = buildNet(1,1,1,0,mode,position,distances,runs);
       const base = mode==="parity" || mode==="count" ? 9 : 8;
-      assert.equal(net.bits, base + distances.length);
+      assert.equal(net.bits, base + distances.length + runs.length);
       assert.equal(net.byteStart, position==="onehot" ? net.bits : 1);
       model.renderBitTable(null, null, net);
       const rows = [...elements.bitTable.innerHTML.matchAll(/<tr><td>(\d+)<\/td><td>([^<]+)<\/td><td>([^<]+)<\/td>/g)];
       assert.equal(rows.length, net.bits);
-      assert.equal(net.baseStart, distances.length);
+      assert.equal(net.baseStart, distances.length + runs.length);
       assert.equal(rows[net.baseStart][3], net.tree ? "count 0–7" : mode==="count" ? "checksum" : "bit 0 (LSB)");
-      assert.equal(net.countInputs, distances.length + (net.codes ? 7 : net.tree ? 4 : mode==="count" ? 1 : 0));
+      assert.equal(net.countInputs, distances.length + runs.length + (net.codes ? 7 : net.tree ? 4 : mode==="count" ? 1 : 0));
       for (const [p, input] of net.positions.entries()){
         assert.equal(input.column, position==="onehot" ? p : 0);
         assert.equal(input.value, position==="onehot" ? 1 : p/(net.bits-1));
@@ -266,10 +278,17 @@ for (let mask=0; mask<16; mask++){
       for(const [p,k] of distances.entries()){
         const target=k%2;
         assert.equal(rows[p][3], `T${k} · distance ${k}`);
-        assert.equal(net.positions[p].transition,k);
+        assert.equal(net.positions[p].extra.name,"T"+k);
         assert.equal(c.countError[p],0.5);
         if (position==="onehot") assert.equal(c.gW[0][p],1-2*target);
         if (net.codes) assert.equal(net.codes[0x55][p],target);
+      }
+      for(const [i,key] of runs.entries()){
+        const p=distances.length+i;
+        assert.equal(rows[p][3],key==="min" ? "Min run of ones" : "Max run of ones");
+        assert.equal(c.countError[p],0.375);
+        if (position==="onehot") assert.equal(c.gW[0][p],0.75);
+        if (net.codes) assert.equal(net.codes[0x55][p],1/8);
       }
       if (net.tree || mode==="count") {
         assert.equal(c.countError[net.baseStart], 0);
@@ -279,7 +298,8 @@ for (let mask=0; mask<16; mask++){
         assert.deepEqual(Array.from(net.codes[0x55].slice(net.baseStart)),[0.5,0.5,0.5,0.5,1,1,1,1]);
         assert.deepEqual(Array.from(model.decodePairs(net.codes[0x55], net.codes)), [1,0,1,0,1,0,1,0]);
       }
-      assert.equal(model.serializeNet().version,10);
+      assert.equal(model.serializeNet().version,runs.length ? 11 : 10);
+      assert.deepEqual(model.serializeNet().runs,runs);
       assert.deepEqual(model.serializeNet().transitions,distances);
     }
   }
@@ -308,11 +328,11 @@ assert.equal(prefixed.allActs[1][0].a[0],2);
 assert.equal(prefixed.allActs[2][0].a[0],2);
 assert.equal(prefixed.count,prefixed.counts[2]);
 // Existing models must retain their original target and input columns.
-const legacy = model.layout("triangle","onehot",[2,4],9);
+const legacy = model.layout("triangle","onehot",[2,4],[],9);
 assert.equal(legacy.baseStart,0);
-assert.equal(legacy.positions[8].transition,2);
+assert.equal(legacy.positions[8].extra.name,"T2");
 assert.deepEqual(Array.from(legacy.codes[0x55]),[0.5,0.5,0.5,0.5,1,1,1,1,0,0]);
-assert.equal(model.layout("tree","scalar",[1],9).countInputs,4);
+assert.equal(model.layout("tree","scalar",[1],[],9).countInputs,4);
 // A stale fractional layer count used to create one layer and zero loss
 // series, which stopped the animation loop on the very first report.
 const field = (value, defaultValue, min, max="") =>
@@ -325,6 +345,7 @@ Object.assign(elements, {
 });
 model.document.getElementById = id => elements[id] ??= {textContent:"",style:{}};
 model.selectedTransitions = () => [];
+model.selectedRuns = () => [];
 model.requestAnimationFrame = () => 1;
 assert.equal(model.trainingSizes().L, 2);
 assert.equal(elements.layers.value, "0.005"); // Preview does not rewrite a field during editing.
@@ -343,4 +364,4 @@ assert.equal(+elements.layers.value, 2);
 assert.equal(vm.runInContext("lossChart.data.datasets.length", model), 2);
 assert(vm.runInContext("lossChart.data.datasets.every(d => Number.isFinite(d.data[0]))", model));
 assert.match(elements.checksumStats.textContent, /Latest 0\./);
-console.log("Passed byte encodings, training, sampling, first report, chart metrics and all 16 transition subsets.");
+console.log("Passed byte encodings, training, sampling, first report, chart metrics and all 64 transition and run subsets.");
