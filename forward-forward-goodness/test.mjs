@@ -77,6 +77,7 @@ assert.equal(cursor.gW[0][0], -0.25);
 assert.deepEqual(Array.from(cursor.gW[0].slice(1,9)), [1,-1,-1,1,-1,-1,1,-1]);
 assert.equal(cursor.gW[0][265], -1); // Eight gradients sum to -2, multiplied by the prediction 0.5.
 assert.equal(cursor.countError, 0.125);
+assert.equal(model.checksumError("count", cursor), 0.125);
 assert.equal(model.serializeNet().checksum, "count");
 
 // Changing the count input weight affects all data passes and leaves the count alone.
@@ -122,4 +123,13 @@ advanceByte(scalar);
 assert.equal(scalar.gW[0][0], -1.5);
 assert.equal(scalar.gW[0][1], -2.25); // Byte 0
 assert.equal(scalar.gW[0][257], -1);  // Predicted count
-console.log("Passed checksums, scalar and one-hot positions, training gradients, and sampling tests.");
+// Normalize by checksum predictions only, including the older count-last layout.
+const stats = { countError: 1, bt: new Uint32Array(9), bc: new Uint32Array(9) };
+stats.bt[0] = 4;
+stats.bt[8] = 8;
+stats.bc[8] = 5;
+assert.equal(model.checksumError("count", stats), 0.25);
+assert.equal(model.checksumError("boundary", stats), 0.125);
+assert.equal(model.checksumError("parity", stats), 0.375);
+assert.equal(model.checksumError("none", stats), null);
+console.log("Passed checksums, position inputs, training gradients, sampling and chart metrics.");

@@ -55,6 +55,9 @@
   .chartbox { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; }
   .chartbox h3 { margin:0 0 8px; font-size:12px; color:var(--muted); font-weight:600; }
   .chartbox.full { grid-column:1 / -1; }
+  .checksumHead { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:4px 16px; }
+  #checksumStats { color:var(--ink); font-size:12px; font-variant-numeric:tabular-nums; }
+  .checksumPlot { position:relative; height:200px; }
   /* grid items default to min-width:auto, so a Chart.js canvas would hold its first width and push the page wider than the window */
   .wrap > *, .charts > * { min-width:0; }
   @media (max-width: 900px) { .wrap { grid-template-columns:1fr; } }
@@ -201,6 +204,13 @@
     <div class="charts">
       <div class="chartbox"><h3>Per-layer training loss</h3><canvas id="lossChart" height="200"></canvas></div>
       <div class="chartbox"><h3>Accuracy on 8 data bits vs majority baseline</h3><canvas id="accChart" height="200"></canvas></div>
+      <div class="chartbox full" id="checksumBox">
+        <div class="checksumHead">
+          <h3 id="checksumTitle">Checksum error · lower is better</h3>
+          <span id="checksumStats"></span>
+        </div>
+        <div class="checksumPlot"><canvas id="checksumChart" role="img" aria-labelledby="checksumTitle" aria-describedby="checksumStats"></canvas></div>
+      </div>
       <div class="chartbox full"><h3>Goodness distribution — positive (bit=1) vs negative (bit=0)</h3><canvas id="histChart" height="170"></canvas></div>
       <div class="chartbox full"><h3>Outputs — accuracy &amp; mean goodness</h3><div id="bitTable"><span class="hint">train to populate</span></div></div>
     </div>
@@ -654,7 +664,7 @@ function importNet(obj){
 }
 
 // =================== charts (DOM-side) ===================
-let lossChart, accChart, histChart;
+let lossChart, accChart, histChart, checksumChart;
 const COLORS = ["#5aa0ff","#3ecf8e","#ffb454","#ff6b6b","#b98cff","#4dd0e1"];
 function initCharts(){
   const base = { responsive:true, animation:false, scales:{ x:{ticks:{color:"#8b93a7"},grid:{color:"#222a38"}},
@@ -664,10 +674,51 @@ function initCharts(){
       {label:"FF accuracy",data:[],borderColor:COLORS[1],backgroundColor:"transparent",pointRadius:0},
       {label:"majority baseline",data:[],borderColor:"#8b93a7",borderDash:[6,4],pointRadius:0} ]},
     options:{...base, scales:{...base.scales, y:{...base.scales.y, min:0, max:1}}} });
+  checksumChart = new Chart($("checksumChart"), { type:"line", data:{datasets:[
+      {label:"Per report",data:[],borderColor:COLORS[0],backgroundColor:COLORS[0],borderWidth:1.5,pointRadius:2},
+      {label:"5-report average",data:[],borderColor:COLORS[2],backgroundColor:COLORS[2],borderWidth:2.5,pointRadius:0}
+    ]}, options:{...base, maintainAspectRatio:false, interaction:{mode:"index",intersect:false},
+      scales:{
+        x:{...base.scales.x,type:"linear",title:{display:true,text:"Training data processed (KB)",color:"#8b93a7"}},
+        y:{...base.scales.y,ticks:{...base.scales.y.ticks,maxTicksLimit:6}}
+      },
+      plugins:{...base.plugins,tooltip:{callbacks:{
+        title:items => items[0].parsed.x.toFixed(2)+" KB",
+        label:item => item.dataset.label+" · "+item.parsed.y.toFixed(4)
+      }}}} });
   histChart = new Chart($("histChart"), { type:"bar", data:{labels:[],datasets:[
       {label:"bit=1 (positive)",data:[],backgroundColor:"rgba(62,207,142,.7)"},
       {label:"bit=0 (negative)",data:[],backgroundColor:"rgba(255,107,107,.7)"} ]},
     options:{...base, scales:{...base.scales, x:{...base.scales.x, stacked:false}}} });
+}
+function resetChecksumChart(){
+  const mode = $("bits").value;
+  $("checksumBox").hidden = mode === "none";
+  $("checksumTitle").textContent = mode === "parity"
+    ? "Parity error rate · lower is better"
+    : "Checksum mean absolute error · lower is better";
+  $("checksumStats").textContent = "Waiting for first report";
+  for (const series of checksumChart.data.datasets) series.data = [];
+  checksumChart.update();
+}
+function checksumError(mode, stats){
+  if (mode === "none") return null;
+  if (mode === "parity") return 1 - stats.bc[8] / stats.bt[8];
+  return stats.countError / stats.bt[mode === "count" ? 0 : 8];
+}
+function plotChecksumError(){
+  const y = checksumError(net.checksum, win);
+  if (y === null) return;
+  const x = trainBytes / 1000;
+  const [raw, average] = checksumChart.data.datasets;
+  raw.data.push({x,y});
+  const recent = raw.data.slice(-5);
+  const mean = recent.reduce((sum, point) => sum + point.y, 0) / recent.length;
+  average.data.push({x, y:recent.length===5 ? mean : null});
+  if (raw.data.length > CAP){ raw.data.shift(); average.data.shift(); }
+  const first = raw.data[0].y;
+  $("checksumStats").textContent = `First shown ${first.toFixed(4)} · Latest ${y.toFixed(4)}`;
+  checksumChart.update();
 }
 function heatAcc(a){
   const t = Math.min(1, Math.max(0, (a-0.5)/0.5));
@@ -698,6 +749,7 @@ function renderBitTable(perBit, countError){
     `<table class="bt"><thead><tr><th>Item</th><th>Position input</th><th>Output</th><th>correct</th><th>goodness +</th><th>goodness −</th><th>Δ (+ − −)</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 function resetCharts(L){
+  resetChecksumChart();
   lossChart.data.labels = [];
   lossChart.data.datasets = Array.from({length:L}, (_,l)=>(
     {label:`layer ${l}`, data:[], borderColor:COLORS[l%COLORS.length], backgroundColor:"transparent", pointRadius:0}));
@@ -705,6 +757,7 @@ function resetCharts(L){
   lossChart.update(); accChart.update();
 }
 function clearCharts(){
+  resetChecksumChart();
   lossChart.data.labels = []; lossChart.data.datasets = []; lossChart.update();
   accChart.data.labels = []; accChart.data.datasets[0].data = []; accChart.data.datasets[1].data = []; accChart.update();
   histChart.data.labels = []; histChart.data.datasets[0].data = []; histChart.data.datasets[1].data = []; histChart.update();
@@ -845,6 +898,7 @@ function report(L){
   for (let l=0;l<L;l++) lossChart.data.datasets[l].data.push(win.loss[l]/win.total);
   accChart.data.labels.push(kb);
   accChart.data.datasets[0].data.push(acc); accChart.data.datasets[1].data.push(baseAcc);
+  plotChecksumError();
   [lossChart, accChart].forEach(ch => { if (ch.data.labels.length>CAP){
     ch.data.labels.shift(); ch.data.datasets.forEach(d=>d.data.shift()); } });
   const h = binHist(gs, w1, w0);
@@ -912,6 +966,7 @@ let thetaTouched = false;
 $("theta").addEventListener("input", ()=>thetaTouched = true);
 $("width").addEventListener("input", ()=>{ if (!thetaTouched) $("theta").value = $("width").value; });
 ["layers","width","rec","bits","position"].forEach(id => $(id).addEventListener("input", refreshParams));
+$("bits").addEventListener("change", resetChecksumChart);
 
 // optimizer menu: each has its own sensible learning rate, filled in unless you typed your own;
 // a change applies from the next chunk while training (fresh state for the new optimizer).
@@ -984,6 +1039,7 @@ $("importFile").addEventListener("change", e => {
 });
 
 initCharts();
+resetChecksumChart();
 setButtons();
 refreshParams();
 </script>
