@@ -131,6 +131,15 @@ pub extern "C" fn train(steps: usize, lr: f32, noise: f32, cycle: bool) -> bool 
         if net.layout.split {
             s.report.push(stats.inferred_correct as f32);
         }
+        // Append six additive fields per enabled bound after the original metrics.
+        for (task, directions) in [Task::Min, Task::Max].iter().zip(stats.bounds) {
+            if net.layout.tasks.contains(task) {
+                for misses in directions {
+                    s.report
+                        .extend([misses.count as f32, misses.distance_bits, misses.penalty]);
+                }
+            }
+        }
         true
     })
 }

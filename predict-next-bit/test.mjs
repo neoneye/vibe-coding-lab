@@ -234,3 +234,43 @@ for(const id of [0,1,2]){
   assert.deepEqual(messages.filter(m=>m.type==="stats").at(-1).totals,read(5));
 }
 console.log("Embedded WASM passed layouts, training, pause and resume, corpus changes, retries and generation for all three models.");
+
+// Run the page's actual arithmetic on uneven reporting intervals.
+const core=html.slice(html.indexOf("// Add raw counts"),html.indexOf("const tabs="));
+const {reportMetrics,addReport,leaders}=runInNewContext(core+"\n({reportMetrics,addReport,leaders})");
+const plan={hints:["Min ones"],bounds:["Min ones"]};
+const short=[8,4,2,0,0,0.125,1,1,4/64,0,0,0];
+const long=[24,24,1,0,0,0.25,0,0,0,1,2,4/64];
+const combined=reportMetrics([short,long].reduce(addReport,[]),plan);
+assert.equal(combined.scores["Bit accuracy"],28/32);
+assert.equal(combined.scores["Min ones penalty"],2/64);
+assert.equal(combined.scores["Min ones undershoot rate"],0.25);
+assert.equal(combined.scores["Min ones overshoot penalty"],1/64);
+assert.equal(combined.bounds["Min ones"].exact,0.5);
+assert.equal(combined.bounds["Min ones"].sides[1].miss,2);
+assert.equal(reportMetrics(short,plan).bounds["Min ones"].sides[1].miss,null);
+assert.deepEqual([...leaders([1,2,2],"up")],[1,2]);
+assert.deepEqual([...leaders([1,0,2],"down")],[1]);
+assert.deepEqual([...leaders([1],"up")],[]);
+assert.deepEqual([...leaders([1,undefined],"down")],[]);
+
+for(const arch of [0,1,2]){
+  for(const flags of [16,32,floats|0x1bf]){
+    const split=!!(flags&256);
+    const bounds=["Min ones","Max ones"].filter((_,i)=>flags&(16<<i));
+    const hints=split?["T1","T2","T3","T4",...bounds,"all","half","left","right"]:bounds;
+    write(book);
+    assert.ok(init(arch,16,2,4,42,flags,true,0.1));
+    assert.equal(wasm.train(5,0.003,0.05),1);
+    const row=read(5+hints.length+Number(split)+6*bounds.length);
+    const result=reportMetrics(row,{split,hints,bounds});
+    assert.equal(result.bytes,20);
+    for(const name of bounds){
+      const {sides,total,exact}=result.bounds[name];
+      assert.ok(total>0 && exact>=0 && exact<=1);
+      const mae=sides.reduce((sum,s)=>sum+s.rate*(s.miss??0)/8,0);
+      assert.ok(Math.abs(mae-result.scores[name+" MAE"])<1e-6);
+    }
+  }
+}
+console.log("Passed KPI aggregation, ranking and directional penalty reports.");

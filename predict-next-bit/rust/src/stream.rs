@@ -25,15 +25,21 @@ impl Task {
         }
     }
 
+    /// Weight on squared error for an emitted bound, shared with the KPI report.
+    fn bound_weight(self, error: f32) -> f32 {
+        if (self == Self::Min && error < 0.) || (self == Self::Max && error > 0.) {
+            4.
+        } else {
+            1.
+        }
+    }
+
     /// d(loss)/d(logit). Min and Max use the simulator's asymmetric
     /// squared error. Other positions use binary cross-entropy.
     pub fn grad(self, p: f32, target: f32) -> f32 {
         let d = p - target;
         match self {
-            Self::Min | Self::Max => {
-                let costly = if self == Self::Min { d < 0. } else { d > 0. };
-                (if costly { 8. } else { 2. }) * d * p * (1. - p)
-            }
+            Self::Min | Self::Max => 2. * self.bound_weight(d) * d * p * (1. - p),
             _ => d,
         }
     }
@@ -269,12 +275,21 @@ pub fn gate_target(old: f32, new: f32, target: f32, attempt: usize) -> (f32, f32
 }
 
 #[derive(Default)]
+pub struct Misses {
+    pub count: usize,
+    pub distance_bits: f32,
+    pub penalty: f32,
+}
+
+#[derive(Default)]
 pub struct Stats {
     pub bits: usize,
     pub correct: usize,
     pub inferred_correct: usize,
     pub loss: f32,
     pub errors: [f32; 10],
+    /// Min, Max × undershoot, overshoot. Exact predictions add no loss.
+    pub bounds: [[Misses; 2]; 2],
     pub retries: usize,
     pub random: usize,
 }
@@ -295,7 +310,38 @@ impl Stats {
                 self.inferred_correct += hit;
             }
         } else {
-            self.errors[i] += (sigmoid(logit) - target).abs();
+            let task = layout.tasks[i];
+            let error = sigmoid(logit) - target;
+            self.errors[i] += error.abs();
+            if matches!(task, Task::Min | Task::Max) && error != 0. {
+                let misses = &mut self.bounds[(task == Task::Max) as usize][(error > 0.) as usize];
+                misses.count += 1;
+                misses.distance_bits += 8. * error.abs();
+                misses.penalty += task.bound_weight(error) * error * error;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bound_reports_separate_directions_and_ignore_exact_hits() {
+        let layout = Layout::new(FLOAT_STREAM | 48, true, 42);
+        let mut stats = Stats::default();
+        for i in 0..2 {
+            // A prediction of four ones against five, four, then three ones.
+            for byte in [31, 15, 7] {
+                stats.record(&layout, i, 0., byte, &[]);
+            }
+            let [under, over] = &stats.bounds[i];
+            assert_eq!((under.count, over.count), (1, 1));
+            assert_eq!((under.distance_bits, over.distance_bits), (1., 1.));
+            assert_eq!(under.penalty, if i == 0 { 4. } else { 1. } / 64.);
+            assert_eq!(over.penalty, if i == 0 { 1. } else { 4. } / 64.);
+            assert_eq!(stats.errors[i], 0.25);
         }
     }
 }

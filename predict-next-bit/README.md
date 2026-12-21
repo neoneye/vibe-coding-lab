@@ -25,6 +25,30 @@ You can also open [index.html](index.html) directly in a modern browser. It incl
 
 Bit accuracy and loss cover the most recent training interval. Loss is measured in nats per directly predicted bit. Lower mean absolute error (MAE) means more accurate count predictions. These are training metrics. A high bit accuracy can still produce garbled text.
 
+## Compare training KPIs
+
+Open **KPIs** next to **Generated text** while training or paused. Switching tabs keeps the current models running or paused. The tables highlight the best value for each metric once all selected models have reported. Accuracy favors higher values. Direct loss, penalties and mean absolute errors favor lower values. Retries are descriptive and have no winner.
+
+The default window combines up to ten recent reports per model. Choose **Latest report** or **Since text change** to inspect a different interval. Each column gives its actual sample size in bytes. Short reports, including the last one before pausing, contribute in proportion to the data processed. A change of training text starts a new KPI window and trend history. The model weights and lifetime progress counters carry over.
+
+The **Recent trend** chart plots individual reports, with the most recent on the right. Pick a metric to compare the last 60 reports from each model. Workers run independently, so the models can have seen different amounts of data. These are training measurements. Earlier correct targets can make a later prediction easier, especially with Float stream enabled. Use held-out prompts to assess generation quality.
+
+### Min ones and Max ones
+
+Enable either bound under **Extra predictions** before training. Each panel compares the model’s unrounded estimate against the actual number of ones. Both aim at the same target.
+
+| Direction | Min ones weight | Max ones weight |
+| --- | ---: | ---: |
+| Undershoot | 4× | 1× |
+| Exact | Zero penalty | Zero penalty |
+| Overshoot | 1× | 4× |
+
+The bar shows the share of predictions below, exactly on and above the target. Orange marks the costly side. **Miss (bits)** averages the absolute distance among misses in that direction only. A dash means there were none.
+
+For every prediction, square the difference between the normalized prediction and the normalized target, then multiply by the weight. Each **Penalty** column entry sums these values for that direction and divides by all bytes in the window. The two entries add up to the mean penalty before rounding. Forward-Forward reports the emitted prediction, while its internal layers train on their own goodness scores.
+
+For example, if the byte contains five ones, a Min ones estimate of four costs `4 × (1/8)² = 0.0625`. An estimate of six costs `1 × (1/8)² = 0.015625`. A few large misses can outweigh many smaller ones. Select the corresponding undershoot or overshoot rate and penalty in **Recent trend** to inspect this over time.
+
 ## Prediction mode
 
 Choose **4 counts + 4 bits** under **Architectures** to try the split mode on all selected models. The default **8 bits** mode predicts bits 0 through 7 individually. Bit 0 is the least significant bit.
