@@ -239,10 +239,14 @@ console.log("Embedded WASM passed layouts, training, pause and resume, corpus ch
 const core=html.slice(html.indexOf("// Add raw counts"),html.indexOf("const tabs="));
 const {reportMetrics,addReport,leaders}=runInNewContext(core+"\n({reportMetrics,addReport,leaders})");
 const plan={hints:["Min ones"],bounds:["Min ones"]};
-const short=[8,4,2,0,0,0.125,1,1,4/64,0,0,0];
-const long=[24,24,1,0,0,0.25,0,0,0,1,2,4/64];
+const short=[8,4,2,0,0,0.125,1,1,4/64,0,0,0,1,1,0];
+const long=[24,24,1,0,0,0.25,0,0,0,1,2,4/64,2,0,1];
 const combined=reportMetrics([short,long].reduce(addReport,[]),plan);
 assert.equal(combined.scores["Bit accuracy"],28/32);
+assert.equal(combined.scores["Min ones count MAE"],0.75);
+assert.equal(combined.scores["Min ones rounded accuracy"],0.5);
+assert.equal(combined.scores["Min ones rounded low rate"],0.25);
+assert.equal(combined.scores["Min ones rounded high rate"],0.25);
 assert.equal(combined.scores["Min ones penalty"],2/64);
 assert.equal(combined.scores["Min ones undershoot rate"],0.25);
 assert.equal(combined.scores["Min ones overshoot penalty"],1/64);
@@ -255,16 +259,26 @@ assert.deepEqual([...leaders([1],"up")],[]);
 assert.deepEqual([...leaders([1,undefined],"down")],[]);
 
 for(const arch of [0,1,2]){
-  for(const flags of [16,32,floats|0x1bf]){
+  for(const flags of [2,16,32,127,floats|0x1bf]){
     const split=!!(flags&256);
     const bounds=["Min ones","Max ones"].filter((_,i)=>flags&(16<<i));
-    const hints=split?["T1","T2","T3","T4",...bounds,"all","half","left","right"]:bounds;
+    const hints=["T1","T2","T3","T4"].filter((_,i)=>flags&(1<<i));
+    hints.push(...bounds);
+    if(split)hints.push("all","half","left","right");
+    else if(flags&64)hints.push("Count");
     write(book);
     assert.ok(init(arch,16,2,4,42,flags,true,0.1));
     assert.equal(wasm.train(5,0.003,0.05),1);
-    const row=read(5+hints.length+Number(split)+6*bounds.length);
+    const row=read(5+4*hints.length+Number(split)+6*bounds.length);
     const result=reportMetrics(row,{split,hints,bounds});
     assert.equal(result.bytes,20);
+    for(const name of hints){
+      const scale=name.startsWith("T") || name==="half"?4:["left","right"].includes(name)?2:8;
+      assert.equal(result.scores[name+" count MAE"],scale*result.scores[name+" MAE"]);
+      const shares=["accuracy","low rate","high rate"].map(m=>result.scores[name+" rounded "+m]);
+      assert.ok(shares.every(v=>v>=0 && v<=1));
+      assert.ok(Math.abs(shares.reduce((a,b)=>a+b)-1)<1e-6);
+    }
     for(const name of bounds){
       const {sides,total,exact}=result.bounds[name];
       assert.ok(total>0 && exact>=0 && exact<=1);
@@ -273,4 +287,4 @@ for(const arch of [0,1,2]){
     }
   }
 }
-console.log("Passed KPI aggregation, ranking and directional penalty reports.");
+console.log("Passed KPI aggregation, ranking, rounded counts and directional penalty reports.");

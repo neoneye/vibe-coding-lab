@@ -140,6 +140,12 @@ pub extern "C" fn train(steps: usize, lr: f32, noise: f32, cycle: bool) -> bool 
                 }
             }
         }
+        // Per output, sum of absolute errors in count units, then rounded misses.
+        for (i, task) in net.layout.tasks[..net.layout.aux].iter().enumerate() {
+            let [low, high] = stats.rounded_misses[i];
+            s.report
+                .extend([stats.errors[i] * task.scale(), low as f32, high as f32]);
+        }
         true
     })
 }

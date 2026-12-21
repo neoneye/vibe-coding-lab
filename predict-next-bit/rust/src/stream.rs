@@ -25,6 +25,16 @@ impl Task {
         }
     }
 
+    /// Number of count units represented by a full-scale prediction.
+    pub(super) fn scale(self) -> f32 {
+        match self {
+            Self::Transition(_) => 4.,
+            Self::Count | Self::Min | Self::Max => 8.,
+            Self::Group(_, len) => len as f32,
+            Self::Bit(_) | Self::Retry => 1.,
+        }
+    }
+
     /// Weight on squared error for an emitted bound, shared with the KPI report.
     fn bound_weight(self, error: f32) -> f32 {
         if (self == Self::Min && error < 0.) || (self == Self::Max && error > 0.) {
@@ -288,6 +298,8 @@ pub struct Stats {
     pub inferred_correct: usize,
     pub loss: f32,
     pub errors: [f32; 10],
+    /// For each auxiliary count, predictions below and above target after rounding.
+    pub rounded_misses: [[usize; 2]; 10],
     /// Min, Max × undershoot, overshoot. Exact predictions add no loss.
     pub bounds: [[Misses; 2]; 2],
     pub retries: usize,
@@ -311,7 +323,13 @@ impl Stats {
             }
         } else {
             let task = layout.tasks[i];
-            let error = sigmoid(logit) - target;
+            let prediction = sigmoid(logit);
+            let error = prediction - target;
+            let rounded = (prediction * task.scale()).round();
+            let actual = target * task.scale();
+            if rounded != actual {
+                self.rounded_misses[i][(rounded > actual) as usize] += 1;
+            }
             self.errors[i] += error.abs();
             if matches!(task, Task::Min | Task::Max) && error != 0. {
                 let misses = &mut self.bounds[(task == Task::Max) as usize][(error > 0.) as usize];
@@ -326,6 +344,23 @@ impl Stats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rounded_counts_use_the_output_scale() {
+        let layout = Layout::new(0x141, false, 42);
+        let mut stats = Stats::default();
+        for i in 0..layout.aux {
+            // sigmoid(0.5) ≈ 0.622. Alternating bits give T1=4 and half the bits set.
+            stats.record(&layout, i, 0.5, 0x55, &[]);
+        }
+        assert_eq!(stats.rounded_misses[0], [1, 0]); // 2 of 4 transitions
+        assert_eq!(stats.rounded_misses[1], [0, 1]); // 5 vs 4 ones
+        assert_eq!(stats.rounded_misses[2], [0, 0]); // 2 of 4
+        assert_eq!(stats.rounded_misses[3], [0, 0]); // 1 of 2
+        let single = Layout::new(1, false, 42);
+        stats.record(&single, 0, 0., 0xff, &[]);
+        assert_eq!(stats.rounded_misses[0], [1, 1]);
+    }
 
     #[test]
     fn bound_reports_separate_directions_and_ignore_exact_hits() {

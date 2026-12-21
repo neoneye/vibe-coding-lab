@@ -25,6 +25,8 @@ You can also open [index.html](index.html) directly in a modern browser. It incl
 
 Bit accuracy and loss cover the most recent training interval. Loss is measured in nats per directly predicted bit. Lower mean absolute error (MAE) means more accurate count predictions. These are training metrics. A high bit accuracy can still produce garbled text.
 
+Hover over a control or focus it with the keyboard for help. Press **Escape** to dismiss the tooltip. Hovering over a locked setting tells you whether **Pause** or **Reset** unlocks it. The extra prediction checkboxes also show the latest report for each model, even on the **Generated text** tab.
+
 ## Compare training KPIs
 
 Open **KPIs** next to **Generated text** while training or paused. Switching tabs keeps the current models running or paused. The tables highlight the best value for each metric once all selected models have reported. Accuracy favors higher values. Direct loss, penalties and mean absolute errors favor lower values. Retries are descriptive and have no winner.
@@ -32,6 +34,17 @@ Open **KPIs** next to **Generated text** while training or paused. Switching tab
 The default window combines up to ten recent reports per model. Choose **Latest report** or **Since text change** to inspect a different interval. Each column gives its actual sample size in bytes. Short reports, including the last one before pausing, contribute in proportion to the data processed. A change of training text starts a new KPI window and trend history. The model weights and lifetime progress counters carry over.
 
 The **Recent trend** chart plots individual reports, with the most recent on the right. Pick a metric to compare the last 60 reports from each model. Workers run independently, so the models can have seen different amounts of data. These are training measurements. Earlier correct targets can make a later prediction easier, especially with Float stream enabled. Use held-out prompts to assess generation quality.
+
+### Extra predictions
+
+Enable any of **T1–T4**, **Min ones**, **Max ones** or **Count** in the sidebar. The **Extra predictions** table on the **KPIs** tab compares each enabled count separately. It also includes all four counts in split mode. Select a measure above the table or track a single output in **Recent trend**.
+
+* **Rounded count accuracy** measures how often the nearest whole count matches the target. Halfway values round up.
+* **Error in count units** gives the mean absolute error before rounding, in transitions for T1–T4 and in ones for the other counts.
+* **Normalized MAE** measures the same error on the 0–1 scale. One missed transition is an error of 0.25. One missed set bit in the whole byte is an error of 0.125.
+* **Rounded too low** and **Rounded too high** show the share of predictions on each side of the target after rounding. Together with rounded accuracy they sum to 100% before display rounding. These directional shares have no winner.
+
+For example, if T1 has a target of 2 transitions and the model predicts 0.56, its estimate is 2.24 transitions. That counts as a rounded hit with an absolute error of 0.24 transitions, or 0.06 normalized. Rounding only affects reporting. **Retry** has separate model and random retry counts per 100 direct bits.
 
 ### Min ones and Max ones
 
