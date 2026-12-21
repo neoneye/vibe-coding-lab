@@ -7,6 +7,7 @@ pub enum Task {
     Min,
     Max,
     Count,
+    Group(u8, u8), // first bit, length
     Bit(u8),
     Retry,
 }
@@ -16,6 +17,9 @@ impl Task {
         match self {
             Self::Transition(k) => (byte ^ byte.rotate_left(k)).count_ones() as f32 / 8.,
             Self::Count | Self::Min | Self::Max => byte.count_ones() as f32 / 8.,
+            Self::Group(start, len) => {
+                ((byte >> start) & ((1 << len) - 1)).count_ones() as f32 / len as f32
+            }
             Self::Bit(k) => ((byte >> k) & 1) as f32,
             Self::Retry => unreachable!("a retry is supervised by improvement, not a byte"),
         }
@@ -40,11 +44,16 @@ pub struct Layout {
     pub positions: Vec<usize>,
     pub aux: usize,
     pub retry: bool,
+    pub split: bool,
 }
 
 impl Layout {
     pub fn new(flags: u32, shuffle: bool, seed: u64) -> Self {
         use Task::*;
+        // Bit 8 enables split counts. Bits 9..15 choose one child at
+        // each of the seven internal nodes of the binary partition.
+        let split = flags & 256 != 0;
+        let side = |node: u8| ((flags >> (9 + node)) & 1) as u8;
         let mut tasks: Vec<_> = [
             Transition(1),
             Transition(2),
@@ -56,11 +65,23 @@ impl Layout {
         ]
         .into_iter()
         .enumerate()
-        .filter(|(i, _)| flags & (1 << i) != 0)
+        .filter(|(i, t)| flags & (1 << i) != 0 && !(split && *t == Count))
         .map(|(_, t)| t)
         .collect();
+        if split {
+            tasks.extend([
+                Count,
+                Group(4 * side(0), 4),
+                Group(2 * side(1), 2),
+                Group(4 + 2 * side(2), 2),
+            ]);
+        }
         let aux = tasks.len();
-        tasks.extend((0..8).map(Bit));
+        if split {
+            tasks.extend((0..4).map(|pair| Bit(2 * pair + side(3 + pair))));
+        } else {
+            tasks.extend((0..8).map(Bit));
+        }
         let retry = flags & 128 != 0;
         let mut positions: Vec<_> = (0..tasks.len() + retry as usize).collect();
         if shuffle {
@@ -74,6 +95,36 @@ impl Layout {
             positions,
             aux,
             retry,
+            split,
+        }
+    }
+
+    /// Recover the missing member of a pair using only the model's estimates
+    /// and the chosen binary output. Keep fractional counts until the last step.
+    pub fn partner(&self, hints: &[f32], k: u8, chosen: u8) -> u8 {
+        let base = self.aux - 4;
+        let child = |index: usize, parent: f32| {
+            let Task::Group(start, len) = self.tasks[base + index] else {
+                unreachable!()
+            };
+            let count = hints[base + index] * len as f32;
+            if (start..start + len).contains(&k) {
+                count
+            } else {
+                parent - count
+            }
+        };
+        let half = child(1, hints[base] * 8.);
+        let pair = child(2 + (k / 4) as usize, half);
+        (pair - chosen as f32 >= 0.5) as u8
+    }
+
+    /// Commit a completed pair together, always in low-to-high bit order.
+    pub fn feedback_bits(&self, k: u8) -> std::ops::RangeInclusive<u8> {
+        if self.split {
+            (k & !1)..=(k | 1)
+        } else {
+            k..=k
         }
     }
 }
@@ -140,6 +191,12 @@ pub struct History {
 }
 
 impl History {
+    pub fn observe(&mut self, layout: &Layout, byte: u8, k: u8, noise: &mut FeedbackNoise) {
+        for j in layout.feedback_bits(k) {
+            self.push(noise.apply((byte >> j) & 1), j);
+        }
+    }
+
     pub fn push(&mut self, bit: u8, k: u8) {
         self.recent = (self.recent << 1) | bit;
         self.prefix |= bit << k;
@@ -165,20 +222,30 @@ pub fn gate_target(old: f32, new: f32, target: f32, attempt: usize) -> (f32, f32
 pub struct Stats {
     pub bits: usize,
     pub correct: usize,
+    pub inferred_correct: usize,
     pub loss: f32,
-    pub errors: [f32; 7],
+    pub errors: [f32; 10],
     pub retries: usize,
     pub random: usize,
 }
 
 impl Stats {
-    pub fn record(&mut self, layout: &Layout, i: usize, logit: f32, target: f32) {
-        if i < layout.aux {
-            self.errors[i] += (sigmoid(logit) - target).abs();
-        } else {
+    pub fn record(&mut self, layout: &Layout, i: usize, logit: f32, byte: u8, hints: &[f32]) {
+        let target = layout.tasks[i].target(byte);
+        if let Task::Bit(k) = layout.tasks[i] {
+            let predicted = (logit > 0.) as u8;
             self.bits += 1;
-            self.correct += ((logit > 0.) == (target > 0.)) as usize;
+            self.correct += (predicted == target as u8) as usize;
             self.loss += logit.max(0.) - target * logit + (-logit.abs()).exp().ln_1p();
+            if layout.split {
+                let inferred = layout.partner(hints, k, predicted);
+                let hit = (inferred == ((byte >> (k ^ 1)) & 1)) as usize;
+                self.bits += 1;
+                self.correct += hit;
+                self.inferred_correct += hit;
+            }
+        } else {
+            self.errors[i] += (sigmoid(logit) - target).abs();
         }
     }
 }

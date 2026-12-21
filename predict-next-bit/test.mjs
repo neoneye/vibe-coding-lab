@@ -46,6 +46,27 @@ for (const [arch,limit] of [[0,16],[1,6],[2,6]]) {
 
 const weights = [];
 for (const arch of [0,1,2]) {
+  // Four normalized counts, then four direct bits. The optional whole-byte
+  // count must not duplicate the first split output.
+  for (const flags of [256,0xff00,0xffff]) {
+    const aux = flags===0xffff ? 10 : 4;
+    const n = aux+4+Number(Boolean(flags&128));
+    assert.equal(wasm.positions(flags,true,42),n);
+    assert.deepEqual(read(n).sort((a,b)=>a-b), Array.from({length:n},(_,i)=>i));
+    write(Buffer.from("Z"));
+    assert.ok(init(arch,16,2,4,42,flags,true,0.1));
+    assert.equal(wasm.train(250,0.005,0),1);
+    const [bits,correct,loss,retries,,...metrics]=read(6+aux);
+    const inferred=metrics.pop();
+    assert.equal(bits,250*4*8);
+    assert.ok(inferred>bits*0.45 && inferred<=bits/2);
+    assert.ok(correct-inferred>bits*0.45 && correct-inferred<=bits/2);
+    assert.ok(loss>0 && metrics.every(e=>e>0 && e<=bits/8));
+    assert.ok(flags&128 ? retries>0 && retries<=3*bits/2 : retries===0);
+    write(Buffer.from("ZZ"));
+    const ptr=wasm.sample(8,0,42,0);
+    assert.equal(Buffer.from(wasm.memory.buffer,ptr,8).toString(),"ZZZZZZZZ");
+  }
   write(book);
   weights.push(init(arch,32,2,8,42,255,true,1));
   assert.ok(weights[arch] > 0);

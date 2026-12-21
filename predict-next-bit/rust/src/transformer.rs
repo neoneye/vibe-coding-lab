@@ -51,7 +51,7 @@ struct Input {
 impl Input {
     fn new(layout: &Layout, h: History, i: usize) -> Self {
         Self {
-            last: (h.recent & 1) as u32,
+            last: (h.recent & if layout.split { 3 } else { 1 }) as u32,
             pos: layout.positions[i] as u32,
             prefix: h.prefix as u32,
         }
@@ -62,7 +62,8 @@ impl Transformer {
     pub fn new(layout: &Layout, config: &Config, rng: &mut Rng) -> Self {
         let (width, depth, bytes) = (config.width, config.depth, config.bytes);
         let looped = config.arch == Architecture::Looped;
-        let steps = bytes * (layout.tasks.len() + 8 * layout.retry as usize);
+        let direct = layout.tasks.len() - layout.aux;
+        let steps = bytes * (layout.tasks.len() + direct * layout.retry as usize);
         let mask = Rc::new(
             (0..steps)
                 .map(|i| Seg {
@@ -85,7 +86,7 @@ impl Transformer {
             mask,
             rope,
             outputs,
-            token: table(2),
+            token: table(if layout.split { 4 } else { 2 }),
             position: table(layout.positions.len()),
             prefix: table(128),
             gain: Param::ones(width),
@@ -220,7 +221,7 @@ impl Transformer {
                     if layout.retry {
                         inputs.push(Input::new(layout, h, layout.tasks.len()));
                     }
-                    h.push(noise.apply(task.target(byte) as u8), k);
+                    h.observe(layout, byte, k, noise);
                 }
             }
         }
@@ -255,7 +256,7 @@ impl Transformer {
                     &hints,
                     Some((t, &mut grad[offset..end])),
                 );
-                t.stats.record(layout, i, z, t.target);
+                t.stats.record(layout, i, z, byte, &hints);
                 if i < layout.aux {
                     hints.push(sigmoid(z));
                 }
@@ -273,7 +274,7 @@ mod tests {
     #[test]
     fn causal_batch_matches_cached_inference_including_retry_positions() {
         for looped in [false, true] {
-            for (flags, heads) in [(0, 1), (255, 2), (255, 4), (0, 8)] {
+            for (flags, heads) in [(0, 1), (255, 2), (255, 4), (0, 8), (256, 2), (65535, 2)] {
                 let layout = Layout::new(flags, true, 11);
                 let config = Config {
                     arch: if looped {
@@ -303,7 +304,8 @@ mod tests {
                 // Toggle bit 3. No prediction for bits 0..=3 can change.
                 let changed = Transformer::inputs(&layout, &[b'o' ^ 8, b'n', b'e'], &mut clean);
                 let (u, other) = m.batch(&changed);
-                let n = (layout.aux + 4 * (1 + layout.retry as usize)) * m.outputs;
+                let decisions = if layout.split { 2 } else { 4 };
+                let n = (layout.aux + decisions * (1 + layout.retry as usize)) * m.outputs;
                 assert_eq!(&t.val(out)[..n], &u.val(other)[..n]);
             }
         }

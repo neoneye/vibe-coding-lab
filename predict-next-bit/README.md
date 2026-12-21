@@ -1,6 +1,6 @@
 # Predict Next Bit
 
-Train a Forward-Forward network, a Transformer and a Looped Transformer on the same text. Each model predicts one bit at a time. Compare how their continuations of a shared prompt change as they learn.
+Train a Forward-Forward network, a Transformer and a Looped Transformer on the same text. Compare predicting eight individual bits with predicting four counts and four bits. Watch how the models’ continuations of a shared prompt change as they learn.
 
 Rust handles training and sampling. The page runs the compiled WebAssembly in a separate browser worker for each model. The browser handles the controls and live display. Your files stay on your machine.
 
@@ -23,7 +23,32 @@ You can also open [index.html](index.html) directly in a modern browser. It incl
 3. Watch **Generated text**. Live samples reuse a fixed sampling seed so you can see the effect of training. **Generate** changes that seed. Lower the temperature to favor more likely bits. Zero always picks the more likely bit.
 4. **Pause** retains the weights. **Resume** continues training. **Reset** discards the weights and unlocks the settings. Try enabling **Count** and rerun with the same seed and prompt.
 
-Bit accuracy and loss cover the most recent training interval. Loss is measured in nats per bit. Lower mean absolute error (MAE) means more accurate auxiliary predictions. These are training metrics. A high bit accuracy can still produce garbled text.
+Bit accuracy and loss cover the most recent training interval. Loss is measured in nats per directly predicted bit. Lower mean absolute error (MAE) means more accurate count predictions. These are training metrics. A high bit accuracy can still produce garbled text.
+
+## Prediction mode
+
+Choose **4 counts + 4 bits** under **Architectures** to try the split mode on all selected models. The default **8 bits** mode predicts bits 0 through 7 individually. Bit 0 is the least significant bit.
+
+With extra predictions off, the initial split settings give the following output order. The example uses `11010011`.
+
+| Position | Output | Example target |
+| ---: | --- | ---: |
+| 0 | Ones in bits 0–7 divided by 8 | 5/8 |
+| 1 | Ones in bits 0–3 divided by 4 | 2/4 |
+| 2 | Ones in bits 0–1 divided by 2 | 2/2 |
+| 3 | Ones in bits 4–5 divided by 2 | 1/2 |
+| 4 | Bit 0 | 1 |
+| 5 | Bit 2 | 0 |
+| 6 | Bit 4 | 1 |
+| 7 | Bit 6 | 1 |
+
+Change which half to count, which pair to count in each half, and which bit to predict in each pair. These seven independent choices give 128 variants. All 256 bytes can be recovered exactly in each variant given accurate outputs.
+
+To decode the example, bits 4–7 contain 5 − 2 = 3 ones. Bits 6–7 contain 3 − 1 = 2 ones. Since bit 6 is 1, bit 7 must be 1. The decoder keeps fractional estimates until the last subtraction. If a pair’s estimated count minus its direct bit is at least 0.5, the inferred bit is 1. Otherwise it is 0. The direct bit always wins when predictions conflict.
+
+The four predicted fractions guide later decisions. After each decision, training feeds back both source bits and generation feeds back the sampled bit and its inferred partner. Noise applies independently to the two feedback bits. Accuracy covers all eight bits. The table shows direct and inferred accuracy separately, along with MAE for each predicted count.
+
+T1–T4 and bounds precede the four counts. The whole-byte count is already included, so the separate **Count** checkbox is hidden. **Retry** applies to the four direct decisions. Shuffling changes position IDs while preserving the output order.
 
 ## Saved settings
 
@@ -63,10 +88,10 @@ To compare continuations, leave **Live samples** on, pause training, and adjust 
 
 ## How predictions work
 
-Each byte consists of eight binary decisions, least significant bit first. The source for feedback is the actual bit during training and the sampled bit during generation. The noise setting applies before that bit enters history. Both paths use the partial byte as an input lookup. Samples are unrestricted bytes, so invalid UTF-8 is possible.
+Both prediction modes use the partial byte as an input lookup. Samples are unrestricted bytes, so invalid UTF-8 is possible.
 
 * Forward-Forward uses a rolling eight-bit lookup, position input, partial byte, and leaky recurrent activations. ReLU layers train locally on squared activation norms. The summed goodness margins give the bit logit. This bit-stream adaptation uses Adam.
-* The causal Transformer uses the preceding bit, position and partial byte embeddings, rotary attention, pre-normalization, GELU and AdamW. Both Transformer variants keep independent key/value caches per depth and use their own chunk length for the attention window.
+* The causal Transformer embeds the preceding bit (or completed pair), position and partial byte. It uses rotary attention, pre-normalization, GELU and AdamW. Both Transformer variants keep independent key/value caches per depth and use their own chunk length for the attention window.
 
 ## Optional predictions
 
@@ -74,7 +99,7 @@ Each byte consists of eight binary decisions, least significant bit first. The s
 
 **Count**, **Min ones** and **Max ones** all target the fraction of ones. For `11010011`, the target is 5/8. Min penalizes underestimates four times as heavily as overestimates. Max reverses this weighting.
 
-With all features enabled, the 16 position labels are T1–T4, Min ones, Max ones, Count, bits 0–7 and Retry. Shuffle permutes input IDs once using the seed. It preserves prediction order. Each model sees earlier predicted hints, with no gradients through those estimates. The true counts are only loss targets.
+In **8 bits** mode with all extra predictions enabled, the 16 position labels are T1–T4, Min ones, Max ones, Count, bits 0–7 and Retry. Shuffle permutes input IDs once using the seed. It preserves prediction order. Each model sees earlier predicted hints, with no gradients through those estimates. The true counts are only loss targets.
 
 **Retry** is a shared decision position reused per bit. Forward-Forward recomputes goodness with the proposed probability and attempt index as feedback. Transformers insert one causal Retry token per bit before revealing that bit. Its outputs supply three successive corrections to the bit logit and their gates. Gates learn from the reduction in squared error and a cost of 0.02 times the retry number. Only training can randomly override a stop. A retried bit counts once for accuracy and loss.
 
@@ -90,7 +115,7 @@ cargo test --manifest-path rust/Cargo.toml
 cargo run --release --manifest-path rust/Cargo.toml --example sample -- 10000
 ```
 
-The example trains all three models on Frankenstein, then prints samples and cumulative training statistics. Its first argument sets the number of updates per model. The optional second argument is a decimal mask. Bits 0 to 7 enable T1, T2, T3, T4, Min, Max, Count and Retry respectively. For example, 255 enables every option.
+The example trains all three models on Frankenstein, then prints samples and cumulative training statistics. Its first argument sets the number of updates per model. The optional second argument is a decimal mask. Bits 0 to 7 enable T1, T2, T3, T4, Min, Max, Count and Retry respectively. Set bit 8 (mask 256) for **4 counts + 4 bits**. Bits 9–11 select the alternate half and pairs. Bits 12–15 select the odd bit in each pair. For example, use `10000 256` for the split layout above.
 
 If the macOS linker reports an unknown `arm64e.x1` architecture in the macOS 27.2 SDK, these native checks also work with the installed 26.5 SDK. Set `export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk` in the current terminal before the native Cargo commands. The browser build runs independently of that SDK.
 

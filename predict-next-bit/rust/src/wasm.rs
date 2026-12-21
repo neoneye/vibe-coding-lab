@@ -112,6 +112,9 @@ pub extern "C" fn train(steps: usize, lr: f32, noise: f32, cycle: bool) -> bool 
             stats.random as f32,
         ]);
         s.report.extend(&stats.errors[..net.layout.aux]);
+        if net.layout.split {
+            s.report.push(stats.inferred_correct as f32);
+        }
         true
     })
 }

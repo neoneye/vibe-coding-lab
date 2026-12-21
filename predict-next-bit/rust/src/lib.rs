@@ -193,9 +193,9 @@ impl Session {
                     for (i, &task) in layout.tasks.iter().enumerate() {
                         t.target = task.target(byte);
                         let z = m.step(layout, h, &mut memory, i, &hints, Some(&mut t));
-                        t.stats.record(layout, i, z, t.target);
+                        t.stats.record(layout, i, z, byte, &hints);
                         if let Task::Bit(k) = task {
-                            h.push(self.noise.apply(t.target as u8), k);
+                            h.observe(layout, byte, k, &mut self.noise);
                         } else {
                             hints.push(sigmoid(z));
                         }
@@ -213,7 +213,18 @@ impl Session {
 
     /// The callback supplies exactly one known or sampled bit after seeing
     /// its logit. No training RNG, optimizer or activations persist here.
-    pub fn stream(&mut self, bytes: usize, mut choose: impl FnMut(usize, u8, f32) -> u8) {
+    /// In split mode the direct bit precedes its inferred partner, whose
+    /// deterministic probability (zero or one) has an infinite logit.
+    pub fn stream(&mut self, bytes: usize, choose: impl FnMut(usize, u8, f32) -> u8) {
+        self.stream_with_feedback(bytes, choose, |_, bit| bit);
+    }
+
+    fn stream_with_feedback(
+        &mut self,
+        bytes: usize,
+        mut choose: impl FnMut(usize, u8, f32) -> u8,
+        mut feedback: impl FnMut(usize, u8) -> u8,
+    ) {
         let mut h = History::default();
         let mut memory = match &self.model {
             Model::Forward(m) => m.memory(),
@@ -234,7 +245,21 @@ impl Session {
                 if let Task::Bit(k) = task {
                     let bit = choose(b, k, z);
                     assert!(bit <= 1, "feedback must be a bit");
-                    h.push(bit, k);
+                    let mut pair = bit << k;
+                    if layout.split {
+                        let inferred = layout.partner(&hints, k, bit);
+                        let fixed = if inferred == 1 {
+                            f32::INFINITY
+                        } else {
+                            f32::NEG_INFINITY
+                        };
+                        let other = choose(b, k ^ 1, fixed);
+                        assert!(other <= 1, "feedback must be a bit");
+                        pair |= other << (k ^ 1);
+                    }
+                    for j in layout.feedback_bits(k) {
+                        h.push(feedback(b, (pair >> j) & 1), j);
+                    }
                 } else {
                     hints.push(sigmoid(z));
                 }
@@ -247,19 +272,28 @@ impl Session {
         let mut out = vec![0; len];
         let mut rng = Rng::new(seed);
         let mut feedback = FeedbackNoise::new(seed ^ 29, self.config.generation_noise);
-        self.stream(prompt.len() + len, |b, k, z| {
-            if b < prompt.len() {
-                return (prompt[b] >> k) & 1;
-            }
-            let bit = if temp == 0. {
-                z > 0.
-            } else {
-                rng.uniform() < sigmoid(z / temp)
-            } as u8;
-            out[b - prompt.len()] |= bit << k;
-            // The emitted bit stays intact. Only its copy in history can change.
-            feedback.apply(bit)
-        });
+        self.stream_with_feedback(
+            prompt.len() + len,
+            |b, k, z| {
+                if b < prompt.len() {
+                    return (prompt[b] >> k) & 1;
+                }
+                let bit = if temp == 0. || z.is_infinite() {
+                    z > 0.
+                } else {
+                    rng.uniform() < sigmoid(z / temp)
+                } as u8;
+                out[b - prompt.len()] |= bit << k;
+                bit
+            },
+            |b, bit| {
+                if b < prompt.len() {
+                    bit
+                } else {
+                    feedback.apply(bit)
+                }
+            },
+        );
         out
     }
 }
@@ -404,6 +438,50 @@ mod tests {
     }
 
     #[test]
+    fn split_counts_reconstruct_every_byte_for_every_choice() {
+        use Task::*;
+        assert_eq!(
+            Layout::new(256, false, 42).tasks,
+            [
+                Count,
+                Group(0, 4),
+                Group(0, 2),
+                Group(4, 2),
+                Bit(0),
+                Bit(2),
+                Bit(4),
+                Bit(6)
+            ]
+        );
+        for choices in 0..128 {
+            for extras in [0, 255] {
+                let layout = Layout::new(256 | (choices << 9) | extras, true, 42);
+                assert_eq!(layout.positions.len(), if extras == 0 { 8 } else { 15 });
+                assert_eq!(layout.tasks.len() - layout.aux, 4);
+                for byte in 0..=255u8 {
+                    let hints: Vec<_> = layout.tasks[..layout.aux]
+                        .iter()
+                        .map(|t| t.target(byte))
+                        .collect();
+                    let mut decoded = 0;
+                    let mut h = History::default();
+                    let mut noise = FeedbackNoise::new(13, 0.);
+                    for &task in &layout.tasks[layout.aux..] {
+                        let Bit(k) = task else { panic!() };
+                        let direct = task.target(byte) as u8;
+                        let inferred = layout.partner(&hints, k, direct);
+                        decoded |= direct << k | inferred << (k ^ 1);
+                        h.observe(&layout, byte, k, &mut noise);
+                    }
+                    assert_eq!(decoded, byte);
+                    assert_eq!(h.recent, byte.reverse_bits());
+                    assert_eq!(h.prefix, 0);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn learns_and_generates_a_repeating_byte_bit_by_bit() {
         for arch in ALL {
             let c = Config {
@@ -447,7 +525,9 @@ mod tests {
             assert_eq!(stats.bits, 8 * 3 * 8);
             assert_eq!(stats.retries, stats.bits * 3);
             assert!(stats.random > 0);
-            assert!(stats.errors.iter().all(|e| e.is_finite() && *e > 0.));
+            assert!(stats.errors[..a.layout.aux]
+                .iter()
+                .all(|e| e.is_finite() && *e > 0.));
             assert_eq!(a.generate(b"abc", 10, 1., 9), b.generate(b"abc", 10, 1., 9));
         }
     }
