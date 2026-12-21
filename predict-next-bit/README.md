@@ -1,63 +1,59 @@
 # Predict Next Bit
 
-Train a small recurrent Forward-Forward model in your browser and watch its generated text change. Try predicting the eight bits of a byte directly, or predict counts and infer the bits from those counts.
+Train a Forward-Forward network, a Transformer and a Looped Transformer on the same text. Each model predicts one bit at a time. Compare how their continuations of a shared prompt change as they learn.
+
+Rust handles training and sampling. The page runs the compiled WebAssembly in a separate browser worker for each model. The browser handles the controls and live display. Your files stay on your machine.
 
 ## Run on localhost
 
-From the repository root (`vibe-coding-lab`), start a local server with Python 3.
+From the repository root (`vibe-coding-lab`), run the following command with Python 3.
 
 ```sh
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Open [Predict Next Bit](http://localhost:8000/predict-next-bit/). Keep the terminal open while using the site. Press **Ctrl+C** there to stop the server. If port 8000 is busy, change it in both the command and the URL.
+Open [Predict Next Bit](http://localhost:8000/predict-next-bit/). Press **Ctrl+C** in the terminal to stop the server. If port 8000 is busy, change it in both the command and URL.
 
-The page needs no build step. It loads Chart.js from jsDelivr, so allow internet access for that script. The server supplies the two bundled books over HTTP. Opening the HTML directly from disk can prevent the book buttons from working. Training and generation run in your browser.
-
-The same server also hosts [Next Bit Lab](http://localhost:8000/next-bit-lab/). That [Rust/WASM experiment](../next-bit-lab/README.md) compares Forward-Forward, Transformer and Looped Transformer. It feeds each sampled bit back immediately. Predict Next Bit makes several predictions from the preceding byte and recurrent memory, then chooses a complete byte.
+You can also open [index.html](index.html) directly in a modern browser. It includes the compiled engine and Frankenstein. No build step is required.
 
 ## First run
 
-1. Under **Data**, click **train/frankenstein.txt**. You can also load Shakespeare or drop your own files. Multiple files form one continuous byte stream.
-2. Select **8 bits** for a simple baseline. Leave the other settings unchanged and click **Train**.
-3. Watch **Generated text** and the charts. They refresh every two seconds by default. Change the seed text, length or temperature and click **Generate** for another sample. Lower temperatures favor higher-scoring bytes.
-4. **Pause** retains the weights. Use **Export JSON** to save them before **Reset**. Try **Normalized count → 8 bits** or the default **Triangle · 8 counts** and compare the results with the same seed text.
+1. Start with **Frankenstein** or choose **Use Shakespeare** on localhost. When opening the HTML directly, pick [shakespeare.txt](train/shakespeare.txt) using the file picker. You can also drop your own files. Multiple files form a single byte stream.
+2. Select the architectures to compare. Click **Train all** to start all three. Each worker uses the same seed and draws the same sequence of random chunks. The models run at different speeds, so compare step counts to see how much text each has processed.
+3. Watch **Generated text**. Live samples reuse a fixed sampling seed so you can see the effect of training. **Generate** changes that seed. Lower the temperature to favor more likely bits. Zero always picks the more likely bit.
+4. **Pause** retains the weights. **Resume** continues training. **Reset** discards the weights and unlocks the settings. Try enabling **Count** and rerun with the same seed and prompt.
 
-## What the model learns
+Bit accuracy and loss cover the most recent training interval. Loss is measured in nats per bit. Lower mean absolute error (MAE) means more accurate auxiliary predictions. These are training metrics. A high bit accuracy can still produce garbled text.
 
-Each training step draws a contiguous chunk of bytes. The model carries memory within that chunk and clears it at the next chunk. Each layer measures its own goodness by summing its squared activations. It learns locally to put that goodness above or below a threshold for a binary target, or to match a normalized count. There is no separate classifier.
+## How predictions work
 
-Bit 0 is the least significant bit. When a later output uses an earlier count, it receives the model's estimate. The real count supplies the training target.
+Each byte consists of eight binary decisions, least significant bit first. For training, the actual bit enters the history immediately after its prediction. For generation, the sampled bit enters instead. Both paths use the partial byte as an input lookup. Samples are unrestricted bytes, so invalid UTF-8 is possible.
 
-| Prediction mode | Outputs for one byte |
-| --- | --- |
-| 8 bits | Bits 0 through 7. |
-| 8 bits + 1 parity bit | Eight bits followed by the parity of the preceding byte's low nibble and the predicted byte's high nibble together. |
-| Normalized count → 8 bits | The fraction of bits set to one, then all eight bits. For `11010011`, the first target is 5/8 or 0.625. |
-| 4 counts → 4 even bits | Counts over bits 0–7, 0–3, 0–1 and 4–5, followed by bits 0, 2, 4 and 6. Subtraction gives the odd bits. |
-| Square · 8 counts | The same four counts, then pair averages for (0,2), (2,4), (4,6) and (6,0). Bytes `0x66` and `0x99` share a code. |
-| Triangle · 8 counts | Replace the square's (4,6) pair with (4,0). All 256 bytes have distinct codes. |
+* Forward-Forward uses a rolling eight-bit lookup, position input, partial byte, and leaky recurrent activations. ReLU layers train locally on squared activation norms with a goodness threshold of 2.5. The summed goodness margins give the bit logit. This bit-stream adaptation uses Adam.
+* The causal Transformer uses the preceding bit, position and partial byte embeddings, rotary attention, two heads, pre-normalization, GELU and AdamW. The looped variant applies the same block at each depth. Both keep independent key/value caches per depth and use the same chunk length for the attention window.
 
-### Optional outputs and positions
+## Optional predictions
 
-- **T1–T4** come first. They count circular 0 → 1 transitions at distances 1 through 4 and divide by four. For `01010101`, T1 is 1 and T2 is 0.
-- **Min ones** and **Max ones** both target the fraction of ones. Min penalizes underestimates four times as heavily. Max penalizes overestimates four times as heavily.
-- **Retry** comes last. It lets the model reconsider the same byte using its previous estimates. The three possible retries cost 0.02, 0.04 and 0.06 in squared error. The random retry setting overrides some stop decisions during training only.
-- **Shuffle position encodings** assigns each enabled output a distinct input position for the run. The item order stays fixed. For N outputs, a float input uses the assigned position divided by N − 1. One-hot uses a separate input for each position.
+**T1–T4** count circular 0 → 1 transitions at distances 1–4 and divide by four. For `01010101`, T1 is 1 and T2 is 0.
 
-## Reading the results
+**Count**, **Min ones** and **Max ones** all target the fraction of ones. For `11010011`, the target is 5/8. Min penalizes underestimates four times as heavily as overestimates. Max reverses this weighting.
 
-The accuracy chart compares the eight data bits against predicting the most frequent value at each bit position. Check whether the model beats that baseline and whether its samples become easier to read. A high bit accuracy can still produce garbled text.
+With all features enabled, the 16 position labels are T1–T4, Min ones, Max ones, Count, bits 0–7 and Retry. Shuffle permutes input IDs once using the seed. It preserves prediction order. Each model sees earlier predicted hints, with no gradients through those estimates. The true counts are only loss targets.
 
-Lower mean absolute error (MAE) means more accurate count predictions. The normalized column uses the 0–1 scale. Count MAE converts the error back to the original units. For a whole-byte count, a normalized MAE of 0.125 means an average error of one bit.
+**Retry** is a shared decision position reused per bit. Forward-Forward recomputes goodness with the proposed probability and attempt index as feedback. Transformers insert one causal Retry token per bit before revealing that bit. Its outputs supply three successive corrections to the bit logit and their gates. Gates learn from the reduction in squared error and a cost of 0.02 times the retry number. Only training can randomly override a stop. A retried bit counts once for accuracy and loss.
 
-## Tests and benchmark
+## Build and test
 
-With Node.js installed, run these commands from the repository root.
+Run from this directory. The only Rust dependency is the repository's [NCM crate](../ncm/rust/).
 
 ```sh
-node predict-next-bit/test.mjs
-node predict-next-bit/benchmark.mjs 1 6000 triangle scalar
+rustup target add wasm32-unknown-unknown
+./build.sh
+node test.mjs
+cargo test --manifest-path rust/Cargo.toml
+cargo run --release --manifest-path rust/Cargo.toml --example sample -- 10000
 ```
 
-The benchmark uses seed 1 and 6,000 training updates, then evaluates the model on the held-out end of Frankenstein. See [benchmark results and additional commands](benchmark.md).
+The example trains all three models on Frankenstein, then prints samples and cumulative training statistics. Its first argument sets the number of updates per model. The optional second argument is a decimal mask. Bits 0 to 7 enable T1, T2, T3, T4, Min, Max, Count and Retry respectively. For example, 255 enables every option.
+
+If the macOS linker reports an unknown `arm64e.x1` architecture in the macOS 27.2 SDK, these native checks also work with the installed 26.5 SDK. Set `export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk` in the current terminal before the native Cargo commands. The browser build runs independently of that SDK.

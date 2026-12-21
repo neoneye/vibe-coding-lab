@@ -10,7 +10,7 @@ page = Path('index.html')
 html = page.read_text()
 for key, data in [
     ('engine', Path('rust/target/wasm32-unknown-unknown/release/next_bit.wasm').read_bytes()),
-    ('book', gzip.compress(Path('../predict-next-bit/train/frankenstein.txt').read_bytes(), mtime=0)),
+    ('book', gzip.compress(Path('train/frankenstein.txt').read_bytes(), mtime=0)),
 ]:
     tag = f'<script type="application/octet-stream" id="{key}">'
     start = html.index(tag) + len(tag)

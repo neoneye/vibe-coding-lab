@@ -10,7 +10,7 @@ fn main() {
         .nth(2)
         .map(|s| s.parse().unwrap())
         .unwrap_or(0);
-    let book = include_bytes!("../../../predict-next-bit/train/frankenstein.txt");
+    let book = include_bytes!("../../train/frankenstein.txt");
     for arch in [Forward, Transformer, Looped] {
         let config = Config {
             arch,

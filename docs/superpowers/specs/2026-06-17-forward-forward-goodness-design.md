@@ -2,7 +2,7 @@
 
 Date: 2026-06-17
 
-The current implementation is in [predict-next-bit](../../../predict-next-bit/). The page later dropped the Web Worker for a requestAnimationFrame loop with a per-frame time budget; the Threading section below is the original plan.
+This document describes the original experiment. See [Predict Next Bit](../../../predict-next-bit/README.md) for the current Rust and WebAssembly implementation.
 
 A single self-contained HTML page implementing Geoffrey Hinton's Forward-Forward
 (FF) algorithm, trained on text **one bit at a time** instead of on tokens.
