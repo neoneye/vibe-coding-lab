@@ -1,5 +1,5 @@
 //! One instance per browser worker. Copy bytes to input() immediately
-//! before init/sample, and read the output before another call into WASM.
+//! before init/replace_corpus/sample, and read the output before another call into WASM.
 use super::*;
 use std::cell::RefCell;
 
@@ -64,6 +64,20 @@ pub extern "C" fn init(
         s.report = net.layout.positions.iter().map(|&p| p as f32).collect();
         s.session = Some(net);
         params
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn replace_corpus() -> bool {
+    STATE.with_borrow_mut(|s| {
+        let Some(net) = &mut s.session else {
+            return false;
+        };
+        if s.input.is_empty() {
+            return false;
+        }
+        net.corpus = std::mem::take(&mut s.input);
+        true
     })
 }
 

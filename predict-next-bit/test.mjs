@@ -15,6 +15,8 @@ const write = bytes => {
 };
 const read = n => Array.from(new Float32Array(wasm.memory.buffer, wasm.report(), n));
 const init = (...args) => wasm.init(...args,2.5,0.3,2,0.01);
+write(book);
+assert.equal(wasm.replace_corpus(),0);
 
 for (let flags = 0; flags < 256; flags++) {
   const n = 8 + flags.toString(2).split("1").length - 1;
@@ -78,6 +80,24 @@ for (const arch of [0,1,2]) {
   const shuffled=run([20],0,true);
   assert.deepEqual(run([3,5,8,4],1,true),shuffled);
   assert.notDeepEqual(run([20],1,false),shuffled);
+  // Replacing a corpus with identical bytes must preserve optimizer and RNG state.
+  const continuation = replacement => {
+    write(book);
+    assert.ok(init(arch,16,2,4,42,255,true,0.1));
+    assert.equal(wasm.train(7,0.003,0,true),1);
+    const before=sample(0);
+    if(replacement){
+      write(replacement);
+      assert.equal(wasm.replace_corpus(),Number(replacement.length>0));
+      assert.deepEqual(sample(0),before);
+    }
+    assert.equal(wasm.train(6,0.003,0,true),1);
+    return read(12);
+  };
+  const unchanged=continuation();
+  assert.deepEqual(continuation(book),unchanged);
+  assert.deepEqual(continuation(Buffer.alloc(0)),unchanged);
+  assert.notDeepEqual(continuation(Buffer.from("Z")),unchanged);
   write(Buffer.from("Z"));
   assert.ok(init(arch,16,2,4,42,0,true,0.1));
   assert.equal(wasm.train(120,0.005,0),1);
@@ -110,4 +130,4 @@ for (const arch of [0,1,2]) {
   }
 }
 assert.ok(weights[2]<weights[1]);
-console.log("Embedded WASM passed all position layouts, training, retries and generation for all three models.");
+console.log("Embedded WASM passed position layouts, training, corpus changes, retries and generation for all three models.");

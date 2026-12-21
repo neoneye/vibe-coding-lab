@@ -25,6 +25,12 @@ You can also open [index.html](index.html) directly in a modern browser. It incl
 
 Bit accuracy and loss cover the most recent training interval. Loss is measured in nats per bit. Lower mean absolute error (MAE) means more accurate auxiliary predictions. These are training metrics. A high bit accuracy can still produce garbled text.
 
+## Switch training text
+
+While training or paused, click **Training text**, drop files onto the page, or choose another book. The new text replaces the previous text for all selected models. Multiple files combine into one stream. If the selection is empty or unreadable, the current text stays in use.
+
+Training continues on the current text while the new one loads. Each model finishes its current batch and starts a fresh reporting interval when it switches. Weights, optimizer state, step counts, total bytes processed and accuracy history carry over. A paused model waits for **Resume**. Use **Reset** to start with fresh weights on the selected text.
+
 ## Model settings
 
 Each architecture has its own width (32), layers or loops (2), chunk size (16 bytes), seed (42) and learning rate (0.003). **Reset** keeps your settings and discards the learned weights.
