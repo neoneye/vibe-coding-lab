@@ -44,21 +44,30 @@ for (const [arch,limit] of [[0,16],[1,6],[2,6]]) {
   }
 }
 
+// Shuffled stream for A with every extra, including the separate Retry slot.
+const floats = 1 << 16;
+assert.equal(wasm.positions(floats|0x1bf,true,42),15);
+const preview=read(29);
+const order=preview.slice(0,14).map((_,i)=>i).sort((a,b)=>preview[a]-preview[b]);
+assert.equal(preview[14],14);
+assert.deepEqual(order.map(i=>preview[i+15]),[0,.5,.5,1,.25,1,.25,.5,.25,.25,.25,.5,0,0]);
+
 const weights = [];
 for (const arch of [0,1,2]) {
   // Four normalized counts, then four direct bits. The optional whole-byte
   // count must not duplicate the first split output.
-  for (const flags of [256,0xff00,0xffff]) {
-    const aux = flags===0xffff ? 10 : 4;
+  for (const flags of [256,0xff00,0xffff,floats|256,floats|0x1bf,floats|0xffff]) {
+    const aux = flags&1 ? 10 : 4;
     const n = aux+4+Number(Boolean(flags&128));
     assert.equal(wasm.positions(flags,true,42),n);
     assert.deepEqual(read(n).sort((a,b)=>a-b), Array.from({length:n},(_,i)=>i));
     write(Buffer.from("Z"));
     assert.ok(init(arch,16,2,4,42,flags,true,0.1));
-    assert.equal(wasm.train(250,0.005,0),1);
+    const steps=flags&floats ? 1000 : 250;
+    assert.equal(wasm.train(steps,0.005,0),1);
     const [bits,correct,loss,retries,,...metrics]=read(6+aux);
     const inferred=metrics.pop();
-    assert.equal(bits,250*4*8);
+    assert.equal(bits,steps*4*8);
     assert.ok(inferred>bits*0.45 && inferred<=bits/2);
     assert.ok(correct-inferred>bits*0.45 && correct-inferred<=bits/2);
     assert.ok(loss>0 && metrics.every(e=>e>0 && e<=bits/8));

@@ -40,12 +40,13 @@ impl Forward {
     pub fn new(layout: &Layout, config: &super::Config, rng: &mut Rng) -> Self {
         let (width, depth) = (config.width, config.depth);
         let carry = width / 4;
-        let mut inputs = 256
-            + 128
-            + layout.positions.len()
-            + layout.aux
-            + 2 * layout.retry as usize
-            + carry * depth;
+        let history = if layout.float_stream {
+            layout.tasks.len()
+        } else {
+            384 + layout.aux
+        };
+        let mut inputs =
+            history + layout.positions.len() + 2 * layout.retry as usize + carry * depth;
         let theta = config.threshold;
         let mut layers = Vec::new();
         for l in 0..depth {
@@ -79,15 +80,27 @@ impl Forward {
         hints: &[f32],
         feedback: Option<(f32, usize)>,
     ) -> Pass {
-        let mut features = Vec::with_capacity(5 + hints.len() + memory.len());
-        features.push((h.recent as usize, 1.));
-        features.push((256 + h.prefix as usize, 1.));
-        features.push((384 + layout.positions[pos], 1.));
-        let base = 384 + layout.positions.len();
-        for (i, &v) in hints.iter().enumerate() {
-            features.push((base + i, v));
-        }
-        let base = base + layout.aux;
+        let mut features = Vec::with_capacity(5 + layout.tasks.len() + memory.len());
+        let base = if layout.float_stream {
+            // One byte's worth of rolling history, including across boundaries.
+            let n = layout.tasks.len();
+            let scale = (2. / n as f32).sqrt();
+            features.push((layout.positions[pos], 1.));
+            let base = layout.positions.len();
+            for (i, &v) in h.floats[..n].iter().enumerate() {
+                features.push((base + i, scale * v));
+            }
+            base + n
+        } else {
+            features.push((h.recent as usize, 1.));
+            features.push((256 + h.prefix as usize, 1.));
+            features.push((384 + layout.positions[pos], 1.));
+            let base = 384 + layout.positions.len();
+            for (i, &v) in hints.iter().enumerate() {
+                features.push((base + i, v));
+            }
+            base + layout.aux
+        };
         if let Some((p, n)) = feedback {
             features.push((base, p));
             features.push((base + 1, n as f32 / LIMIT as f32));
@@ -191,7 +204,7 @@ impl Forward {
         if let Some(t) = &mut train {
             self.learn(&pass, task, t.target, t.scale);
         }
-        if pos >= layout.aux {
+        if layout.float_stream || pos >= layout.aux {
             for (dst, a) in memory.chunks_mut(self.carry).zip(&pass.acts) {
                 for (s, &v) in dst.iter_mut().zip(a) {
                     *s = (1. - self.memory_rate) * *s + self.memory_rate * v;

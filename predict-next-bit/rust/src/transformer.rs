@@ -14,6 +14,7 @@ pub struct Transformer {
     width: usize,
     depth: usize,
     blocks: Vec<Block>,
+    float_stream: bool,
     token: Param,
     position: Param,
     prefix: Param,
@@ -43,6 +44,7 @@ impl Params for Transformer {
 
 #[derive(Clone, Copy)]
 struct Input {
+    value: f32,
     last: u32,
     pos: u32,
     prefix: u32,
@@ -51,6 +53,7 @@ struct Input {
 impl Input {
     fn new(layout: &Layout, h: History, i: usize) -> Self {
         Self {
+            value: h.floats[0],
             last: (h.recent & if layout.split { 3 } else { 1 }) as u32,
             pos: layout.positions[i] as u32,
             prefix: h.prefix as u32,
@@ -78,7 +81,8 @@ impl Transformer {
             width / config.heads,
             10000.,
         ));
-        let outputs = (1 + layout.aux).max(if layout.retry { LIMIT * 2 } else { 1 });
+        let hints = if layout.float_stream { 0 } else { layout.aux };
+        let outputs = (1 + hints).max(if layout.retry { LIMIT * 2 } else { 1 });
         let mut table = |n: usize| Param::normal(n * width, 0.02, rng);
         Self {
             width,
@@ -86,9 +90,16 @@ impl Transformer {
             mask,
             rope,
             outputs,
-            token: table(if layout.split { 4 } else { 2 }),
+            float_stream: layout.float_stream,
+            token: table(if layout.float_stream {
+                1
+            } else if layout.split {
+                4
+            } else {
+                2
+            }),
             position: table(layout.positions.len()),
-            prefix: table(128),
+            prefix: table(if layout.float_stream { 0 } else { 128 }),
             gain: Param::ones(width),
             head: table(outputs),
             blocks: (0..if looped { 1 } else { depth })
@@ -104,11 +115,18 @@ impl Transformer {
             let table = t.param(p);
             t.embed(table, &inputs.iter().map(field).collect::<Vec<_>>(), w)
         };
-        let bit = lookup(&self.token, |v| v.last);
         let pos = lookup(&self.position, |v| v.pos);
-        let prefix = lookup(&self.prefix, |v| v.prefix);
-        let mut x = t.add(bit, pos);
-        x = t.add(x, prefix);
+        let mut x = if self.float_stream {
+            let values = t.constant(inputs.iter().map(|v| v.value).collect());
+            let weights = t.param(&self.token);
+            let projected = t.linear(values, weights, None, 1, w);
+            t.add(projected, pos)
+        } else {
+            let bit = lookup(&self.token, |v| v.last);
+            let prefix = lookup(&self.prefix, |v| v.prefix);
+            let x = t.add(bit, pos);
+            t.add(x, prefix)
+        };
         for l in 0..self.depth {
             x = self.blocks[l % self.blocks.len()].fwd(
                 &mut t,
@@ -134,6 +152,10 @@ impl Transformer {
         let w = self.width;
         let mut x: Vec<_> = (0..w)
             .map(|i| {
+                if self.float_stream {
+                    return self.token.w[i] * input.value
+                        + self.position.w[input.pos as usize * w + i];
+                }
                 self.token.w[input.last as usize * w + i]
                     + self.position.w[input.pos as usize * w + i]
                     + self.prefix.w[input.prefix as usize * w + i]
@@ -215,14 +237,13 @@ impl Transformer {
         let mut inputs = Vec::new();
         let mut h = History::default();
         for &byte in bytes {
-            for (i, &task) in layout.tasks.iter().enumerate() {
+            for &i in &layout.order {
+                let task = layout.tasks[i];
                 inputs.push(Input::new(layout, h, i));
-                if let Task::Bit(k) = task {
-                    if layout.retry {
-                        inputs.push(Input::new(layout, h, layout.tasks.len()));
-                    }
-                    h.observe(layout, byte, k, noise);
+                if layout.retry && i >= layout.aux {
+                    inputs.push(Input::new(layout, h, layout.tasks.len()));
                 }
+                h.teach(layout, byte, task, noise);
             }
         }
         inputs
@@ -240,9 +261,7 @@ impl Transformer {
         let mut grad = vec![0.; rows.len()];
         let mut offset = 0;
         for &byte in bytes {
-            let mut hints = Vec::with_capacity(layout.aux);
-            for (i, &task) in layout.tasks.iter().enumerate() {
-                t.target = task.target(byte);
+            t.byte(layout, byte, |t, i, hints| {
                 let len = if layout.retry && i >= layout.aux {
                     2
                 } else {
@@ -253,15 +272,12 @@ impl Transformer {
                     layout,
                     i,
                     &rows[offset..end],
-                    &hints,
+                    hints,
                     Some((t, &mut grad[offset..end])),
                 );
-                t.stats.record(layout, i, z, byte, &hints);
-                if i < layout.aux {
-                    hints.push(sigmoid(z));
-                }
                 offset = end;
-            }
+                z
+            });
         }
         tape.backward_with_grad(out, grad);
         pull_grads(self, &tape);
@@ -274,7 +290,16 @@ mod tests {
     #[test]
     fn causal_batch_matches_cached_inference_including_retry_positions() {
         for looped in [false, true] {
-            for (flags, heads) in [(0, 1), (255, 2), (255, 4), (0, 8), (256, 2), (65535, 2)] {
+            for (flags, heads) in [
+                (0, 1),
+                (255, 2),
+                (255, 4),
+                (0, 8),
+                (256, 2),
+                (65535, 2),
+                (FLOAT_STREAM, 2),
+                (FLOAT_STREAM | 65535, 2),
+            ] {
                 let layout = Layout::new(flags, true, 11);
                 let config = Config {
                     arch: if looped {
@@ -300,6 +325,23 @@ mod tests {
                     for (&a, &b) in actual.iter().zip(expected) {
                         assert!((a - b).abs() < 1e-5);
                     }
+                }
+                if layout.float_stream {
+                    let mut previous = 0.;
+                    let mut iter = inputs.iter();
+                    for &byte in b"one" {
+                        for &i in &layout.order {
+                            let input = iter.next().unwrap();
+                            assert_eq!(input.value, previous);
+                            assert_eq!(input.pos as usize, layout.positions[i]);
+                            if layout.retry && i >= layout.aux {
+                                assert_eq!(iter.next().unwrap().value, previous);
+                            }
+                            previous = 2. * layout.tasks[i].target(byte) - 1.;
+                        }
+                    }
+                    assert!(iter.next().is_none());
+                    continue;
                 }
                 // Toggle bit 3. No prediction for bits 0..=3 can change.
                 let changed = Transformer::inputs(&layout, &[b'o' ^ 8, b'n', b'e'], &mut clean);

@@ -39,7 +39,13 @@ impl Task {
     }
 }
 
+pub const FLOAT_STREAM: u32 = 1 << 16;
+pub const MAX_ITEMS: usize = 7 + 8;
+
 pub struct Layout {
+    pub float_stream: bool,
+    /// Indices into the canonical tasks and metrics, in execution order.
+    pub order: Vec<usize>,
     pub tasks: Vec<Task>,
     pub positions: Vec<usize>,
     pub aux: usize,
@@ -90,7 +96,19 @@ impl Layout {
                 positions.swap(i, rng.below(i + 1));
             }
         }
+        let float_stream = flags & FLOAT_STREAM != 0;
+        let mut order: Vec<_> = (0..tasks.len()).collect();
+        if float_stream {
+            // Reserve the last ID for the control token outside the data stream.
+            if retry {
+                let last = positions.iter().position(|&id| id == tasks.len()).unwrap();
+                positions.swap(last, tasks.len());
+            }
+            order.sort_unstable_by_key(|&i| positions[i]);
+        }
         Self {
+            float_stream,
+            order,
             tasks,
             positions,
             aux,
@@ -172,6 +190,17 @@ impl FeedbackNoise {
         }
     }
 
+    /// Replace a selected scalar with the same task computed on a random byte.
+    pub fn scalar(&mut self, task: Task, value: f32) -> f32 {
+        let selected = self.rng.uniform() < self.rate;
+        let byte = (self.rng.next_u32() >> 24) as u8;
+        if selected {
+            task.target(byte)
+        } else {
+            value
+        }
+    }
+
     pub fn apply(&mut self, bit: u8) -> u8 {
         // Fixed draws per bit also keep the sequence aligned across rate changes.
         let selected = self.rng.uniform() < self.rate;
@@ -186,11 +215,26 @@ impl FeedbackNoise {
 
 #[derive(Default, Clone, Copy, Debug, PartialEq)]
 pub struct History {
+    /// Most recent scalar first. Centered so empty history contributes zero.
+    pub floats: [f32; MAX_ITEMS],
     pub recent: u8,
     pub prefix: u8,
 }
 
 impl History {
+    pub fn push_float(&mut self, value: f32) {
+        self.floats.copy_within(..MAX_ITEMS - 1, 1);
+        self.floats[0] = 2. * value - 1.;
+    }
+
+    pub fn teach(&mut self, layout: &Layout, byte: u8, task: Task, noise: &mut FeedbackNoise) {
+        if layout.float_stream {
+            self.push_float(noise.scalar(task, task.target(byte)));
+        } else if let Task::Bit(k) = task {
+            self.observe(layout, byte, k, noise);
+        }
+    }
+
     pub fn observe(&mut self, layout: &Layout, byte: u8, k: u8, noise: &mut FeedbackNoise) {
         for j in layout.feedback_bits(k) {
             self.push(noise.apply((byte >> j) & 1), j);

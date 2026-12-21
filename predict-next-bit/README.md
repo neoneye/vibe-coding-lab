@@ -46,9 +46,20 @@ Change which half to count, which pair to count in each half, and which bit to p
 
 To decode the example, bits 4–7 contain 5 − 2 = 3 ones. Bits 6–7 contain 3 − 1 = 2 ones. Since bit 6 is 1, bit 7 must be 1. The decoder keeps fractional estimates until the last subtraction. If a pair’s estimated count minus its direct bit is at least 0.5, the inferred bit is 1. Otherwise it is 0. The direct bit always wins when predictions conflict.
 
-The four predicted fractions guide later decisions. After each decision, training feeds back both source bits and generation feeds back the sampled bit and its inferred partner. Noise applies independently to the two feedback bits. Accuracy covers all eight bits. The table shows direct and inferred accuracy separately, along with MAE for each predicted count.
+With **Float stream** off, the four predicted fractions guide later decisions. After each decision, training feeds back both source bits and generation feeds back the sampled bit and its inferred partner. Noise applies independently to the two feedback bits. Accuracy covers all eight bits. The table shows direct and inferred accuracy separately, along with MAE for each predicted count.
 
-T1–T4 and bounds precede the four counts. The whole-byte count is already included, so the separate **Count** checkbox is hidden. **Retry** applies to the four direct decisions. Shuffling changes position IDs while preserving the output order.
+T1–T4 and bounds precede the four counts. The whole-byte count is already included, so the separate **Count** checkbox is hidden. **Retry** applies to the four direct decisions. By default, shuffling changes position IDs while preserving the output order.
+
+## Float stream
+
+Enable **Float stream** under **Prediction mode** for any of the three architectures. **Shuffle output order** applies one seeded permutation to every byte. Switch it off for counts first, then direct bits. The preview shows the actual order and clean values for the letter `A`. **Retry** keeps the last position ID and is a control for each direct bit, outside the data stream.
+
+For example, use the default split groups, enable T1–T4, both bounds and Retry, then shuffle with seed 42. The first four targets for `A` are Count 4–5 (0), T3 (0.5), T4 (0.5) and Bit 0 (1). When predicting T4 the model has already seen the first two values. The last value of one byte enters history before the first prediction of the next byte.
+
+* Training and prompt warm-up encode each source byte as normalized values in that order. Training can corrupt the history using the noise controls. Each prediction is made before its target enters history.
+* Generation feeds back the model’s continuous estimates and sampled 0/1 bits. Split mode reconstructs the missing bits after the full set of predictions. Those inferred bits never become additional inputs.
+* Forward-Forward uses a rolling window of one byte’s worth of values and updates recurrent memory after every item. The Transformers project the previous scalar into a learned vector and add the current position embedding. Both center values using `2x − 1`.
+* Training accuracy can benefit from earlier correct counts in the same byte. Use the held-out comparison below to judge what happens when the model supplies all its own values.
 
 ## Saved settings
 
@@ -70,7 +81,7 @@ Forward-Forward supports **1–16 layers**. Transformer supports 1–6 layers an
 
 | Model | Additional settings | What they control |
 | --- | --- | --- |
-| Forward-Forward | Threshold θ (2.5), Memory α (0.3) | Each layer compares its goodness with θ. After each bit, α sets the fraction of memory replaced with current activity. Zero disables this memory, and one replaces it entirely. |
+| Forward-Forward | Threshold θ (2.5), Memory α (0.3) | Each layer compares its goodness with θ. After each bit or float, α sets the fraction of memory replaced with current activity. Zero disables this memory, and one replaces it entirely. |
 | Transformer | Heads (2), Weight decay (0.01) | Attention splits the width among heads. Each layer has separate weights. AdamW shrinks weights during training, with zero disabling decay. |
 | Looped Transformer | Heads (2), Weight decay (0.01) | The same controls apply to a single block that runs once per loop with shared weights. |
 
@@ -78,17 +89,17 @@ Use the same seed and chunk size for matching training excerpts at each step. Th
 
 ## Input noise
 
-Both sliders run from 0% to 100% and take effect without a reset. Each bit gets one chance to be replaced by an independent random 0 or 1 as it enters the model’s history. The replacement can match the original. At 5% noise, about 2.5% of the bits actually change.
+Both sliders run from 0% to 100% and take effect without a reset. Each bit gets one chance to be replaced by an independent random 0 or 1 as it enters the model’s history. The replacement can match the original. At 5% noise, about 2.5% of the bits actually change. In float mode, each selected value is replaced by the corresponding target for an independent random byte.
 
 - **Training** defaults to **5%**. The model learns from a noisy history while the original text supplies every target, including counts and transitions.
 - **Shuffle 1%, 2%, 4%, 8%, 16%** uses one rate per training update. Every five updates, the model draws a new random order of all five rates. The average is **6.2%**. Models with the same seed use the same order. Uncheck to return to the slider value. Rechecking resumes the cycle.
-- **Generation** defaults to **0%**. Only the copy of the sampled bit fed back into the model can change. The prompt and bytes already generated stay intact.
+- **Generation** defaults to **0%**. Only the copy of the value fed back into the model can change. The prompt and bytes already generated stay intact.
 
 To compare continuations, leave **Live samples** on, pause training, and adjust **Generation**. The weights and sampling seed stay fixed. Return the slider to zero to reproduce the clean sample. To compare training rates from scratch, reset between runs and keep the seed, training data and step count the same.
 
 ## How predictions work
 
-Both prediction modes use the partial byte as an input lookup. Samples are unrestricted bytes, so invalid UTF-8 is possible.
+With **Float stream** off, both prediction modes use the partial byte as an input lookup. Samples are unrestricted bytes, so invalid UTF-8 is possible.
 
 * Forward-Forward uses a rolling eight-bit lookup, position input, partial byte, and leaky recurrent activations. ReLU layers train locally on squared activation norms. The summed goodness margins give the bit logit. This bit-stream adaptation uses Adam.
 * The causal Transformer embeds the preceding bit (or completed pair), position and partial byte. It uses rotary attention, pre-normalization, GELU and AdamW. Both Transformer variants keep independent key/value caches per depth and use their own chunk length for the attention window.
@@ -99,7 +110,7 @@ Both prediction modes use the partial byte as an input lookup. Samples are unres
 
 **Count**, **Min ones** and **Max ones** all target the fraction of ones. For `11010011`, the target is 5/8. Min penalizes underestimates four times as heavily as overestimates. Max reverses this weighting.
 
-In **8 bits** mode with all extra predictions enabled, the 16 position labels are T1–T4, Min ones, Max ones, Count, bits 0–7 and Retry. Shuffle permutes input IDs once using the seed. It preserves prediction order. Each model sees earlier predicted hints, with no gradients through those estimates. The true counts are only loss targets.
+In **8 bits** mode with all extra predictions enabled, the 16 position labels are T1–T4, Min ones, Max ones, Count, bits 0–7 and Retry. With **Float stream** off, Shuffle permutes input IDs once using the seed and preserves prediction order. Each model sees earlier predicted hints, with no gradients through those estimates. The true counts are only loss targets.
 
 **Retry** is a shared decision position reused per bit. Forward-Forward recomputes goodness with the proposed probability and attempt index as feedback. Transformers insert one causal Retry token per bit before revealing that bit. Its outputs supply three successive corrections to the bit logit and their gates. Gates learn from the reduction in squared error and a cost of 0.02 times the retry number. Only training can randomly override a stop. A retried bit counts once for accuracy and loss.
 
@@ -146,5 +157,29 @@ Reproduce the comparison from this directory with the following command.
 ```sh
 for seed in 42 43 44; do
   cargo run --release --manifest-path rust/Cargo.toml --example recovery -- 1500 "$seed" --sweep
+done
+```
+
+## Float stream benchmark on Frankenstein
+
+The [native Rust benchmark](rust/examples/float_stream.rs) trains on the first 90% of the book before the Gutenberg end marker. It uses 512 fixed 16-byte prompts from the remaining 10%. For each prompt the model generates all positions of the following byte at temperature zero before seeing any part of the target. Each cell gives **bit accuracy / exact byte accuracy**, averaged over seeds 42, 43 and 44.
+
+| Architecture | Updates | Original feedback | Shuffled floats | Ordered floats |
+| --- | ---: | ---: | ---: | ---: |
+| Forward-Forward, 10 layers | 2,000 | 67.15% / 3.71% | 69.21% / 5.21% | 72.17% / 8.27% |
+| Transformer, 2 layers | 2,000 | 71.26% / 6.64% | 70.64% / 6.25% | 69.51% / 6.38% |
+| Looped Transformer, 2 loops | 2,000 | 71.33% / 7.62% | 67.90% / 5.14% | 66.30% / 2.41% |
+| Forward-Forward, 10 layers | 20,000 | 68.28% / 3.71% | 68.17% / 3.97% | 67.14% / 7.81% |
+
+All runs used **4 counts + 4 bits**, default groups, T1–T4, both bounds, 10% random Retry, cycling training noise and clean generation. Width was 32, chunk size 16 bytes and learning rate 0.003. The original feedback used shuffled position labels. The models saw the same chunks for each seed. Removing the bit and prefix lookup tables reduced parameter counts, particularly for Forward-Forward (25,248 to 13,088). This compares complete configurations at equal update counts.
+
+The early Forward-Forward gain with shuffled floats disappeared at 20,000 updates. Ordered floats matched more exact bytes, but the continuations remained repetitive. Always choosing the training majority at each bit position (byte 0x60) scored 2,978 of 4,096 bits, or 72.71%, on the same prompts. None of the three-seed averages beat that simple baseline. The [full results](float-stream.csv) include a 96-byte sample after `I was ` for every run at temperature 0.8 with sampling seed 42. Control characters appear as dots and invalid UTF-8 as �.
+
+Run from this directory to reproduce the comparison. The CSV modes `bits`, `float` and `ordered_float` correspond to the three columns above.
+
+```sh
+for seed in 42 43 44; do
+  cargo run --release --manifest-path rust/Cargo.toml --example float_stream -- 2000 "$seed"
+  cargo run --release --manifest-path rust/Cargo.toml --example float_stream -- 20000 "$seed" --forward
 done
 ```

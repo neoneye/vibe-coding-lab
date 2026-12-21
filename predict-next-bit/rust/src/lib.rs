@@ -9,7 +9,7 @@ use ncm::{
     rng::Rng,
 };
 use stream::{sigmoid, FeedbackNoise, History, NoiseCycle};
-pub use stream::{Layout, Stats, Task};
+pub use stream::{Layout, Stats, Task, FLOAT_STREAM};
 use transformer::Transformer;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -69,6 +69,33 @@ struct Training<'a> {
 }
 
 impl Training<'_> {
+    /// A shuffled bit may precede the counts needed to infer its partner.
+    /// Keep predictions in canonical slots and score only after the last item.
+    fn byte(
+        &mut self,
+        layout: &Layout,
+        byte: u8,
+        mut predict: impl FnMut(&mut Self, usize, &[f32]) -> f32,
+    ) {
+        let mut logits = [0.; stream::MAX_ITEMS];
+        let mut hints = [0.; 10];
+        for &i in &layout.order {
+            self.target = layout.tasks[i].target(byte);
+            let known = if layout.float_stream {
+                0
+            } else {
+                i.min(layout.aux)
+            };
+            logits[i] = predict(self, i, &hints[..known]);
+            if i < layout.aux {
+                hints[i] = sigmoid(logits[i]);
+            }
+        }
+        for &i in &layout.order {
+            self.stats.record(layout, i, logits[i], byte, &hints);
+        }
+    }
+
     fn accept(&mut self, again: bool) -> bool {
         if !again && self.rng.uniform() >= self.explore {
             return false;
@@ -189,17 +216,11 @@ impl Session {
                 let mut memory = m.memory();
                 let mut h = History::default();
                 for &byte in &chunk {
-                    let mut hints = Vec::with_capacity(layout.aux);
-                    for (i, &task) in layout.tasks.iter().enumerate() {
-                        t.target = task.target(byte);
-                        let z = m.step(layout, h, &mut memory, i, &hints, Some(&mut t));
-                        t.stats.record(layout, i, z, byte, &hints);
-                        if let Task::Bit(k) = task {
-                            h.observe(layout, byte, k, &mut self.noise);
-                        } else {
-                            hints.push(sigmoid(z));
-                        }
-                    }
+                    t.byte(layout, byte, |t, i, hints| {
+                        let z = m.step(layout, h, &mut memory, i, hints, Some(t));
+                        h.teach(layout, byte, layout.tasks[i], &mut self.noise);
+                        z
+                    });
                 }
             }
         }
@@ -215,15 +236,17 @@ impl Session {
     /// its logit. No training RNG, optimizer or activations persist here.
     /// In split mode the direct bit precedes its inferred partner, whose
     /// deterministic probability (zero or one) has an infinite logit.
+    /// Float streams deliver inferred bits at the end of each byte.
     pub fn stream(&mut self, bytes: usize, choose: impl FnMut(usize, u8, f32) -> u8) {
-        self.stream_with_feedback(bytes, choose, |_, bit| bit);
+        self.stream_with_feedback(bytes, &[], choose, |_, _, v| v);
     }
 
     fn stream_with_feedback(
         &mut self,
         bytes: usize,
+        prompt: &[u8],
         mut choose: impl FnMut(usize, u8, f32) -> u8,
-        mut feedback: impl FnMut(usize, u8) -> u8,
+        mut feedback: impl FnMut(usize, Task, f32) -> f32,
     ) {
         let mut h = History::default();
         let mut memory = match &self.model {
@@ -237,12 +260,22 @@ impl Session {
         let layout = &self.layout;
         for b in 0..bytes {
             let mut hints = Vec::with_capacity(layout.aux);
-            for (i, &task) in layout.tasks.iter().enumerate() {
+            let mut values = [0.; stream::MAX_ITEMS];
+            for &i in &layout.order {
+                let task = layout.tasks[i];
                 let z = match &mut self.model {
                     Model::Forward(m) => m.step(layout, h, &mut memory, i, &hints, None),
                     Model::Attention(m) => m.step(layout, h, &mut caches, i, &hints),
                 };
-                if let Task::Bit(k) = task {
+                if layout.float_stream {
+                    let v = match task {
+                        Task::Bit(k) => choose(b, k, z) as f32,
+                        _ if b < prompt.len() => task.target(prompt[b]),
+                        _ => sigmoid(z),
+                    };
+                    values[i] = v;
+                    h.push_float(feedback(b, task, v));
+                } else if let Task::Bit(k) = task {
                     let bit = choose(b, k, z);
                     assert!(bit <= 1, "feedback must be a bit");
                     let mut pair = bit << k;
@@ -258,10 +291,25 @@ impl Session {
                         pair |= other << (k ^ 1);
                     }
                     for j in layout.feedback_bits(k) {
-                        h.push(feedback(b, (pair >> j) & 1), j);
+                        h.push(feedback(b, Task::Bit(j), ((pair >> j) & 1) as f32) as u8, j);
                     }
                 } else {
                     hints.push(sigmoid(z));
+                }
+            }
+            if layout.float_stream && layout.split {
+                for (i, &task) in layout.tasks.iter().enumerate().skip(layout.aux) {
+                    let Task::Bit(k) = task else { unreachable!() };
+                    let bit = layout.partner(&values, k, values[i] as u8);
+                    choose(
+                        b,
+                        k ^ 1,
+                        if bit == 1 {
+                            f32::INFINITY
+                        } else {
+                            f32::NEG_INFINITY
+                        },
+                    );
                 }
             }
         }
@@ -272,8 +320,10 @@ impl Session {
         let mut out = vec![0; len];
         let mut rng = Rng::new(seed);
         let mut feedback = FeedbackNoise::new(seed ^ 29, self.config.generation_noise);
+        let float_stream = self.layout.float_stream;
         self.stream_with_feedback(
             prompt.len() + len,
+            prompt,
             |b, k, z| {
                 if b < prompt.len() {
                     return (prompt[b] >> k) & 1;
@@ -286,11 +336,13 @@ impl Session {
                 out[b - prompt.len()] |= bit << k;
                 bit
             },
-            |b, bit| {
+            |b, task, v| {
                 if b < prompt.len() {
-                    bit
+                    v
+                } else if float_stream {
+                    feedback.scalar(task, v)
                 } else {
-                    feedback.apply(bit)
+                    feedback.apply(v as u8) as f32
                 }
             },
         );
@@ -476,6 +528,45 @@ mod tests {
                     assert_eq!(decoded, byte);
                     assert_eq!(h.recent, byte.reverse_bits());
                     assert_eq!(h.prefix, 0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn float_feedback_uses_prompt_then_predictions_in_shuffled_order() {
+        for arch in ALL {
+            for flags in [0, 255, 0x1bf, 0xffff] {
+                let c = Config {
+                    arch,
+                    flags: FLOAT_STREAM | flags,
+                    ..Config::default()
+                };
+                let mut model = Session::new(c, vec![b'A']).unwrap();
+                let mut observed = vec![];
+                model.stream_with_feedback(
+                    2,
+                    b"A",
+                    |b, k, _| if b == 0 { (b'A' >> k) & 1 } else { 1 },
+                    |b, task, v| {
+                        observed.push((b, task, v));
+                        v
+                    },
+                );
+                let layout = &model.layout;
+                assert_eq!(observed.len(), 2 * layout.tasks.len());
+                for (j, &(b, task, v)) in observed.iter().enumerate() {
+                    let pos = j % layout.tasks.len();
+                    let i = layout.order[pos];
+                    assert_eq!(task, layout.tasks[i]);
+                    assert_eq!(layout.positions[i], pos);
+                    if b == 0 {
+                        assert_eq!(v, task.target(b'A'));
+                    } else if matches!(task, Task::Bit(_)) {
+                        assert_eq!(v, 1.);
+                    } else {
+                        assert!(v > 0. && v < 1.);
+                    }
                 }
             }
         }

@@ -139,6 +139,11 @@ pub extern "C" fn positions(flags: u32, shuffle: bool, seed: u32) -> usize {
     STATE.with_borrow_mut(|s| {
         let layout = Layout::new(flags, shuffle, seed as u64);
         s.report = layout.positions.iter().map(|&p| p as f32).collect();
-        s.report.len()
+        // Preview the same clean targets used by both training paths.
+        if layout.float_stream {
+            s.report
+                .extend(layout.tasks.iter().map(|task| task.target(b'A')));
+        }
+        layout.positions.len()
     })
 }
