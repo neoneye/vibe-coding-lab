@@ -8,6 +8,9 @@ pub enum Task {
     MaxT1,
     Min,
     Max,
+    Balance,
+    MinBalance,
+    MaxBalance,
     Count,
     Group(u8, u8), // first bit, length
     Bit(u8),
@@ -19,6 +22,12 @@ impl Task {
         match self {
             Self::Transition(k) => (byte ^ byte.rotate_left(k)).count_ones() as f32 / 8.,
             Self::MinT1 | Self::MaxT1 => Self::Transition(1).target(byte),
+            Self::Balance | Self::MinBalance | Self::MaxBalance => {
+                // A is the left nibble in binary notation, regardless of execution order.
+                let a = (byte >> 4).count_ones() as f32;
+                let b = (byte & 0x0f).count_ones() as f32;
+                (a - b + 4.) / 8.
+            }
             Self::Count | Self::Min | Self::Max => byte.count_ones() as f32 / 8.,
             Self::Group(start, len) => {
                 ((byte >> start) & ((1 << len) - 1)).count_ones() as f32 / len as f32
@@ -32,24 +41,30 @@ impl Task {
     pub(super) fn scale(self) -> f32 {
         match self {
             Self::Transition(_) | Self::MinT1 | Self::MaxT1 => 4.,
-            Self::Count | Self::Min | Self::Max => 8.,
+            Self::Count
+            | Self::Min
+            | Self::Max
+            | Self::Balance
+            | Self::MinBalance
+            | Self::MaxBalance => 8.,
             Self::Group(_, len) => len as f32,
             Self::Bit(_) | Self::Retry => 1.,
         }
     }
 
     pub(super) fn is_bound(self) -> bool {
-        matches!(self, Self::Min | Self::Max | Self::MinT1 | Self::MaxT1)
+        matches!(
+            self,
+            Self::Min | Self::Max | Self::MinT1 | Self::MaxT1 | Self::MinBalance | Self::MaxBalance
+        )
     }
 
     /// Weight on squared error for an emitted bound, shared with the KPI report.
     fn bound_weight(self, error: f32) -> f32 {
-        if (matches!(self, Self::Min | Self::MinT1) && error < 0.)
-            || (matches!(self, Self::Max | Self::MaxT1) && error > 0.)
-        {
-            4.
-        } else {
-            1.
+        match self {
+            Self::Min | Self::MinT1 | Self::MinBalance if error < 0. => 4.,
+            Self::Max | Self::MaxT1 | Self::MaxBalance if error > 0. => 4.,
+            _ => 1.,
         }
     }
 
@@ -68,7 +83,10 @@ impl Task {
 pub const FLOAT_STREAM: u32 = 1 << 16;
 const MIN_T1: u32 = 1 << 17;
 const MAX_T1: u32 = 1 << 18;
-const OPTIONAL_COUNTS: usize = 4 + 4; // T1–T4 and four bounds
+const BALANCE: u32 = 1 << 19;
+const MIN_BALANCE: u32 = 1 << 20;
+const MAX_BALANCE: u32 = 1 << 21;
+const OPTIONAL_COUNTS: usize = 4 + 1 + 6; // T1–T4, balance and six bounds
 pub const MAX_AUX: usize = OPTIONAL_COUNTS + 4; // split counts
 pub const MAX_ITEMS: usize = OPTIONAL_COUNTS + 1 + 8; // Count and eight bits
 
@@ -100,6 +118,9 @@ impl Layout {
             (MAX_T1, MaxT1),
             (16, Min),
             (32, Max),
+            (BALANCE, Balance),
+            (MIN_BALANCE, MinBalance),
+            (MAX_BALANCE, MaxBalance),
             (64, Count),
         ]
         .into_iter()
@@ -374,6 +395,51 @@ mod tests {
         let single = Layout::new(1, false, 42);
         stats.record(&single, 0, 0., 0xff, &[]);
         assert_eq!(stats.rounded_misses[0], [1, 1]);
+    }
+
+    #[test]
+    fn balance_uses_left_minus_right_and_asymmetric_bounds() {
+        let flags = BALANCE | MIN_BALANCE | MAX_BALANCE;
+        let layout = Layout::new(FLOAT_STREAM | flags, true, 42);
+        let tasks = [Task::Balance, Task::MinBalance, Task::MaxBalance];
+        assert_eq!(&layout.tasks[..layout.aux], &tasks);
+        for byte in 0..=255u8 {
+            let difference = (0..8)
+                .filter(|i| byte & (1 << i) != 0)
+                .map(|i| if i >= 4 { 1 } else { -1 })
+                .sum::<i32>();
+            for task in tasks {
+                assert_eq!(task.target(byte) * 8. - 4., difference as f32);
+                assert_eq!(task.grad(0.5, 0.5), 0.);
+            }
+        }
+        assert_eq!(Task::Balance.target(0xf0), 1.);
+        assert_eq!(Task::Balance.target(0x0f), 0.);
+        let mut stats = Stats::default();
+        for (i, task) in tasks.into_iter().enumerate() {
+            // Predict a tie against differences +1, 0 and −1.
+            for byte in [0x10, 0x11, 0x01] {
+                stats.record(&layout, i, 0., byte, &[]);
+            }
+            assert_eq!(stats.rounded_misses[i], [1, 1]);
+            assert_eq!(stats.errors[i], 0.25);
+            if task == Task::Balance {
+                assert!(!task.is_bound());
+                continue;
+            }
+            let [under, over] = &stats.bounds[i];
+            assert_eq!((under.count, over.count), (1, 1));
+            assert_eq!((under.distance, over.distance), (1., 1.));
+            let (low, high) = if task == Task::MinBalance {
+                (4., 1.)
+            } else {
+                (1., 4.)
+            };
+            assert_eq!(under.penalty, low / 64.);
+            assert_eq!(over.penalty, high / 64.);
+            assert_eq!(task.grad(0.5, 0.625), -low / 16.);
+            assert_eq!(task.grad(0.5, 0.375), high / 16.);
+        }
     }
 
     #[test]

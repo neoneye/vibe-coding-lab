@@ -37,21 +37,35 @@ The **Recent trend** chart plots individual reports, with the most recent on the
 
 ### Extra predictions
 
-Enable any of **T1–T4**, **Min T1**, **Max T1**, **Min ones**, **Max ones** or **Count** in the sidebar. The **Extra predictions** table on the **KPIs** tab compares each enabled count separately. It also includes all four counts in split mode. Select a measure above the table or track a single output in **Recent trend**.
+Enable any of **T1–T4**, **Min T1**, **Max T1**, **Min ones**, **Max ones**, **Balance**, **Min balance**, **Max balance** or **Count** in the sidebar. The **Extra predictions** table on the **KPIs** tab compares each enabled count separately. It also includes all four counts in split mode. Select a measure above the table or track a single output in **Recent trend**.
 
 * **Rounded count accuracy** measures how often the nearest whole count matches the target. Halfway values round up.
-* **Error in count units** gives the mean absolute error before rounding, in transitions for T1–T4 and the T1 bounds, and in ones for the other counts.
+* **Error in count units** gives the mean absolute error before rounding, in transitions for T1–T4 and their bounds, units of A − B for balance, and set bits for other counts.
 * **Normalized MAE** measures the same error on the 0–1 scale. One missed transition is an error of 0.25. One missed set bit in the whole byte is an error of 0.125.
 * **Rounded too low** and **Rounded too high** show the share of predictions on each side of the target after rounding. Together with rounded accuracy they sum to 100% before display rounding. These directional shares have no winner.
 
 For example, if T1 has a target of 2 transitions and the model predicts 0.56, its estimate is 2.24 transitions. That counts as a rounded hit with an absolute error of 0.24 transitions, or 0.06 normalized. Rounding only affects reporting. **Retry** has separate model and random retry counts per 100 direct bits.
 
-### Min and Max for T1 and ones
+### Nibble balance
 
-Enable any combination of the four bounds under **Extra predictions** before training. Each gets its own position, unrounded penalty panel and trend metrics.
+The three **Balance**, **Min balance** and **Max balance** checkboxes each add a separate prediction. For a byte written in binary, A counts the ones in the left nibble (bits 7–4) and B counts the ones in the right nibble (bits 3–0). The nibble labels stay fixed when execution order is shuffled.
+
+The signed balance is `A − B`, from −4 to +4. The model predicts `(A − B + 4) / 8`. A value above 0.5 means more ones on the left. To recover the signed difference, multiply the prediction by 8 and subtract 4.
+
+| Byte | A | B | Balance | Normalized target |
+| --- | ---: | ---: | ---: | ---: |
+| `00001111` | 0 | 4 | −4 | 0 |
+| `01000001` | 1 | 1 | 0 | 0.5 |
+| `11010011` | 3 | 2 | +1 | 0.625 |
+| `11110000` | 4 | 0 | +4 | 1 |
+
+### Min and Max for T1, ones and balance
+
+Enable any combination of the six bounds under **Extra predictions** before training. Each gets its own position, unrounded penalty panel and trend metrics.
 
 * **Min T1** and **Max T1** predict the number of adjacent 0 → 1 transitions around the byte, including the wrap from bit 7 to bit 0. Both use the same target as **T1** (0–4 transitions divided by 4). They work with T1 on or off.
 * **Min ones** and **Max ones** predict the number of ones (0–8 divided by 8).
+* **Min balance** and **Max balance** use the same normalized difference as **Balance**. Either bound can run alone. For a true difference of +1, predicting a tie is an underestimate. It costs 0.0625 for Min balance and 0.015625 for Max balance.
 
 The direction of the miss determines the weight on squared error. The two estimates are independent and can cross.
 
@@ -61,7 +75,7 @@ The direction of the miss determines the weight on squared error. The two estima
 | Exact | Zero penalty | Zero penalty |
 | Overshoot | 1× | 4× |
 
-The bar shows the share of predictions below, exactly on and above the target. Orange marks the costly side. **Miss** averages the absolute distance among misses in that direction only, in transitions for T1 and bits for ones. A dash means there were none.
+The bar shows the share of predictions below, exactly on and above the target. Orange marks the costly side. **Miss** averages the absolute distance among misses in that direction only, in transitions for T1, bits for ones and units of A − B for balance. A dash means there were none.
 
 For every prediction, square the difference between the normalized prediction and the normalized target, then multiply by the weight. Each **Penalty** column entry sums these values for that direction and divides by all bytes in the window. The two entries add up to the mean penalty before rounding. Forward-Forward reports the emitted prediction, while its internal layers train on their own goodness scores.
 
@@ -92,7 +106,7 @@ To decode the example, bits 4–7 contain 5 − 2 = 3 ones. Bits 6–7 contain 3
 
 With **Float stream** off, the four predicted fractions guide later decisions. After each decision, training feeds back both source bits and generation feeds back the sampled bit and its inferred partner. Noise applies independently to the two feedback bits. Accuracy covers all eight bits. The table shows direct and inferred accuracy separately, along with MAE for each predicted count.
 
-T1–T4 and bounds precede the four counts. The whole-byte count is already included, so the separate **Count** checkbox is hidden. **Retry** applies to the four direct decisions. With **Float stream** off, **Shuffle position encodings** changes position IDs while preserving execution order.
+Enabled extras other than Retry precede the four counts. The whole-byte count is already included, so the separate **Count** checkbox is hidden. **Retry** applies to the four direct decisions. With **Float stream** off, **Shuffle position encodings** changes position IDs while preserving execution order.
 
 ## Float stream
 
@@ -173,7 +187,7 @@ With **Float stream** off, both prediction modes use the partial byte as an inpu
 
 **Count**, **Min ones** and **Max ones** all target the fraction of ones. For `11010011`, the target is 5/8. Min penalizes underestimates four times as heavily as overestimates. Max reverses this weighting.
 
-In **8 bits** mode with all extra predictions enabled, the 18 position labels are T1–T4, Min T1, Max T1, Min ones, Max ones, Count, bits 0–7 and Retry. With **Float stream** off, Shuffle permutes input IDs once using the seed and preserves prediction order. Each model sees earlier predicted hints, with no gradients through those estimates. The true counts are only loss targets.
+In **8 bits** mode with all extra predictions enabled, the 21 position labels are T1–T4, Min T1, Max T1, Min ones, Max ones, Balance, Min balance, Max balance, Count, bits 0–7 and Retry. With **Float stream** off, Shuffle permutes input IDs once using the seed and preserves prediction order. Each model sees earlier predicted hints, with no gradients through those estimates. The true counts are only loss targets.
 
 **Retry** is a shared decision position reused per bit. Forward-Forward recomputes goodness with the proposed probability and attempt index as feedback. Transformers insert one causal Retry token per bit before revealing that bit. Its outputs supply three successive corrections to the bit logit and their gates. Gates learn from the reduction in squared error and a cost of 0.02 times the retry number. Only training can randomly override a stop. A retried bit counts once for accuracy and loss.
 

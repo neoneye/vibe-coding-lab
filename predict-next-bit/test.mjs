@@ -70,6 +70,20 @@ for(const flags of [minT1,maxT1,t1Bounds,255|t1Bounds,0xffff|t1Bounds]){
   if((flags&t1Bounds)===t1Bounds)assert.equal(values[offset+1],0.5);
 }
 
+const balance=1<<19,minBalance=1<<20,maxBalance=1<<21;
+const allBalance=balance|minBalance|maxBalance;
+const allBits=255|t1Bounds|allBalance,allSplit=0xffff|t1Bounds|allBalance;
+for(const [flags,n] of [[balance,9],[minBalance,9],[maxBalance,9],[allBalance,11],[allBits,21],[allSplit,20]]){
+  assert.equal(wasm.positions(flags|floats,true,42),n);
+  const tasks=n-Number(!!(flags&128));
+  const values=read(n+tasks*2);
+  assert.deepEqual(values.slice(n+tasks).sort((a,b)=>a-b),Array.from({length:tasks},(_,i)=>i));
+  // The preview byte A (01000001) has one set bit in each nibble.
+  const offset=n+(flags&1?8:0);
+  const count=(flags&allBalance)===allBalance?3:1;
+  assert.deepEqual(values.slice(offset,offset+count),Array(count).fill(0.5));
+}
+
 const weights = [];
 for (const arch of [0,1,2]) {
   // Four normalized counts, then four direct bits. The optional whole-byte
@@ -271,11 +285,15 @@ assert.deepEqual([...leaders([1],"up")],[]);
 assert.deepEqual([...leaders([1,undefined],"down")],[]);
 
 for(const arch of [0,1,2]){
-  for(const flags of [2,16,32,127,floats|0x1bf,minT1,maxT1,255|t1Bounds,floats|255|t1Bounds,0xffff|t1Bounds,floats|0xffff|t1Bounds]){
+  for(const flags of [2,16,32,127,floats|0x1bf,minT1,maxT1,255|t1Bounds,floats|255|t1Bounds,0xffff|t1Bounds,floats|0xffff|t1Bounds,
+    balance,minBalance,maxBalance,minBalance|maxBalance,allBalance,allBits,allSplit,floats|allBits,floats|allSplit]){
     const split=!!(flags&256);
     const bounds=["Min T1","Max T1","Min ones","Max ones"].filter((_,i)=>flags&[minT1,maxT1,16,32][i]);
     const hints=["T1","T2","T3","T4"].filter((_,i)=>flags&(1<<i));
     hints.push(...bounds);
+    if(flags&balance)hints.push("Balance");
+    if(flags&minBalance){hints.push("Min balance");bounds.push("Min balance");}
+    if(flags&maxBalance){hints.push("Max balance");bounds.push("Max balance");}
     if(split)hints.push("all","half","left","right");
     else if(flags&64)hints.push("Count");
     write(book);
