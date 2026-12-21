@@ -166,32 +166,28 @@
   <table class="cmp">
     <tr><th>Learner</th><th>How it stores its guesses</th><th>Typical result</th></tr>
     <tr><td>Random pushes</td><td>It doesn't. Every push is a coin toss.</td><td>About 22 steps per try, forever.</td></tr>
-    <tr><td>Q-table</td><td>Cuts the pole's angle into 6 ranges and its spin into 3, which gives 18 boxes, and keeps one score per box and push: 36 numbers in all. It ignores the cart's position and speed, as the classic textbook version does; finer grids learned slower or never settled when I tried them.</td><td>Reaches 500 after roughly 200 to 300 tries. Because it cannot see the cart, it sometimes drives off the track while the pole is perfectly upright.</td></tr>
+    <tr><td>Q-table</td><td>Cuts the pole's angle into 6 ranges and its spin into 3, which gives 18 boxes, and keeps one score per box and push: 36 numbers in all. It ignores the cart's position and speed, as the classic textbook version does; finer grids learn slower or never settle.</td><td>Reaches 500 after roughly 200 to 300 tries. Because it cannot see the cart, it sometimes drives off the track while the pole is perfectly upright.</td></tr>
     <tr><td>DQN</td><td>A small neural network, 4 inputs → 64 → 64 → 2 outputs (one Q-value per push), about 4,500 weights.</td><td>Usually reaches 500 after 25,000 to 40,000 moves, often with setbacks along the way.</td></tr>
   </table>
   <p>The DQN ("deep Q-network", Mnih et al. 2015) adds two tricks that make a network usable here. A <em>replay memory</em> keeps the last 10,000 moves, and every step it learns from 32 of them picked at random, so it does not just memorise the last few seconds. A <em>target network</em> is a slowly following copy that supplies the "best guess from the new situation", so the thing it is aiming at does not move every step.</p>
   <p>A DQN can also <em>forget</em>: after a run of perfect tries, its memory fills up with nothing but balanced moments, it loses track of what falling looks like, and the scores can crash before they recover. That happens here too, and the chart shows it as it is.</p>
 
-  <h2>From the 2023 notebooks</h2>
-  <p>This page finishes a folder of Python experiments from November and December 2023, built on Gymnasium:</p>
-  <ul>
-    <li><code>main1.py</code>: a DQN with replay memory and a target network. The training loop was written but commented out, so it never ran. The DQN on this page is that design, finished.</li>
-    <li><code>main2.ipynb</code>: random pushes. It scored 10 and 40 steps.</li>
-    <li><code>main3.ipynb</code>: an actor-critic copied from a gist. It crashed because Gymnasium's <code>reset()</code> returns <code>(observation, info)</code> and <code>step()</code> returns five values, while the gist was written for the older Gym, which returned one and four.</li>
-    <li><code>main4.ipynb</code>: PPO through the stable-baselines3 library. This one worked, after about 10 minutes of training, mostly spent drawing every frame.</li>
-  </ul>
-  <p>Where this DQN differs from <code>main1.py</code>, it is because the 2023 values are known to make CartPole unstable or slow:</p>
+  <h2>Settings that make the DQN work</h2>
+  <p>A DQN on CartPole is touchy: a few settings decide whether it learns in a minute or not at all. These are the ones used here, and what goes wrong with the common alternatives.</p>
   <table class="cmp">
-    <tr><th></th><th>main1.py (2023)</th><th>This page</th></tr>
-    <tr><td>Network</td><td>4 → 128 → 64 → 2</td><td>4 → 64 → 64 → 2 (half the work per step; in my runs it needed somewhat more moves, but less time)</td></tr>
-    <tr><td>Discount γ</td><td>0.999 (looks 1,000 steps ahead)</td><td>0.99 (100 steps; 0.999 makes the guesses huge and slow to settle)</td></tr>
-    <tr><td>Optimiser</td><td>RMSprop</td><td>Adam, learning rate 0.001</td></tr>
-    <tr><td>Batch</td><td>128</td><td>32 (four times less work per step)</td></tr>
-    <tr><td>Random moves</td><td>0.9 → 0.05, fading over about 200 steps</td><td>0.9 → 0.05, fading over about 1,000 steps</td></tr>
-    <tr><td>Target network</td><td>copied every 10 tries</td><td>follows the main network by 0.5 % every step</td></tr>
-    <tr><td>Loss</td><td>Huber (smooth L1)</td><td>Huber (smooth L1), gradients clipped at 100</td></tr>
+    <tr><th>Setting</th><th>This page</th><th>Why</th></tr>
+    <tr><td>Network</td><td style="white-space:nowrap">4 → 64 → 64 → 2</td><td>A wider first layer (128 units) needs somewhat fewer moves to learn, but each move costs twice the work, so it takes longer overall.</td></tr>
+    <tr><td>Discount&nbsp;γ</td><td>0.99 (looks about 100 steps ahead)</td><td>With 0.999 it looks 1,000 steps ahead, the guesses grow toward 1,000 and take far longer to settle.</td></tr>
+    <tr><td>Optimiser</td><td>Adam, learning rate 0.001</td><td>Adam adjusts the step size of every weight on its own, which copes well with targets that keep moving as the learner improves.</td></tr>
+    <tr><td>Batch</td><td>32 remembered moves per step</td><td>Batches of 128 cost four times the work per step without learning four times as fast.</td></tr>
+    <tr><td>Random moves</td><td>0.9 → 0.05, fading over about 1,000 steps</td><td>If it fades within a couple of hundred steps, the learner stops exploring before it knows anything.</td></tr>
+    <tr><td>Target network</td><td>follows the main network by 0.5&nbsp;% every step</td><td>Copying it over in one jump every few tries makes the target lurch, and the guesses lurch with it.</td></tr>
+    <tr><td>Loss</td><td>Huber (smooth L1), gradients clipped at 100</td><td>One surprising move cannot throw the weights far off.</td></tr>
   </table>
-  <p>Everything runs in this tab with no libraries, and the run is repeatable: the same seed gives the same result. The engine checks itself with <code>node test.mjs</code>.</p>
+
+  <h2>Other ways to solve it</h2>
+  <p>Q-learning learns how good each push is and then picks the better one. <em>Policy-gradient</em> methods, such as actor-critic and PPO (proximal policy optimisation), learn the chance of pushing left or right directly, and they solve CartPole too. Libraries such as stable-baselines3 do it in a few lines of Python. This page sticks to Q-learning because its guesses can be drawn: the bars and the map above are the learner's whole mind.</p>
+  <p>Everything runs in this tab with no libraries, and the run is repeatable: the same seed gives the same result.</p>
 </article>
 
 <script id="shared-code">
@@ -246,7 +242,7 @@ class CartPole {
   }
 }
 
-// ---------- learner 1: random (main2.ipynb) ----------
+// ---------- learner 1: random ----------
 class RandomAgent {
   constructor(rng) { this.rng = rng; this.name = "random"; this.epsilon = 1; this.lastLoss = null; }
   act() { return this.rng() < 0.5 ? 0 : 1; }
@@ -369,7 +365,7 @@ class MLP {
   }
 }
 
-// ---------- learner 3: DQN (main1.py, finished) ----------
+// ---------- learner 3: DQN ----------
 // A network guesses Q(state, left) and Q(state, right). Each step it stores the move in a replay
 // memory, then learns from a random handful of old moves: push Q(s,a) toward r + γ·max Q_target(s').
 // The target network is a slowly-following copy, so the goal posts don't move every step.
