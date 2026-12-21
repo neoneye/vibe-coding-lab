@@ -293,7 +293,13 @@ impl Tape {
 
     /// Back-propagates from the one-element node `root`.
     pub fn backward(&mut self, root: Id) {
-        self.grads[root] = vec![1.0 as F];
+        self.backward_with_grad(root, vec![1.0 as F]);
+    }
+
+    /// Back-propagate a caller-supplied loss gradient through a vector output.
+    pub fn backward_with_grad(&mut self, root: Id, gradient: Vec<F>) {
+        assert_eq!(self.vals[root].len(), gradient.len());
+        self.grads[root] = gradient;
         let Tape { vals, grads, ops, need, .. } = self;
         for i in (0..=root).rev() {
             if matches!(ops[i], Op::Leaf) || grads[i].is_empty() || !need[i] {

@@ -1,0 +1,296 @@
+//! Causal decoder. The looped variant reuses one block's parameters at
+//! every depth, with a distinct KV cache for each application.
+use super::{stream::*, Training};
+use ncm::{
+    block::{incremental::Cache, Block},
+    ops::{layernorm_fwd, linear_fwd, Rope, Seg},
+    param::{pull_grads, Param, Params},
+    rng::Rng,
+    tape::{Id, Tape},
+};
+use std::rc::Rc;
+
+pub struct Transformer {
+    width: usize,
+    depth: usize,
+    blocks: Vec<Block>,
+    token: Param,
+    position: Param,
+    prefix: Param,
+    gain: Param,
+    head: Param,
+    outputs: usize,
+    mask: Rc<Vec<Seg>>,
+    rope: Rc<Rope>,
+}
+
+impl Params for Transformer {
+    fn visit(&mut self, f: &mut dyn FnMut(&mut Param)) {
+        for p in [
+            &mut self.token,
+            &mut self.position,
+            &mut self.prefix,
+            &mut self.gain,
+            &mut self.head,
+        ] {
+            f(p);
+        }
+        for block in &mut self.blocks {
+            block.visit(f);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Input {
+    last: u32,
+    pos: u32,
+    prefix: u32,
+}
+
+impl Input {
+    fn new(layout: &Layout, h: History, i: usize) -> Self {
+        Self {
+            last: (h.recent & 1) as u32,
+            pos: layout.positions[i] as u32,
+            prefix: h.prefix as u32,
+        }
+    }
+}
+
+impl Transformer {
+    pub fn new(
+        layout: &Layout,
+        width: usize,
+        depth: usize,
+        bytes: usize,
+        looped: bool,
+        rng: &mut Rng,
+    ) -> Self {
+        let steps = bytes * (layout.tasks.len() + 8 * layout.retry as usize);
+        let mask = Rc::new(
+            (0..steps)
+                .map(|i| Seg {
+                    start: i,
+                    len: 1,
+                    prefix: i,
+                })
+                .collect(),
+        );
+        let rope = Rc::new(Rope::new(
+            &(0..steps).collect::<Vec<_>>(),
+            width / 2,
+            10000.,
+        ));
+        let outputs = (1 + layout.aux).max(if layout.retry { LIMIT * 2 } else { 1 });
+        let mut table = |n: usize| Param::normal(n * width, 0.02, rng);
+        Self {
+            width,
+            depth,
+            mask,
+            rope,
+            outputs,
+            token: table(2),
+            position: table(layout.positions.len()),
+            prefix: table(128),
+            gain: Param::ones(width),
+            head: table(outputs),
+            blocks: (0..if looped { 1 } else { depth })
+                .map(|_| Block::new(width, 2, depth, rng))
+                .collect(),
+        }
+    }
+
+    fn batch(&self, inputs: &[Input]) -> (Tape, Id) {
+        let w = self.width;
+        let mut t = Tape::new();
+        let mut lookup = |p: &Param, field: fn(&Input) -> u32| {
+            let table = t.param(p);
+            t.embed(table, &inputs.iter().map(field).collect::<Vec<_>>(), w)
+        };
+        let bit = lookup(&self.token, |v| v.last);
+        let pos = lookup(&self.position, |v| v.pos);
+        let prefix = lookup(&self.prefix, |v| v.prefix);
+        let mut x = t.add(bit, pos);
+        x = t.add(x, prefix);
+        for l in 0..self.depth {
+            x = self.blocks[l % self.blocks.len()].fwd(
+                &mut t,
+                x,
+                1,
+                inputs.len(),
+                &self.mask,
+                Some(&self.rope),
+            );
+        }
+        let gain = t.param(&self.gain);
+        x = t.layernorm(x, gain, None, w);
+        let head = t.param(&self.head);
+        let out = t.linear(x, head, None, w, self.outputs);
+        (t, out)
+    }
+
+    pub fn caches(&self) -> Vec<Cache> {
+        (0..self.depth).map(|_| Cache::default()).collect()
+    }
+
+    fn incremental(&self, input: Input, caches: &mut [Cache]) -> Vec<f32> {
+        let w = self.width;
+        let mut x: Vec<_> = (0..w)
+            .map(|i| {
+                self.token.w[input.last as usize * w + i]
+                    + self.position.w[input.pos as usize * w + i]
+                    + self.prefix.w[input.prefix as usize * w + i]
+            })
+            .collect();
+        for (l, cache) in caches.iter_mut().enumerate() {
+            self.blocks[l % self.blocks.len()].step(&mut x, cache, self.mask.len(), &self.rope);
+        }
+        let x = layernorm_fwd(&x, &self.gain.w, None, w);
+        linear_fwd(&x, &self.head.w, None, w, self.outputs)
+    }
+
+    pub fn step(
+        &self,
+        layout: &Layout,
+        h: History,
+        caches: &mut [Cache],
+        i: usize,
+        hints: &[f32],
+    ) -> f32 {
+        let mut row = self.incremental(Input::new(layout, h, i), caches);
+        if layout.retry && i >= layout.aux {
+            row.extend(self.incremental(Input::new(layout, h, layout.tasks.len()), caches));
+        }
+        self.decode(layout, i, &row, hints, None)
+    }
+
+    // One score plus context-dependent weights on detached earlier estimates.
+    // The optional Retry token sees the same prefix as the proposed bit. It
+    // provides three successive residual corrections and their stop/go logits.
+    fn decode(
+        &self,
+        layout: &Layout,
+        i: usize,
+        row: &[f32],
+        hints: &[f32],
+        train: Option<(&mut Training<'_>, &mut [f32])>,
+    ) -> f32 {
+        let mut z = row[0];
+        for (j, &p) in hints.iter().enumerate() {
+            z += p * row[1 + j];
+        }
+        let mut train = train;
+        let mut accepted = 0;
+        if layout.retry && i >= layout.aux {
+            for n in 0..LIMIT {
+                let j = self.outputs + 2 * n;
+                let gate = row[j];
+                let candidate = z + row[j + 1];
+                let again = gate > 0.;
+                if let Some((t, d)) = &mut train {
+                    let (target, scale) =
+                        gate_target(sigmoid(z), sigmoid(candidate), t.target, n + 1);
+                    d[j] = t.scale * scale * (sigmoid(gate) - target);
+                    if !t.accept(again) {
+                        break;
+                    }
+                } else if !again {
+                    break;
+                }
+                accepted += 1;
+                z = candidate;
+            }
+        }
+        if let Some((t, d)) = train {
+            let g = layout.tasks[i].grad(sigmoid(z), t.target) * t.scale;
+            d[0] = g;
+            for (j, &p) in hints.iter().enumerate() {
+                d[1 + j] = g * p;
+            }
+            for n in 0..accepted {
+                d[self.outputs + 2 * n + 1] = g;
+            }
+        }
+        z
+    }
+
+    fn inputs(layout: &Layout, bytes: &[u8]) -> Vec<Input> {
+        let mut inputs = Vec::new();
+        let mut h = History::default();
+        for &byte in bytes {
+            for (i, &task) in layout.tasks.iter().enumerate() {
+                inputs.push(Input::new(layout, h, i));
+                if let Task::Bit(k) = task {
+                    if layout.retry {
+                        inputs.push(Input::new(layout, h, layout.tasks.len()));
+                    }
+                    h.push(task.target(byte) as u8, k);
+                }
+            }
+        }
+        inputs
+    }
+
+    pub fn train(&mut self, layout: &Layout, bytes: &[u8], t: &mut Training<'_>) {
+        let (mut tape, out) = self.batch(&Self::inputs(layout, bytes));
+        let rows = tape.val(out);
+        let mut grad = vec![0.; rows.len()];
+        let mut offset = 0;
+        for &byte in bytes {
+            let mut hints = Vec::with_capacity(layout.aux);
+            for (i, &task) in layout.tasks.iter().enumerate() {
+                t.target = task.target(byte);
+                let len = if layout.retry && i >= layout.aux {
+                    2
+                } else {
+                    1
+                } * self.outputs;
+                let end = offset + len;
+                let z = self.decode(
+                    layout,
+                    i,
+                    &rows[offset..end],
+                    &hints,
+                    Some((t, &mut grad[offset..end])),
+                );
+                t.stats.record(layout, i, z, t.target);
+                if i < layout.aux {
+                    hints.push(sigmoid(z));
+                }
+                offset = end;
+            }
+        }
+        tape.backward_with_grad(out, grad);
+        pull_grads(self, &tape);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn causal_batch_matches_cached_inference_including_retry_positions() {
+        for looped in [false, true] {
+            for flags in [0, 255] {
+                let layout = Layout::new(flags, true, 11);
+                let m = Transformer::new(&layout, 16, 3, 3, looped, &mut Rng::new(1));
+                assert_eq!(m.blocks.len(), if looped { 1 } else { 3 });
+                let inputs = Transformer::inputs(&layout, b"one");
+                let (t, out) = m.batch(&inputs);
+                let mut caches = m.caches();
+                for (&input, expected) in inputs.iter().zip(t.val(out).chunks_exact(m.outputs)) {
+                    let actual = m.incremental(input, &mut caches);
+                    for (&a, &b) in actual.iter().zip(expected) {
+                        assert!((a - b).abs() < 1e-5);
+                    }
+                }
+                // Toggle bit 3. No prediction for bits 0..=3 can change.
+                let changed = Transformer::inputs(&layout, &[b'o' ^ 8, b'n', b'e']);
+                let (u, other) = m.batch(&changed);
+                let n = (layout.aux + 4 * (1 + layout.retry as usize)) * m.outputs;
+                assert_eq!(&t.val(out)[..n], &u.val(other)[..n]);
+            }
+        }
+    }
+}

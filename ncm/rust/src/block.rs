@@ -1,6 +1,8 @@
 //! Pre-norm transformer block: self-attention with QK norm and optional
 //! RoPE, then a GELU MLP. Mirrors `Block` in the reference `models/common.py`.
 
+pub mod incremental;
+
 use crate::ops::{Rope, Seg};
 use crate::param::{Param, Params};
 use crate::rng::Rng;

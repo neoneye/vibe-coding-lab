@@ -1,0 +1,109 @@
+//! One instance per browser worker. Copy bytes to input() immediately
+//! before init/sample, and read the output before another call into WASM.
+use super::*;
+use std::cell::RefCell;
+
+#[derive(Default)]
+struct State {
+    session: Option<Session>,
+    input: Vec<u8>,
+    sample: Vec<u8>,
+    report: Vec<f32>,
+}
+thread_local! { static STATE: RefCell<State> = RefCell::default(); }
+
+#[no_mangle]
+pub extern "C" fn input(len: usize) -> *mut u8 {
+    STATE.with_borrow_mut(|s| {
+        s.input.resize(len, 0);
+        s.input.as_mut_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn init(
+    arch: u32,
+    width: usize,
+    depth: usize,
+    bytes: usize,
+    seed: u32,
+    flags: u32,
+    shuffle: bool,
+    explore: f32,
+) -> usize {
+    STATE.with_borrow_mut(|s| {
+        let arch = match arch {
+            0 => Architecture::Forward,
+            1 => Architecture::Transformer,
+            2 => Architecture::Looped,
+            _ => return 0,
+        };
+        let c = Config {
+            arch,
+            width,
+            depth,
+            bytes,
+            seed: seed as u64,
+            flags,
+            shuffle,
+            explore,
+        };
+        let Ok(net) = Session::new(c, std::mem::take(&mut s.input)) else {
+            return 0;
+        };
+        let params = net.params;
+        s.report = net.layout.positions.iter().map(|&p| p as f32).collect();
+        s.session = Some(net);
+        params
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn report() -> *const f32 {
+    STATE.with_borrow(|s| s.report.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn train(steps: usize, lr: f32) -> bool {
+    STATE.with_borrow_mut(|s| {
+        let Some(net) = &mut s.session else {
+            return false;
+        };
+        let mut stats = Stats::default();
+        for _ in 0..steps {
+            if net.train(lr, &mut stats).is_err() {
+                return false;
+            }
+        }
+        s.report.clear();
+        s.report.extend([
+            stats.bits as f32,
+            stats.correct as f32,
+            stats.loss,
+            stats.retries as f32,
+            stats.random as f32,
+        ]);
+        s.report.extend(&stats.errors[..net.layout.aux]);
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn sample(len: usize, temp: f32, seed: u32) -> *const u8 {
+    STATE.with_borrow_mut(|s| {
+        let Some(net) = &mut s.session else {
+            return std::ptr::null();
+        };
+        s.sample = net.generate(&s.input, len, temp, seed as u64);
+        s.sample.as_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn positions(flags: u32, shuffle: bool, seed: u32) -> usize {
+    STATE.with_borrow_mut(|s| {
+        let layout = Layout::new(flags, shuffle, seed as u64);
+        s.report = layout.positions.iter().map(|&p| p as f32).collect();
+        s.report.len()
+    })
+}
