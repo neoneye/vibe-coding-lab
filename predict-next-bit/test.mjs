@@ -25,6 +25,23 @@ for (let flags = 0; flags < 256; flags++) {
   assert.deepEqual(read(n).sort((a,b) => a-b), ordered);
 }
 
+for (const [arch,limit] of [[0,16],[1,6],[2,6]]) {
+  for (const depth of [0,limit+1]) {
+    write(book);
+    assert.equal(init(arch,32,depth,16,42,0,true,0.1),0);
+  }
+  for (const depth of arch===0?[10,16]:[limit]) {
+    write(book);
+    assert.ok(init(arch,32,depth,16,42,0,true,0.1)>0);
+    assert.equal(wasm.train(2,0.003,0.05),1);
+    const [bits,,loss]=read(3);
+    assert.equal(bits,256);
+    assert.ok(Number.isFinite(loss));
+    write(Buffer.from("I was "));
+    assert.ok(wasm.sample(16,0.8,42,0));
+  }
+}
+
 const weights = [];
 for (const arch of [0,1,2]) {
   write(book);

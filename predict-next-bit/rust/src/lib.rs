@@ -107,10 +107,14 @@ pub struct Session {
 
 impl Session {
     pub fn new(c: Config, corpus: Vec<u8>) -> Result<Self, &'static str> {
+        let max_depth = match c.arch {
+            Architecture::Forward => 16,
+            Architecture::Transformer | Architecture::Looped => 6,
+        };
         if corpus.is_empty()
             || !(8..=96).contains(&c.width)
             || !c.width.is_multiple_of(4)
-            || !(1..=6).contains(&c.depth)
+            || !(1..=max_depth).contains(&c.depth)
             || !(1..=32).contains(&c.bytes)
             || !(0.0..=1.0).contains(&c.explore)
             || !(0.0..=1.0).contains(&c.training_noise)

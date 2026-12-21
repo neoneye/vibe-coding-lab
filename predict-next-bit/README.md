@@ -27,7 +27,9 @@ Bit accuracy and loss cover the most recent training interval. Loss is measured 
 
 ## Model settings
 
-Each architecture has its own width (32), layers or loops (2), chunk size (16 bytes), seed (42) and learning rate (0.003). **Copy shared fields to selected** copies these five values from the expanded model to the other selected models. **Reset** keeps your settings and discards the learned weights.
+Each architecture has its own width (32), layers or loops (2), chunk size (16 bytes), seed (42) and learning rate (0.003). **Reset** keeps your settings and discards the learned weights.
+
+Forward-Forward supports **1–16 layers**. Transformer supports 1–6 layers and Looped Transformer supports 1–6 loops. **Copy shared fields to selected** copies the five common settings. When Forward-Forward has more than six layers, copying preserves each Transformer’s depth and copies the other four settings.
 
 | Model | Additional settings | What they control |
 | --- | --- | --- |
