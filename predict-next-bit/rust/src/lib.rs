@@ -8,7 +8,7 @@ use ncm::{
     param::{clip_grad_norm, count, zero_grad, AdamW, Params},
     rng::Rng,
 };
-use stream::{sigmoid, History};
+use stream::{sigmoid, FeedbackNoise, History};
 pub use stream::{Layout, Stats, Task};
 use transformer::Transformer;
 
@@ -29,6 +29,8 @@ pub struct Config {
     pub flags: u32,
     pub shuffle: bool,
     pub explore: f32,
+    pub training_noise: f32,
+    pub generation_noise: f32,
 }
 
 impl Default for Config {
@@ -42,6 +44,8 @@ impl Default for Config {
             flags: 0,
             shuffle: true,
             explore: 0.1,
+            training_noise: 0.05,
+            generation_noise: 0.,
         }
     }
 }
@@ -87,6 +91,7 @@ pub struct Session {
     corpus: Vec<u8>,
     chunks: Rng,
     retry_rng: Rng,
+    noise: FeedbackNoise,
 }
 
 impl Session {
@@ -97,8 +102,10 @@ impl Session {
             || !(1..=6).contains(&c.depth)
             || !(1..=32).contains(&c.bytes)
             || !(0.0..=1.0).contains(&c.explore)
+            || !(0.0..=1.0).contains(&c.training_noise)
+            || !(0.0..=1.0).contains(&c.generation_noise)
         {
-            return Err("Check training data, width, depth, context or retry rate.");
+            return Err("Check training data, dimensions, retry rate or noise rate.");
         }
         let layout = Layout::new(c.flags, c.shuffle, c.seed);
         let mut rng = Rng::new(c.seed);
@@ -130,6 +137,7 @@ impl Session {
             corpus,
             chunks: Rng::new(c.seed ^ 11),
             retry_rng: Rng::new(c.seed ^ 17),
+            noise: FeedbackNoise::new(c.seed ^ 23, c.training_noise),
         })
     }
 
@@ -154,7 +162,7 @@ impl Session {
         };
         zero_grad(self.model.params());
         match &mut self.model {
-            Model::Attention(m) => m.train(layout, &chunk, &mut t),
+            Model::Attention(m) => m.train(layout, &chunk, &mut self.noise, &mut t),
             Model::Forward(m) => {
                 let mut memory = m.memory();
                 let mut h = History::default();
@@ -165,7 +173,7 @@ impl Session {
                         let z = m.step(layout, h, &mut memory, i, &hints, Some(&mut t));
                         t.stats.record(layout, i, z, t.target);
                         if let Task::Bit(k) = task {
-                            h.push(t.target as u8, k);
+                            h.push(self.noise.apply(t.target as u8), k);
                         } else {
                             hints.push(sigmoid(z));
                         }
@@ -183,7 +191,7 @@ impl Session {
 
     /// The callback supplies exactly one known or sampled bit after seeing
     /// its logit. No training RNG, optimizer or activations persist here.
-    fn stream(&mut self, bytes: usize, mut choose: impl FnMut(usize, u8, f32) -> u8) {
+    pub fn stream(&mut self, bytes: usize, mut choose: impl FnMut(usize, u8, f32) -> u8) {
         let mut h = History::default();
         let mut memory = match &self.model {
             Model::Forward(m) => m.memory(),
@@ -202,7 +210,9 @@ impl Session {
                     Model::Attention(m) => m.step(layout, h, &mut caches, i, &hints),
                 };
                 if let Task::Bit(k) = task {
-                    h.push(choose(b, k, z), k);
+                    let bit = choose(b, k, z);
+                    assert!(bit <= 1, "feedback must be a bit");
+                    h.push(bit, k);
                 } else {
                     hints.push(sigmoid(z));
                 }
@@ -214,6 +224,7 @@ impl Session {
         let prompt = &prompt[prompt.len().saturating_sub(self.config.bytes)..];
         let mut out = vec![0; len];
         let mut rng = Rng::new(seed);
+        let mut feedback = FeedbackNoise::new(seed ^ 29, self.config.generation_noise);
         self.stream(prompt.len() + len, |b, k, z| {
             if b < prompt.len() {
                 return (prompt[b] >> k) & 1;
@@ -224,7 +235,8 @@ impl Session {
                 rng.uniform() < sigmoid(z / temp)
             } as u8;
             out[b - prompt.len()] |= bit << k;
-            bit
+            // The emitted bit stays intact. Only its copy in history can change.
+            feedback.apply(bit)
         });
         out
     }
@@ -234,6 +246,53 @@ impl Session {
 mod tests {
     use super::{Architecture::*, *};
     const ALL: [Architecture; 3] = [Forward, Transformer, Looped];
+
+    #[test]
+    fn noise_randomizes_instead_of_always_flipping() {
+        let c = Config::default();
+        assert_eq!((c.training_noise, c.generation_noise), (0.05, 0.));
+        let mut clean = FeedbackNoise::new(73, 0.);
+        let mut low = FeedbackNoise::new(73, c.training_noise);
+        let mut high = FeedbackNoise::new(73, 1.);
+        let mut changed = 0;
+        let mut ones = 0;
+        for i in 0..100_000 {
+            let bit = (i & 1) as u8;
+            assert_eq!(clean.apply(bit), bit);
+            let replacement = high.apply(bit);
+            ones += replacement as usize;
+            let observed = low.apply(bit);
+            if observed != bit {
+                assert_eq!(observed, replacement);
+                changed += 1;
+            }
+        }
+        assert!((2300..2700).contains(&changed));
+        assert!((49_000..51_000).contains(&ones));
+    }
+
+    #[test]
+    fn full_noise_hides_inputs_but_preserves_training_targets() {
+        for arch in ALL {
+            let c = Config {
+                arch,
+                bytes: 4,
+                width: 16,
+                training_noise: 1.,
+                ..Config::default()
+            };
+            let mut zeros = Session::new(c, vec![0]).unwrap();
+            let mut ones = Session::new(c, vec![255]).unwrap();
+            let mut a = Stats::default();
+            let mut b = Stats::default();
+            zeros.train(0.003, &mut a).unwrap();
+            ones.train(0.003, &mut b).unwrap();
+            // Same random history and weights, opposite labels at every bit.
+            assert_eq!(a.correct + b.correct, a.bits);
+            assert_eq!(a.bits, 32);
+            assert!(zeros.corpus == [0] && ones.corpus == [255]);
+        }
+    }
 
     #[test]
     fn all_positions_and_bit_targets() {

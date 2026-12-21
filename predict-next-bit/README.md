@@ -25,9 +25,18 @@ You can also open [index.html](index.html) directly in a modern browser. It incl
 
 Bit accuracy and loss cover the most recent training interval. Loss is measured in nats per bit. Lower mean absolute error (MAE) means more accurate auxiliary predictions. These are training metrics. A high bit accuracy can still produce garbled text.
 
+## Input noise
+
+Both sliders run from 0% to 100% and take effect without a reset. Each bit gets one chance to be replaced by an independent random 0 or 1 as it enters the model’s history. The replacement can match the original. At 5% noise, about 2.5% of the bits actually change.
+
+- **Training** defaults to **5%**. The model learns from a noisy history while the original text supplies every target, including counts and transitions.
+- **Generation** defaults to **0%**. Only the copy of the sampled bit fed back into the model can change. The prompt and bytes already generated stay intact.
+
+To compare continuations, leave **Live samples** on, pause training, and adjust **Generation**. The weights and sampling seed stay fixed. Return the slider to zero to reproduce the clean sample. To compare training rates from scratch, reset between runs and keep the seed, training data and step count the same.
+
 ## How predictions work
 
-Each byte consists of eight binary decisions, least significant bit first. For training, the actual bit enters the history immediately after its prediction. For generation, the sampled bit enters instead. Both paths use the partial byte as an input lookup. Samples are unrestricted bytes, so invalid UTF-8 is possible.
+Each byte consists of eight binary decisions, least significant bit first. The source for feedback is the actual bit during training and the sampled bit during generation. The noise setting applies before that bit enters history. Both paths use the partial byte as an input lookup. Samples are unrestricted bytes, so invalid UTF-8 is possible.
 
 * Forward-Forward uses a rolling eight-bit lookup, position input, partial byte, and leaky recurrent activations. ReLU layers train locally on squared activation norms with a goodness threshold of 2.5. The summed goodness margins give the bit logit. This bit-stream adaptation uses Adam.
 * The causal Transformer uses the preceding bit, position and partial byte embeddings, rotary attention, two heads, pre-normalization, GELU and AdamW. The looped variant applies the same block at each depth. Both keep independent key/value caches per depth and use the same chunk length for the attention window.
@@ -57,3 +66,25 @@ cargo run --release --manifest-path rust/Cargo.toml --example sample -- 10000
 The example trains all three models on Frankenstein, then prints samples and cumulative training statistics. Its first argument sets the number of updates per model. The optional second argument is a decimal mask. Bits 0 to 7 enable T1, T2, T3, T4, Min, Max, Count and Retry respectively. For example, 255 enables every option.
 
 If the macOS linker reports an unknown `arm64e.x1` architecture in the macOS 27.2 SDK, these native checks also work with the installed 26.5 SDK. Set `export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk` in the current terminal before the native Cargo commands. The browser build runs independently of that SDK.
+
+## Testing recovery after a single error
+
+The [recovery example](rust/examples/recovery.rs) trains on the first 90% of Frankenstein before the Gutenberg end marker. Each run compares the same 512 excerpts from the remaining 10%. In each excerpt, it flips one feedback bit in the ninth byte, then supplies correct bits again. It measures accuracy on the eight predictions immediately after the error. A clean pass scores those same positions without a flip.
+
+Mean next-bit accuracy across seeds 42–44 after 1,500 updates each, with the default architectures and extra predictions disabled, was as follows.
+
+| Model | Clean input, 0% training noise | Clean input, 5% | One error, 0% | One error, 5% |
+| --- | ---: | ---: | ---: | ---: |
+| Forward-Forward | 81.74% | 81.48% | 70.01% | 73.72% |
+| Transformer | 82.03% | 81.32% | 72.04% | 74.18% |
+| Looped Transformer | 83.11% | 80.74% | 72.36% | 74.00% |
+
+Training with noise improved accuracy after an error for every model in all three runs. Average accuracy on clean input fell, especially for the looped model. This short test isolates one wrong bit. It leaves open whether noise improves longer passages where the model feeds back all its own predictions.
+
+Reproduce the comparison from this directory with the following command.
+
+```sh
+for seed in 42 43 44; do
+  cargo run --release --manifest-path rust/Cargo.toml --example recovery -- 1500 "$seed"
+done
+```

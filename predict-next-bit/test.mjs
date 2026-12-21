@@ -29,18 +29,32 @@ for (const arch of [0,1,2]) {
   write(book);
   weights.push(wasm.init(arch,32,2,8,42,255,true,1));
   assert.ok(weights[arch] > 0);
-  assert.equal(wasm.train(8,0.003),1);
+  assert.equal(wasm.train(8,0.003,0.05),1);
   const [bits,correct,loss,retries,random,...errors] = read(12);
   assert.equal(bits,8*8*8);
   assert.ok(correct > 0 && correct < bits && loss > 0);
   assert.ok(errors.every(v => v > 0 && v <= bits/8));
   assert.equal(retries,3*bits);
   assert.ok(random>0 && random<=retries);
+  const sample = (noise,seed=42) => {
+    write(Buffer.from("Frankenstein"));
+    const ptr=wasm.sample(32,0.8,seed,noise);
+    return Buffer.from(new Uint8Array(wasm.memory.buffer,ptr,32));
+  };
+  const clean=sample(0), noisy=sample(1);
+  assert.notDeepEqual(clean,noisy);
+  assert.deepEqual(sample(0),clean);
+  assert.deepEqual(sample(1),noisy);
+  // Feedback noise only affects subsequent predictions.
+  for(let seed=1;seed<=8;seed++)assert.equal(sample(0,seed)[0]&1,sample(1,seed)[0]&1);
+  assert.equal(wasm.train(1,0.003,1),1);
+  assert.equal(wasm.train(1,0.003,0),1);
+  assert.equal(wasm.train(1,0.003,1.1),0);
   write(Buffer.from("Z"));
   assert.ok(wasm.init(arch,16,2,4,42,0,true,0.1));
-  assert.equal(wasm.train(120,0.005),1);
+  assert.equal(wasm.train(120,0.005,0),1);
   write(Buffer.from("ZZ"));
-  const ptr = wasm.sample(5,0,42);
+  const ptr = wasm.sample(5,0,42,0);
   assert.equal(Buffer.from(wasm.memory.buffer,ptr,5).toString(),"ZZZZZ");
 }
 assert.ok(weights[2]<weights[1]);

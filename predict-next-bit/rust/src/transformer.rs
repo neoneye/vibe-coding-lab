@@ -215,7 +215,7 @@ impl Transformer {
         z
     }
 
-    fn inputs(layout: &Layout, bytes: &[u8]) -> Vec<Input> {
+    fn inputs(layout: &Layout, bytes: &[u8], noise: &mut FeedbackNoise) -> Vec<Input> {
         let mut inputs = Vec::new();
         let mut h = History::default();
         for &byte in bytes {
@@ -225,15 +225,21 @@ impl Transformer {
                     if layout.retry {
                         inputs.push(Input::new(layout, h, layout.tasks.len()));
                     }
-                    h.push(task.target(byte) as u8, k);
+                    h.push(noise.apply(task.target(byte) as u8), k);
                 }
             }
         }
         inputs
     }
 
-    pub fn train(&mut self, layout: &Layout, bytes: &[u8], t: &mut Training<'_>) {
-        let (mut tape, out) = self.batch(&Self::inputs(layout, bytes));
+    pub fn train(
+        &mut self,
+        layout: &Layout,
+        bytes: &[u8],
+        noise: &mut FeedbackNoise,
+        t: &mut Training<'_>,
+    ) {
+        let (mut tape, out) = self.batch(&Self::inputs(layout, bytes, noise));
         let rows = tape.val(out);
         let mut grad = vec![0.; rows.len()];
         let mut offset = 0;
@@ -276,7 +282,8 @@ mod tests {
                 let layout = Layout::new(flags, true, 11);
                 let m = Transformer::new(&layout, 16, 3, 3, looped, &mut Rng::new(1));
                 assert_eq!(m.blocks.len(), if looped { 1 } else { 3 });
-                let inputs = Transformer::inputs(&layout, b"one");
+                let mut clean = FeedbackNoise::new(1, 0.);
+                let inputs = Transformer::inputs(&layout, b"one", &mut clean);
                 let (t, out) = m.batch(&inputs);
                 let mut caches = m.caches();
                 for (&input, expected) in inputs.iter().zip(t.val(out).chunks_exact(m.outputs)) {
@@ -286,7 +293,7 @@ mod tests {
                     }
                 }
                 // Toggle bit 3. No prediction for bits 0..=3 can change.
-                let changed = Transformer::inputs(&layout, &[b'o' ^ 8, b'n', b'e']);
+                let changed = Transformer::inputs(&layout, &[b'o' ^ 8, b'n', b'e'], &mut clean);
                 let (u, other) = m.batch(&changed);
                 let n = (layout.aux + 4 * (1 + layout.retry as usize)) * m.outputs;
                 assert_eq!(&t.val(out)[..n], &u.val(other)[..n]);

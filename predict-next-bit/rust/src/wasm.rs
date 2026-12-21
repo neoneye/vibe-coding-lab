@@ -47,6 +47,7 @@ pub extern "C" fn init(
             flags,
             shuffle,
             explore,
+            ..Config::default()
         };
         let Ok(net) = Session::new(c, std::mem::take(&mut s.input)) else {
             return 0;
@@ -64,11 +65,15 @@ pub extern "C" fn report() -> *const f32 {
 }
 
 #[no_mangle]
-pub extern "C" fn train(steps: usize, lr: f32) -> bool {
+pub extern "C" fn train(steps: usize, lr: f32, noise: f32) -> bool {
     STATE.with_borrow_mut(|s| {
         let Some(net) = &mut s.session else {
             return false;
         };
+        if !(0.0..=1.0).contains(&noise) {
+            return false;
+        }
+        net.noise.rate = noise;
         let mut stats = Stats::default();
         for _ in 0..steps {
             if net.train(lr, &mut stats).is_err() {
@@ -89,11 +94,15 @@ pub extern "C" fn train(steps: usize, lr: f32) -> bool {
 }
 
 #[no_mangle]
-pub extern "C" fn sample(len: usize, temp: f32, seed: u32) -> *const u8 {
+pub extern "C" fn sample(len: usize, temp: f32, seed: u32, noise: f32) -> *const u8 {
     STATE.with_borrow_mut(|s| {
         let Some(net) = &mut s.session else {
             return std::ptr::null();
         };
+        if !(0.0..=1.0).contains(&noise) {
+            return std::ptr::null();
+        }
+        net.config.generation_noise = noise;
         s.sample = net.generate(&s.input, len, temp, seed as u64);
         s.sample.as_ptr()
     })

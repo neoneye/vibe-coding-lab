@@ -78,6 +78,33 @@ impl Layout {
     }
 }
 
+/// Randomize a bit once as it enters history. A separate stream keeps the
+/// noise pattern independent of model, retries, chunk selection and sampling.
+pub struct FeedbackNoise {
+    rng: Rng,
+    pub rate: f32,
+}
+
+impl FeedbackNoise {
+    pub fn new(seed: u64, rate: f32) -> Self {
+        Self {
+            rng: Rng::new(seed),
+            rate,
+        }
+    }
+
+    pub fn apply(&mut self, bit: u8) -> u8 {
+        // Fixed draws per bit also keep the sequence aligned across rate changes.
+        let selected = self.rng.uniform() < self.rate;
+        let replacement = (self.rng.next_u32() >> 31) as u8;
+        if selected {
+            replacement
+        } else {
+            bit
+        }
+    }
+}
+
 #[derive(Default, Clone, Copy, Debug, PartialEq)]
 pub struct History {
     pub recent: u8,
