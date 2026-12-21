@@ -111,6 +111,14 @@ enum Model {
     Attention(Box<Transformer>),
 }
 impl Model {
+    fn new(layout: &Layout, c: &Config) -> Self {
+        let mut rng = Rng::new(c.seed);
+        match c.arch {
+            Architecture::Forward => Self::Forward(Forward::new(layout, c, &mut rng)),
+            _ => Self::Attention(Box::new(Transformer::new(layout, c, &mut rng))),
+        }
+    }
+
     fn params(&mut self) -> &mut dyn Params {
         match self {
             Self::Forward(m) => m,
@@ -199,11 +207,7 @@ impl Session {
         }
         Self::validate(c)?;
         let layout = Layout::new(c.flags, c.shuffle, c.seed);
-        let mut rng = Rng::new(c.seed);
-        let mut model = match c.arch {
-            Architecture::Forward => Model::Forward(Forward::new(&layout, &c, &mut rng)),
-            _ => Model::Attention(Box::new(Transformer::new(&layout, &c, &mut rng))),
-        };
+        let mut model = Model::new(&layout, &c);
         let params = count(model.params());
         let mut optimizer = AdamW::new(c.weight_decay);
         if c.arch == Architecture::Forward {

@@ -73,6 +73,20 @@ for(const flags of [minT1,maxT1,t1Bounds,255|t1Bounds,0xffff|t1Bounds]){
 const balance=1<<19,minBalance=1<<20,maxBalance=1<<21;
 const allBalance=balance|minBalance|maxBalance;
 const allBits=255|t1Bounds|allBalance,allSplit=0xffff|t1Bounds|allBalance;
+// Preview and training must agree even when the seed, shuffle and chunk differ.
+for(const arch of [0,1,2]){
+  for(const [width,depth,heads,flags] of [[16,1,1,0],[32,2,2,floats|allBits],
+    [48,3,4,allSplit],[64,arch===0?16:6,8,floats|allSplit]]){
+    const expected=wasm.parameter_count(arch,width,depth,heads,flags);
+    assert.ok(expected>0);
+    write(book);
+    assert.equal(wasm.init(arch,width,depth,8,7,flags,true,0.2,2.5,0.3,heads,0.01),expected);
+  }
+  const weightsAt=depth=>wasm.parameter_count(arch,32,depth,2,0);
+  if(arch===2)assert.equal(weightsAt(1),weightsAt(6));
+  else assert.ok(weightsAt(1)<weightsAt(6));
+}
+
 for(const [flags,n] of [[balance,9],[minBalance,9],[maxBalance,9],[allBalance,11],[allBits,21],[allSplit,20]]){
   assert.equal(wasm.positions(flags|floats,true,42),n);
   const tasks=n-Number(!!(flags&128));

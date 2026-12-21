@@ -150,6 +150,8 @@ A new chunk size changes the training excerpt length and the amount of prompt us
 
 Each architecture has its own width (32), layers or loops (2), chunk size (16 bytes), seed (42) and learning rate (0.003). **Reset** keeps your settings and discards the learned weights.
 
+**Weights** in each model heading shows the number of trainable parameters, including biases, before training. It updates as you edit the settings and extra predictions. Adding a layer increases the count for Forward-Forward and Transformer. Increasing Loops keeps the count fixed because the Looped Transformer reuses one block.
+
 Forward-Forward supports **1–16 layers**. Transformer supports 1–6 layers and Looped Transformer supports 1–6 loops. **Copy shared fields to selected** copies the five common settings. When Forward-Forward has more than six layers, copying preserves each Transformer’s depth and copies the other four settings.
 
 | Model | Additional settings | What they control |

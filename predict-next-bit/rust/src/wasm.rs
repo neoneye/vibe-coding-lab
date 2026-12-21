@@ -20,6 +20,43 @@ pub extern "C" fn input(len: usize) -> *mut u8 {
     })
 }
 
+fn architecture(id: u32) -> Option<Architecture> {
+    match id {
+        0 => Some(Architecture::Forward),
+        1 => Some(Architecture::Transformer),
+        2 => Some(Architecture::Looped),
+        _ => None,
+    }
+}
+
+/// Count the same parameters as training, without touching session or corpus state.
+#[no_mangle]
+pub extern "C" fn parameter_count(
+    arch: u32,
+    width: usize,
+    depth: usize,
+    heads: usize,
+    flags: u32,
+) -> usize {
+    let Some(arch) = architecture(arch) else {
+        return 0;
+    };
+    let c = Config {
+        arch,
+        width,
+        depth,
+        heads,
+        flags,
+        bytes: 1,
+        ..Config::default()
+    };
+    if Session::validate(c).is_err() {
+        return 0;
+    }
+    let layout = Layout::new(flags, false, c.seed);
+    count(Model::new(&layout, &c).params())
+}
+
 #[no_mangle]
 pub extern "C" fn init(
     arch: u32,
@@ -36,11 +73,8 @@ pub extern "C" fn init(
     weight_decay: f32,
 ) -> usize {
     STATE.with_borrow_mut(|s| {
-        let arch = match arch {
-            0 => Architecture::Forward,
-            1 => Architecture::Transformer,
-            2 => Architecture::Looped,
-            _ => return 0,
+        let Some(arch) = architecture(arch) else {
+            return 0;
         };
         let c = Config {
             arch,
