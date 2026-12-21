@@ -1,4 +1,4 @@
-//! Byte selection from forward-forward-goodness. The network still runs one
+//! Byte selection from Predict Next Bit v1. The network still runs one
 //! position at a time. Only the sampler sees the set of possible next bytes.
 use super::{stream::FeedbackNoise, Layout, Rng, Session, Task};
 
@@ -142,7 +142,7 @@ mod tests {
     #[test]
     fn matches_goodness_bit_and_tree_candidate_scores() {
         // Fixtures from sampleSequence's log probabilities, inferTreeBits and
-        // extraPenalty in forward-forward-goodness at 68b5db0. T1 + both bounds.
+        // extraPenalty in Predict Next Bit v1 at 68b5db0. T1 + both bounds.
         let alphabet = [0, 32, 65, 122, 255];
         for (flags, predictions, expected) in [
             (

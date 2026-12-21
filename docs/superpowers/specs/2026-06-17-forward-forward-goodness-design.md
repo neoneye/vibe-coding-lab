@@ -2,7 +2,7 @@
 
 Date: 2026-06-17
 
-This document describes the original experiment. See [Predict Next Bit](../../../predict-next-bit/README.md) for the current Rust and WebAssembly implementation.
+This document describes the original experiment. See [Predict Next Bit v2](../../../predict-next-bit-v2/README.md) for the current Rust and WebAssembly implementation.
 
 A single self-contained HTML page implementing Geoffrey Hinton's Forward-Forward
 (FF) algorithm, trained on text **one bit at a time** instead of on tokens.

@@ -5,7 +5,7 @@
 Add `retry` to the optional outputs to give the model a final binary decision for each byte. This example turns it on for Triangle with float positions.
 
 ```sh
-node forward-forward-goodness/benchmark.mjs 1 6000 triangle scalar retry
+node predict-next-bit-v1/benchmark.mjs 1 6000 triangle scalar retry
 ```
 
 An output of 0 requests acceptance. A 1 repeats the same byte with the previous predictions and the retry number divided by three as extra inputs. The original context stays fixed. Only the accepted attempt updates recurrent memory and contributes to accuracy and MAE. After three retries the model accepts the last attempt.
@@ -21,8 +21,8 @@ Training evaluates one alternative even after a stop to learn what the decision 
 Use a comma-separated list of optional outputs. The first example enables T1 and T4. The second adds both estimates of the total number of ones and shuffles the float inputs.
 
 ```sh
-node forward-forward-goodness/benchmark.mjs 1 6000 triangle onehot 1,4
-node forward-forward-goodness/benchmark.mjs 1 6000 triangle scalar 1,4,min,max shuffle
+node predict-next-bit-v1/benchmark.mjs 1 6000 triangle onehot 1,4
+node predict-next-bit-v1/benchmark.mjs 1 6000 triangle scalar 1,4,min,max shuffle
 ```
 
 The model predicts enabled transitions in order of increasing distance, followed by Min ones, Max ones and the selected mode’s outputs. Later outputs receive the earlier estimates as inputs. With just T1 and T4 selected, Triangle predicts T1 at item 0, T4 at item 1 and the whole-byte count at item 2.
@@ -155,13 +155,13 @@ To repeat with Node.js 22.17.0, run this from the repository root.
 ```sh
 for seed in 1 2 3 4 5 6
 do
-  node forward-forward-goodness/benchmark.mjs "$seed" 6000 count scalar
-  node forward-forward-goodness/benchmark.mjs "$seed" 6000 tree scalar
-  node forward-forward-goodness/benchmark.mjs "$seed" 6000 square scalar
-  node forward-forward-goodness/benchmark.mjs "$seed" 6000 triangle scalar
+  node predict-next-bit-v1/benchmark.mjs "$seed" 6000 count scalar
+  node predict-next-bit-v1/benchmark.mjs "$seed" 6000 tree scalar
+  node predict-next-bit-v1/benchmark.mjs "$seed" 6000 square scalar
+  node predict-next-bit-v1/benchmark.mjs "$seed" 6000 triangle scalar
   for mode in none parity count tree
   do
-    node forward-forward-goodness/benchmark.mjs "$seed" 6000 "$mode" onehot
+    node predict-next-bit-v1/benchmark.mjs "$seed" 6000 "$mode" onehot
   done
 done
 ```

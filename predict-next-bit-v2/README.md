@@ -1,10 +1,10 @@
-# Predict Next Bit
+# Predict Next Bit v2
 
 Train a Forward-Forward network, a Transformer and a Looped Transformer on the same text. Compare predicting eight individual bits with predicting four counts and four bits. Watch how the models’ continuations of a shared prompt change as they learn.
 
 Rust handles training and sampling. The page runs the compiled WebAssembly in a separate browser worker for each model. The browser handles the controls and live display. Your files stay on your machine.
 
-Use [Forward-Forward Goodness](../forward-forward-goodness/) as the reference when investigating differences. Predict Next Bit keeps sequential bit prediction for all three architectures. The reference predicts multiple outputs from a shared previous byte. The Rust tests check candidate scores against its **8 bits** and **4 counts + 4 bits** modes at revision `68b5db0`. The reference’s Triangle mode, whole-byte retries and Muon optimizer are separate experiments.
+Use [Predict Next Bit v1 (Forward-Forward Goodness)](../predict-next-bit-v1/) as the reference when investigating differences. Predict Next Bit keeps sequential bit prediction for all three architectures. The reference predicts multiple outputs from a shared previous byte. The Rust tests check candidate scores against its **8 bits** and **4 counts + 4 bits** modes at revision `68b5db0`. The reference’s Triangle mode, whole-byte retries and Muon optimizer are separate experiments.
 
 ## Run on localhost
 
@@ -14,7 +14,7 @@ From the repository root (`vibe-coding-lab`), run the following command with Pyt
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Open [Predict Next Bit](http://localhost:8000/predict-next-bit/). Press **Ctrl+C** in the terminal to stop the server. If port 8000 is busy, change it in both the command and URL.
+Open [Predict Next Bit v2](http://localhost:8000/predict-next-bit-v2/). Press **Ctrl+C** in the terminal to stop the server. If port 8000 is busy, change it in both the command and URL.
 
 You can also open [index.html](index.html) directly in a modern browser. It includes the compiled engine and Frankenstein. No build step is required.
 

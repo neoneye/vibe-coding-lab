@@ -1,4 +1,4 @@
-// Run with node forward-forward-goodness/test.mjs. Exercise the page's model without the UI.
+// Run with node predict-next-bit-v1/test.mjs. Exercise the page's model without the UI.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";

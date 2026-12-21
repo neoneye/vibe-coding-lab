@@ -1,4 +1,4 @@
-// node forward-forward-goodness/benchmark.mjs [seed] [updates] [none|parity|count|tree|square|triangle] [scalar|onehot] [optional outputs, e.g. 1,4,min,max,retry] [shuffle]
+// node predict-next-bit-v1/benchmark.mjs [seed] [updates] [none|parity|count|tree|square|triangle] [scalar|onehot] [optional outputs, e.g. 1,4,min,max,retry] [shuffle]
 // Use the actual page model with reproducible training chunks and no rendering.
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
