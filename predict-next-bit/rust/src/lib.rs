@@ -8,7 +8,7 @@ use ncm::{
     param::{clip_grad_norm, count, zero_grad, AdamW, Params},
     rng::Rng,
 };
-use stream::{sigmoid, FeedbackNoise, History};
+use stream::{sigmoid, FeedbackNoise, History, NoiseCycle};
 pub use stream::{Layout, Stats, Task};
 use transformer::Transformer;
 
@@ -30,6 +30,7 @@ pub struct Config {
     pub shuffle: bool,
     pub explore: f32,
     pub training_noise: f32,
+    pub cycle_noise: bool,
     pub generation_noise: f32,
 }
 
@@ -45,6 +46,7 @@ impl Default for Config {
             shuffle: true,
             explore: 0.1,
             training_noise: 0.05,
+            cycle_noise: false,
             generation_noise: 0.,
         }
     }
@@ -92,6 +94,7 @@ pub struct Session {
     chunks: Rng,
     retry_rng: Rng,
     noise: FeedbackNoise,
+    cycle: NoiseCycle,
 }
 
 impl Session {
@@ -138,6 +141,7 @@ impl Session {
             chunks: Rng::new(c.seed ^ 11),
             retry_rng: Rng::new(c.seed ^ 17),
             noise: FeedbackNoise::new(c.seed ^ 23, c.training_noise),
+            cycle: NoiseCycle::new(c.seed ^ 31),
         })
     }
 
@@ -146,6 +150,11 @@ impl Session {
         if !(0.000001..=0.1).contains(&lr) {
             return Err("Invalid learning rate");
         }
+        self.noise.rate = if c.cycle_noise {
+            self.cycle.next_rate()
+        } else {
+            c.training_noise
+        };
         let start = self
             .chunks
             .below(self.corpus.len().saturating_sub(c.bytes) + 1);
@@ -246,6 +255,53 @@ impl Session {
 mod tests {
     use super::{Architecture::*, *};
     const ALL: [Architecture; 3] = [Forward, Transformer, Looped];
+
+    #[test]
+    fn noise_cycle_shuffles_once_per_five_updates() {
+        let mut a = NoiseCycle::new(42);
+        let mut b = NoiseCycle::new(42);
+        let mut orders = std::collections::HashSet::new();
+        for _ in 0..20 {
+            let mut cycle = [0; 5];
+            for v in &mut cycle {
+                let rate = a.next_rate();
+                assert_eq!(rate, b.next_rate());
+                *v = (100. * rate).round() as u8;
+            }
+            orders.insert(cycle);
+            cycle.sort();
+            assert_eq!(cycle, [1, 2, 4, 8, 16]);
+        }
+        assert!(orders.len() > 1);
+    }
+
+    #[test]
+    fn training_schedule_is_shared_across_models_and_pauses_in_fixed_mode() {
+        let mut expected = NoiseCycle::new(42 ^ 31);
+        let mut models = ALL.map(|arch| {
+            Session::new(
+                Config {
+                    arch,
+                    width: 16,
+                    bytes: 2,
+                    seed: 42,
+                    cycle_noise: true,
+                    ..Config::default()
+                },
+                b"abc".to_vec(),
+            )
+            .unwrap()
+        });
+        for step in 0..12 {
+            let cycle = step != 3;
+            let rate = if cycle { expected.next_rate() } else { 0.05 };
+            for m in &mut models {
+                m.config.cycle_noise = cycle;
+                m.train(0.003, &mut Stats::default()).unwrap();
+                assert_eq!(m.noise.rate, rate);
+            }
+        }
+    }
 
     #[test]
     fn noise_randomizes_instead_of_always_flipping() {

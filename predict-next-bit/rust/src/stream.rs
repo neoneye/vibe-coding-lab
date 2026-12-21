@@ -78,6 +78,34 @@ impl Layout {
     }
 }
 
+/// Each five consecutive updates in a cycle use all rates exactly once.
+/// Keep the permutation independent of chunk selection and per-bit noise.
+pub struct NoiseCycle {
+    rng: Rng,
+    rates: [f32; 5],
+    remaining: usize,
+}
+
+impl NoiseCycle {
+    pub fn new(seed: u64) -> Self {
+        Self {
+            rng: Rng::new(seed),
+            rates: [0.01, 0.02, 0.04, 0.08, 0.16],
+            remaining: 0,
+        }
+    }
+
+    pub fn next_rate(&mut self) -> f32 {
+        if self.remaining == 0 {
+            self.remaining = self.rates.len();
+        }
+        let i = self.rng.below(self.remaining);
+        self.remaining -= 1;
+        self.rates.swap(i, self.remaining);
+        self.rates[self.remaining]
+    }
+}
+
 /// Randomize a bit once as it enters history. A separate stream keeps the
 /// noise pattern independent of model, retries, chunk selection and sampling.
 pub struct FeedbackNoise {

@@ -50,6 +50,16 @@ for (const arch of [0,1,2]) {
   assert.equal(wasm.train(1,0.003,1),1);
   assert.equal(wasm.train(1,0.003,0),1);
   assert.equal(wasm.train(1,0.003,1.1),0);
+  // Grouping updates into worker calls must not restart a shuffle.
+  const run = (batches,rate,cycle) => {
+    write(book);
+    assert.ok(wasm.init(arch,16,2,4,42,0,true,0.1));
+    for (const n of batches) assert.equal(wasm.train(n,0.003,rate,cycle),1);
+    return sample(0);
+  };
+  const shuffled=run([20],0,true);
+  assert.deepEqual(run([3,5,8,4],1,true),shuffled);
+  assert.notDeepEqual(run([20],1,false),shuffled);
   write(Buffer.from("Z"));
   assert.ok(wasm.init(arch,16,2,4,42,0,true,0.1));
   assert.equal(wasm.train(120,0.005,0),1);

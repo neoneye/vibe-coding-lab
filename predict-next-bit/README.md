@@ -30,6 +30,7 @@ Bit accuracy and loss cover the most recent training interval. Loss is measured 
 Both sliders run from 0% to 100% and take effect without a reset. Each bit gets one chance to be replaced by an independent random 0 or 1 as it enters the model’s history. The replacement can match the original. At 5% noise, about 2.5% of the bits actually change.
 
 - **Training** defaults to **5%**. The model learns from a noisy history while the original text supplies every target, including counts and transitions.
+- **Shuffle 1%, 2%, 4%, 8%, 16%** uses one rate per training update. Every five updates, the model draws a new random order of all five rates. The average is **6.2%**. Models with the same seed use the same order. Uncheck to return to the slider value. Rechecking resumes the cycle.
 - **Generation** defaults to **0%**. Only the copy of the sampled bit fed back into the model can change. The prompt and bytes already generated stay intact.
 
 To compare continuations, leave **Live samples** on, pause training, and adjust **Generation**. The weights and sampling seed stay fixed. Return the slider to zero to reproduce the clean sample. To compare training rates from scratch, reset between runs and keep the seed, training data and step count the same.
@@ -71,20 +72,28 @@ If the macOS linker reports an unknown `arm64e.x1` architecture in the macOS 27.
 
 The [recovery example](rust/examples/recovery.rs) trains on the first 90% of Frankenstein before the Gutenberg end marker. Each run compares the same 512 excerpts from the remaining 10%. In each excerpt, it flips one feedback bit in the ninth byte, then supplies correct bits again. It measures accuracy on the eight predictions immediately after the error. A clean pass scores those same positions without a flip.
 
-Mean next-bit accuracy across seeds 42–44 after 1,500 updates each, with the default architectures and extra predictions disabled, was as follows.
+Each cell shows **clean accuracy / accuracy after one error**. The table averages seeds 42–44, with 4,096 predictions per condition per seed. Each model trained for 1,500 updates on 16-byte chunks with width 32, depth 2, learning rate 0.003 and extra predictions disabled. The [per-seed results](recovery.csv) include exact hit counts.
 
-| Model | Clean input, 0% training noise | Clean input, 5% | One error, 0% | One error, 5% |
-| --- | ---: | ---: | ---: | ---: |
-| Forward-Forward | 81.74% | 81.48% | 70.01% | 73.72% |
-| Transformer | 82.03% | 81.32% | 72.04% | 74.18% |
-| Looped Transformer | 83.11% | 80.74% | 72.36% | 74.00% |
+| Training noise | Forward-Forward | Transformer | Looped Transformer |
+| --- | ---: | ---: | ---: |
+| 0% | 81.74% / 70.01% | 82.03% / 72.04% | 83.11% / 72.36% |
+| 1% | 81.85% / 72.38% | 81.67% / 73.57% | 81.86% / 73.44% |
+| 2% | 81.69% / 73.30% | 82.14% / 73.57% | 81.35% / 73.67% |
+| 4% | 81.57% / 73.38% | 81.89% / 74.50% | 80.64% / 73.94% |
+| 5% | 81.48% / 73.72% | 81.32% / 74.18% | 80.74% / 74.00% |
+| 6.2% | 81.27% / 73.85% | 80.24% / 73.75% | 80.92% / 73.90% |
+| 8% | 80.85% / 74.19% | 80.63% / 74.30% | 79.87% / 73.61% |
+| 16% | 80.39% / 74.21% | 79.52% / 74.57% | 79.09% / 73.97% |
+| Shuffled | 81.33% / 73.93% | 81.29% / 74.12% | 81.12% / 74.05% |
 
-Training with noise improved accuracy after an error for every model in all three runs. Average accuracy on clean input fell, especially for the looped model. This short test isolates one wrong bit. It leaves open whether noise improves longer passages where the model feeds back all its own predictions.
+Every noise setting improved average accuracy after an error over the 0% baseline. For the Transformer, 4% came within 0.07 percentage points of 16% after an error while preserving 2.38 points more clean accuracy.
+
+The shuffled cycle edged out fixed 6.2% on both measures for each model. The post-error differences were small (0.07–0.37 percentage points) and varied by seed. Three seeds leave the ranking uncertain. This short test isolates one wrong bit. It leaves open whether noise improves longer passages where the model feeds back all its own predictions.
 
 Reproduce the comparison from this directory with the following command.
 
 ```sh
 for seed in 42 43 44; do
-  cargo run --release --manifest-path rust/Cargo.toml --example recovery -- 1500 "$seed"
+  cargo run --release --manifest-path rust/Cargo.toml --example recovery -- 1500 "$seed" --sweep
 done
 ```

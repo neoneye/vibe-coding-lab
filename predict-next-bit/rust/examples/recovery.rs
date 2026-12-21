@@ -27,13 +27,21 @@ fn main() {
         config.seed,
         trials.len()
     );
-    println!("Model         Training noise      Clean     One error");
+    let sweep = std::env::args().nth(3).as_deref() == Some("--sweep");
+    let rates: &[f32] = if sweep {
+        &[0., 0.01, 0.02, 0.04, 0.05, 0.062, 0.08, 0.16]
+    } else {
+        &[0., 0.05]
+    };
+    println!("Model         Training noise      Clean     One error      Clean hits    Error hits");
     for arch in [Forward, Transformer, Looped] {
-        for training_noise in [0., 0.05] {
+        for rate in rates.iter().copied().map(Some).chain(sweep.then_some(None)) {
+            let label = rate.map_or_else(|| "cycle".into(), |r| format!("{:.1}%", r * 100.));
             let mut model = Session::new(
                 Config {
                     arch,
-                    training_noise,
+                    training_noise: rate.unwrap_or_default(),
+                    cycle_noise: rate.is_none(),
                     ..config
                 },
                 train.to_vec(),
@@ -42,8 +50,8 @@ fn main() {
             for _ in 0..steps {
                 model.train(0.003, &mut Stats::default()).unwrap();
             }
-            let mut accuracy = [0.; 2];
-            for (flip, score) in accuracy.iter_mut().enumerate() {
+            let mut correct = [0; 2];
+            for (flip, score) in correct.iter_mut().enumerate() {
                 let mut hits = 0;
                 for &(text, at) in &trials {
                     model.stream(text.len(), |b, k, logit| {
@@ -56,14 +64,17 @@ fn main() {
                         bit ^ ((pos == at) as u8 * flip as u8)
                     });
                 }
-                *score = 100. * hits as f64 / (8 * trials.len()) as f64;
+                *score = hits;
             }
+            let accuracy = correct.map(|hits| 100. * hits as f64 / (8 * trials.len()) as f64);
             println!(
-                "{:<14} {:>12.0}% {:>10.2}% {:>11.2}%",
+                "{:<14} {:>13} {:>10.2}% {:>11.2}% {:>14} {:>13}",
                 format!("{arch:?}"),
-                100. * training_noise,
+                label,
                 accuracy[0],
-                accuracy[1]
+                accuracy[1],
+                correct[0],
+                correct[1]
             );
         }
     }

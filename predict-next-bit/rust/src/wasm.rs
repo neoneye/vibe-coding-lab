@@ -65,7 +65,7 @@ pub extern "C" fn report() -> *const f32 {
 }
 
 #[no_mangle]
-pub extern "C" fn train(steps: usize, lr: f32, noise: f32) -> bool {
+pub extern "C" fn train(steps: usize, lr: f32, noise: f32, cycle: bool) -> bool {
     STATE.with_borrow_mut(|s| {
         let Some(net) = &mut s.session else {
             return false;
@@ -73,7 +73,8 @@ pub extern "C" fn train(steps: usize, lr: f32, noise: f32) -> bool {
         if !(0.0..=1.0).contains(&noise) {
             return false;
         }
-        net.noise.rate = noise;
+        net.config.training_noise = noise;
+        net.config.cycle_noise = cycle;
         let mut stats = Stats::default();
         for _ in 0..steps {
             if net.train(lr, &mut stats).is_err() {
