@@ -67,6 +67,7 @@
   .stat { display:flex; gap:18px; flex-wrap:wrap; font-size:12px; color:var(--muted); margin-top:6px; }
   .stat b { color:var(--ink); font-weight:600; }
   .hint { font-size:11px; color:var(--muted); margin-top:6px; }
+  #bitTable { overflow-x:auto; }
   table.bt { width:100%; border-collapse:collapse; font-size:12px; font-variant-numeric:tabular-nums; }
   table.bt th, table.bt td { padding:5px 8px; text-align:right; border-bottom:1px solid var(--line); }
   table.bt th { color:var(--muted); font-weight:600; text-transform:uppercase; font-size:10px; letter-spacing:.05em; }
@@ -97,7 +98,7 @@
   <small>any file — .txt, .md, .csv, .json, logs … (read as raw bytes)</small></div></div>
 <header>
   <h1>Forward-Forward Goodness Language Model</h1>
-  <p>Hinton's Forward-Forward algorithm, trained one <em>bit</em> at a time. Given the current byte and a bit position, the network learns high <em>goodness</em> for a 1 and low goodness for a 0. It predicts the eight bits of the next byte and can also predict a checksum across the byte boundary.</p>
+  <p>Hinton's Forward-Forward algorithm, trained one <em>bit</em> at a time. Given the current byte and a bit position, the network learns high <em>goodness</em> for a 1 and low goodness for a 0. In count mode, the network first estimates how many ones the next byte contains. It uses that estimate to predict each of the byte’s eight bits.</p>
   <p>Sister page: <a href="../forward-forward-readout/">Forward-Forward Readout LM</a> learns features from real vs random context and reads the next byte out with a separate trained head.</p>
 </header>
 
@@ -118,10 +119,18 @@
     <h2 style="margin-top:18px">2 · Network &amp; training</h2>
     <label for="bits">Prediction mode</label>
     <select id="bits" aria-describedby="bitHint">
-      <option value="8" selected>8 bits</option>
-      <option value="9">8 bits + 1 checksum bit</option>
+      <option value="none">8 bits</option>
+      <option value="parity">8 bits + 1 parity bit</option>
+      <option value="count" selected>Normalized count → 8 bits</option>
+      <option value="boundary" hidden>Legacy 4 + 4 count</option>
     </select>
-    <div class="hint" id="bitHint">The checksum is 1 when the current byte’s low 4 bits and the next byte’s high 4 bits together contain an odd number of ones. Reset to switch modes after training starts.</div>
+    <div class="hint" id="bitHint">The normalized count covers the whole byte being predicted. For 10110110 it is 5/8 = 0.625. The separate parity mode uses the current byte’s low 4 bits and the next byte’s high 4 bits. Reset to switch modes after training starts.</div>
+    <label for="position">Position input</label>
+    <select id="position" aria-describedby="positionHint">
+      <option value="scalar" selected>Float · position / 8</option>
+      <option value="onehot">One-hot</option>
+    </select>
+    <div class="hint" id="positionHint"></div>
     <div class="row3">
       <div><label>Hidden layers</label><input type="number" id="layers" value="2" min="1" max="6"></div>
       <div><label>Units / layer</label><input type="number" id="width" value="64" min="4" max="1024"></div>
@@ -136,7 +145,7 @@
       <div><label>Learning rate</label><input type="number" id="lr" value="0.01" step="0.001"></div>
     </div>
     <div class="hint" id="optHint"></div>
-    <div class="hint">Measured on Frankenstein with the default network (2 × 64 units), 25 s of training each, two runs: Muon 78.9 % / 78.7 % bit accuracy, Adam 78.6 % / 78.6 %, SGD 77.8 %. Always predicting the more common bit gives 78.1 %, so the optimizer matters less than the model here. Muon does about half as many chunks per second but learns more from each. Its matrix maths grows fast with width: at 512 units per layer it managed a seventh as many chunks as Adam.</div>
+    <div class="hint">Measured on Frankenstein with 8 bits and one-hot positions (2 × 64 units), 25 s of training each, two runs: Muon 78.9 % / 78.7 % bit accuracy, Adam 78.6 % / 78.6 %, SGD 77.8 %. Always predicting the more common bit gives 78.1 %, so the optimizer matters less than the model here. Muon does about half as many chunks per second but learns more from each. Its matrix maths grows fast with width: at 512 units per layer it managed a seventh as many chunks as Adam.</div>
     <div class="row3">
       <div><label>Recurrent / layer</label><input type="number" id="rec" value="20" min="0"></div>
       <div><label>Batch (bytes)</label><input type="number" id="batch" value="64" min="2"></div>
@@ -174,7 +183,7 @@
       <div><label>Length (bytes)</label><input type="number" id="genLen" value="400" min="1"></div>
       <div><label>Temperature</label><input type="number" id="temp" value="0.6" step="0.1" min="0.01"></div>
     </div>
-    <div class="hint">Each step scores the eight bits of every candidate byte. In checksum mode, the predicted probability of each candidate’s checksum also contributes to its score. The sampler emits one byte. While training, a fresh sample is shown in the Generated-text area on every stats update. The Generate button produces a longer one on demand.</div>
+    <div class="hint">Each step scores the eight bits of every candidate byte. Parity favors bytes with the predicted parity. In count mode, the eight scores already include the predicted count. The sampler emits one byte. While training, a fresh sample is shown in the Generated-text area on every stats update. The Generate button produces a longer one on demand.</div>
     <div class="btns">
       <button id="gen" disabled>Generate</button>
     </div>
@@ -193,7 +202,7 @@
       <div class="chartbox"><h3>Per-layer training loss</h3><canvas id="lossChart" height="200"></canvas></div>
       <div class="chartbox"><h3>Accuracy on 8 data bits vs majority baseline</h3><canvas id="accChart" height="200"></canvas></div>
       <div class="chartbox full"><h3>Goodness distribution — positive (bit=1) vs negative (bit=0)</h3><canvas id="histChart" height="170"></canvas></div>
-      <div class="chartbox full"><h3>Per-bit breakdown — accuracy &amp; mean goodness</h3><div id="bitTable"><span class="hint">train to populate</span></div></div>
+      <div class="chartbox full"><h3>Outputs — accuracy &amp; mean goodness</h3><div id="bitTable"><span class="hint">train to populate</span></div></div>
     </div>
     <div class="chartbox" style="margin-top:18px">
       <h3>Generated text</h3>
@@ -236,13 +245,28 @@ const CAP = 240;                             // max points kept on the time-seri
 
 function log(msg){ const s=$("status"); s.textContent = msg + "\n" + s.textContent.slice(0, 4000); }
 
-// Position 8 is a target only. The next byte never enters the predictor's input.
-function predictionTarget(cur, next, bits){
-  if (bits === 8) return next;
-  let parity = (cur & 15) ^ (next >> 4);
-  parity ^= parity >> 2;
-  parity ^= parity >> 1;
-  return next | ((parity & 1) << 8);
+// The actual next byte supplies training targets only.
+const nibbleOnes = [0,1,1,2,1,2,2,3,1,2,2,3,2,3,3,4];
+function checksumTarget(cur, next, checksum){
+  if (checksum === "count") return (nibbleOnes[next >> 4] + nibbleOnes[next & 15]) / 8;
+  const count = nibbleOnes[cur & 15] + nibbleOnes[next >> 4];
+  return checksum === "boundary" ? count / 8 : count % 2;
+}
+function layout(checksum, position = "scalar"){
+  const bits = checksum === "none" ? 8 : 9;
+  const dataStart = checksum === "count" ? 1 : 0;
+  // A scalar reuses column 0 for every pass. Only the position encoding
+  // changes. The current byte remains one-hot and the count has its own input.
+  const scalar = position === "scalar";
+  const byteStart = scalar ? 1 : bits;
+  const positions = Array.from({length:bits}, (_,p) =>
+    scalar ? {column:0, value:p/8} : {column:p, value:1});
+  const inputs = byteStart + 256 + dataStart;
+  return { checksum, bits, dataStart, position, positions, byteStart, inputs };
+}
+
+function countPenalty(cur, candidate, prediction){
+  return (checksumTarget(cur, candidate, net.checksum) - prediction) ** 2;
 }
 
 // =================== data prep ===================
@@ -316,31 +340,35 @@ function renderFileTable(){
 // =================== network ===================
 function he(out, inn){ const w = new Float32Array(out*inn), s = Math.sqrt(2/inn);
   for (let i=0;i<w.length;i++) w[i] = (Math.random()*2-1)*s; return w; }
-function buildNet(L, W, theta, R, bits){
-  const layers = []; let inDim = bits + 256 + R*L;
+function buildNet(L, W, theta, R, checksum, position){
+  const config = layout(checksum, position);
+  const layers = []; let inDim = config.inputs + R*L;
   for (let l=0; l<L; l++){ const outDim = W;
     layers.push({ inDim, outDim, W: he(outDim, inDim), b: new Float32Array(outDim), opt: {} });
     inDim = outDim; }
-  return { layers, theta, R, bits, t:0 };
+  return { layers, theta, R, ...config, alpha:1, t:0 };
 }
 function calibrateTheta(){
   const L = net.layers.length, zero = new Float32Array(net.R*L);
   let sumG = 0, cnt = 0; const t0 = performance.now();
   for (let i=0; i<ctxBytes.length && cnt<512; i++){
+    const st = step(ctxBytes[i], zero);
     for (let p=0; p<net.bits; p++){
-      const f = forward(ctxBytes[i], p, zero); let g=0; for (let l=0;l<L;l++) g += f.acts[l].G;
+      let g=0; for (let l=0;l<L;l++) g += st.allActs[p][l].G;
       sumG += g/L; cnt++; }
     if (performance.now() - t0 > 60) break;   // cap the one-time cost on wide nets
   }
   return cnt ? sumG/cnt : 1;
 }
-function forward(byte, p, state){
-  const ls = net.layers, idxA = p, idxB = net.bits + byte, RL = net.R * ls.length;
+function forward(byte, p, state, count){
+  const ls = net.layers, idxB = net.byteStart + byte, RL = net.R * ls.length;
+  const {column, value} = net.positions[p];
   const acts = new Array(ls.length);
   const L0 = ls[0], in0 = L0.inDim, a0 = new Float32Array(L0.outDim); let g0 = 0;
   for (let i=0; i<L0.outDim; i++){
-    let z = L0.b[i] + L0.W[i*in0+idxA] + L0.W[i*in0+idxB];
-    if (RL){ const base = i*in0 + net.bits + 256; for (let r=0;r<RL;r++) z += L0.W[base+r]*state[r]; }
+    let z = L0.b[i] + L0.W[i*in0+column]*value + L0.W[i*in0+idxB];
+    if (net.dataStart && p>0) z += L0.W[i*in0 + net.inputs - 1]*count;
+    if (RL){ const base = i*in0 + net.inputs; for (let r=0;r<RL;r++) z += L0.W[base+r]*state[r]; }
     const a = z>0 ? z : 0; a0[i]=a; g0 += a*a; }
   acts[0] = { a:a0, G:g0, input:null };
   let norm = Math.sqrt(g0) + EPS, x = new Float32Array(L0.outDim);
@@ -360,11 +388,17 @@ function step(cur, state){
   const R = net.R, L = net.layers.length, a = net.alpha;
   const scores = new Float64Array(net.bits), allActs = new Array(net.bits);
   const next = R>0 ? new Float32Array(R*L) : EMPTY;
-  for (let p=0; p<net.bits; p++){ const f = forward(cur, p, state);
+  // The estimate is detached. All eight passes see the model's own prediction,
+  // both during training and when sampling. Legacy models estimate count last.
+  let count = null;
+  for (let p=0; p<net.bits; p++){
+    const f = forward(cur, p, state, count);
+    if ((net.dataStart && p===0) || (net.checksum==="boundary" && p===8))
+      count = sigmoid(f.score / L);
     scores[p] = f.score; allActs[p] = f.acts;
     if (R>0) for (let l=0;l<L;l++){ const av=f.acts[l].a, off=l*R; for (let r=0;r<R;r++) next[off+r]+=av[r]; } }
   if (R>0) for (let k=0;k<next.length;k++) next[k] = (1-a)*state[k] + a*(next[k]/net.bits);
-  return { scores, next, allActs };
+  return { scores, next, allActs, count };
 }
 // =================== optimizers ===================
 // Each update works on a BLOCK of a weight matrix: rows 0..rows-1, columns c0..c1-1 of a
@@ -451,10 +485,9 @@ function* stepLayer(layer, l, gW, gb, opt, lr){
   }
   adamBlock(layer.b, gb, 1, rows, 0, 1, adamS("adamB", rows), lr);           // biases: always Adam
   if (opt === "adam"){ adamBlock(layer.W, gW, inn, rows, 0, inn, adamS("adamW", rows*inn), lr); return; }
-  // Muon: the one-hot columns of layer 0 are a lookup table (one column per bit position and
-  // per byte), which the Muon authors leave to Adam; everything else is a hidden matrix.
-  const c0 = l === 0 ? net.bits + 256 : 0;
-  if (c0 > 0) adamBlock(layer.W, gW, inn, rows, 0, c0, adamS("adamOneHot", rows*c0), lr);
+  // Muon leaves the byte lookup, position input and optional count on Adam.
+  const c0 = l === 0 ? net.inputs : 0;
+  if (c0 > 0) adamBlock(layer.W, gW, inn, rows, 0, c0, adamS("adamInputs", rows*c0), lr);
   if (inn > c0) yield* muonBlock(layer.W, gW, inn, rows, c0, inn, state(layer, "muon", () => ({ B:new Float32Array(rows*(inn-c0)) })), lr);
 }
 // A training chunk = `batch` contiguous bytes, recurrent state carried within it,
@@ -476,28 +509,37 @@ function newCursor(){
 function advanceByte(C){
   const ls = net.layers, L = ls.length, R = net.R;
   const cur = seqBytes[C.start+C.i], next = seqBytes[C.start+C.i+1];
-  const target = predictionTarget(cur, next, net.bits);
   const st = step(cur, C.state);
   for (let p=0; p<net.bits; p++){
-    const bit = (target>>p)&1, acts = st.allActs[p], pred = st.scores[p]>0?1:0;
-    if (pred === bit){ C.correct++; C.bc[p]++; } C.total++; C.bt[p]++;
+    const bit = p - net.dataStart;
+    const auxiliary = bit < 0 || bit === 8;
+    const target = auxiliary ? checksumTarget(cur, next, net.checksum) : (next>>bit)&1;
+    const acts = st.allActs[p], isCount = auxiliary && st.count !== null;
+    C.total++; C.bt[p]++;
+    if (isCount) C.countError += Math.abs(st.count - target);
+    else if ((st.scores[p]>0 ? 1 : 0) === target){ C.bc[p]++; }
     let gtot = 0;
     for (let l=0; l<L; l++){
       const G = acts[l].G, a = acts[l].a, s = sigmoid(G - net.theta); gtot += G;
-      C.loss[l] += bit ? softplus(net.theta-G) : softplus(G-net.theta);
-      const gG = s - bit, gWl = C.gW[l], gbl = C.gb[l], inn = ls[l].inDim;
+      // Binary cross-entropy also accepts a fractional target.
+      const z = G - net.theta;
+      C.loss[l] += softplus(z) - target*z;
+      const gG = s - target, gWl = C.gW[l], gbl = C.gb[l], inn = ls[l].inDim;
       if (l === 0){
+        const {column, value} = net.positions[p];
         for (let k=0;k<a.length;k++){ const dz = gG*2*a[k]; if (dz===0) continue;
-          gbl[k] += dz; gWl[k*inn+p] += dz; gWl[k*inn+net.bits+cur] += dz;
-          const base = k*inn + net.bits + 256; for (let r=0;r<R*L;r++) gWl[base+r] += dz*C.state[r]; }
+          gbl[k] += dz; gWl[k*inn+column] += dz*value; gWl[k*inn+net.byteStart+cur] += dz;
+          if (net.dataStart && p>0) gWl[k*inn + net.inputs - 1] += dz*st.count;
+          const base = k*inn + net.inputs; for (let r=0;r<R*L;r++) gWl[base+r] += dz*C.state[r]; }
       } else {
         const input = acts[l].input;
         for (let k=0;k<a.length;k++){ const dz = gG*2*a[k]; if (dz===0) continue;
           gbl[k] += dz; const b0=k*inn; for (let j=0;j<inn;j++) gWl[b0+j] += dz*input[j]; }
       }
     }
-    C.gs.push(gtot); C.w1.push(bit?1:0); C.w0.push(bit?0:1);
-    if (bit){ C.bg1[p]+=gtot; C.bn1[p]++; } else { C.bg0[p]+=gtot; C.bn0[p]++; }
+    if (isCount) continue; // Only binary targets belong in the 0/1 histogram.
+    C.gs.push(gtot); C.w1.push(target); C.w0.push(1-target);
+    if (target){ C.bg1[p]+=gtot; C.bn1[p]++; } else { C.bg0[p]+=gtot; C.bn0[p]++; }
   }
   C.state = st.next;
   C.i++;
@@ -513,7 +555,7 @@ function* finishChunk(C){
     net.t++; for (let l=0;l<L;l++) yield* stepLayer(ls[l], l, C.gW[l], C.gb[l], hp.opt, hp.lr);
   }
   return { gs:C.gs, w1:C.w1, w0:C.w0, bc:C.bc, bt:C.bt, bg1:C.bg1, bn1:C.bn1,
-    bg0:C.bg0, bn0:C.bn0, loss:C.loss, correct:C.correct, total:C.total };
+    bg0:C.bg0, bn0:C.bn0, loss:C.loss, countError:C.countError, total:C.total };
 }
 function binHist(gs, w1, w0){
   const BINS = 30; let lo=Infinity, hi=-Infinity;
@@ -556,12 +598,18 @@ function sampleSequence(len, maxMs){
   let out = ""; const t0 = performance.now();
   for (let n=0; n<len; n++){
     const st = step(cur, state);
-    const l1 = new Float64Array(net.bits), l0 = new Float64Array(net.bits);
-    for (let p=0; p<net.bits; p++){ let s = sigmoid(st.scores[p]);
+    // Only the old 4 + 4 model needs a separate penalty. Count-first bits already use the estimate.
+    const count = net.checksum==="boundary" ? st.count : null;
+    const binary = net.checksum==="parity" ? 9 : 8;
+    const l1 = new Float64Array(binary), l0 = new Float64Array(binary);
+    for (let p=0; p<binary; p++){ let s = sigmoid(st.scores[net.dataStart + p]);
       s = Math.min(1-1e-6, Math.max(1e-6, s)); l1[p] = Math.log(s); l0[p] = Math.log(1-s); }
     let mx = -Infinity;
-    for (let k=0; k<cand.length; k++){ const v = predictionTarget(cur, cand[k], net.bits); let lp = 0;
-      for (let p=0; p<net.bits; p++) lp += ((v>>p)&1) ? l1[p] : l0[p]; logp[k] = lp; if (lp > mx) mx = lp; }
+    for (let k=0; k<cand.length; k++){ const v = cand[k]; let lp = 0;
+      for (let p=0; p<8; p++) lp += ((v>>p)&1) ? l1[p] : l0[p];
+      if (count !== null) lp -= countPenalty(cur, v, count);
+      else if (net.checksum==="parity") lp += checksumTarget(cur, v, "parity") ? l1[8] : l0[8];
+      logp[k] = lp; if (lp > mx) mx = lp; }
     let sum = 0;
     for (let k=0; k<cand.length; k++){ const e = Math.exp((logp[k]-mx)/T); logp[k]=e; sum+=e; }
     let r = Math.random()*sum, pick = cand[cand.length-1];
@@ -574,16 +622,21 @@ function sampleSequence(len, maxMs){
 function genLine(len, maxMs){ const o = sampleSequence(len, maxMs); return o==null ? null : renderSeed(P.seed) + o; }
 
 function serializeNet(){
-  return { version:net.bits === 8 ? 1 : 2, bits:net.bits, R:net.R, theta:net.theta, alpha:net.alpha,
+  return { version:5, position:net.position, checksum:net.checksum, bits:net.bits, R:net.R, theta:net.theta, alpha:net.alpha,
     layers: net.layers.map(l => ({ inDim:l.inDim, outDim:l.outDim,
       W: Array.from(l.W), b: Array.from(l.b) })),
     alphabet: ctxBytes, alphabetCum: ctxCum, baseAcc };
 }
 function importNet(obj){
   const bits = obj.bits ?? 8; // Original exports have eight positions and no bits field.
-  if ((bits !== 8 && bits !== 9) || obj.layers[0].inDim !== bits + 256 + obj.R*obj.layers.length)
+  const checksum = obj.version === 3 && obj.checksum === "count" ? "boundary"
+    : obj.checksum ?? (bits === 9 ? "parity" : "none");
+  const position = obj.position ?? "onehot"; // Versions 1–4 used one column per pass.
+  const config = layout(checksum, position);
+  if (!["scalar","onehot"].includes(position) || !["none", "parity", "count", "boundary"].includes(checksum) || bits !== config.bits ||
+      obj.layers[0].inDim !== config.inputs + obj.R*obj.layers.length)
     throw new Error("Prediction mode does not match the input layer.");
-  net = { bits, R: obj.R, theta: obj.theta, alpha: obj.alpha ?? 1, t: 0,
+  net = { ...config, R: obj.R, theta: obj.theta, alpha: obj.alpha ?? 1, t: 0,
     layers: obj.layers.map(l => ({ inDim:l.inDim, outDim:l.outDim,
       W: Float32Array.from(l.W), b: Float32Array.from(l.b), opt: {} })) };
   ctxBytes = obj.alphabet || []; ctxCum = obj.alphabetCum || ctxBytes.map((_,i)=>i+1);
@@ -591,7 +644,8 @@ function importNet(obj){
   if (typeof obj.baseAcc === "number") baseAcc = obj.baseAcc;
   trainMs = 0; trainBytes = 0; trainChunks = 0; histN = 0; histPos = 0;
   hasModel = true; alphabetN = ctxBytes.length;
-  $("bits").value = net.bits;
+  $("bits").value = net.checksum;
+  $("position").value = net.position;
   clearCharts();
   $("layers").value = net.layers.length; $("width").value = net.layers[0].outDim; $("rec").value = net.R;
   $("alpha").value = net.alpha; $("theta").value = net.theta.toFixed(3);
@@ -620,18 +674,28 @@ function heatAcc(a){
   const r = Math.round(255 + (62-255)*t), g = Math.round(107 + (207-107)*t), b = Math.round(107 + (142-107)*t);
   return `rgba(${r},${g},${b},.30)`;
 }
-function renderBitTable(perBit){
-  if (!perBit) return;
-  const rows = perBit.map((b,p) => {
+function renderBitTable(perBit, countError){
+  const config = net ?? layout($("bits").value, $("position").value);
+  const rows = config.positions.map(({column, value}, p) => {
+    const bit = p - config.dataStart;
+    const isCount = bit < 0 || (bit===8 && config.checksum==="boundary");
+    const label = isCount ? "checksum" : bit===8 ? "parity" : `bit ${bit}${bit===0?" (LSB)":bit===7?" (MSB)":""}`;
+    const input = config.position === "scalar" ? value.toFixed(3) : `one-hot ${column}`;
+    const item = `<tr><td>${p}</td><td>${input}</td><td>${label}</td>`;
+    const b = perBit?.[p];
+    if (!b) return item + '<td>–</td><td>–</td><td>–</td><td>–</td></tr>';
+    if (isCount){
+      const mae = countError / b.total;
+      return item + `<td colspan="4">Mean absolute error ${mae.toFixed(3)} · ${(8*mae).toFixed(2)} on the 0–8 scale</td></tr>`;
+    }
     const d = b.gPos - b.gNeg, dColor = d>=0 ? "rgba(62,207,142,.30)" : "rgba(255,107,107,.30)";
-    const label = p===8 ? "checksum" : `bit ${p}${p===0?" (LSB)":p===7?" (MSB)":""}`;
-    return `<tr><td>${label}</td>` +
+    return item +
       `<td style="background:${heatAcc(b.acc)}">${(b.acc*100).toFixed(1)}%</td>` +
       `<td>${b.gPos.toFixed(3)}</td><td>${b.gNeg.toFixed(3)}</td>` +
       `<td style="background:${dColor}">${d>=0?"+":""}${d.toFixed(3)}</td></tr>`;
   }).join("");
   $("bitTable").innerHTML =
-    `<table class="bt"><thead><tr><th>bit</th><th>correct</th><th>goodness +</th><th>goodness −</th><th>Δ (+ − −)</th></tr></thead><tbody>${rows}</tbody></table>`;
+    `<table class="bt"><thead><tr><th>Item</th><th>Position input</th><th>Output</th><th>correct</th><th>goodness +</th><th>goodness −</th><th>Δ (+ − −)</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 function resetCharts(L){
   lossChart.data.labels = [];
@@ -644,7 +708,7 @@ function clearCharts(){
   lossChart.data.labels = []; lossChart.data.datasets = []; lossChart.update();
   accChart.data.labels = []; accChart.data.datasets[0].data = []; accChart.data.datasets[1].data = []; accChart.update();
   histChart.data.labels = []; histChart.data.datasets[0].data = []; histChart.data.datasets[1].data = []; histChart.update();
-  $("bitTable").innerHTML = '<span class="hint">train to populate</span>';
+  renderBitTable();
 }
 
 // =================== UI helpers ===================
@@ -652,6 +716,7 @@ function setButtons(){
   $("train").disabled = running || !hasData;
   $("pause").disabled = !running;
   $("bits").disabled = hasModel;
+  $("position").disabled = hasModel;
   $("reset").disabled = !hasModel;
   $("gen").disabled = !hasModel;
 }
@@ -662,26 +727,31 @@ function fmtSize(bytes){
 }
 function fmtFloats(count){ return count.toLocaleString()+" ("+fmtSize(count*4)+")"; }
 // trainable weights for a config, without instantiating the net.
-// layer 0 input = 8 or 9 positions + 256 byte columns + R·L recurrent; each layer = outDim·inDim weights + outDim biases.
-function modelParamCount(L, W, R, bits){
-  let p = 0, inDim = bits + 256 + R*L;
+// layer 0 input = positions + 256 byte columns + optional count + R·L recurrent; each layer = outDim·inDim weights + outDim biases.
+function modelParamCount(L, W, R, inputs){
+  let p = 0, inDim = inputs + R*L;
   for (let l=0; l<L; l++){ p += W*inDim + W; inDim = W; }
   return p;
 }
 // optimizer memory for a config: gradients (1× weights) plus each block's state —
 // Adam keeps 2 numbers per weight, SGD and Muon 1 (Muon also needs a few short-lived matrices).
-function optimizerStateCount(L, W, R, bits, opt){
-  const weights = modelParamCount(L, W, R, bits);
+function optimizerStateCount(L, W, R, inputs, opt){
+  const weights = modelParamCount(L, W, R, inputs);
   if (opt === "adam") return weights * 3;
   if (opt === "sgd") return weights * 2;
-  const biases = L * W, oneHot = W * (bits + 256), muon = weights - biases - oneHot;
-  return weights + 2 * (biases + oneHot) + muon;
+  const biases = L * W, inputWeights = W * inputs, muon = weights - biases - inputWeights;
+  return weights + 2 * (biases + inputWeights) + muon;
 }
 function refreshParams(){
-  const bits = +$("bits").value;
+  if (!net) renderBitTable();
+  const { inputs, position, positions, dataStart } = layout($("bits").value, $("position").value);
+  $("positionHint").textContent = position === "onehot"
+    ? `Each pass activates one of ${positions.length} position inputs.`
+    : dataStart ? "Item 0 predicts the checksum at position 0. Items 1–8 predict bits 0–7 at positions 0.125 through 1."
+    : "Bit 0 gets 0. Each bit adds 0.125 up to 0.875 for bit 7." + (positions.length===9 ? " The final checksum gets 1." : "");
   const L = +$("layers").value, W = +$("width").value, R = Math.min(+$("rec").value, W);
-  const weights = modelParamCount(L, W, R, bits);
-  const opt = optimizerStateCount(L, W, R, bits, $("opt").value);
+  const weights = modelParamCount(L, W, R, inputs);
+  const opt = optimizerStateCount(L, W, R, inputs, $("opt").value);
   $("paramCount").textContent = fmtFloats(weights);
   $("optMem").textContent     = fmtFloats(opt);
   $("totalMem").textContent   = fmtFloats(weights + opt);
@@ -725,7 +795,7 @@ function liveStatus(){
 function newWin(L){
   const perBit = () => new Float64Array(net.bits);
   return { bc:perBit(), bt:perBit(), bg1:perBit(), bn1:perBit(), bg0:perBit(), bn0:perBit(),
-    loss:new Float64Array(L), correct:0, total:0 };
+    loss:new Float64Array(L), countError:0, total:0 };
 }
 
 function foldChunk(r, L){
@@ -735,7 +805,7 @@ function foldChunk(r, L){
   for (let p=0;p<net.bits;p++){ win.bc[p]+=r.bc[p]; win.bt[p]+=r.bt[p]; win.bg1[p]+=r.bg1[p];
     win.bn1[p]+=r.bn1[p]; win.bg0[p]+=r.bg0[p]; win.bn0[p]+=r.bn0[p]; }
   for (let l=0;l<L;l++) win.loss[l]+=r.loss[l];
-  win.correct+=r.correct; win.total+=r.total;
+  win.countError+=r.countError; win.total+=r.total;
 }
 
 function loop(){
@@ -766,8 +836,10 @@ function loop(){
 function report(L){
   const gs=new Array(histN), w1=new Array(histN), w0=new Array(histN);
   for (let i=0;i<histN;i++){ gs[i]=histG[i]; w1[i]=histB[i]; w0[i]=1-histB[i]; }
-  // The checksum contributes to training loss and has its own accuracy row.
-  const acc = (win.correct - (win.bc[8] ?? 0)) / (win.total - (win.bt[8] ?? 0));
+  // The checksum contributes to training loss and has its own metric.
+  let correct = 0, total = 0;
+  for (let p=net.dataStart; p<net.dataStart+8; p++){ correct += win.bc[p]; total += win.bt[p]; }
+  const acc = correct / total;
   const kb = (trainBytes/1000).toFixed(0);
   lossChart.data.labels.push(kb);
   for (let l=0;l<L;l++) lossChart.data.datasets[l].data.push(win.loss[l]/win.total);
@@ -778,18 +850,18 @@ function report(L){
   const h = binHist(gs, w1, w0);
   histChart.data.labels = h.labels; histChart.data.datasets[0].data = h.pos; histChart.data.datasets[1].data = h.neg;
   lossChart.update(); accChart.update(); histChart.update();
-  renderBitTable(makePerBit(win.bc,win.bt,win.bg1,win.bn1,win.bg0,win.bn0));
+  renderBitTable(makePerBit(win.bc,win.bt,win.bg1,win.bn1,win.bg0,win.bn0), win.countError);
   showSample(genLine(80, 40), false);
   log(`${kb} KB · acc ${(acc*100).toFixed(2)}% · loss[0] ${(win.loss[0]/win.total).toFixed(4)}`);
 }
 
 function startTrain(){
-  const bits = +$("bits").value;
+  const checksum = $("bits").value, position = $("position").value;
   const L = +$("layers").value, W = +$("width").value, R = Math.min(+$("rec").value, W);
   hp = { lr:+$("lr").value, batch:Math.max(2, +$("batch").value), opt:$("opt").value };
-  const keep = net && net.bits===bits && net.layers.length===L && net.layers[0].outDim===W && net.R===R;
+  const keep = net && net.checksum===checksum && net.position===position && net.layers.length===L && net.layers[0].outDim===W && net.R===R;
   if (!keep){
-    net = buildNet(L, W, +$("theta").value, R, bits); net.theta = calibrateTheta();
+    net = buildNet(L, W, +$("theta").value, R, checksum, position); net.theta = calibrateTheta();
     trainMs = 0; trainBytes = 0; trainChunks = 0; histN = 0; histPos = 0;
     $("theta").value = net.theta.toFixed(3);
   }
@@ -839,14 +911,14 @@ $("qShak").addEventListener("click", ()=>quickLoad("train/shakespeare.txt"));
 let thetaTouched = false;
 $("theta").addEventListener("input", ()=>thetaTouched = true);
 $("width").addEventListener("input", ()=>{ if (!thetaTouched) $("theta").value = $("width").value; });
-["layers","width","rec","bits"].forEach(id => $(id).addEventListener("input", refreshParams));
+["layers","width","rec","bits","position"].forEach(id => $(id).addEventListener("input", refreshParams));
 
 // optimizer menu: each has its own sensible learning rate, filled in unless you typed your own;
 // a change applies from the next chunk while training (fresh state for the new optimizer).
 const OPT_LR = { adam:0.01, muon:0.01, sgd:0.3 };   // best tried on Frankenstein: Adam/Muon 0.003–0.03, SGD 0.03–1
 const OPT_HINT = {
   adam: "Adam scales each weight's step by that weight's own recent gradients.",
-  muon: "Muon updates each hidden weight matrix as a whole: it takes the momentum of the gradient and makes all its directions equally strong (Newton–Schulz orthogonalisation). Layer 0's one-hot columns (bit position and current byte) work like a lookup table, so they and all biases stay on Adam, as the Muon authors recommend for embeddings.",
+  muon: "Muon updates each hidden weight matrix as a whole: it takes the momentum of the gradient and makes all its directions equally strong (Newton–Schulz orthogonalisation). The byte lookup, position input, optional count and all biases stay on Adam.",
   sgd: "Plain gradient descent with momentum 0.9: the same step size for every weight.",
 };
 let lrTouched = false;
@@ -888,7 +960,8 @@ $("reset").addEventListener("click", ()=>{
   stopLoop(); paused = false; net = null; hasModel = false;
   trainMs = trainBytes = trainChunks = 0; histN = 0; histPos = 0; genLines = [];
   $("pause").textContent = "Pause"; $("out").textContent = "—"; $("genStat").textContent = "";
-  clearCharts(); setButtons(); liveStatus();
+  if ($("bits").value === "boundary") $("bits").value = "count";
+  clearCharts(); setButtons(); refreshParams(); liveStatus();
   log("model reset — the next Train starts a fresh model.");
 });
 
