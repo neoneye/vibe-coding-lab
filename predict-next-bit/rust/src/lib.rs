@@ -78,7 +78,7 @@ impl Training<'_> {
         mut predict: impl FnMut(&mut Self, usize, &[f32]) -> f32,
     ) {
         let mut logits = [0.; stream::MAX_ITEMS];
-        let mut hints = [0.; 10];
+        let mut hints = [0.; stream::MAX_AUX];
         for &i in &layout.order {
             self.target = layout.tasks[i].target(byte);
             let known = if layout.float_stream {

@@ -37,30 +37,37 @@ The **Recent trend** chart plots individual reports, with the most recent on the
 
 ### Extra predictions
 
-Enable any of **T1–T4**, **Min ones**, **Max ones** or **Count** in the sidebar. The **Extra predictions** table on the **KPIs** tab compares each enabled count separately. It also includes all four counts in split mode. Select a measure above the table or track a single output in **Recent trend**.
+Enable any of **T1–T4**, **Min T1**, **Max T1**, **Min ones**, **Max ones** or **Count** in the sidebar. The **Extra predictions** table on the **KPIs** tab compares each enabled count separately. It also includes all four counts in split mode. Select a measure above the table or track a single output in **Recent trend**.
 
 * **Rounded count accuracy** measures how often the nearest whole count matches the target. Halfway values round up.
-* **Error in count units** gives the mean absolute error before rounding, in transitions for T1–T4 and in ones for the other counts.
+* **Error in count units** gives the mean absolute error before rounding, in transitions for T1–T4 and the T1 bounds, and in ones for the other counts.
 * **Normalized MAE** measures the same error on the 0–1 scale. One missed transition is an error of 0.25. One missed set bit in the whole byte is an error of 0.125.
 * **Rounded too low** and **Rounded too high** show the share of predictions on each side of the target after rounding. Together with rounded accuracy they sum to 100% before display rounding. These directional shares have no winner.
 
 For example, if T1 has a target of 2 transitions and the model predicts 0.56, its estimate is 2.24 transitions. That counts as a rounded hit with an absolute error of 0.24 transitions, or 0.06 normalized. Rounding only affects reporting. **Retry** has separate model and random retry counts per 100 direct bits.
 
-### Min ones and Max ones
+### Min and Max for T1 and ones
 
-Enable either bound under **Extra predictions** before training. Each panel compares the model’s unrounded estimate against the actual number of ones. Both aim at the same target.
+Enable any combination of the four bounds under **Extra predictions** before training. Each gets its own position, unrounded penalty panel and trend metrics.
 
-| Direction | Min ones weight | Max ones weight |
+* **Min T1** and **Max T1** predict the number of adjacent 0 → 1 transitions around the byte, including the wrap from bit 7 to bit 0. Both use the same target as **T1** (0–4 transitions divided by 4). They work with T1 on or off.
+* **Min ones** and **Max ones** predict the number of ones (0–8 divided by 8).
+
+The direction of the miss determines the weight on squared error. The two estimates are independent and can cross.
+
+| Direction | Min weight | Max weight |
 | --- | ---: | ---: |
 | Undershoot | 4× | 1× |
 | Exact | Zero penalty | Zero penalty |
 | Overshoot | 1× | 4× |
 
-The bar shows the share of predictions below, exactly on and above the target. Orange marks the costly side. **Miss (bits)** averages the absolute distance among misses in that direction only. A dash means there were none.
+The bar shows the share of predictions below, exactly on and above the target. Orange marks the costly side. **Miss** averages the absolute distance among misses in that direction only, in transitions for T1 and bits for ones. A dash means there were none.
 
 For every prediction, square the difference between the normalized prediction and the normalized target, then multiply by the weight. Each **Penalty** column entry sums these values for that direction and divides by all bytes in the window. The two entries add up to the mean penalty before rounding. Forward-Forward reports the emitted prediction, while its internal layers train on their own goodness scores.
 
-For example, if the byte contains five ones, a Min ones estimate of four costs `4 × (1/8)² = 0.0625`. An estimate of six costs `1 × (1/8)² = 0.015625`. A few large misses can outweigh many smaller ones. Select the corresponding undershoot or overshoot rate and penalty in **Recent trend** to inspect this over time.
+For example, `00000101` has two circular 0 → 1 transitions. A Min T1 estimate of one costs `4 × (1/4)² = 0.25`, while an estimate of three costs `1 × (1/4)² = 0.0625`. Max T1 reverses those costs. An estimate of two costs zero for either bound.
+
+If the byte contains five ones, a Min ones estimate of four costs `4 × (1/8)² = 0.0625`. An estimate of six costs `1 × (1/8)² = 0.015625`. A few large misses can outweigh many smaller ones. Select the corresponding undershoot or overshoot rate and penalty in **Recent trend** to inspect this over time.
 
 ## Prediction mode
 
@@ -91,9 +98,9 @@ T1–T4 and bounds precede the four counts. The whole-byte count is already incl
 
 Enable **Float stream** under **Prediction mode** for any of the three architectures. **Shuffle execution order** changes the order in which the model receives position IDs during training, prompt warm-up and generation. The seed picks one order that repeats for every byte. Switch it off to run in position ID order.
 
-**Output positions** keeps the cards in fixed ID order. **Step** shows when each position runs, starting at 0. The value below it is the clean target for the letter `A`. With **8 bits**, T1–T4, both bounds, Count and seed 42, Bit 2 stays at ID 9 and runs first. The model receives IDs 9, 2, 3, 10 and so on. **Retry** keeps the last position ID and is a control for each direct bit, outside the data stream.
+**Output positions** keeps the cards in fixed ID order. **Step** shows when each position runs, starting at 0. The value below it is the clean target for the letter `A`. With **8 bits**, T1–T4, both ones bounds, Count and seed 42, Bit 2 stays at ID 9 and runs first. The model receives IDs 9, 2, 3, 10 and so on. **Retry** keeps the last position ID and is a control for each direct bit, outside the data stream.
 
-For example, use the default split groups, enable T1–T4, both bounds and Retry, then shuffle with seed 42. The first four targets for `A` are Count 4–5 (0), T3 (0.5), T4 (0.5) and Bit 0 (1). When predicting T4 the model has already seen the first two values. The last value of one byte enters history before the first prediction of the next byte.
+For example, use the default split groups, enable T1–T4, both ones bounds and Retry, then shuffle with seed 42. The first four targets for `A` are Count 4–5 (0), T3 (0.5), T4 (0.5) and Bit 0 (1). When predicting T4 the model has already seen the first two values. The last value of one byte enters history before the first prediction of the next byte.
 
 * Training and prompt warm-up encode each source byte as normalized values in that order. Training can corrupt the history using the noise controls. Each prediction is made before its target enters history.
 * Generation feeds back the model’s continuous estimates and sampled 0/1 bits. Split mode reconstructs the missing bits after the full set of predictions. Those inferred bits never become additional inputs.
@@ -166,7 +173,7 @@ With **Float stream** off, both prediction modes use the partial byte as an inpu
 
 **Count**, **Min ones** and **Max ones** all target the fraction of ones. For `11010011`, the target is 5/8. Min penalizes underestimates four times as heavily as overestimates. Max reverses this weighting.
 
-In **8 bits** mode with all extra predictions enabled, the 16 position labels are T1–T4, Min ones, Max ones, Count, bits 0–7 and Retry. With **Float stream** off, Shuffle permutes input IDs once using the seed and preserves prediction order. Each model sees earlier predicted hints, with no gradients through those estimates. The true counts are only loss targets.
+In **8 bits** mode with all extra predictions enabled, the 18 position labels are T1–T4, Min T1, Max T1, Min ones, Max ones, Count, bits 0–7 and Retry. With **Float stream** off, Shuffle permutes input IDs once using the seed and preserves prediction order. Each model sees earlier predicted hints, with no gradients through those estimates. The true counts are only loss targets.
 
 **Retry** is a shared decision position reused per bit. Forward-Forward recomputes goodness with the proposed probability and attempt index as feedback. Transformers insert one causal Retry token per bit before revealing that bit. Its outputs supply three successive corrections to the bit logit and their gates. Gates learn from the reduction in squared error and a cost of 0.02 times the retry number. Only training can randomly override a stop. A retried bit counts once for accuracy and loss.
 
@@ -229,7 +236,7 @@ The [native Rust benchmark](rust/examples/float_stream.rs) trains on the first 9
 | Looped Transformer, 2 loops | 2,000 | 71.33% / 7.62% | 67.90% / 5.14% | 66.30% / 2.41% |
 | Forward-Forward, 10 layers | 20,000 | 68.28% / 3.71% | 68.17% / 3.97% | 67.14% / 7.81% |
 
-All runs used **4 counts + 4 bits**, default groups, T1–T4, both bounds, 10% random Retry, cycling training noise and clean generation. Width was 32, chunk size 16 bytes and learning rate 0.003. The original feedback used shuffled position labels. The models saw the same chunks for each seed. Removing the bit and prefix lookup tables reduced parameter counts, particularly for Forward-Forward (25,248 to 13,088). This compares complete configurations at equal update counts.
+All runs used **4 counts + 4 bits**, default groups, T1–T4, both ones bounds, 10% random Retry, cycling training noise and clean generation. Width was 32, chunk size 16 bytes and learning rate 0.003. The original feedback used shuffled position labels. The models saw the same chunks for each seed. Removing the bit and prefix lookup tables reduced parameter counts, particularly for Forward-Forward (25,248 to 13,088). This compares complete configurations at equal update counts.
 
 The early Forward-Forward gain with shuffled floats disappeared at 20,000 updates. Ordered floats matched more exact bytes, but the continuations remained repetitive. Always choosing the training majority at each bit position (byte 0x60) scored 2,978 of 4,096 bits, or 72.71%, on the same prompts. None of the three-seed averages beat that simple baseline. The [full results](float-stream.csv) include a 96-byte sample after `I was ` for every run at temperature 0.8 with sampling seed 42. Control characters appear as dots and invalid UTF-8 as �.
 

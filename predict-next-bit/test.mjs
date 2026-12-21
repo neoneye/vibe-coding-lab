@@ -46,7 +46,7 @@ for (const [arch,limit] of [[0,16],[1,6],[2,6]]) {
   }
 }
 
-// Shuffled stream for A with every extra, including the separate Retry slot.
+// Preserve the shuffled stream for A with the original extras, including Retry.
 const floats = 1 << 16;
 assert.equal(wasm.positions(floats|0x1bf,true,42),15);
 const preview=read(15+14+14);
@@ -57,6 +57,18 @@ assert.deepEqual(order.map(i=>preview[i+15]),[0,.5,.5,1,.25,1,.25,.5,.25,.25,.25
 assert.equal(wasm.positions(floats|0x1bf,false,42),15);
 assert.deepEqual(read(29),preview.slice(0,29));
 assert.deepEqual(read(43).slice(29),Array.from({length:14},(_,i)=>i));
+
+const minT1=1<<17,maxT1=1<<18,t1Bounds=minT1|maxT1;
+for(const flags of [minT1,maxT1,t1Bounds,255|t1Bounds,0xffff|t1Bounds]){
+  const n=flags&256?17:flags&128?18:flags===t1Bounds?10:9;
+  assert.equal(wasm.positions(flags|floats,true,42),n);
+  const tasks=n-Number(!!(flags&128));
+  const values=read(n+tasks*2);
+  assert.deepEqual(values.slice(n+tasks).sort((a,b)=>a-b),Array.from({length:tasks},(_,i)=>i));
+  const offset=n+(flags&1?4:0);
+  assert.equal(values[offset],0.5); // A has two circular 0 → 1 transitions.
+  if((flags&t1Bounds)===t1Bounds)assert.equal(values[offset+1],0.5);
+}
 
 const weights = [];
 for (const arch of [0,1,2]) {
@@ -208,7 +220,7 @@ for(const id of [0,1,2]){
   runInNewContext(workerCode,worker);
   const send=data=>worker.onmessage({data});
   const config={id,width:16,depth:2,bytes:4,seed:42,flags:0,shuffle:true,random:0,
-    threshold:2.5,memory:0.3,heads:2,decay:0.01,rate:0.003,aux:0,split:false};
+    threshold:2.5,memory:0.3,heads:2,decay:0.01,rate:0.003,aux:0,boundCount:0,split:false};
   const sample={trainNoise:0.05,cycleNoise:false,live:false};
   const tuning={bytes:8,random:0,threshold:2.2,memory:0.5,decay:0.02,rate:0.0007};
   send({type:"init",config:{...config},module,corpus:book});
@@ -259,9 +271,9 @@ assert.deepEqual([...leaders([1],"up")],[]);
 assert.deepEqual([...leaders([1,undefined],"down")],[]);
 
 for(const arch of [0,1,2]){
-  for(const flags of [2,16,32,127,floats|0x1bf]){
+  for(const flags of [2,16,32,127,floats|0x1bf,minT1,maxT1,255|t1Bounds,floats|255|t1Bounds,0xffff|t1Bounds,floats|0xffff|t1Bounds]){
     const split=!!(flags&256);
-    const bounds=["Min ones","Max ones"].filter((_,i)=>flags&(16<<i));
+    const bounds=["Min T1","Max T1","Min ones","Max ones"].filter((_,i)=>flags&[minT1,maxT1,16,32][i]);
     const hints=["T1","T2","T3","T4"].filter((_,i)=>flags&(1<<i));
     hints.push(...bounds);
     if(split)hints.push("all","half","left","right");
@@ -273,7 +285,7 @@ for(const arch of [0,1,2]){
     const result=reportMetrics(row,{split,hints,bounds});
     assert.equal(result.bytes,20);
     for(const name of hints){
-      const scale=name.startsWith("T") || name==="half"?4:["left","right"].includes(name)?2:8;
+      const scale=name.includes("T") || name==="half"?4:["left","right"].includes(name)?2:8;
       assert.equal(result.scores[name+" count MAE"],scale*result.scores[name+" MAE"]);
       const shares=["accuracy","low rate","high rate"].map(m=>result.scores[name+" rounded "+m]);
       assert.ok(shares.every(v=>v>=0 && v<=1));
@@ -282,9 +294,12 @@ for(const arch of [0,1,2]){
     for(const name of bounds){
       const {sides,total,exact}=result.bounds[name];
       assert.ok(total>0 && exact>=0 && exact<=1);
-      const mae=sides.reduce((sum,s)=>sum+s.rate*(s.miss??0)/8,0);
+      const scale=name.endsWith("T1")?4:8;
+      const mae=sides.reduce((sum,s)=>sum+s.rate*(s.miss??0)/scale,0);
       assert.ok(Math.abs(mae-result.scores[name+" MAE"])<1e-6);
     }
+    write(Buffer.from("I was "));
+    assert.ok(wasm.sample(4,0.8,42,0.05));
   }
 }
 console.log("Passed KPI aggregation, ranking, rounded counts and directional penalty reports.");

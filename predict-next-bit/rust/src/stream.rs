@@ -4,6 +4,8 @@ use ncm::rng::Rng;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Task {
     Transition(u32),
+    MinT1,
+    MaxT1,
     Min,
     Max,
     Count,
@@ -16,6 +18,7 @@ impl Task {
     pub fn target(self, byte: u8) -> f32 {
         match self {
             Self::Transition(k) => (byte ^ byte.rotate_left(k)).count_ones() as f32 / 8.,
+            Self::MinT1 | Self::MaxT1 => Self::Transition(1).target(byte),
             Self::Count | Self::Min | Self::Max => byte.count_ones() as f32 / 8.,
             Self::Group(start, len) => {
                 ((byte >> start) & ((1 << len) - 1)).count_ones() as f32 / len as f32
@@ -28,16 +31,22 @@ impl Task {
     /// Number of count units represented by a full-scale prediction.
     pub(super) fn scale(self) -> f32 {
         match self {
-            Self::Transition(_) => 4.,
+            Self::Transition(_) | Self::MinT1 | Self::MaxT1 => 4.,
             Self::Count | Self::Min | Self::Max => 8.,
             Self::Group(_, len) => len as f32,
             Self::Bit(_) | Self::Retry => 1.,
         }
     }
 
+    pub(super) fn is_bound(self) -> bool {
+        matches!(self, Self::Min | Self::Max | Self::MinT1 | Self::MaxT1)
+    }
+
     /// Weight on squared error for an emitted bound, shared with the KPI report.
     fn bound_weight(self, error: f32) -> f32 {
-        if (self == Self::Min && error < 0.) || (self == Self::Max && error > 0.) {
+        if (matches!(self, Self::Min | Self::MinT1) && error < 0.)
+            || (matches!(self, Self::Max | Self::MaxT1) && error > 0.)
+        {
             4.
         } else {
             1.
@@ -48,15 +57,20 @@ impl Task {
     /// squared error. Other positions use binary cross-entropy.
     pub fn grad(self, p: f32, target: f32) -> f32 {
         let d = p - target;
-        match self {
-            Self::Min | Self::Max => 2. * self.bound_weight(d) * d * p * (1. - p),
-            _ => d,
+        if self.is_bound() {
+            2. * self.bound_weight(d) * d * p * (1. - p)
+        } else {
+            d
         }
     }
 }
 
 pub const FLOAT_STREAM: u32 = 1 << 16;
-pub const MAX_ITEMS: usize = 7 + 8;
+const MIN_T1: u32 = 1 << 17;
+const MAX_T1: u32 = 1 << 18;
+const OPTIONAL_COUNTS: usize = 4 + 4; // T1–T4 and four bounds
+pub const MAX_AUX: usize = OPTIONAL_COUNTS + 4; // split counts
+pub const MAX_ITEMS: usize = OPTIONAL_COUNTS + 1 + 8; // Count and eight bits
 
 pub struct Layout {
     pub float_stream: bool,
@@ -78,18 +92,18 @@ impl Layout {
         let split = flags & 256 != 0;
         let side = |node: u8| ((flags >> (9 + node)) & 1) as u8;
         let mut tasks: Vec<_> = [
-            Transition(1),
-            Transition(2),
-            Transition(3),
-            Transition(4),
-            Min,
-            Max,
-            Count,
+            (1, Transition(1)),
+            (2, Transition(2)),
+            (4, Transition(3)),
+            (8, Transition(4)),
+            (MIN_T1, MinT1),
+            (MAX_T1, MaxT1),
+            (16, Min),
+            (32, Max),
+            (64, Count),
         ]
         .into_iter()
-        .enumerate()
-        .filter(|(i, t)| flags & (1 << i) != 0 && !(split && *t == Count))
-        .map(|(_, t)| t)
+        .filter_map(|(mask, task)| (flags & mask != 0 && !(split && task == Count)).then_some(task))
         .collect();
         if split {
             tasks.extend([
@@ -287,7 +301,7 @@ pub fn gate_target(old: f32, new: f32, target: f32, attempt: usize) -> (f32, f32
 #[derive(Default)]
 pub struct Misses {
     pub count: usize,
-    pub distance_bits: f32,
+    pub distance: f32,
     pub penalty: f32,
 }
 
@@ -297,11 +311,11 @@ pub struct Stats {
     pub correct: usize,
     pub inferred_correct: usize,
     pub loss: f32,
-    pub errors: [f32; 10],
+    pub errors: [f32; MAX_AUX],
     /// For each auxiliary count, predictions below and above target after rounding.
-    pub rounded_misses: [[usize; 2]; 10],
-    /// Min, Max × undershoot, overshoot. Exact predictions add no loss.
-    pub bounds: [[Misses; 2]; 2],
+    pub rounded_misses: [[usize; 2]; MAX_AUX],
+    /// Canonical output index × undershoot, overshoot. Exact predictions add no loss.
+    pub bounds: [[Misses; 2]; MAX_AUX],
     pub retries: usize,
     pub random: usize,
 }
@@ -331,10 +345,10 @@ impl Stats {
                 self.rounded_misses[i][(rounded > actual) as usize] += 1;
             }
             self.errors[i] += error.abs();
-            if matches!(task, Task::Min | Task::Max) && error != 0. {
-                let misses = &mut self.bounds[(task == Task::Max) as usize][(error > 0.) as usize];
+            if task.is_bound() && error != 0. {
+                let misses = &mut self.bounds[i][(error > 0.) as usize];
                 misses.count += 1;
-                misses.distance_bits += 8. * error.abs();
+                misses.distance += task.scale() * error.abs();
                 misses.penalty += task.bound_weight(error) * error * error;
             }
         }
@@ -363,6 +377,33 @@ mod tests {
     }
 
     #[test]
+    fn t1_bounds_share_the_target_and_reverse_the_penalty() {
+        let layout = Layout::new(FLOAT_STREAM | MIN_T1 | MAX_T1, true, 42);
+        assert_eq!(&layout.tasks[..layout.aux], &[Task::MinT1, Task::MaxT1]);
+        for byte in 0..=255 {
+            for task in [Task::MinT1, Task::MaxT1] {
+                assert_eq!(task.target(byte), Task::Transition(1).target(byte));
+            }
+        }
+        let mut stats = Stats::default();
+        for (i, task) in [Task::MinT1, Task::MaxT1].into_iter().enumerate() {
+            assert_eq!(task.grad(0.5, 0.5), 0.);
+            // Predict two transitions against three, two and one.
+            for byte in [0b00010101, 0b00000101, 0b00000001] {
+                stats.record(&layout, i, 0., byte, &[]);
+            }
+            let [under, over] = &stats.bounds[i];
+            assert_eq!((under.count, over.count), (1, 1));
+            assert_eq!((under.distance, over.distance), (1., 1.));
+            let (low, high) = if i == 0 { (4., 1.) } else { (1., 4.) };
+            assert_eq!(under.penalty, low / 16.);
+            assert_eq!(over.penalty, high / 16.);
+            assert_eq!(task.grad(0.5, 0.75), -low / 8.);
+            assert_eq!(task.grad(0.5, 0.25), high / 8.);
+        }
+    }
+
+    #[test]
     fn bound_reports_separate_directions_and_ignore_exact_hits() {
         let layout = Layout::new(FLOAT_STREAM | 48, true, 42);
         let mut stats = Stats::default();
@@ -373,7 +414,7 @@ mod tests {
             }
             let [under, over] = &stats.bounds[i];
             assert_eq!((under.count, over.count), (1, 1));
-            assert_eq!((under.distance_bits, over.distance_bits), (1., 1.));
+            assert_eq!((under.distance, over.distance), (1., 1.));
             assert_eq!(under.penalty, if i == 0 { 4. } else { 1. } / 64.);
             assert_eq!(over.penalty, if i == 0 { 1. } else { 4. } / 64.);
             assert_eq!(stats.errors[i], 0.25);
