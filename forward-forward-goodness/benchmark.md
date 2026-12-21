@@ -1,14 +1,19 @@
 # Does a checksum improve next-byte prediction on Frankenstein?
 
-## Optional transition counts
+## Optional counts and shuffled positions
 
-To reproduce checkbox selections, append a comma-separated list of distances to the command. This example enables T1 and T4 with one-hot positions.
+Use a comma-separated list of optional outputs. The first example enables T1 and T4. The second adds both estimates of the total number of ones and shuffles the float inputs.
 
 ```sh
 node forward-forward-goodness/benchmark.mjs 1 6000 triangle onehot 1,4
+node forward-forward-goodness/benchmark.mjs 1 6000 triangle scalar 1,4,min,max shuffle
 ```
 
-The model predicts enabled transitions first, in order of increasing distance. Later outputs receive those predictions as inputs. With T1 and T4 selected, Triangle predicts T1 at item 0, T4 at item 1 and the whole-byte count at item 2. Each output has its own one-hot column or a float position equal to its item number divided by the number of outputs minus one.
+The model predicts enabled transitions in order of increasing distance, followed by Min ones, Max ones and the selected mode’s outputs. Later outputs receive the earlier estimates as inputs. With just T1 and T4 selected, Triangle predicts T1 at item 0, T4 at item 1 and the whole-byte count at item 2.
+
+Min and Max both target the fraction of ones in the byte being predicted. For `11010011`, both target 5/8. Each layer uses squared error for these two outputs. Min multiplies the error by four for underestimates. Max does the same for overestimates. The same weights apply when scoring candidate bytes. A correct prediction costs zero. The chart and `boundMAE` report ordinary, unweighted mean absolute error.
+
+By default, item *i* of *n* uses one-hot column *i* or float input *i* / (*n* − 1). The optional `shuffle` argument permutes those inputs once per model, keeping output order fixed. The benchmark uses a separate random stream derived from the seed and reports the mapping in `positionOrder`. Use `"" shuffle` to shuffle without adding optional outputs.
 
 Each T value is the fraction of bit positions that differ from the bit at the selected circular distance. Equivalently, count 0 → 1 transitions and divide by four. Each enabled distance adds a squared-error term to candidate scoring. The benchmark reports each transition’s normalized mean absolute error in `transitionMAE` separately from the base counts. The comparisons below leave the four options off.
 
