@@ -1,4 +1,4 @@
-// node forward-forward-goodness/benchmark.mjs [seed] [updates] [none|parity|count|tree] [scalar|onehot]
+// node forward-forward-goodness/benchmark.mjs [seed] [updates] [none|parity|count|tree|square|triangle] [scalar|onehot] [distances, e.g. 1,4]
 // Use the actual page model with reproducible training chunks and no rendering.
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 const seed = Number(process.argv[2] ?? 1);
 const position = process.argv[5] ?? "scalar";
 assert(["scalar", "onehot"].includes(position));
+const transitions = process.argv[6] ? process.argv[6].split(",").map(Number).sort((a,b)=>a-b) : [];
 const updates = Number(process.argv[3] ?? 6000);
 const read = path => readFileSync(new URL(path, import.meta.url));
 const book = read("train/frankenstein.txt");
@@ -26,7 +27,9 @@ function random(seed) {
   };
 }
 
-function evaluate({checksum, dataStart}, alphabet, step, checksumTarget, countPenalty, treeTarget) {
+function evaluate(config, alphabet, step, checksumTarget, countPenalty, treeTarget, pairScore, transitionCount, transitionPenalty) {
+  const {checksum, dataStart, codes, baseStart, baseBits, transitionStart} = config;
+  const transitionErrors = transitions.map(()=>0);
   let state = new Float32Array(40);
   let correct = 0, high = 0, byte = 0, rawByte = 0, parity = 0, countError = 0;
   const n = test.length - 1;
@@ -34,13 +37,45 @@ function evaluate({checksum, dataStart}, alphabet, step, checksumTarget, countPe
     const cur = test[i], actual = test[i+1];
     const st = step(cur, state);
     state = st.next; // Teacher forcing, carrying state through the held-out text.
+    transitions.forEach((k,j)=>{
+      transitionErrors[j] += Math.abs(st.counts[transitionStart+j] - transitionCount(actual,k));
+    });
+    if (codes) {
+      let best = -Infinity, tied = 0, hit = false;
+      for (const candidate of alphabet) {
+        const score = pairScore(st.counts, codes[candidate]);
+        if (score > best) { best = score; tied = 0; hit = false; }
+        if (score === best) { tied++; if (candidate === actual) hit = true; }
+      }
+      byte += hit ? 1/tied : 0;
+      rawByte = byte;
+      let highHit = 1, ambiguous = false;
+      for (let p = 0; p < 8; p++) {
+        const value = st.decoded[p];
+        correct += ((actual >> p)&1) ? value : 1-value;
+        if (value !== 0 && value !== 1) ambiguous = true;
+        if (p>=4 && (value>0.5) !== Boolean((actual>>p)&1)) highHit = 0;
+        countError += Math.abs(st.counts[baseStart+p] - codes[actual][baseStart+p]) / 8;
+      }
+      if (ambiguous) {
+        let top = -Infinity, matches = 0, total = 0;
+        for (let v=0; v<256; v++) {
+          const s = pairScore(st.counts, codes[v]);
+          if (s > top) { top=s; matches=0; total=0; }
+          if (s === top) { total++; matches += (v>>4) === (actual>>4); }
+        }
+        highHit = matches/total;
+      }
+      high += highHit;
+      continue;
+    }
     const scores = st.decoded ? st.decoded.map(prob => {
       const q = Math.max(1e-6, Math.min(1-1e-6, prob));
       return Math.log(q / (1 - q));
-    }) : st.scores.subarray(dataStart);
+    }) : st.scores.subarray(dataStart, baseStart + baseBits);
     const count = checksum === "count" ? st.count : null;
     if (st.decoded) for (let p = 0; p < 4; p++)
-      countError += Math.abs(st.counts[p] - treeTarget(actual, p)) / 4;
+      countError += Math.abs(st.counts[baseStart+p] - treeTarget(actual, p)) / 4;
     let prediction = 0;
     for (let p = 0; p < scores.length; p++) {
       assert(Number.isFinite(scores[p]));
@@ -59,6 +94,7 @@ function evaluate({checksum, dataStart}, alphabet, step, checksumTarget, countPe
     for (const candidate of alphabet) {
       let score = 0;
       for (let p = 0; p < 8; p++) if (candidate & (1 << p)) score += scores[p];
+      score -= transitionPenalty(config, st.counts, candidate);
       if (score > rawBest) { rawBest = score; rawPick = candidate; }
       if (count !== null) score -= countPenalty(cur, candidate, count);
       else if (checksum === "parity" && checksumTarget(cur, candidate, checksum)) score += scores[8];
@@ -67,14 +103,14 @@ function evaluate({checksum, dataStart}, alphabet, step, checksumTarget, countPe
     byte += pick === actual;
     rawByte += rawPick === actual;
   }
-  return { bit: correct / (8*n), highNibble: high / n, byte: (checksum === "count" ? rawByte : byte) / n,
+  const transitionMAE = Object.fromEntries(transitions.map((k,i)=>["T"+k,transitionErrors[i]/n]));
+  return { ...(transitions.length ? {transitionMAE} : {}), bit: correct / (8*n), highNibble: high / n, byte: (checksum === "count" ? rawByte : byte) / n,
     byteWithCountPenalty: checksum === "count" ? byte / n : null,
     byteWithoutRescoring: rawByte / n, parityAccuracy: checksum === "parity" ? parity / n : null,
-    countMAE: checksum === "count" || checksum === "tree" ? countError / n : null };
+    countMAE: codes || checksum === "count" || checksum === "tree" ? countError / n : null };
 }
 
-const run = new Function("Math", "train", "checksum", "updates", "chunkRandom", "evaluate", "seed", "position", code + `
-  const { bits } = layout(checksum, position);
+const run = new Function("Math", "train", "checksum", "updates", "chunkRandom", "evaluate", "seed", "position", "transitions", code + `
   seqBytes = train;
   ctxBytes = [...new Set(train.subarray(0, -1))].sort((a,b) => a-b);
   hp = { opt: "muon", lr: 0.01, batch: 64 };
@@ -87,9 +123,9 @@ const run = new Function("Math", "train", "checksum", "updates", "chunkRandom", 
     const src = base.layers[0], dst = net.layers[0];
     for (let i = 0; i < 64; i++) {
       const row = src.W.subarray(i*src.inDim, (i+1)*src.inDim);
-      if (net.tree) {
+      if (net.tree && !net.codes) {
         for (let j = 0; j < 4; j++) dst.W[i*dst.inDim + 4 + j] = row[2*j];
-      } else dst.W.set(row.subarray(0, 8), i*dst.inDim + net.dataStart);
+      } else if (!net.codes) dst.W.set(row.subarray(0, 8), i*dst.inDim + net.dataStart);
       dst.W.set(row.subarray(8, 264), i*dst.inDim + net.byteStart);
       dst.W.set(row.subarray(264), i*dst.inDim + net.inputs);
     }
@@ -106,6 +142,20 @@ const run = new Function("Math", "train", "checksum", "updates", "chunkRandom", 
     }
     net.layers[1].W.set(reference.layers[1].W);
   }
+  // Extend the chosen baseline without reinitializing shared input columns.
+  if (transitions.length) {
+    const reference = net;
+    net = buildNet(2, 64, 64, 20, checksum, position, transitions);
+    const src = reference.layers[0], dst = net.layers[0];
+    for (let i=0; i<64; i++){
+      const row = src.W.subarray(i*src.inDim, (i+1)*src.inDim);
+      dst.W.set(row.subarray(0, reference.byteStart), i*dst.inDim + (position === "onehot" ? net.baseStart : 0));
+      dst.W.set(row.subarray(reference.byteStart, reference.byteStart+256), i*dst.inDim + net.byteStart);
+      dst.W.set(row.subarray(reference.byteStart+256, reference.inputs), i*dst.inDim + net.byteStart+256+net.baseStart);
+      dst.W.set(row.subarray(reference.inputs), i*dst.inDim + net.inputs);
+    }
+    net.layers[1].W.set(reference.layers[1].W);
+  }
   net.alpha = 0.3;
   net.theta = calibrateTheta();
   Math.random = chunkRandom;
@@ -117,12 +167,12 @@ const run = new Function("Math", "train", "checksum", "updates", "chunkRandom", 
     if ((u+1) % 1500 === 0) console.error(seed, checksum, u+1, Math.round((performance.now()-t)/1000), "s");
   }
   const seconds = (performance.now() - t) / 1000;
-  return { seconds, bits, ...evaluate(net, ctxBytes, step, checksumTarget, countPenalty, treeTarget) };
+  return { seconds, bits:net.bits, ...evaluate(net, ctxBytes, step, checksumTarget, countPenalty, treeTarget, pairScore, transitionCount, transitionPenalty) };
 `);
-const modes = ["none", "parity", "count", "tree"];
+const modes = ["none", "parity", "count", "tree", "square", "triangle"];
 for (const checksum of process.argv[4] ? [process.argv[4]] : modes) {
   assert(modes.includes(checksum));
   const metrics = run(Object.assign(Object.create(Math), { random: random(seed) }),
-    train, checksum, updates, random(seed + 100000), evaluate, seed, position);
+    train, checksum, updates, random(seed + 100000), evaluate, seed, position, transitions);
   console.log(JSON.stringify({ seed, position, checksum, updates, trainBytes: train.length, testPairs: test.length-1, ...metrics }));
 }

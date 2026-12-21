@@ -1,8 +1,40 @@
 # Does a checksum improve next-byte prediction on Frankenstein?
 
+## Optional transition counts
+
+To reproduce checkbox selections, append a comma-separated list of distances to the command. This example enables T1 and T4 with one-hot positions.
+
+```sh
+node forward-forward-goodness/benchmark.mjs 1 6000 triangle onehot 1,4
+```
+
+The model predicts enabled transitions first, in order of increasing distance. Later outputs receive those predictions as inputs. With T1 and T4 selected, Triangle predicts T1 at item 0, T4 at item 1 and the whole-byte count at item 2. Each output has its own one-hot column or a float position equal to its item number divided by the number of outputs minus one.
+
+Each T value is the fraction of bit positions that differ from the bit at the selected circular distance. Equivalently, count 0 → 1 transitions and divide by four. Each enabled distance adds a squared-error term to candidate scoring. The benchmark reports each transition’s normalized mean absolute error in `transitionMAE` separately from the base counts. The comparisons below leave the four options off.
+
+The float results below for Square, Triangle and the mixed mode were measured with the earlier position inputs (0 through 6 divided by 8, then 1). New runs use evenly spaced inputs from 0 to 1. One-hot inputs are unchanged.
+
+## Square and triangle
+
+Both modes use eight normalized counts. Items 0–3 count ones in bits 0–7, 0–3, 0–1 and 4–5, divided by 8, 4, 2 and 2 respectively. The remaining items each predict the average of two bits. Bit 0 is the least significant bit.
+
+| Mode | Item 4 | Item 5 | Item 6 | Item 7 | Unique encodings |
+| --- | --- | --- | --- | --- | ---: |
+| Square | 0 + 2 | 2 + 4 | 4 + 6 | 6 + 0 | 255 |
+| Triangle (default) | 0 + 2 | 2 + 4 | 4 + 0 | 6 + 0 | 256 |
+
+Each pass sees the model’s earlier count estimates. To handle noisy predictions, the decoder scores every byte by the negative sum of squared differences across the eight outputs. For bit accuracy it uses the nearest of all 256 bytes. For generation and exact-byte accuracy it ranks only the training alphabet. Tied candidates share credit equally. Square always gives `0x66` and `0x99` the same score because both encode as eight 0.5s.
+
+| Float position | Data bits | All four high bits | Exact byte | Mean count error |
+| --- | ---: | ---: | ---: | ---: |
+| Square | 52.59% | 26.12% | 3.60% | 0.2335 |
+| Triangle | 60.01% | 21.98% | 5.40% | 0.2361 |
+
+These means use the same six seeds and test split as below. Square and triangle start with identical weights and see the same training chunks. The error averages all eight normalized counts. Both scored below the four-count, four-bit model on exact bytes.
+
 ## Four counts and four even bits
 
-The default mode uses eight passes. Positions 0–3 predict the fraction of ones in bits 0–7, 0–3, 0–1 and 4–5. Positions 4, 5, 6 and 8 predict bits 0, 2, 4 and 6. Position 7 is unused. Each pass receives earlier count predictions. The float input is the position divided by eight.
+The mixed mode uses eight passes. Positions 0–3 predict the fraction of ones in bits 0–7, 0–3, 0–1 and 4–5. Positions 4–7 predict bits 0, 2, 4 and 6. Each pass receives earlier count predictions.
 
 To recover the pair sums, multiply each count by its group size. Subtract the sum for bits 0–1 from the sum for bits 0–3 to recover the sum for bits 2–3. Subtract the sums for bits 0–3 and 4–5 from the whole byte’s sum to recover the sum for bits 6–7. Each odd bit is its pair sum minus the even bit. These operations reconstruct all 256 bytes exactly given perfect predictions. With model estimates, the decoder clips inferred probabilities to the range 0–1 before scoring candidates.
 
@@ -87,7 +119,7 @@ Accuracy columns are percentages. The final column gives mean absolute error on 
 
 ## Method
 
-The [benchmark](benchmark.mjs) uses the model and optimizer from [the page](index.html) for all four modes. The original 8-bit and parity results came from `a3e820d`. Repeating seed 1 after adding normalized count reproduced both sets of accuracy scores exactly. The benchmark reads the bundled Frankenstein text from Letter 1 through the end of the novel, excluding Gutenberg boilerplate. The first 385,653 bytes are training data. The remaining 42,789 bytes provide 42,788 consecutive next-byte predictions. All test bytes occur in the training alphabet.
+The [benchmark](benchmark.mjs) uses the model and optimizer from [the page](index.html) for all six modes. The original 8-bit and parity results came from `a3e820d`. Repeating seed 1 after adding normalized count reproduced both sets of accuracy scores exactly. The benchmark reads the bundled Frankenstein text from Letter 1 through the end of the novel, excluding Gutenberg boilerplate. The first 385,653 bytes are training data. The remaining 42,789 bytes provide 42,788 consecutive next-byte predictions. All test bytes occur in the training alphabet.
 
 Each seed gives the models the same initial weights for shared inputs and the same 6,000 random 64-byte chunks, or 378,000 training predictions with replacement. With one-hot positions, each checksum model gets one additional random position column. The count model also gets one scalar input with independent initial weights. Each model calibrates its own threshold. All use Muon at 0.01, two layers of 64 units, 20 recurrent units per layer, and memory α of 0.3.
 
@@ -104,6 +136,8 @@ for seed in 1 2 3 4 5 6
 do
   node forward-forward-goodness/benchmark.mjs "$seed" 6000 count scalar
   node forward-forward-goodness/benchmark.mjs "$seed" 6000 tree scalar
+  node forward-forward-goodness/benchmark.mjs "$seed" 6000 square scalar
+  node forward-forward-goodness/benchmark.mjs "$seed" 6000 triangle scalar
   for mode in none parity count tree
   do
     node forward-forward-goodness/benchmark.mjs "$seed" 6000 "$mode" onehot
