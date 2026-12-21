@@ -25,6 +25,12 @@ You can also open [index.html](index.html) directly in a modern browser. It incl
 
 Bit accuracy and loss cover the most recent training interval. Loss is measured in nats per bit. Lower mean absolute error (MAE) means more accurate auxiliary predictions. These are training metrics. A high bit accuracy can still produce garbled text.
 
+## Saved settings
+
+The page automatically saves your architecture choices, model settings, expanded panels, extra predictions, noise levels, prompt and generation controls in this browser’s local storage. Return to the same address in the same browser profile to restore them. On localhost and the hosted site, the page also remembers your choice of Frankenstein or Shakespeare.
+
+Reloading starts a fresh session with training stopped. Learned weights, training progress, generated samples and uploaded files stay in memory only. If you used your own files, select them again after reloading. **Reset** keeps your saved preferences.
+
 ## Switch training text
 
 While training or paused, click **Training text**, drop files onto the page, or choose another book. The new text replaces the previous text for all selected models. Multiple files combine into one stream. If the selection is empty or unreadable, the current text stays in use.

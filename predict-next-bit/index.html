@@ -11,9 +11,9 @@
 <meta property="og:title" content="Predict Next Bit">
 <meta property="og:url" content="https://neoneye.github.io/vibe-coding-lab/predict-next-bit/">
 <meta property="og:description" content="Watch Forward-Forward, Transformer and Looped Transformer models learn to generate text one bit at a time. Train locally in Rust and WebAssembly.">
-<meta property="og:image" content="https://neoneye.github.io/vibe-coding-lab/predict-next-bit/screenshot1.png?v=86f4bb87">
+<meta property="og:image" content="https://neoneye.github.io/vibe-coding-lab/predict-next-bit/screenshot1.png?v=f79c1817">
 <meta property="og:image:width" content="1440">
-<meta property="og:image:height" content="1499">
+<meta property="og:image:height" content="1566">
 <meta property="og:image:alt" content="Screenshot of Predict Next Bit">
 <meta name="twitter:card" content="summary_large_image">
 <!-- /link preview -->
@@ -171,7 +171,10 @@ a{color:var(--accent)}
 <p class="help">Expand a model to adjust its settings.</p>
 </fieldset>
 </div>
-<div class="group"><p class="help" id="lock">Each model starts from fresh weights.</p></div>
+<div class="group">
+<p class="help" id="lock">Each model starts from fresh weights.</p>
+<p class="help" id="storageNote" style="margin-top:8px">This browser saves your settings and prompt. Reloading clears learned weights.</p>
+</div>
 </aside>
 <section class="right">
 <div class="row top"><h2>Generated text</h2><div class="inline"><label id="auto"><input type="checkbox" id="live" checked>Live samples</label><button id="guide" class="link">How it works</button></div></div>
@@ -352,12 +355,63 @@ for(const [i,m] of models.entries()){
       describeModel(j);
     }
     layout();
+    saveSettings();
   };
-  describeModel(i);
 }
 for(const [i,label] of extras.entries()){
   $(i<4?"transitions":"extras").insertAdjacentHTML("beforeend",`<label class="box"><input type="checkbox" id="opt${i}">${label}</label>`);
 }
+
+// Persist controls only. Uploaded text and worker state stay in memory.
+const storageKey="predict-next-bit.settings.v1";
+const controls=document.querySelectorAll("main input:not([type=file]), main select, #modelSettings details");
+const preferences={};
+function storageUnavailable(){
+  $("storageNote").textContent="Settings couldn't be saved in this browser. Reloading clears learned weights.";
+}
+function restoreSettings(){
+  let saved;
+  try{
+    saved=JSON.parse(localStorage.getItem(storageKey));
+  }catch(e){
+    if(!(e instanceof SyntaxError))storageUnavailable();
+    return;
+  }
+  if(!saved || typeof saved!=="object")return;
+  preferences.shakespeare=saved.shakespeare===true;
+  for(const el of controls){
+    const value=saved[el.id];
+    if(el.type==="checkbox" || el.tagName==="DETAILS"){
+      if(typeof value==="boolean")el[el.type==="checkbox"?"checked":"open"]=value;
+    }else if(typeof value==="string"){
+      if(el.tagName==="SELECT"){
+        if(Array.from(el.options).some(option=>option.value===value))el.value=value;
+      }else{
+        // Validate outside the initially disabled settings fieldsets.
+        const probe=el.cloneNode();
+        probe.value=value;
+        if(probe.value===value && probe.validity.valid && (el.maxLength<0 || value.length<=el.maxLength))el.value=value;
+      }
+    }
+  }
+}
+function saveSettings(){
+  for(const el of controls){
+    if(el.type==="checkbox")preferences[el.id]=el.checked;
+    else if(el.tagName==="DETAILS")preferences[el.id]=el.open;
+    else if(el.validity.valid)preferences[el.id]=el.value;
+  }
+  try{
+    localStorage.setItem(storageKey,JSON.stringify(preferences));
+  }catch{storageUnavailable();}
+}
+restoreSettings();
+for(const i of models.keys())describeModel(i);
+for(const el of controls){
+  if(el.tagName==="DETAILS")el.addEventListener("toggle",saveSettings);
+  else el.addEventListener("input",saveSettings);
+}
+
 function setMode(m){
   mode=m;
   $("trainingText").disabled=m==="loading"||m==="error";
@@ -535,6 +589,8 @@ async function loadText(name,read,isShakespeare=false){
     if(request!==pendingText)return;
     if(!data.length)throw Error("Choose a nonempty file.");
     use(data,name,isShakespeare);
+    preferences.shakespeare=isShakespeare;
+    saveSettings();
   }catch(e){
     if(request===pendingText)showError(isShakespeare?"Could not load Shakespeare. Choose train/shakespeare.txt using the file picker.":e.message);
   }finally{
@@ -550,11 +606,12 @@ function loadFiles(files){
 }
 $("source").onclick=()=>$("file").click();
 $("restore").onclick=()=>loadText("Frankenstein",()=>book);
-$("shakespeare").onclick=()=>loadText("Shakespeare",async()=>{
+const loadShakespeare=()=>loadText("Shakespeare",async()=>{
   const response=await fetch("train/shakespeare.txt");
   if(!response.ok)throw Error();
   return new Uint8Array(await response.arrayBuffer());
 },true);
+$("shakespeare").onclick=loadShakespeare;
 $("file").onchange=e=>{
   loadFiles(e.target.files);
   e.target.value="";
@@ -569,6 +626,7 @@ async function start(){
   const stream=new Blob([bytes("book")]).stream().pipeThrough(new DecompressionStream("gzip"));
   book=new Uint8Array(await new Response(stream).arrayBuffer());
   use(book,"Frankenstein");refresh();
+  if(preferences.shakespeare && location.protocol!=="file:")await loadShakespeare();
 }
 start().catch(e=>fail("Could not load the embedded model or text. "+e.message));
 </script>
