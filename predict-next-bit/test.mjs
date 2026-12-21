@@ -254,12 +254,14 @@ for(const id of [0,1,2]){
   send({type:"init",config:{...config},module,corpus:book});
   send({type:"train",sample});
   send({type:"pause"});
+  now+=60000; // A minute spent paused must stay off the active clock.
   send({type:"train",sample,tuning});
   send({type:"pause"});
   const batch=id===0?8:1;
   const reports=messages.filter(m=>m.type==="stats");
   assert.deepEqual(reports.map(m=>m.processed),[batch*4,batch*12]);
   assert.equal(reports[1].steps,2*batch);
+  assert.ok(reports[0].time>0 && reports[1].time>reports[0].time && reports[1].time<5);
   write(book);
   assert.ok(init(id,16,2,4,42,0,true,0));
   assert.equal(wasm.train(batch,0.003,0.05),1);
@@ -377,3 +379,37 @@ for(const arch of [0,1,2]){
   }
 }
 console.log("Passed KPI aggregation, ranking, rounded counts and directional penalty reports.");
+
+// History keeps the run while the short-term KPI buffer rolls over.
+const {recordHistory,historySeries,historyWindows,historyChange}=runInNewContext(core+
+  '\n({recordHistory,historySeries,historyWindows,historyChange})');
+const timeline=[];
+for(let i=1;i<=20000;i++){
+  recordHistory(timeline,{time:i/2,version:i<=10000?0:1,totals:i%2?short:long});
+}
+assert.ok(timeline.length<4000);
+assert.ok(timeline.every((p,i)=>!i || p.time>timeline[i-1].time));
+for(const version of [0,1]){
+  const records=timeline.filter(p=>p.version===version);
+  assert.equal(records.reduce((n,r)=>n+r.size,0),10000);
+  assert.equal(records.at(-1).time,5000*(version+1));
+  assert.equal(records.at(-1).size,1);
+  const aggregated=records.reduce((a,r)=>addReport(a,r.totals),[]);
+  assert.equal(aggregated[0],160000);
+  assert.equal(reportMetrics(aggregated,plan).scores['Bit accuracy'],28/32);
+}
+const full=historySeries(timeline,plan,"Bit accuracy",0,20000);
+assert.equal(full.at(-1).value,28/32);
+const recent=historySeries(timeline,plan,"Min ones penalty",9940,1);
+assert.equal(recent.length,121);
+assert.ok(recent.every(p=>p.value===2/64));
+const change=[];
+for(let i=1;i<=10;i++)recordHistory(change,{time:i,version:i>5?1:0,totals:i>5?short:long});
+assert.equal(historySeries(change,plan,"Bit accuracy",0,60)[5].value,0.5);
+assert.deepEqual([...historyWindows(change,plan,"Bit accuracy",0,10,1)],[null,0.5,0.5]);
+assert.equal(historyChange("Direct loss",.4,.3).label,"Better");
+assert.equal(historyChange("Bit accuracy",.8,.7).label,"Worse");
+assert.equal(historyChange("Bit accuracy",.8,.7).text,"−10.00 pp");
+assert.equal(historyChange("Model retries",2,3).label,"");
+assert.equal(historyChange("Bit accuracy",null,.7),null);
+console.log("Passed long-run history, weighted smoothing, training text changes and improvement directions.");

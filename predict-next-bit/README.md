@@ -27,6 +27,18 @@ Bit accuracy and loss cover the most recent training interval. Loss is measured 
 
 Hover over a control or focus it with the keyboard for help. Press **Escape** to dismiss the tooltip. Hovering over a locked setting tells you whether **Pause** or **Reset** unlocks it. The extra prediction checkboxes also show the latest report for each model, even on the **Generated text** tab.
 
+## Inspect a training run
+
+Open **History** next to **KPIs** at any point in a run. The chart records every selected model even when another tab is open. The horizontal axis measures active training time for each worker, excluding pauses. Models can process different numbers of bytes in the same time.
+
+* **Metric** includes bit accuracy, direct loss and the enabled extra predictions, penalties and retries. Hover, touch or focus the chart and use the arrow keys to inspect earlier scores. **Home** and **End** jump to the beginning and latest values.
+* **Time range** defaults to **Full run**. Zoom in on the last minute, 5 minutes, 30 minutes or hour.
+* **Smoothing** averages scores over a trailing interval, weighted by the number of bits scored. **Auto** uses about one thirtieth of the visible duration with a minimum of two seconds. Pick a fixed interval or turn smoothing off. As a run grows, the page combines adjacent older reports by summing their raw counts. Recent reports retain finer detail.
+
+**Is the model improving?** compares three intervals on the current text. Within the selected period, **Start** covers the first 20%, **Previous** covers 60–80% and **Latest** covers 80–100%. The table compares Latest with Start and Previous independently of chart smoothing. A lower loss or higher accuracy counts as better. Percentage changes use percentage points. Retry counts and directional rates have no preferred direction. A change describes the measured difference, without a significance test.
+
+Switching text leaves earlier lines in History and starts a fresh comparison. The chart marks the change and keeps smoothing separate for each text. Pause and resume preserve the run. Reset and reload clear the recorded data. These are training scores. Check **Generated text** for changes in sample quality.
+
 ## Compare training KPIs
 
 Open **KPIs** next to **Generated text** while training or paused. Switching tabs keeps the current models running or paused. The tables highlight the best value for each metric once all selected models have reported. Accuracy favors higher values. Direct loss, penalties and mean absolute errors favor lower values. Retries are descriptive and have no winner.
