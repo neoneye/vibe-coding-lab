@@ -1,8 +1,21 @@
 # Does a checksum improve next-byte prediction on Frankenstein?
 
-## Float versus one-hot position input
+## Four counts and four even bits
 
-The default count-first model uses one scalar input equal to the item number divided by eight. Item 0 predicts the normalized count of the byte being generated. Items 1 through 8 use that prediction to estimate bits 0 through 7. The position and predicted count are separate inputs.
+The default mode uses eight passes. Positions 0–3 predict the fraction of ones in bits 0–7, 0–3, 0–1 and 4–5. Positions 4, 5, 6 and 8 predict bits 0, 2, 4 and 6. Position 7 is unused. Each pass receives earlier count predictions. The float input is the position divided by eight.
+
+To recover the pair sums, multiply each count by its group size. Subtract the sum for bits 0–1 from the sum for bits 0–3 to recover the sum for bits 2–3. Subtract the sums for bits 0–3 and 4–5 from the whole byte’s sum to recover the sum for bits 6–7. Each odd bit is its pair sum minus the even bit. These operations reconstruct all 256 bytes exactly given perfect predictions. With model estimates, the decoder clips inferred probabilities to the range 0–1 before scoring candidates.
+
+| Position input | Data bits | All four high bits | Exact byte | Mean count error |
+| --- | ---: | ---: | ---: | ---: |
+| Float | 75.33% | 56.31% | 13.68% | 0.2004 |
+| One-hot | 77.70% | 59.83% | 16.29% | 0.2019 |
+
+These are averages over six seeds on the same held-out split. Bit accuracy includes all four inferred bits. The error column averages absolute error over the four normalized counts. Earlier modes below measure a single whole-byte count.
+
+## Single count followed by eight bits
+
+The previous count-first model uses one scalar input equal to the item number divided by eight. Item 0 predicts the normalized count of the byte being generated. Items 1 through 8 use that prediction to estimate bits 0 through 7. The position and predicted count are separate inputs.
 
 | Count-first model | Data bits | All four high bits | Exact byte | Count error |
 | --- | ---: | ---: | ---: | ---: |
@@ -74,9 +87,9 @@ Accuracy columns are percentages. The final column gives mean absolute error on 
 
 ## Method
 
-The [benchmark](benchmark.mjs) uses the model and optimizer from [the page](index.html) for all three modes. The original 8-bit and parity results came from `a3e820d`. Repeating seed 1 after adding normalized count reproduced both sets of accuracy scores exactly. The benchmark reads the bundled Frankenstein text from Letter 1 through the end of the novel, excluding Gutenberg boilerplate. The first 385,653 bytes are training data. The remaining 42,789 bytes provide 42,788 consecutive next-byte predictions. All test bytes occur in the training alphabet.
+The [benchmark](benchmark.mjs) uses the model and optimizer from [the page](index.html) for all four modes. The original 8-bit and parity results came from `a3e820d`. Repeating seed 1 after adding normalized count reproduced both sets of accuracy scores exactly. The benchmark reads the bundled Frankenstein text from Letter 1 through the end of the novel, excluding Gutenberg boilerplate. The first 385,653 bytes are training data. The remaining 42,789 bytes provide 42,788 consecutive next-byte predictions. All test bytes occur in the training alphabet.
 
-Each seed gives all three models the same initial weights for shared inputs and the same 6,000 random 64-byte chunks, or 378,000 training predictions with replacement. With one-hot positions, each checksum model gets one additional random position column. The count model also gets one scalar input with independent initial weights. Each model calibrates its own threshold. All use Muon at 0.01, two layers of 64 units, 20 recurrent units per layer, and memory α of 0.3.
+Each seed gives the models the same initial weights for shared inputs and the same 6,000 random 64-byte chunks, or 378,000 training predictions with replacement. With one-hot positions, each checksum model gets one additional random position column. The count model also gets one scalar input with independent initial weights. Each model calibrates its own threshold. All use Muon at 0.01, two layers of 64 units, 20 recurrent units per layer, and memory α of 0.3.
 
 For normalized count, each layer uses binary cross-entropy with the fractional target. The prediction is the sigmoid of the mean layer logit. The eight data passes use this prediction during both training and generation. They treat the prediction as a fixed input when computing gradients. The actual count is only a training label or evaluation reference.
 
@@ -90,7 +103,8 @@ To repeat with Node.js 22.17.0, run this from the repository root.
 for seed in 1 2 3 4 5 6
 do
   node forward-forward-goodness/benchmark.mjs "$seed" 6000 count scalar
-  for mode in none parity count
+  node forward-forward-goodness/benchmark.mjs "$seed" 6000 tree scalar
+  for mode in none parity count tree
   do
     node forward-forward-goodness/benchmark.mjs "$seed" 6000 "$mode" onehot
   done

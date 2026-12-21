@@ -1,4 +1,4 @@
-// node forward-forward-goodness/benchmark.mjs [seed] [updates] [none|parity|count] [scalar|onehot]
+// node forward-forward-goodness/benchmark.mjs [seed] [updates] [none|parity|count|tree] [scalar|onehot]
 // Use the actual page model with reproducible training chunks and no rendering.
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
@@ -26,7 +26,7 @@ function random(seed) {
   };
 }
 
-function evaluate({checksum, dataStart}, alphabet, step, checksumTarget, countPenalty) {
+function evaluate({checksum, dataStart}, alphabet, step, checksumTarget, countPenalty, treeTarget) {
   let state = new Float32Array(40);
   let correct = 0, high = 0, byte = 0, rawByte = 0, parity = 0, countError = 0;
   const n = test.length - 1;
@@ -34,8 +34,13 @@ function evaluate({checksum, dataStart}, alphabet, step, checksumTarget, countPe
     const cur = test[i], actual = test[i+1];
     const st = step(cur, state);
     state = st.next; // Teacher forcing, carrying state through the held-out text.
-    const scores = st.scores.subarray(dataStart);
-    const count = st.count;
+    const scores = st.decoded ? st.decoded.map(prob => {
+      const q = Math.max(1e-6, Math.min(1-1e-6, prob));
+      return Math.log(q / (1 - q));
+    }) : st.scores.subarray(dataStart);
+    const count = checksum === "count" ? st.count : null;
+    if (st.decoded) for (let p = 0; p < 4; p++)
+      countError += Math.abs(st.counts[p] - treeTarget(actual, p)) / 4;
     let prediction = 0;
     for (let p = 0; p < scores.length; p++) {
       assert(Number.isFinite(scores[p]));
@@ -65,7 +70,7 @@ function evaluate({checksum, dataStart}, alphabet, step, checksumTarget, countPe
   return { bit: correct / (8*n), highNibble: high / n, byte: (checksum === "count" ? rawByte : byte) / n,
     byteWithCountPenalty: checksum === "count" ? byte / n : null,
     byteWithoutRescoring: rawByte / n, parityAccuracy: checksum === "parity" ? parity / n : null,
-    countMAE: checksum === "count" ? countError / n : null };
+    countMAE: checksum === "count" || checksum === "tree" ? countError / n : null };
 }
 
 const run = new Function("Math", "train", "checksum", "updates", "chunkRandom", "evaluate", "seed", "position", code + `
@@ -77,13 +82,15 @@ const run = new Function("Math", "train", "checksum", "updates", "chunkRandom", 
   // optional count input keep their fresh random weights.
   const base = buildNet(2, 64, 64, 20, "none", "onehot");
   net = base;
-  if (bits === 9) {
+  if (checksum !== "none") {
     net = buildNet(2, 64, 64, 20, checksum, "onehot");
     const src = base.layers[0], dst = net.layers[0];
     for (let i = 0; i < 64; i++) {
       const row = src.W.subarray(i*src.inDim, (i+1)*src.inDim);
-      dst.W.set(row.subarray(0, 8), i*dst.inDim + net.dataStart);
-      dst.W.set(row.subarray(8, 264), i*dst.inDim + 9);
+      if (net.tree) {
+        for (let j = 0; j < 4; j++) dst.W[i*dst.inDim + 4 + j] = row[2*j];
+      } else dst.W.set(row.subarray(0, 8), i*dst.inDim + net.dataStart);
+      dst.W.set(row.subarray(8, 264), i*dst.inDim + net.byteStart);
       dst.W.set(row.subarray(264), i*dst.inDim + net.inputs);
     }
     net.layers[1].W.set(base.layers[1].W);
@@ -110,9 +117,9 @@ const run = new Function("Math", "train", "checksum", "updates", "chunkRandom", 
     if ((u+1) % 1500 === 0) console.error(seed, checksum, u+1, Math.round((performance.now()-t)/1000), "s");
   }
   const seconds = (performance.now() - t) / 1000;
-  return { seconds, bits, ...evaluate(net, ctxBytes, step, checksumTarget, countPenalty) };
+  return { seconds, bits, ...evaluate(net, ctxBytes, step, checksumTarget, countPenalty, treeTarget) };
 `);
-const modes = ["none", "parity", "count"];
+const modes = ["none", "parity", "count", "tree"];
 for (const checksum of process.argv[4] ? [process.argv[4]] : modes) {
   assert(modes.includes(checksum));
   const metrics = run(Object.assign(Object.create(Math), { random: random(seed) }),

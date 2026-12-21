@@ -101,7 +101,7 @@
   <small>any file — .txt, .md, .csv, .json, logs … (read as raw bytes)</small></div></div>
 <header>
   <h1>Forward-Forward Goodness Language Model</h1>
-  <p>Hinton's Forward-Forward algorithm, trained one <em>bit</em> at a time. Given the current byte and a bit position, the network learns high <em>goodness</em> for a 1 and low goodness for a 0. In count mode, the network first estimates how many ones the next byte contains. It uses that estimate to predict each of the byte’s eight bits.</p>
+  <p>Hinton's Forward-Forward algorithm, trained one <em>bit</em> at a time. Given the current byte and a bit position, the network learns high <em>goodness</em> for a 1 and low goodness for a 0. In hierarchical mode, four counts and four even bits describe the entire next byte. The odd bits follow by subtraction.</p>
   <p>Sister page: <a href="../forward-forward-readout/">Forward-Forward Readout LM</a> learns features from real vs random context and reads the next byte out with a separate trained head.</p>
 </header>
 
@@ -124,10 +124,12 @@
     <select id="bits" aria-describedby="bitHint">
       <option value="none">8 bits</option>
       <option value="parity">8 bits + 1 parity bit</option>
-      <option value="count" selected>Normalized count → 8 bits</option>
+      <option value="count">Normalized count → 8 bits</option>
+      <option value="tree" selected>4 counts → 4 even bits</option>
       <option value="boundary" hidden>Legacy 4 + 4 count</option>
     </select>
-    <div class="hint" id="bitHint">The normalized count covers the whole byte being predicted. For 10110110 it is 5/8 = 0.625. The separate parity mode uses the current byte’s low 4 bits and the next byte’s high 4 bits. Reset to switch modes after training starts.</div>
+    <div class="hint" id="treeHint">Predict the fraction of ones in bits 0–7, 0–3, 0–1 and 4–5. Then predict bits 0, 2, 4 and 6. Each odd bit is its pair’s sum minus the even bit. Bit 0 is the least significant bit. Reset to switch modes.</div>
+    <div class="hint" id="bitHint" hidden>The normalized count covers the whole byte being predicted. For 10110110 it is 5/8 = 0.625. The separate parity mode uses the current byte’s low 4 bits and the next byte’s high 4 bits. Reset to switch modes after training starts.</div>
     <label for="position">Position input</label>
     <select id="position" aria-describedby="positionHint">
       <option value="scalar" selected>Float · position / 8</option>
@@ -186,7 +188,7 @@
       <div><label>Length (bytes)</label><input type="number" id="genLen" value="400" min="1"></div>
       <div><label>Temperature</label><input type="number" id="temp" value="0.6" step="0.1" min="0.01"></div>
     </div>
-    <div class="hint">Each step scores the eight bits of every candidate byte. Parity favors bytes with the predicted parity. In count mode, the eight scores already include the predicted count. The sampler emits one byte. While training, a fresh sample is shown in the Generated-text area on every stats update. The Generate button produces a longer one on demand.</div>
+    <div class="hint">Each step scores all eight bits of every candidate byte, including any inferred bits. Parity favors bytes with the predicted parity. In count mode, the eight scores already include the predicted count. The sampler emits one byte. While training, a fresh sample is shown in the Generated-text area on every stats update. The Generate button produces a longer one on demand.</div>
     <div class="btns">
       <button id="gen" disabled>Generate</button>
     </div>
@@ -212,7 +214,7 @@
         <div class="checksumPlot"><canvas id="checksumChart" role="img" aria-labelledby="checksumTitle" aria-describedby="checksumStats"></canvas></div>
       </div>
       <div class="chartbox full"><h3>Goodness distribution — positive (bit=1) vs negative (bit=0)</h3><canvas id="histChart" height="170"></canvas></div>
-      <div class="chartbox full"><h3>Outputs — accuracy &amp; mean goodness</h3><div id="bitTable"><span class="hint">train to populate</span></div></div>
+      <div class="chartbox full"><h3>Outputs — accuracy &amp; mean goodness</h3><div id="bitTable"></div><div class="hint" id="inferred"></div></div>
     </div>
     <div class="chartbox" style="margin-top:18px">
       <h3>Generated text</h3>
@@ -262,17 +264,42 @@ function checksumTarget(cur, next, checksum){
   const count = nibbleOnes[cur & 15] + nibbleOnes[next >> 4];
   return checksum === "boundary" ? count / 8 : count % 2;
 }
+// The last output is at position 8. Position 7 has no pass or target.
+const treeItems = [0,1,2,3,4,5,6,8];
+const treeWidths = [8,4,2,2];
+const treeLabels = ["count 0–7","count 0–3","count 0–1","count 4–5","bit 0","bit 2","bit 4","bit 6"];
+function treeTarget(byte, p){
+  if (p === 0) return checksumTarget(0, byte, "count");
+  if (p === 1) return nibbleOnes[byte & 15] / 4;
+  if (p === 2) return nibbleOnes[byte & 3] / 2;
+  if (p === 3) return nibbleOnes[(byte >> 4) & 3] / 2;
+  return (byte >> (2*(p-4))) & 1;
+}
+function inferTreeBits(counts, even){
+  const [whole, low, first, third] = counts;
+  const pairs = [2*first, 4*low - 2*first, 2*third, 8*whole - 4*low - 2*third];
+  const result = new Float64Array(8);
+  for (let i=0; i<4; i++){
+    result[2*i] = even[i];
+    result[2*i+1] = Math.max(0, Math.min(1, pairs[i] - even[i]));
+  }
+  return result;
+}
 function layout(checksum, position = "scalar"){
-  const bits = checksum === "none" ? 8 : 9;
+  const tree = checksum === "tree";
+  const bits = tree || checksum === "none" ? 8 : 9;
   const dataStart = checksum === "count" ? 1 : 0;
   // A scalar reuses column 0 for every pass. Only the position encoding
   // changes. The current byte remains one-hot and the count has its own input.
   const scalar = position === "scalar";
   const byteStart = scalar ? 1 : bits;
-  const positions = Array.from({length:bits}, (_,p) =>
-    scalar ? {column:0, value:p/8} : {column:p, value:1});
-  const inputs = byteStart + 256 + dataStart;
-  return { checksum, bits, dataStart, position, positions, byteStart, inputs };
+  const positions = Array.from({length:bits}, (_,p) => {
+    const item = tree ? treeItems[p] : p;
+    return {item, column:scalar ? 0 : p, value:scalar ? item/8 : 1};
+  });
+  const countInputs = tree ? 4 : dataStart;
+  const inputs = byteStart + 256 + countInputs;
+  return { checksum, tree, bits, dataStart, position, positions, byteStart, countInputs, inputs };
 }
 
 function countPenalty(cur, candidate, prediction){
@@ -370,14 +397,15 @@ function calibrateTheta(){
   }
   return cnt ? sumG/cnt : 1;
 }
-function forward(byte, p, state, count){
+function forward(byte, p, state, counts){
   const ls = net.layers, idxB = net.byteStart + byte, RL = net.R * ls.length;
   const {column, value} = net.positions[p];
   const acts = new Array(ls.length);
   const L0 = ls[0], in0 = L0.inDim, a0 = new Float32Array(L0.outDim); let g0 = 0;
   for (let i=0; i<L0.outDim; i++){
     let z = L0.b[i] + L0.W[i*in0+column]*value + L0.W[i*in0+idxB];
-    if (net.dataStart && p>0) z += L0.W[i*in0 + net.inputs - 1]*count;
+    for (let j=0; j<net.countInputs && j<p; j++)
+      z += L0.W[i*in0 + net.inputs - net.countInputs + j]*counts[j];
     if (RL){ const base = i*in0 + net.inputs; for (let r=0;r<RL;r++) z += L0.W[base+r]*state[r]; }
     const a = z>0 ? z : 0; a0[i]=a; g0 += a*a; }
   acts[0] = { a:a0, G:g0, input:null };
@@ -398,17 +426,17 @@ function step(cur, state){
   const R = net.R, L = net.layers.length, a = net.alpha;
   const scores = new Float64Array(net.bits), allActs = new Array(net.bits);
   const next = R>0 ? new Float32Array(R*L) : EMPTY;
-  // The estimate is detached. All eight passes see the model's own prediction,
-  // both during training and when sampling. Legacy models estimate count last.
-  let count = null;
+  // Each pass sees only earlier predicted counts, detached from their gradients.
+  const counts = net.countInputs ? new Float64Array(net.countInputs) : EMPTY;
   for (let p=0; p<net.bits; p++){
-    const f = forward(cur, p, state, count);
-    if ((net.dataStart && p===0) || (net.checksum==="boundary" && p===8))
-      count = sigmoid(f.score / L);
+    const f = forward(cur, p, state, counts);
+    if (p < net.countInputs) counts[p] = sigmoid(f.score / L);
     scores[p] = f.score; allActs[p] = f.acts;
     if (R>0) for (let l=0;l<L;l++){ const av=f.acts[l].a, off=l*R; for (let r=0;r<R;r++) next[off+r]+=av[r]; } }
   if (R>0) for (let k=0;k<next.length;k++) next[k] = (1-a)*state[k] + a*(next[k]/net.bits);
-  return { scores, next, allActs, count };
+  const count = net.checksum==="boundary" ? sigmoid(scores[8]/L) : counts[0] ?? null;
+  const decoded = net.tree ? inferTreeBits(counts, scores.slice(4).map(sigmoid)) : null;
+  return { scores, next, allActs, counts, count, decoded };
 }
 // =================== optimizers ===================
 // Each update works on a BLOCK of a weight matrix: rows 0..rows-1, columns c0..c1-1 of a
@@ -523,10 +551,11 @@ function advanceByte(C){
   for (let p=0; p<net.bits; p++){
     const bit = p - net.dataStart;
     const auxiliary = bit < 0 || bit === 8;
-    const target = auxiliary ? checksumTarget(cur, next, net.checksum) : (next>>bit)&1;
-    const acts = st.allActs[p], isCount = auxiliary && st.count !== null;
+    const target = net.tree ? treeTarget(next, p)
+      : auxiliary ? checksumTarget(cur, next, net.checksum) : (next>>bit)&1;
+    const acts = st.allActs[p], isCount = p < net.countInputs || (p===8 && net.checksum==="boundary");
     C.total++; C.bt[p]++;
-    if (isCount) C.countError += Math.abs(st.count - target);
+    if (isCount) C.countError[p] += Math.abs((st.counts[p] ?? st.count) - target);
     else if ((st.scores[p]>0 ? 1 : 0) === target){ C.bc[p]++; }
     let gtot = 0;
     for (let l=0; l<L; l++){
@@ -539,7 +568,8 @@ function advanceByte(C){
         const {column, value} = net.positions[p];
         for (let k=0;k<a.length;k++){ const dz = gG*2*a[k]; if (dz===0) continue;
           gbl[k] += dz; gWl[k*inn+column] += dz*value; gWl[k*inn+net.byteStart+cur] += dz;
-          if (net.dataStart && p>0) gWl[k*inn + net.inputs - 1] += dz*st.count;
+          for (let j=0; j<net.countInputs && j<p; j++)
+            gWl[k*inn + net.inputs - net.countInputs + j] += dz*st.counts[j];
           const base = k*inn + net.inputs; for (let r=0;r<R*L;r++) gWl[base+r] += dz*C.state[r]; }
       } else {
         const input = acts[l].input;
@@ -550,6 +580,10 @@ function advanceByte(C){
     if (isCount) continue; // Only binary targets belong in the 0/1 histogram.
     C.gs.push(gtot); C.w1.push(target); C.w0.push(1-target);
     if (target){ C.bg1[p]+=gtot; C.bn1[p]++; } else { C.bg0[p]+=gtot; C.bn0[p]++; }
+  }
+  if (net.tree) for (let i=0; i<4; i++){
+    const odd = 2*i+1;
+    if ((st.decoded[odd]>0.5 ? 1 : 0) === ((next>>odd)&1)) C.oddCorrect[i]++;
   }
   C.state = st.next;
   C.i++;
@@ -565,7 +599,7 @@ function* finishChunk(C){
     net.t++; for (let l=0;l<L;l++) yield* stepLayer(ls[l], l, C.gW[l], C.gb[l], hp.opt, hp.lr);
   }
   return { gs:C.gs, w1:C.w1, w0:C.w0, bc:C.bc, bt:C.bt, bg1:C.bg1, bn1:C.bn1,
-    bg0:C.bg0, bn0:C.bn0, loss:C.loss, countError:C.countError, total:C.total };
+    bg0:C.bg0, bn0:C.bn0, loss:C.loss, countError:C.countError, oddCorrect:C.oddCorrect, total:C.total };
 }
 function binHist(gs, w1, w0){
   const BINS = 30; let lo=Infinity, hi=-Infinity;
@@ -612,7 +646,7 @@ function sampleSequence(len, maxMs){
     const count = net.checksum==="boundary" ? st.count : null;
     const binary = net.checksum==="parity" ? 9 : 8;
     const l1 = new Float64Array(binary), l0 = new Float64Array(binary);
-    for (let p=0; p<binary; p++){ let s = sigmoid(st.scores[net.dataStart + p]);
+    for (let p=0; p<binary; p++){ let s = st.decoded ? st.decoded[p] : sigmoid(st.scores[net.dataStart + p]);
       s = Math.min(1-1e-6, Math.max(1e-6, s)); l1[p] = Math.log(s); l0[p] = Math.log(1-s); }
     let mx = -Infinity;
     for (let k=0; k<cand.length; k++){ const v = cand[k]; let lp = 0;
@@ -632,7 +666,7 @@ function sampleSequence(len, maxMs){
 function genLine(len, maxMs){ const o = sampleSequence(len, maxMs); return o==null ? null : renderSeed(P.seed) + o; }
 
 function serializeNet(){
-  return { version:5, position:net.position, checksum:net.checksum, bits:net.bits, R:net.R, theta:net.theta, alpha:net.alpha,
+  return { version:6, position:net.position, checksum:net.checksum, bits:net.bits, R:net.R, theta:net.theta, alpha:net.alpha,
     layers: net.layers.map(l => ({ inDim:l.inDim, outDim:l.outDim,
       W: Array.from(l.W), b: Array.from(l.b) })),
     alphabet: ctxBytes, alphabetCum: ctxCum, baseAcc };
@@ -643,7 +677,7 @@ function importNet(obj){
     : obj.checksum ?? (bits === 9 ? "parity" : "none");
   const position = obj.position ?? "onehot"; // Versions 1–4 used one column per pass.
   const config = layout(checksum, position);
-  if (!["scalar","onehot"].includes(position) || !["none", "parity", "count", "boundary"].includes(checksum) || bits !== config.bits ||
+  if (!["scalar","onehot"].includes(position) || !["none", "parity", "count", "boundary", "tree"].includes(checksum) || bits !== config.bits ||
       obj.layers[0].inDim !== config.inputs + obj.R*obj.layers.length)
     throw new Error("Prediction mode does not match the input layer.");
   net = { ...config, R: obj.R, theta: obj.theta, alpha: obj.alpha ?? 1, t: 0,
@@ -696,6 +730,7 @@ function resetChecksumChart(){
   $("checksumBox").hidden = mode === "none";
   $("checksumTitle").textContent = mode === "parity"
     ? "Parity error rate · lower is better"
+    : mode === "tree" ? "Mean absolute error across four counts · lower is better"
     : "Checksum mean absolute error · lower is better";
   $("checksumStats").textContent = "Waiting for first report";
   for (const series of checksumChart.data.datasets) series.data = [];
@@ -704,7 +739,9 @@ function resetChecksumChart(){
 function checksumError(mode, stats){
   if (mode === "none") return null;
   if (mode === "parity") return 1 - stats.bc[8] / stats.bt[8];
-  return stats.countError / stats.bt[mode === "count" ? 0 : 8];
+  if (mode === "tree") return stats.countError.subarray(0,4).reduce((a,b)=>a+b,0) / (4*stats.bt[0]);
+  const p = mode === "count" ? 0 : 8;
+  return stats.countError[p] / stats.bt[p];
 }
 function plotChecksumError(){
   const y = checksumError(net.checksum, win);
@@ -725,19 +762,21 @@ function heatAcc(a){
   const r = Math.round(255 + (62-255)*t), g = Math.round(107 + (207-107)*t), b = Math.round(107 + (142-107)*t);
   return `rgba(${r},${g},${b},.30)`;
 }
-function renderBitTable(perBit, countError){
+function renderBitTable(perBit, stats){
   const config = net ?? layout($("bits").value, $("position").value);
-  const rows = config.positions.map(({column, value}, p) => {
+  $("inferred").textContent = config.tree ? "Inferred bits · " + [1,3,5,7].map((bit,i) =>
+    `bit ${bit}` + (stats ? ` ${(100*stats.oddCorrect[i]/stats.bt[0]).toFixed(1)}%` : "")).join(" · ") : "";
+  const rows = config.positions.map(({item: index, column, value}, p) => {
     const bit = p - config.dataStart;
-    const isCount = bit < 0 || (bit===8 && config.checksum==="boundary");
-    const label = isCount ? "checksum" : bit===8 ? "parity" : `bit ${bit}${bit===0?" (LSB)":bit===7?" (MSB)":""}`;
+    const isCount = p < config.countInputs || (bit===8 && config.checksum==="boundary");
+    const label = config.tree ? treeLabels[p] : isCount ? "checksum" : bit===8 ? "parity" : `bit ${bit}${bit===0?" (LSB)":bit===7?" (MSB)":""}`;
     const input = config.position === "scalar" ? value.toFixed(3) : `one-hot ${column}`;
-    const item = `<tr><td>${p}</td><td>${input}</td><td>${label}</td>`;
+    const item = `<tr><td>${index}</td><td>${input}</td><td>${label}</td>`;
     const b = perBit?.[p];
     if (!b) return item + '<td>–</td><td>–</td><td>–</td><td>–</td></tr>';
     if (isCount){
-      const mae = countError / b.total;
-      return item + `<td colspan="4">Mean absolute error ${mae.toFixed(3)} · ${(8*mae).toFixed(2)} on the 0–8 scale</td></tr>`;
+      const mae = stats.countError[p] / b.total, width = config.tree ? treeWidths[p] : 8;
+      return item + `<td colspan="4">Mean absolute error ${mae.toFixed(3)} · ${(width*mae).toFixed(2)} on the 0–${width} scale</td></tr>`;
     }
     const d = b.gPos - b.gNeg, dColor = d>=0 ? "rgba(62,207,142,.30)" : "rgba(255,107,107,.30)";
     return item +
@@ -797,8 +836,12 @@ function optimizerStateCount(L, W, R, inputs, opt){
 }
 function refreshParams(){
   if (!net) renderBitTable();
-  const { inputs, position, positions, dataStart } = layout($("bits").value, $("position").value);
-  $("positionHint").textContent = position === "onehot"
+  const { inputs, position, positions, dataStart, tree } = layout($("bits").value, $("position").value);
+  $("treeHint").hidden = !tree;
+  $("bitHint").hidden = tree;
+  $("positionHint").textContent = tree
+    ? "Eight passes use items 0–6 and 8. Item 7 is skipped. " + (position === "scalar" ? "Item 8 gets 1.0." : "Each pass has its own column.")
+    : position === "onehot"
     ? `Each pass activates one of ${positions.length} position inputs.`
     : dataStart ? "Item 0 predicts the checksum at position 0. Items 1–8 predict bits 0–7 at positions 0.125 through 1."
     : "Bit 0 gets 0. Each bit adds 0.125 up to 0.875 for bit 7." + (positions.length===9 ? " The final checksum gets 1." : "");
@@ -848,7 +891,7 @@ function liveStatus(){
 function newWin(L){
   const perBit = () => new Float64Array(net.bits);
   return { bc:perBit(), bt:perBit(), bg1:perBit(), bn1:perBit(), bg0:perBit(), bn0:perBit(),
-    loss:new Float64Array(L), countError:0, total:0 };
+    loss:new Float64Array(L), countError:perBit(), oddCorrect:new Uint32Array(4), total:0 };
 }
 
 function foldChunk(r, L){
@@ -858,7 +901,9 @@ function foldChunk(r, L){
   for (let p=0;p<net.bits;p++){ win.bc[p]+=r.bc[p]; win.bt[p]+=r.bt[p]; win.bg1[p]+=r.bg1[p];
     win.bn1[p]+=r.bn1[p]; win.bg0[p]+=r.bg0[p]; win.bn0[p]+=r.bn0[p]; }
   for (let l=0;l<L;l++) win.loss[l]+=r.loss[l];
-  win.countError+=r.countError; win.total+=r.total;
+  for (let p=0;p<net.bits;p++) win.countError[p]+=r.countError[p];
+  if (net.tree) for (let i=0;i<4;i++) win.oddCorrect[i]+=r.oddCorrect[i];
+  win.total+=r.total;
 }
 
 function loop(){
@@ -891,7 +936,12 @@ function report(L){
   for (let i=0;i<histN;i++){ gs[i]=histG[i]; w1[i]=histB[i]; w0[i]=1-histB[i]; }
   // The checksum contributes to training loss and has its own metric.
   let correct = 0, total = 0;
-  for (let p=net.dataStart; p<net.dataStart+8; p++){ correct += win.bc[p]; total += win.bt[p]; }
+  if (net.tree){
+    for (let i=0; i<4; i++) correct += win.bc[4+i] + win.oddCorrect[i];
+    total = 8*win.bt[0];
+  } else {
+    for (let p=net.dataStart; p<net.dataStart+8; p++){ correct += win.bc[p]; total += win.bt[p]; }
+  }
   const acc = correct / total;
   const kb = (trainBytes/1000).toFixed(0);
   lossChart.data.labels.push(kb);
@@ -904,7 +954,7 @@ function report(L){
   const h = binHist(gs, w1, w0);
   histChart.data.labels = h.labels; histChart.data.datasets[0].data = h.pos; histChart.data.datasets[1].data = h.neg;
   lossChart.update(); accChart.update(); histChart.update();
-  renderBitTable(makePerBit(win.bc,win.bt,win.bg1,win.bn1,win.bg0,win.bn0), win.countError);
+  renderBitTable(makePerBit(win.bc,win.bt,win.bg1,win.bn1,win.bg0,win.bn0), win);
   showSample(genLine(80, 40), false);
   log(`${kb} KB · acc ${(acc*100).toFixed(2)}% · loss[0] ${(win.loss[0]/win.total).toFixed(4)}`);
 }
