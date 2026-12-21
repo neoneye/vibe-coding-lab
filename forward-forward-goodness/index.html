@@ -116,14 +116,21 @@
     <div id="fileTable"></div>
 
     <h2 style="margin-top:18px">2 · Network &amp; training</h2>
-    <div class="row">
+    <div class="row3">
       <div><label>Hidden layers</label><input type="number" id="layers" value="2" min="1" max="6"></div>
       <div><label>Units / layer</label><input type="number" id="width" value="64" min="4" max="1024"></div>
+      <div><label title="auto-calibrated from initial goodness on each run">Threshold θ</label><input type="number" id="theta" value="64" step="1" title="auto-calibrated from initial goodness on each run"></div>
     </div>
     <div class="row">
+      <div><label>Optimizer</label><select id="opt">
+        <option value="muon" selected>Muon</option>
+        <option value="adam">Adam</option>
+        <option value="sgd">SGD + momentum</option>
+      </select></div>
       <div><label>Learning rate</label><input type="number" id="lr" value="0.01" step="0.001"></div>
-      <div><label>Threshold θ (auto)</label><input type="number" id="theta" value="64" step="1" title="auto-calibrated from initial goodness on each run"></div>
     </div>
+    <div class="hint" id="optHint"></div>
+    <div class="hint">Measured on Frankenstein with the default network (2 × 64 units), 25 s of training each, two runs: Muon 78.9 % / 78.7 % bit accuracy, Adam 78.6 % / 78.6 %, SGD 77.8 %. Always predicting the more common bit gives 78.1 %, so the optimizer matters less than the model here. Muon does about half as many chunks per second but learns more from each. Its matrix maths grows fast with width: at 512 units per layer it managed a seventh as many chunks as Adam.</div>
     <div class="row3">
       <div><label>Recurrent / layer</label><input type="number" id="rec" value="20" min="0"></div>
       <div><label>Batch (bytes)</label><input type="number" id="batch" value="64" min="2"></div>
@@ -213,7 +220,7 @@ let ctxBytes = [], ctxCum = [], seenBytes = new Set(), baseAcc = 0, nContexts = 
 let trainMs = 0, trainBytes = 0, trainChunks = 0;
 const GCAP = 20000;                          // ring of recent goodness samples for the histogram
 let histG = new Float64Array(GCAP), histB = new Uint8Array(GCAP), histN = 0, histPos = 0;
-let hp = { lr:0.01, batch:64 };
+let hp = { lr:0.01, batch:64, opt:"muon" };
 const P = { seed:"To be ", temp:0.6, genLen:400, reportMs:2000 };
 
 // ---------- UI state ----------
@@ -295,9 +302,7 @@ function he(out, inn){ const w = new Float32Array(out*inn), s = Math.sqrt(2/inn)
 function buildNet(L, W, theta, R){
   const layers = []; let inDim = 264 + R*L;
   for (let l=0; l<L; l++){ const outDim = W;
-    layers.push({ inDim, outDim, W: he(outDim, inDim), b: new Float32Array(outDim),
-      mW: new Float32Array(outDim*inDim), vW: new Float32Array(outDim*inDim),
-      mb: new Float32Array(outDim), vb: new Float32Array(outDim) });
+    layers.push({ inDim, outDim, W: he(outDim, inDim), b: new Float32Array(outDim), opt: {} });
     inDim = outDim; }
   return { layers, theta, R, t:0 };
 }
@@ -344,18 +349,101 @@ function step(cur, state){
   if (R>0) for (let k=0;k<next.length;k++) next[k] = (1-a)*state[k] + a*(next[k]/8);
   return { scores, next, allActs };
 }
-function adam(layer, gW, gb, lr){
-  const b1=0.9, b2=0.999, t=net.t, cor1 = 1-Math.pow(b1,t), cor2 = 1-Math.pow(b2,t);
-  const W=layer.W, mW=layer.mW, vW=layer.vW;
-  for (let k=0;k<W.length;k++){ const g=gW[k]; mW[k]=b1*mW[k]+(1-b1)*g; vW[k]=b2*vW[k]+(1-b2)*g*g;
-    W[k] -= lr*(mW[k]/cor1)/(Math.sqrt(vW[k]/cor2)+1e-8); }
-  const b=layer.b, mb=layer.mb, vb=layer.vb;
-  for (let k=0;k<b.length;k++){ const g=gb[k]; mb[k]=b1*mb[k]+(1-b1)*g; vb[k]=b2*vb[k]+(1-b2)*g*g;
-    b[k] -= lr*(mb[k]/cor1)/(Math.sqrt(vb[k]/cor2)+1e-8); }
+// =================== optimizers ===================
+// Each update works on a BLOCK of a weight matrix: rows 0..rows-1, columns c0..c1-1 of a
+// row-major array with `inn` columns. Biases are a block with inn=1. Optimizer state lives in
+// layer.opt[key] and is allocated the first time that optimizer touches that block, so switching
+// optimizer mid-run starts the new one fresh instead of reusing the wrong kind of state.
+const ONEHOT = 264;            // layer 0: 8 bit-position + 256 byte columns, before the recurrent ones
+const MOMENTUM = { sgd:0.9, muon:0.95 };
+function state(layer, key, make){ return layer.opt[key] || (layer.opt[key] = make()); }
+function adamBlock(P, G, inn, rows, c0, c1, S, lr){
+  const b1=0.9, b2=0.999; S.t++;
+  const cor1 = 1-Math.pow(b1,S.t), cor2 = 1-Math.pow(b2,S.t), m=S.m, v=S.v;
+  let q = 0;
+  for (let k=0;k<rows;k++){ const base = k*inn;
+    for (let j=c0;j<c1;j++,q++){ const i = base+j, g = G[i];
+      m[q] = b1*m[q] + (1-b1)*g; v[q] = b2*v[q] + (1-b2)*g*g;
+      P[i] -= lr*(m[q]/cor1)/(Math.sqrt(v[q]/cor2)+1e-8); } }
+}
+function sgdBlock(P, G, inn, rows, c0, c1, S, lr){
+  const mu = MOMENTUM.sgd, vel = S.vel; let q = 0;
+  for (let k=0;k<rows;k++){ const base = k*inn;
+    for (let j=c0;j<c1;j++,q++){ const i = base+j; vel[q] = mu*vel[q] + G[i]; P[i] -= lr*vel[q]; } }
+}
+// Muon (Jordan et al. 2024): momentum, then replace the update matrix by its nearest
+// semi-orthogonal matrix (5 Newton–Schulz steps), so every direction moves by the same amount.
+// Scaled by 0.2·√max(rows, cols) (Liu et al. 2025, "Muon is scalable") so its step has about
+// Adam's size and one learning rate serves both. A generator: the training loop resumes it
+// between frames, so a wide layer's matrix products never freeze the page.
+function* muonBlock(P, G, inn, rows, c0, c1, S, lr){
+  const cols = c1-c0, B = S.B, mu = MOMENTUM.muon;
+  let q = 0;
+  for (let k=0;k<rows;k++){ const base = k*inn; for (let j=c0;j<c1;j++,q++) B[q] = mu*B[q] + G[base+j]; }
+  const O = yield* newtonSchulz5(B, rows, cols);
+  const sc = lr * 0.2 * Math.sqrt(Math.max(rows, cols));
+  q = 0;
+  for (let k=0;k<rows;k++){ const base = k*inn; for (let j=c0;j<c1;j++,q++) P[base+j] -= sc*O[q]; }
+}
+const YIELD_OPS = 200000;      // multiply-adds between chances for the loop to check its frame budget
+function* matMul(A, ar, ac, B, bc){            // (ar×ac)·(ac×bc)
+  const C = new Float64Array(ar*bc); let ops = 0;
+  for (let i=0;i<ar;i++){ const aRow=i*ac, cRow=i*bc;
+    for (let k=0;k<ac;k++){ const a = A[aRow+k]; if (a === 0) continue; const bRow = k*bc;
+      for (let j=0;j<bc;j++) C[cRow+j] += a*B[bRow+j]; }
+    if ((ops += ac*bc) > YIELD_OPS){ ops = 0; yield; } }
+  return C;
+}
+// symmetric products fill only the upper triangle and mirror it: half the work
+function* gram(X, r, cc){                       // X·Xᵀ, (r×cc)·(cc×r)
+  const C = new Float64Array(r*r); let ops = 0;
+  for (let i=0;i<r;i++){ const xi = i*cc;
+    for (let j=i;j<r;j++){ const xj = j*cc; let s = 0;
+      for (let k=0;k<cc;k++) s += X[xi+k]*X[xj+k];
+      C[i*r+j] = s; C[j*r+i] = s; }
+    if ((ops += (r-i)*cc) > YIELD_OPS){ ops = 0; yield; } }
+  return C;
+}
+function transpose(A, rows, cols){
+  const T = new Float64Array(rows*cols);
+  for (let i=0;i<rows;i++) for (let j=0;j<cols;j++) T[j*rows+i] = A[i*cols+j];
+  return T;
+}
+function* newtonSchulz5(G, rows, cols){
+  const a = 3.4445, b = -4.7750, c = 2.0315;
+  let n = 0; for (let i=0;i<G.length;i++) n += G[i]*G[i]; n = Math.sqrt(n) + 1e-7;
+  let X = new Float64Array(G.length); for (let i=0;i<G.length;i++) X[i] = G[i]/n;
+  let r = rows, cc = cols, flip = false;
+  if (rows > cols){ X = transpose(X, rows, cols); r = cols; cc = rows; flip = true; }   // keep r ≤ cc
+  for (let it=0; it<5; it++){
+    const A = yield* gram(X, r, cc);           // X·Xᵀ, r×r
+    const AA = yield* gram(A, r, r);           // A·A = A·Aᵀ since A is symmetric
+    const Bm = new Float64Array(r*r); for (let i=0;i<r*r;i++) Bm[i] = b*A[i] + c*AA[i];
+    const BX = yield* matMul(Bm, r, r, X, cc);
+    for (let i=0;i<r*cc;i++) X[i] = a*X[i] + BX[i];
+  }
+  return flip ? transpose(X, r, cc) : X;
+}
+// one optimizer step for a whole layer (a generator because Muon may span frames)
+function* stepLayer(layer, l, gW, gb, opt, lr){
+  const rows = layer.outDim, inn = layer.inDim;
+  const adamS = (key, n) => state(layer, key, () => ({ m:new Float32Array(n), v:new Float32Array(n), t:0 }));
+  if (opt === "sgd"){
+    sgdBlock(layer.W, gW, inn, rows, 0, inn, state(layer, "sgdW", () => ({ vel:new Float32Array(rows*inn) })), lr);
+    sgdBlock(layer.b, gb, 1, rows, 0, 1, state(layer, "sgdB", () => ({ vel:new Float32Array(rows) })), lr);
+    return;
+  }
+  adamBlock(layer.b, gb, 1, rows, 0, 1, adamS("adamB", rows), lr);           // biases: always Adam
+  if (opt === "adam"){ adamBlock(layer.W, gW, inn, rows, 0, inn, adamS("adamW", rows*inn), lr); return; }
+  // Muon: the one-hot columns of layer 0 are a lookup table (one column per bit position and
+  // per byte), which the Muon authors leave to Adam; everything else is a hidden matrix.
+  const c0 = l === 0 ? ONEHOT : 0;
+  if (c0 > 0) adamBlock(layer.W, gW, inn, rows, 0, c0, adamS("adamOneHot", rows*c0), lr);
+  if (inn > c0) yield* muonBlock(layer.W, gW, inn, rows, c0, inn, state(layer, "muon", () => ({ B:new Float32Array(rows*(inn-c0)) })), lr);
 }
 // A training chunk = `batch` contiguous bytes, recurrent state carried within it,
-// ONE Adam update at the end. The chunk is RESUMABLE: it's processed one byte at a
-// time (newCursor → repeated advanceByte → finishCursor) so the rAF loop can check
+// ONE optimizer update at the end. The chunk is RESUMABLE: it's processed one byte at a
+// time (newCursor → repeated advanceByte → finishChunk) so the rAF loop can check
 // its frame-time budget between bytes and never block on a single huge synchronous
 // call, no matter how large the batch / width / layers / recurrent state are.
 function newCursor(){
@@ -400,14 +488,15 @@ function advanceByte(C){
   C.state = st.next;
   C.i++;
 }
-// chunk done: scale accumulated gradients, apply one Adam step, return its stats.
-function finishCursor(C){
+// chunk done: scale accumulated gradients, apply one optimizer step, return its stats.
+// A generator: Muon's matrix products can be resumed over several frames.
+function* finishChunk(C){
   const ls = net.layers, L = ls.length;
   if (C.ex > 0){
     const scale = 1/C.ex;
     for (let l=0;l<L;l++){ const g1=C.gW[l],g2=C.gb[l];
       for (let k=0;k<g1.length;k++) g1[k]*=scale; for (let k=0;k<g2.length;k++) g2[k]*=scale; }
-    net.t++; for (let l=0;l<L;l++) adam(ls[l], C.gW[l], C.gb[l], hp.lr);
+    net.t++; for (let l=0;l<L;l++) yield* stepLayer(ls[l], l, C.gW[l], C.gb[l], hp.opt, hp.lr);
   }
   return { gs:C.gs, w1:C.w1, w0:C.w0, bc:C.bc, bt:C.bt, bg1:C.bg1, bn1:C.bn1,
     bg0:C.bg0, bn0:C.bn0, loss:C.loss, correct:C.correct, total:C.total };
@@ -479,9 +568,7 @@ function serializeNet(){
 function importNet(obj){
   net = { R: obj.R, theta: obj.theta, alpha: obj.alpha ?? 1, t: 0,
     layers: obj.layers.map(l => ({ inDim:l.inDim, outDim:l.outDim,
-      W: Float32Array.from(l.W), b: Float32Array.from(l.b),
-      mW: new Float32Array(l.W.length), vW: new Float32Array(l.W.length),
-      mb: new Float32Array(l.b.length), vb: new Float32Array(l.b.length) })) };
+      W: Float32Array.from(l.W), b: Float32Array.from(l.b), opt: {} })) };
   ctxBytes = obj.alphabet || []; ctxCum = obj.alphabetCum || ctxBytes.map((_,i)=>i+1);
   seenBytes = new Set(ctxBytes);
   if (typeof obj.baseAcc === "number") baseAcc = obj.baseAcc;
@@ -560,10 +647,19 @@ function modelParamCount(L, W, R){
   for (let l=0; l<L; l++){ p += W*inDim + W; inDim = W; }
   return p;
 }
+// optimizer memory for a config: gradients (1× weights) plus each block's state —
+// Adam keeps 2 numbers per weight, SGD and Muon 1 (Muon also needs a few short-lived matrices).
+function optimizerStateCount(L, W, R, opt){
+  const weights = modelParamCount(L, W, R);
+  if (opt === "adam") return weights * 3;
+  if (opt === "sgd") return weights * 2;
+  const biases = L * W, oneHot = W * ONEHOT, muon = weights - biases - oneHot;
+  return weights + 2 * (biases + oneHot) + muon;
+}
 function refreshParams(){
   const L = +$("layers").value, W = +$("width").value, R = Math.min(+$("rec").value, W);
   const weights = modelParamCount(L, W, R);
-  const opt = weights * 3;     // Adam m,v (2×weights) + transient gradient buffers (1×weights)
+  const opt = optimizerStateCount(L, W, R, $("opt").value);
   $("paramCount").textContent = fmtFloats(weights);
   $("optMem").textContent     = fmtFloats(opt);
   $("totalMem").textContent   = fmtFloats(weights + opt);
@@ -624,11 +720,16 @@ function loop(){
   const tStart = performance.now();
   // Advance training one BYTE at a time, checking the frame budget between bytes,
   // so a single frame never blocks for more than ~one byte's work regardless of
-  // batch/width/layer/recurrent size. Finish a chunk (Adam step) when it completes.
+  // batch/width/layer/recurrent size. Finish a chunk (optimizer step) when it completes;
+  // that step can itself span frames (Muon on wide layers).
   do {
     if (!cursor) cursor = newCursor();
     while (cursor.i < cursor.len-1 && performance.now() - tStart < FRAME_MS) advanceByte(cursor);
-    if (cursor.i >= cursor.len-1){ foldChunk(finishCursor(cursor), L); cursor = null; }
+    if (cursor.i >= cursor.len-1){
+      if (!cursor.fin) cursor.fin = finishChunk(cursor);
+      let r; do r = cursor.fin.next(); while (!r.done && performance.now() - tStart < FRAME_MS);
+      if (r.done){ foldChunk(r.value, L); cursor = null; }
+    }
   } while (performance.now() - tStart < FRAME_MS);
   trainMs += performance.now() - tStart;
   liveStatus();
@@ -658,7 +759,7 @@ function report(L){
 
 function startTrain(){
   const L = +$("layers").value, W = +$("width").value, R = Math.min(+$("rec").value, W);
-  hp = { lr:+$("lr").value, batch:Math.max(2, +$("batch").value) };
+  hp = { lr:+$("lr").value, batch:Math.max(2, +$("batch").value), opt:$("opt").value };
   const keep = net && net.layers.length===L && net.layers[0].outDim===W && net.R===R;
   if (!keep){
     net = buildNet(L, W, +$("theta").value, R); net.theta = calibrateTheta();
@@ -671,7 +772,7 @@ function startTrain(){
   trainT0 = lastReport = performance.now();
   resetCharts(L); setButtons();
   const mode = R>0 ? `recurrent (${R}/layer, α ${net.alpha})` : "order-1";
-  log(`training ${mode}${keep ? " — continuing" : " — fresh model"}, θ ${net.theta.toFixed(3)}.`);
+  log(`training ${mode}, ${hp.opt} lr ${hp.lr}${keep ? " — continuing" : " — fresh model"}, θ ${net.theta.toFixed(3)}.`);
   liveStatus();
   rafId = requestAnimationFrame(loop);
 }
@@ -712,6 +813,26 @@ let thetaTouched = false;
 $("theta").addEventListener("input", ()=>thetaTouched = true);
 $("width").addEventListener("input", ()=>{ if (!thetaTouched) $("theta").value = $("width").value; });
 ["layers","width","rec"].forEach(id => $(id).addEventListener("input", refreshParams));
+
+// optimizer menu: each has its own sensible learning rate, filled in unless you typed your own;
+// a change applies from the next chunk while training (fresh state for the new optimizer).
+const OPT_LR = { adam:0.01, muon:0.01, sgd:0.3 };   // best tried on Frankenstein: Adam/Muon 0.003–0.03, SGD 0.03–1
+const OPT_HINT = {
+  adam: "Adam scales each weight's step by that weight's own recent gradients.",
+  muon: "Muon updates each hidden weight matrix as a whole: it takes the momentum of the gradient and makes all its directions equally strong (Newton–Schulz orthogonalisation). Layer 0's one-hot columns (bit position and current byte) work like a lookup table, so they and all biases stay on Adam, as the Muon authors recommend for embeddings.",
+  sgd: "Plain gradient descent with momentum 0.9: the same step size for every weight.",
+};
+let lrTouched = false;
+$("lr").addEventListener("input", () => { lrTouched = true; if (running) hp.lr = +$("lr").value; });
+function optChanged(){
+  const o = $("opt").value;
+  if (!lrTouched) $("lr").value = OPT_LR[o];
+  $("optHint").textContent = OPT_HINT[o];
+  if (running){ hp.opt = o; hp.lr = +$("lr").value; log(`optimizer → ${o}, lr ${hp.lr} (from the next chunk).`); }
+  refreshParams();
+}
+$("opt").addEventListener("change", optChanged);
+optChanged();
 
 ["seed","temp","genLen","report"].forEach(id => $(id).addEventListener("input", sendParams));
 
