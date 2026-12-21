@@ -139,11 +139,11 @@ With **Float stream** enabled, open **Generated text → Bit feedback**. The two
 
 | Choice | During training | During generation |
 | --- | --- | --- |
-| Default | True bit from the text | Sampled bit written to the output |
-| Raw float | Predicted probability of 1 | Predicted probability of 1 |
-| Rounded 0/1 | 1 if the probability is at least 0.5, otherwise 0 | Same threshold |
+| Default | **Ground truth** uses the bit from the training text | **Sampled bit** uses the bit written to the output |
+| Predicted probability | Predicted probability of 1 | Predicted probability of 1 |
+| Predicted bit | 1 if the probability is at least 0.5, otherwise 0 | Same threshold |
 
-For example, after Retry the model might predict 0.73 and temperature sampling might write 0. The next step receives 0 with **Sampled bit**, 0.73 with **Raw float** or 1 with **Rounded 0/1**. The probability is taken before temperature. Feedback noise applies last. Set both noise sliders to zero and turn off noise shuffling to isolate the effect.
+For example, after Retry the model might predict 0.73 and temperature sampling might write 0. The next step receives 0 with **Sampled bit**, 0.73 with **Predicted probability** or 1 with **Predicted bit**. The probability is taken before temperature. Feedback noise applies last. Set both noise sliders to zero and turn off noise shuffling to isolate the effect.
 
 Training always scores against the true targets. With predicted feedback, each Transformer makes a sequential pass to collect the inputs, then replays them for the gradient update. Feedback values are held constant during that update. This costs extra training time. Forward-Forward already predicts sequentially.
 
