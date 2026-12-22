@@ -420,7 +420,14 @@ const shown=text=>sampleParts(text).map(part=>part.symbol??part).join("");
 const spaced="  To be  or not "+" ".repeat(28);
 assert.deepEqual([...sampleParts(spaced)],[spaced]);
 assert.equal(shown("a \t b"),"a ⇥ b");
-assert.equal(shown("a\tb\r\nc\nd\re"),"a⇥b␍↵\nc↵\nd␍\ne");
+assert.equal(shown("a\tb\r\nc\nd\re"),"a⇥b↵c↵d↵e");
+assert.equal(shown("\n\n\r\n"),"↵↵↵");
+for(const ending of ["\n","\r","\r\n","\u0085","\u2028","\u2029"]){
+  const parts=sampleParts(ending);
+  assert.equal(parts.length,1);
+  assert.equal(parts[0].newline,true);
+  assert.equal(parts[0].symbol,"↵");
+}
 assert.equal(shown("É好👩‍💻❤️e\u0301<em>"),"É好👩‍💻❤️e\u0301<em>");
 assert.equal(shown(""),"");
 for(const ch of ["\0","\x7f","\x85","\u00a0","\u200b","\u202e","\u2800","\ufeff","\ufffd"]){
