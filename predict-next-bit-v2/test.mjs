@@ -413,3 +413,17 @@ assert.equal(historyChange("Bit accuracy",.8,.7).text,"−10.00 pp");
 assert.equal(historyChange("Model retries",2,3).label,"");
 assert.equal(historyChange("Bit accuracy",null,.7),null);
 console.log("Passed long-run history, weighted smoothing, training text changes and improvement directions.");
+
+// Live and manual samples share the same rendering path.
+const sampleParts=runInNewContext(html.slice(html.indexOf("const graphemes="),html.indexOf("function receive(job,data)"))+"\nsampleParts");
+const shown=text=>sampleParts(text).map(part=>part.symbol??part).join("");
+assert.equal(shown("aba$"+" ".repeat(28)),"aba$"+"·".repeat(28));
+assert.equal(shown("a\tb\r\nc\nd\re"),"a⇥b␍↵\nc↵\nd␍\ne");
+assert.equal(shown("É好👩‍💻❤️e\u0301<em>"),"É好👩‍💻❤️e\u0301<em>");
+assert.equal(shown(""),"");
+for(const ch of ["\0","\x7f","\x85","\u00a0","\u200b","\u202e","\u2800","\ufeff","\ufffd"]){
+  const [part]=sampleParts(ch);
+  assert.ok(part.symbol);
+  assert.ok(part.title.includes("U+"+ch.codePointAt(0).toString(16).toUpperCase().padStart(4,"0")));
+}
+console.log("Passed generated whitespace, control characters, UTF-8 markers and visible Unicode.");
