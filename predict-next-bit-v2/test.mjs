@@ -235,7 +235,13 @@ for (const arch of [0,1,2]) {
 assert.ok(weights[2]<weights[1]);
 // Let the actual page worker run one batch per click. Compare against
 // direct WASM calls with the same seed, two chunk sizes and two rates.
+const layoutCode=html.slice(html.indexOf("const extras="),html.indexOf("const url="))+
+  html.slice(html.indexOf("function predictionPlan()"),html.indexOf("const formatBytes="));
+const {planFromFlags,workerConfig}=runInNewContext(layoutCode+";({planFromFlags,workerConfig})");
 const workerCode=html.split('<script id="worker" type="text/plain">')[1].split('</script>')[0];
+const codec=html.split('<script id="shared-code">')[1].split('</script>')[0];
+const {encodeWeights,decodeWeights}=runInNewContext(codec+";({encodeWeights,decodeWeights})",{TextEncoder,TextDecoder});
+const snapshots=[];
 for(const id of [0,1,2]){
   let now=0;
   const messages=[];
@@ -247,7 +253,7 @@ for(const id of [0,1,2]){
   };
   runInNewContext(workerCode,worker);
   const send=data=>worker.onmessage({data});
-  const config={id,width:16,depth:2,bytes:4,seed:42,flags:0,shuffle:true,random:0,
+  const config={id,width:16,depth:2,bytes:4,seed:42,flags:0,shuffle:true,random:0,randomPadding:false,
     threshold:2.5,memory:0.3,heads:2,decay:0.01,rate:0.003,aux:0,boundCount:0,split:false};
   const sample={trainNoise:0.05,cycleNoise:false,live:false};
   const tuning={bytes:8,random:0,threshold:2.2,memory:0.5,decay:0.02,rate:0.0007};
@@ -274,7 +280,72 @@ for(const id of [0,1,2]){
   send({type:"pause"});
   assert.equal(wasm.train(batch,0.0007,0.05),1);
   assert.deepEqual(messages.filter(m=>m.type==="stats").at(-1).totals,read(5));
+  send({type:"save"});
+  const saved=messages.at(-1);
+  assert.equal(saved.type,"weights");
+  assert.equal(saved.config.bytes,8);
+  assert.equal(saved.config.rate,tuning.rate);
+  assert.equal(wasm.save_weights(),saved.weights.length/4);
+  assert.deepEqual(saved.weights,new Uint8Array(wasm.memory.buffer,wasm.report(),saved.weights.length));
+  snapshots.push(saved);
 }
+// Round-trip all three workers in one file. Failures must leave every weight intact.
+{
+  const file=encodeWeights(snapshots);
+  const loaded=decodeWeights(file.buffer);
+  assert.equal(loaded.length,3);
+  assert.throws(()=>decodeWeights(file.slice(0,-1).buffer));
+  const corrupt=file.slice();
+  corrupt[corrupt.length-1]^=1;
+  assert.throws(()=>decodeWeights(corrupt.buffer));
+  assert.throws(()=>decodeWeights(encodeWeights([snapshots[0],snapshots[0]]).buffer));
+  assert.throws(()=>decodeWeights(encodeWeights([{...snapshots[0],config:{...snapshots[0].config,width:99}}]).buffer));
+  for(const {config,weights} of loaded){
+    const messages=[];
+    const worker={onmessage:null,postMessage:data=>messages.push(structuredClone(data))};
+    runInNewContext(workerCode,worker);
+    const plan=planFromFlags(config.flags,config.randomPadding);
+    worker.onmessage({data:{type:"init",config:workerConfig(config,plan),weights,corpus:book,module}});
+    assert.equal(messages.at(-1).type,"loaded");
+    worker.onmessage({data:{type:"save"}});
+    assert.deepEqual(messages.at(-1).weights,snapshots[config.id].weights);
+    write(book);
+    const count=init(config.id,16,2,8,42,0,true,0);
+    const before=()=>{assert.equal(wasm.save_weights(),count);return read(count)};
+    const initial=before();
+    write(weights.slice(4));
+    assert.equal(wasm.load_weights(),0);
+    const invalid=weights.slice();
+    new DataView(invalid.buffer).setFloat32(invalid.length-4,NaN,true);
+    write(invalid);
+    assert.equal(wasm.load_weights(),0);
+    assert.deepEqual(before(),initial);
+  }
+}
+for(const arch of [0,1,2]){
+  for(const flags of [0,allBits,floats|allSplit]){
+    const fresh=()=>{write(book);return init(arch,16,2,4,42,flags,true,0.1)};
+    const count=fresh();
+    assert.ok(count>0);
+    assert.ok(wasm.train(24,0.003,0.05));
+    assert.equal(wasm.save_weights(),count);
+    const saved=new Uint8Array(wasm.memory.buffer,wasm.report(),count*4).slice();
+    const generate=()=>{
+      write(Buffer.from("I was "));
+      const ptr=wasm.sample(32,0.8,43,0);
+      return new Uint8Array(wasm.memory.buffer,ptr,32).slice();
+    };
+    const generated=generate();
+    fresh();
+    write(saved);
+    assert.equal(wasm.load_weights(),1);
+    assert.deepEqual(generate(),generated);
+    assert.ok(wasm.train(1,0.003,0));
+    assert.equal(wasm.save_weights(),count);
+    assert.notDeepEqual(new Uint8Array(wasm.memory.buffer,wasm.report(),count*4),saved);
+  }
+}
+console.log("Passed weight files, invalid input, identical samples and resumed training for all models.");
 // Live feedback controls reach the worker independently of temperature and noise.
 for (const id of [0,1,2]) {
   const flags=floats|0x81; // T1 and Retry
@@ -336,8 +407,6 @@ for(const arch of [0,1,2]){
 }
 console.log("Random padding kept the same 1–7 low bits per chunk across all models.");
 // Group related rows without changing the order of the WASM report.
-const layoutCode=html.slice(html.indexOf("const extras="),html.indexOf("const url="))+
-  html.slice(html.indexOf("function predictionPlan()"),html.indexOf("const formatBytes="));
 for(const mode of ["bits","split"]){
   const fields={predictionMode:{value:mode},branch0:{value:"Bits 0–3"},branch1:{value:"Bits 0–1"},branch2:{value:"Bits 4–5"}};
   const enabled=["opt4","opt5","opt6","opt19"];

@@ -155,11 +155,21 @@ For example, after Retry the model might predict 0.73 and temperature sampling m
 
 Training always scores against the true targets. With predicted feedback, each Transformer makes a sequential pass to collect the inputs, then replays them for the gradient update. Feedback values are held constant during that update. This costs extra training time. Forward-Forward already predicts sequentially.
 
+## Save and load weights
+
+**Save weights** downloads a single `.pnb` file for all active models. You can save while training or paused. Each model finishes its current batch before saving. The file includes the model settings in effect at that point, including the seed, prediction mode, extra predictions and shuffle settings. Edits made while paused take effect on **Resume**.
+
+Choose **Load weights** or drop a `.pnb` file on the page before training or while paused. The page checks the file and initializes all saved models before asking to replace a paused run. Loading restores the models paused. Click **Generate** to sample immediately or **Resume** to train from those weights. The optimizer, random sequences, counters and history start fresh.
+
+The page keeps your current training text, prompt, feedback, noise and sampling controls. To reproduce a sample, use the same text, prompt and generation settings. **Live samples** uses the model seed. The file contains no training text or prompt.
+
+The binary format starts with `PNB2`, a little-endian 32-bit header length and a 32-bit FNV-1a checksum of the remaining bytes. A UTF-8 JSON header contains the format version and each model's settings and byte count. The weights follow in parameter visit order as little-endian 32-bit floats.
+
 ## Saved settings
 
 The page automatically saves your architecture choices, model settings, expanded panels, extra predictions, noise levels, prompt and generation controls in this browser’s local storage. Return to the same address in the same browser profile to restore them. On localhost and the hosted site, the page also remembers your choice of Frankenstein or Shakespeare.
 
-Reloading starts a fresh session with training stopped. Learned weights, training progress, generated samples and uploaded files stay in memory only. If you used your own files, select them again after reloading. **Reset** keeps your saved preferences.
+Reloading starts a fresh session with training stopped. Use **Save weights** before reloading to keep a copy. Training progress, generated samples and uploaded files stay in memory only. If you used your own files, select them again after reloading. **Reset** keeps your saved preferences.
 
 ## Switch training text
 

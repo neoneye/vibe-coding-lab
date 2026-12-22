@@ -134,6 +134,43 @@ pub extern "C" fn report() -> *const f32 {
     STATE.with_borrow(|s| s.report.as_ptr())
 }
 
+/// Store parameters in the same visit order used by the optimizer.
+#[no_mangle]
+pub extern "C" fn save_weights() -> usize {
+    STATE.with_borrow_mut(|s| {
+        let Some(net) = &mut s.session else { return 0 };
+        s.report.clear();
+        net.model
+            .params()
+            .visit(&mut |p| s.report.extend_from_slice(&p.w));
+        s.report.len()
+    })
+}
+
+/// Load into a newly initialized session. Validate the entire input before writing.
+#[no_mangle]
+pub extern "C" fn load_weights() -> bool {
+    STATE.with_borrow_mut(|s| {
+        let Some(net) = &mut s.session else {
+            return false;
+        };
+        if s.input.len() != net.params * 4 {
+            return false;
+        }
+        let (words, _) = s.input.as_chunks::<4>();
+        let mut values = words.iter().copied().map(f32::from_le_bytes);
+        if !values.clone().all(f32::is_finite) {
+            return false;
+        }
+        net.model.params().visit(&mut |p| {
+            for w in &mut p.w {
+                *w = values.next().unwrap();
+            }
+        });
+        true
+    })
+}
+
 fn bit_feedback(mode: u32) -> BitFeedback {
     match mode {
         1 => BitFeedback::Probability,
