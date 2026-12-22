@@ -417,7 +417,9 @@ console.log("Passed long-run history, weighted smoothing, training text changes 
 // Live and manual samples share the same rendering path.
 const sampleParts=runInNewContext(html.slice(html.indexOf("const graphemes="),html.indexOf("function receive(job,data)"))+"\nsampleParts");
 const shown=text=>sampleParts(text).map(part=>part.symbol??part).join("");
-assert.equal(shown("aba$"+" ".repeat(28)),"aba$"+"·".repeat(28));
+const spaced="  To be  or not "+" ".repeat(28);
+assert.deepEqual([...sampleParts(spaced)],[spaced]);
+assert.equal(shown("a \t b"),"a ⇥ b");
 assert.equal(shown("a\tb\r\nc\nd\re"),"a⇥b␍↵\nc↵\nd␍\ne");
 assert.equal(shown("É好👩‍💻❤️e\u0301<em>"),"É好👩‍💻❤️e\u0301<em>");
 assert.equal(shown(""),"");

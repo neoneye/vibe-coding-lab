@@ -25,7 +25,7 @@ You can also open [index.html](index.html) directly in a modern browser. It incl
 3. Watch **Generated text**. Live samples reuse a fixed sampling seed so you can see the effect of training. **Generate** changes that seed. At temperature zero the highest scoring byte wins with **Use training alphabet** enabled. Turn that option off to choose the more likely bit at each step.
 4. Click **Pause**, expand a model under **Model settings** and adjust the learning rate. **Resume** applies edits on the next training update. **Reset** discards learned weights and unlocks all settings.
 
-Red symbols in **Generated text** reveal spaces (`·`), tabs (`⇥`), carriage returns (`␍`), line feeds (`↵`) and other invisible characters. Hover over a symbol to see its Unicode code point. A red `�` can also indicate invalid UTF-8. These markers appear only in the displayed continuation. The model still receives the original bytes.
+Regular spaces appear normally in **Generated text**. Red symbols reveal tabs (`⇥`), carriage returns (`␍`), line feeds (`↵`) and other invisible characters. Hover over a symbol to see its Unicode code point. A red `�` can also indicate invalid UTF-8. These markers appear only in the displayed continuation. The model still receives the original bytes.
 
 Bit accuracy and loss cover the most recent training interval. Loss is measured in nats per directly predicted bit. Lower mean absolute error (MAE) means more accurate count predictions. These are training metrics. A high bit accuracy can still produce garbled text.
 
