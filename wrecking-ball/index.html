@@ -18,7 +18,7 @@
 <meta property="og:title" content="Wrecking Ball">
 <meta property="og:url" content="https://neoneye.github.io/vibe-coding-lab/wrecking-ball/">
 <meta property="og:description" content="Swing a crane-hung wrecking ball into a castle, a pyramid, a Trojan horse or an apartment block, built block by block with mortar that cracks under impact.">
-<meta property="og:image" content="https://neoneye.github.io/vibe-coding-lab/wrecking-ball/screenshot1.jpg?v=69a034a4">
+<meta property="og:image" content="https://neoneye.github.io/vibe-coding-lab/wrecking-ball/screenshot1.jpg?v=52918f26">
 <meta property="og:image:width" content="1600">
 <meta property="og:image:height" content="1000">
 <meta property="og:image:alt" content="Screenshot of Wrecking Ball">
@@ -125,13 +125,20 @@
 <div id="panel">
   <div class="card">
     <h1>Wrecking Ball</h1>
-    <p class="sub">Grab the ball, pull it back, let go. Drive the crane with the keys: it climbs over a few stones, but not through a wall, and it can tip over. Masonry cracks under the impact and whatever loses its footing comes down.</p>
+    <p class="sub">Grab the ball, pull it back, let go. Drive the crane with the keys. Masonry cracks under the impact and whatever loses its footing comes down.</p>
   </div>
   <div class="card" id="cardTarget">
     <h2>Target <span class="chev">&#9662;</span></h2>
     <div class="body">
       <div class="grid2" id="assetButtons"></div>
       <div class="row"><button id="btnReset">Reset</button><button id="btnShove">Shove (space)</button></div>
+    </div>
+  </div>
+  <div class="card" id="cardKind">
+    <h2>Crane type <span class="chev">&#9662;</span></h2>
+    <div class="body">
+      <div class="grid2" id="kindButtons"></div>
+      <p class="sub" id="kindInfo" style="margin-top:8px"></p>
     </div>
   </div>
   <div class="card" id="cardNet">
@@ -161,13 +168,15 @@
       </div>
       <label>Slew <span class="val" id="vSlew"></span></label><input type="range" id="sSlew" min="-180" max="180" step="1" value="0">
       <label>Boom angle <span class="val" id="vLuff"></span></label><input type="range" id="sLuff" min="15" max="80" step="1" value="40">
-      <div class="readout"><span class="k">Hook height</span><span class="v" id="vHook"></span>
-        <span class="k">Out of level</span><span class="v" id="vTilt"></span>
+      <div class="readout"><span class="k">Hook height</span><span class="v" id="vHook"></span></div>
+      <div id="crawlerOnly">
+      <div class="readout"><span class="k">Out of level</span><span class="v" id="vTilt"></span>
         <span class="k">Load moment</span><span class="v" id="vLoad"></span></div>
       <div class="bar"><i id="barLoad"></i></div>
       <p class="sub">At 100 % the ball pulls hard enough to lift the tracks. A heavy ball, a low boom and a wide swing all add to it.</p>
       <div class="row"><button id="btnUp">Set the crane upright (R)</button></div>
       <p class="note">The masses are round figures for a crane of about 50 t. The tracks are stiff, grip and slip on whatever they touch, and climb a stone or two. The boom and the chain never break.</p>
+      </div>
     </div>
   </div>
   <div class="card" id="cardWorld">
@@ -878,9 +887,17 @@ const Wreck = (() => {
   // touches, limited by how hard that contact was pressed in the last step, with the opposite push on the stone.
   const SPEED = { drive: 2.6, turn: 2.0, accel: 3, slew: 0.6, luff: 0.35, hoist: 2.5 };
   const STEEP = Math.sin(24 * Math.PI / 180);
-  class Rig {
+  // Where a machine is: a body in the world, with the upperworks turned by slew and luff.
+  class Placed {
+    get q() { const r = this.body.rotation(); return [r.x, r.y, r.z, r.w]; }
+    toWorld(p) { const t = this.body.translation(), v = rotate(this.q, p); return [t.x + v[0], t.y + v[1], t.z + v[2]]; }
+    get heading() { const f = rotate(this.q, [0, 0, 1]); return Math.atan2(f[0], f[2]); }
+    get tilt() { return Math.acos(Math.max(-1, Math.min(1, rotate(this.q, [0, 1, 0])[1]))); }
+  }
+  class Rig extends Placed {
     // solid(handle): is this collider something the boom and the house cannot be swung through?
     constructor(R, world, { groups = 0xffffffff, boomGroups = 0xffffffff, solid = () => false } = {}) {
+      super();
       Object.assign(this, { R, world, solid, slew: 0, luff: 40 * Math.PI / 180, belt: [0, 0], phase: [0, 0], ext: null, post: null, boomStop: null, blocked: null, touching: new Set(), feet: 0 });
       this.body = world.createRigidBody(R.RigidBodyDesc.dynamic().setCanSleep(false).setCcdEnabled(true).setLinearDamping(0.02).setAngularDamping(0.05));
       this.cols = {};
@@ -916,11 +933,10 @@ const Wreck = (() => {
       this.body.setLinvel({ x: 0, y: 0, z: 0 }, true); this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
       this.belt = [0, 0]; this.post = null; this.ext = null; this.boomStop = null;
     }
-    get q() { const r = this.body.rotation(); return [r.x, r.y, r.z, r.w]; }
-    toWorld(p) { const t = this.body.translation(), v = rotate(this.q, p); return [t.x + v[0], t.y + v[1], t.z + v[2]]; }
     tip() { return this.toWorld(crane.tip(this.slew, this.luff)); }
-    get heading() { const f = rotate(this.q, [0, 0, 1]); return Math.atan2(f[0], f[2]); }
-    get tilt() { return Math.acos(Math.max(-1, Math.min(1, rotate(this.q, [0, 1, 0])[1]))); }
+    // what the chain hangs on: a body and a place on it
+    get hanger() { return { body: this.body, at: crane.tip(this.slew, this.luff) }; }
+    remove() { this.world.removeRigidBody(this.body); }
     // How fast the machine came down on a point of the world going into the last step. Turning on the tracks is left
     // out: it sweeps the end of the boom round at several metres a second, but that is not a fall.
     speedAt(p) {
@@ -1087,7 +1103,45 @@ const Wreck = (() => {
     apartment: { label: 'Brick apartment', build: buildApartment },
   };
 
-  return { MATERIALS, Q_ID, qYaw, qRoll, qPitch, qMul, rotate, axes, aabb, obbOverlap, volume, wallCourses, place, ring, Structure, assets, BOND_EPS, view, crane, Rig, SPEED };
+  // The toy crane: a crane without weight or substance. It has a place in the world but no colliders, so nothing stops it
+  // and nothing tips it. The chain hangs on a hook that is moved after the boom tip with a little lag.
+  const toy = {
+    BOOM: 20, MAST: 3.5, FOOT: 0.8,      // boom length, height of the boom foot and how far it is ahead of the slew axis
+    SPEED: { drive: 3.5, turn: 0.5, slew: 0.6, luff: 0.35, hoist: 2.5 },   // m/s, and radians a second
+    LAG: 0.12,                           // the part of the way to the boom tip the hook covers in a step
+    tip(slew, luff) {
+      const h = toy.BOOM * Math.cos(luff) + toy.FOOT;
+      return [Math.sin(slew) * h, toy.MAST + toy.BOOM * Math.sin(luff), Math.cos(slew) * h];
+    },
+  };
+  class ToyRig extends Placed {
+    constructor(R, world) {
+      super();
+      Object.assign(this, { world, slew: 0, luff: 40 * Math.PI / 180, phase: [0, 0], boomStop: null, blocked: null, handles: new Set(), touching: new Set(), stands: true });
+      this.body = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased());
+      this.hook = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased());
+    }
+    pose() { const t = this.tip(); this.hook.setTranslation({ x: t[0], y: t[1], z: t[2] }, true); }
+    place(x, y, z, heading) {
+      const q = qYaw(heading);
+      this.body.setTranslation({ x, y: 0, z }, true); this.body.setRotation({ x: q[0], y: q[1], z: q[2], w: q[3] }, true);
+    }
+    tip() { return this.toWorld(toy.tip(this.slew, this.luff)); }
+    get hanger() { return { body: this.hook, at: [0, 0, 0] }; }
+    drive(fwd, turn, dt) {
+      if (!fwd && !turn) return;
+      const h = this.heading, t = this.body.translation(), d = fwd * toy.SPEED.drive * dt;
+      this.place(t.x + Math.sin(h) * d, 0, t.z + Math.cos(h) * d, h + turn * toy.SPEED.turn * dt);
+    }
+    // Before a world step: the hook goes after the boom tip. Returns where it will be.
+    trail() {
+      const a = this.hook.translation(), b = this.tip(), k = toy.LAG, p = [a.x + (b[0] - a.x) * k, a.y + (b[1] - a.y) * k, a.z + (b[2] - a.z) * k];
+      this.hook.setNextKinematicTranslation({ x: p[0], y: p[1], z: p[2] });
+      return p;
+    }
+    remove() { this.world.removeRigidBody(this.hook); this.world.removeRigidBody(this.body); }
+  }
+  return { MATERIALS, Q_ID, qYaw, qRoll, qPitch, qMul, rotate, axes, aabb, obbOverlap, volume, wallCourses, place, ring, Structure, assets, BOND_EPS, view, crane, Rig, SPEED, toy, ToyRig };
 })();
 
 // ============================================================================
@@ -1242,6 +1296,23 @@ const WreckTests = {
       T.near(V.pan(0, 0), 0, 1e-12, 'source at the camera is centred');
     }
 
+    // ---- toy crane
+    {
+      const Y = W.toy, D = Math.PI / 180, near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-5);
+      T.ok(near(Y.tip(0, 0), [0, Y.MAST, Y.BOOM + Y.FOOT]), 'toy: a level boom points forward');
+      T.ok(near(Y.tip(Math.PI / 2, 0), [Y.BOOM + Y.FOOT, Y.MAST, 0]), 'toy: slewing left turns it to +x');
+      T.ok(Math.abs(Y.tip(1, 30 * D)[1] - Y.MAST - Y.BOOM / 2) < 1e-9, 'toy: raised 30 degrees the tip is half a boom up');
+      const body = () => ({ t: { x: 0, y: 0, z: 0 }, r: { x: 0, y: 0, z: 0, w: 1 }, translation() { return this.t; }, rotation() { return this.r; }, setTranslation(t) { this.t = t; }, setRotation(q) { this.r = q; }, setNextKinematicTranslation(t) { this.t = t; } });
+      const rig = new W.ToyRig({ RigidBodyDesc: { kinematicPositionBased: () => 0 } }, { createRigidBody: body });
+      rig.place(5, 0, 7, Math.PI / 2); rig.pose();
+      for (let i = 0; i < 60; i++) rig.drive(1, 0, 1 / 60);
+      T.ok(near([rig.body.t.x, rig.body.t.y, rig.body.t.z], [5 + Y.SPEED.drive, 0, 7]), 'toy: drives the way it faces');
+      const gap = () => { const h = rig.hook.t, t = rig.tip(); return Math.hypot(h.x - t[0], h.y - t[1], h.z - t[2]); };
+      T.ok(Math.abs(gap() - Y.SPEED.drive) < 1e-5, 'toy: the hook has stayed behind');
+      for (let i = 0; i < 120; i++) rig.trail();
+      T.ok(gap() < 1e-3, 'toy: and catches up with the boom tip');
+      T.ok(rig.tilt < 1e-6 && rig.handles.size === 0, 'toy: level, and nothing to bump into');
+    }
     // ---- crane
     {
       const C = W.crane, D = Math.PI / 180, B = C.belt;
@@ -1392,7 +1463,7 @@ const W = Wreck;
 const state = {
   asset: 'castle',
   mass: 3, radius: 0.9,
-  mortar: 1, slowmo: 1, shadows: true, follow: false, view: 'orbit',
+  mortar: 1, slowmo: 1, shadows: true, follow: false, view: 'orbit', crane: 'toy',
 };
 const keys = new Set();
 let world = null, eventQueue = null, structure = null, asset = null;
@@ -1414,6 +1485,14 @@ const tmpM = new THREE.Matrix4(), tmpP = new THREE.Vector3(), tmpQ = new THREE.Q
 // -------------------------------------------------------------------- crane
 // A machine is one crane with its chain and ball. There is always the first one; the second joins in a
 // two-player network game and is steered from the other computer.
+// The kinds of crane to choose from. A machine keeps its place, its chain and its ball when the kind changes.
+const CRANES = {
+  toy: { label: 'Toy', Rig: W.ToyRig, look: buildToy, luff: [15 * DEG, 80 * DEG],
+    info: 'Made of boxes and lines. It weighs nothing, glides straight through walls and cannot tip over. Only its ball is solid.' },
+  crawler: { label: 'Crawler, 50 t', Rig: W.Rig, look: buildCrawler, luff: [W.crane.GEO.luffMin, W.crane.GEO.luffMax],
+    info: 'A heavy machine on tracks. It climbs over a few stones but not through a wall, and it tips over when the ball pulls too hard.' },
+};
+const KINDS = Object.keys(CRANES);
 const GEO = W.crane.GEO, BELT = W.crane.belt;
 // Collects shapes per material and joins them into one mesh each, so a machine of a few hundred parts is a handful
 // of draw calls.
@@ -1474,20 +1553,87 @@ const lettering = (text, colour) => (g, w, h) => {
   g.fillStyle = colour; g.font = '900 ' + Math.round(h * 0.86) + 'px "Arial Black", Impact, sans-serif';
   g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, w / 2, h * 0.54, w * 0.98);
 };
-function buildMachine(paint, paintDark, index) {
-  const m = {
-    index,
-    crane: { slew: 0, luff: 40 * DEG },        // where the upperworks are
-    want: {},                                    // where the sliders ask them to go
-    rate: { slew: 0, luff: 0 },
-    cable: 12, rig: null, load: 0, over: false, overFor: 0, warn: null, warnFor: 0,
-    group: new THREE.Group(), slewGroup: new THREE.Group(), boomGroup: new THREE.Group(),
-    cabMesh: new THREE.Group(), cabFrame: new THREE.Group(), hookMesh: null, chainMesh: null, ballMesh: null,
-    hookPos: new THREE.Vector3(), ballBody: null, ballCol: null, rope: null, ghost: false,
-    grabbed: false, grabPlaneY: 0, grabTarget: new THREE.Vector3(),
-    ctl: { fwd: 0, turn: 0, slew: 0, luff: 0, hoist: 0 },   // what its operator is holding down
-    prevVel: { x: 0, y: 0, z: 0 }, prevPos: { x: 0, y: 0, z: 0 }, broke: false, bumpAt: -10, printed: [0, 0],
-  };
+// How a kind of crane looks: the parts that are drawn, and where the operator's eyes are (in the frame of slewGroup).
+const newLook = () => ({ group: new THREE.Group(), slewGroup: new THREE.Group(), boomGroup: new THREE.Group(), cabMesh: new THREE.Group(), cabFrame: new THREE.Group(), hookMesh: null, eye: null });
+const TOY_PAINT = [[0xd9a21b, 0xf0b62a], [0xb8402f, 0xe26a4f]], CRAWLER_PAINT = [[0xe0a21a, 0xb07a10], [0xb8402f, 0x8a2b1f]];
+function buildToy(index) {
+  const m = newLook(), [paint, linePaint] = TOY_PAINT[index];
+  const steel = new THREE.MeshStandardMaterial({ color: paint, roughness: 0.6, metalness: 0.3 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.8 });
+  for (const sx of [-1.4, 1.4]) {
+    const t = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.2, 7), dark);
+    t.position.set(sx, 0.6, 0); t.castShadow = true; t.receiveShadow = true;
+    m.group.add(t);
+  }
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(4, 0.6, 5), steel);
+  deck.position.y = 1.5; deck.castShadow = true;
+  m.group.add(deck);
+  m.slewGroup.position.y = 1.8;
+  const house = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.8, 4.5), steel);
+  house.position.set(0, 0.9, -1.2); house.castShadow = true;
+  m.slewGroup.add(house);
+  m.cabMesh = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.5, 1.6), new THREE.MeshStandardMaterial({ color: 0x3a5f7a, roughness: 0.3, metalness: 0.4 }));
+  m.cabMesh.position.set(1.0, 2.5, 1.2); m.cabMesh.castShadow = true;
+  m.slewGroup.add(m.cabMesh);
+  // operator's cab seen from inside: pillars, roof rim, sill, dashboard, levers
+  m.cabFrame.position.copy(m.cabMesh.position);
+  m.cabFrame.visible = false;
+  m.eye = new THREE.Vector3(1.05, 2.55, 0.7);   // seated at the back of the cab
+  {
+    const bar = (sx, sy, sz, x, y, z, mat = dark) => {
+      const part = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+      part.position.set(x, y, z); part.castShadow = true; part.receiveShadow = true; m.cabFrame.add(part);
+      return part;
+    };
+    const hx = 0.66, hz = 0.76, hy = 0.75;                     // half extents of the cab
+    for (const x of [-hx, hx]) for (const z of [-hz, hz]) bar(0.07, 1.5, 0.07, x, 0, z);
+    for (const y of [hy, -0.2]) {                              // roof rim and window sill
+      bar(1.4, 0.06, 0.06, 0, y, -hz); bar(1.4, 0.06, 0.06, 0, y, hz);
+      bar(0.06, 0.06, 1.6, -hx, y, 0); bar(0.06, 0.06, 1.6, hx, y, 0);
+    }
+    bar(0.06, 0.06, 1.6, 0, hy, 0);                            // roof crossbar
+    bar(1.4, 0.04, 1.6, 0, -hy, 0);                            // floor
+    bar(1.2, 0.35, 0.3, 0, -0.35, hz - 0.18, steel);           // dashboard
+    const lever = new THREE.CylinderGeometry(0.02, 0.02, 0.35, 8), knob = new THREE.SphereGeometry(0.045, 10, 8);
+    for (const x of [-0.32, 0.32]) {
+      const g = new THREE.Group();
+      g.position.set(x, -0.45, 0.15); g.rotation.x = 0.35;
+      const st = new THREE.Mesh(lever, dark); st.position.y = 0.17; g.add(st);
+      const k = new THREE.Mesh(knob, steel); k.position.y = 0.36; g.add(k);
+      m.cabFrame.add(g);
+    }
+  }
+  m.slewGroup.add(m.cabFrame);
+  const weight = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.6, 1.8), dark);
+  weight.position.set(0, 0.9, -4.2); weight.castShadow = true;
+  m.slewGroup.add(weight);
+  m.boomGroup.position.set(0, W.toy.MAST - 1.8, W.toy.FOOT);
+  m.slewGroup.add(m.boomGroup);
+  m.group.add(m.slewGroup);
+  // lattice boom along local +Z
+  const L = W.toy.BOOM, pts = [];
+  const seg = 2.0, w0 = 0.7, w1 = 0.35;
+  const cornersAt = (z) => { const w = w0 + (w1 - w0) * (z / L); return [[-w, -w, z], [w, -w, z], [w, w, z], [-w, w, z]]; };
+  let prev = cornersAt(0);
+  for (let z = seg; z <= L + 1e-6; z += seg) {
+    const cur = cornersAt(Math.min(z, L));
+    for (let i = 0; i < 4; i++) {
+      pts.push(...prev[i], ...cur[i]);                      // chord
+      pts.push(...prev[i], ...cur[(i + 1) % 4]);            // diagonal brace
+      pts.push(...cur[i], ...cur[(i + 1) % 4]);             // ring
+    }
+    prev = cur;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  m.boomGroup.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: linePaint })));
+  const tipBox = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.9), steel);
+  tipBox.position.z = L; m.boomGroup.add(tipBox);
+  m.hookMesh = new THREE.Mesh(new THREE.SphereGeometry(0.35, 12, 8), dark);
+  return m;
+}
+function buildCrawler(index) {
+  const m = newLook(), [paint, paintDark] = CRAWLER_PAINT[index];
   const std = (color, roughness, metalness, extra) => new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
   const mats = m.mats = {
     paint: std(paint, 0.45, 0.15), shade: std(paintDark, 0.55, 0.15), dark: std(0x3b3f45, 0.75, 0.05), black: std(0x121315, 0.9, 0.1),
@@ -1680,11 +1826,25 @@ function buildMachine(paint, paintDark, index) {
   m.spreader = kit().roll('dark', 0.08, 1.1, 0, 0, 0, 10).build(new THREE.Group());
   m.slewGroup.add(m.spreader);
   m.group.add(m.slewGroup);
-  scene.add(m.group);
-
   m.hookMesh = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.06, 10, 20), mats.steel);
   m.hookMesh.castShadow = true;
-  scene.add(m.hookMesh);
+  m.eye = new THREE.Vector3(...W.crane.PARTS.cab.at).add(new THREE.Vector3(0, 0.33, -0.4));   // seated at the back of the cab
+  return m;
+}
+function buildMachine(index) {
+  const m = {
+    index, kind: null, looks: {}, shown: true,
+    crane: { slew: 0, luff: 40 * DEG },        // where the upperworks are
+    want: {},                                    // where the sliders ask them to go
+    rate: { slew: 0, luff: 0 },
+    cable: 12, rig: null, load: 0, over: false, overFor: 0, warn: null, warnFor: 0,
+    chainMesh: null, ballMesh: null,
+    hookPos: new THREE.Vector3(), ballBody: null, ballCol: null, rope: null, ghost: false,
+    grabbed: false, grabPlaneY: 0, grabTarget: new THREE.Vector3(),
+    ctl: { fwd: 0, turn: 0, slew: 0, luff: 0, hoist: 0 },   // what its operator is holding down
+    prevVel: { x: 0, y: 0, z: 0 }, prevPos: { x: 0, y: 0, z: 0 }, broke: false, bumpAt: -10, printed: [0, 0],
+  };
+  wear(m, 'toy');
   // chain: oval torus links laid along the cable, alternating 90 degrees
   const linkGeo = new THREE.TorusGeometry(0.15, 0.045, 8, 14);
   linkGeo.scale(1.55, 1, 1);
@@ -1698,11 +1858,18 @@ function buildMachine(paint, paintDark, index) {
   scene.add(m.ballMesh);
   return m;
 }
-const machines = [buildMachine(0xe0a21a, 0xb07a10, 0), buildMachine(0xb8402f, 0x8a2b1f, 1)];
+// Give a machine the look of a kind of crane; each look is built the first time it is needed.
+function wear(m, kind) {
+  if (!m.looks[kind]) { const k = m.looks[kind] = CRANES[kind].look(m.index); scene.add(k.group, k.hookMesh); }
+  m.kind = kind;
+  Object.assign(m, m.looks[kind]);
+  for (const k in m.looks) m.looks[k].group.visible = m.looks[k].hookMesh.visible = m.shown && k === kind;
+}
+const machines = [buildMachine(0), buildMachine(1)];
 let my = machines[0];     // the machine this computer steers
 let twoUp = false;        // true while the second machine is in play
 const inPlay = () => twoUp ? machines : machines.slice(0, 1);
-function showMachine(m, on) { for (const o of [m.group, m.hookMesh, m.chainMesh, m.ballMesh]) o.visible = on; }
+function showMachine(m, on) { m.shown = on; for (const o of [m.group, m.hookMesh, m.chainMesh, m.ballMesh]) o.visible = on; }
 showMachine(machines[1], false);
 
 // Prints the tracks leave in the grass: a ring of flat strips, the oldest overwritten first.
@@ -1714,6 +1881,7 @@ let printAt = 0;
 function clearPrints() { prints.count = 0; printAt = 0; for (const m of machines) m.printed = [null, null]; }
 function layPrints(m) {
   const { rig } = m;
+  if (m.kind !== 'crawler') return;
   if (rig.tilt > 0.05 || rig.body.translation().y > 0.06) return;
   const q = rig.q;
   for (let i = 0; i < 2; i++) {
@@ -1747,6 +1915,7 @@ function updateCraneVisual() {
     m.slewGroup.rotation.y = c.slew;
     m.boomGroup.rotation.x = -c.luff;
     m.hookMesh.position.copy(m.hookPos); m.hookMesh.rotation.y = rig.heading + c.slew;
+    if (m.kind !== 'crawler') continue;
     for (let i = 0; i < 2; i++) {
       const s0 = -rig.phase[i], x = (i ? -1 : 1) * GEO.gauge;
       for (let k = 0; k < BELT.links; k++) {
@@ -1783,7 +1952,6 @@ const HINTS = TOUCH ? {
   cab: 'operator&rsquo;s seat &middot; drag to look around &middot; double-click to recentre<br>wheel to zoom &middot; drag the ball to pull it back &middot; C changes view',
   ball: 'riding the ball &middot; space shoves it<br>wheel to zoom &middot; C changes view',
 };
-const CAB_EYE = new THREE.Vector3(...W.crane.PARTS.cab.at).add(new THREE.Vector3(0, 0.33, -0.4));  // my.slewGroup local, seated at the back of the cab
 let fpFov = 50;
 const head = { yaw: 0, pitch: 0 };
 let snapGaze = true;  // next camera update jumps straight to the wanted gaze
@@ -1796,8 +1964,7 @@ function setView(name) {
   camera.near = fp ? 0.05 : 0.5;
   camera.fov = fp ? fpFov : 50;
   camera.updateProjectionMatrix();
-  my.cabMesh.visible = name !== 'cab';
-  my.cabFrame.visible = name === 'cab';
+  sitInCab();
   my.chainMesh.visible = name !== 'ball';  // the chain rises right in front of the rider and blocks the view
   if (name === 'cab') { head.yaw = 0; head.pitch = 0; }
   snapGaze = true;
@@ -1809,6 +1976,8 @@ function setView(name) {
   document.body.classList.remove('used');  // on a touch screen the hint fades at the first touch
   for (const b of document.querySelectorAll('#viewButtons button')) b.classList.toggle('on', b.dataset.view === name);
 }
+// From the operator's seat the cab is drawn as its pillars and dashboard, from anywhere else as a closed box.
+function sitInCab() { my.cabMesh.visible = state.view !== 'cab'; my.cabFrame.visible = state.view === 'cab'; }
 function cycleView() { setView(VIEWS[(VIEWS.indexOf(state.view) + 1) % VIEWS.length]); }
 function updateCamera(dt = 1 / 60) {
   if (state.view === 'cab') return updateCabCamera(dt);
@@ -1824,7 +1993,7 @@ function updateCamera(dt = 1 / 60) {
 // Operator's eye in the cab: watches the ball (smoothed), plus the head offset.
 function updateCabCamera(dt) {
   my.group.updateMatrixWorld(true);
-  camera.position.copy(CAB_EYE).applyMatrix4(my.slewGroup.matrixWorld);
+  camera.position.copy(my.eye).applyMatrix4(my.slewGroup.matrixWorld);
   if (my.ballBody) {
     camDir.copy(my.ballBody.translation()).sub(camera.position).normalize();
     cabGaze.lerp(camDir, snapGaze ? 1 : 1 - Math.exp(-dt / 0.25)).normalize();
@@ -1952,8 +2121,7 @@ function loadAsset(name, fromHost = false) {
   // cranes, hooks, balls: the second machine starts on the opposite side of the target
   inPlay().forEach((m, k) => {
     const { pos, heading } = asset.craneStart, sgn = k === 0 ? 1 : -1;
-    m.rig = new W.Rig(RAPIER, world, { groups: bodyGroup(m), boomGroups: boomGroup(m), solid: isSolid });
-    for (const h of m.rig.handles) machineOf.set(h, m);
+    fitCrane(m, m.kind);
     m.rig.place(sgn * pos[0], 0.01, sgn * pos[2], heading + (k === 0 ? 0 : Math.PI));
     hangBall(m, 0);
   });
@@ -1964,6 +2132,28 @@ function loadAsset(name, fromHost = false) {
   netLoaded();
 }
 
+// Give a machine the body and the look of a kind of crane. It still has to be placed and its ball hung up.
+function fitCrane(m, kind) {
+  if (m.rig) { for (const h of m.rig.handles) machineOf.delete(h); m.rig.remove(); m.rope = null; }
+  wear(m, kind);
+  m.crane.luff = clamp(m.crane.luff, ...CRANES[kind].luff);
+  m.rig = new CRANES[kind].Rig(RAPIER, world, { groups: bodyGroup(m), boomGroups: boomGroup(m), solid: isSolid });
+  for (const h of m.rig.handles) machineOf.set(h, m);
+  m.over = false; m.warn = null; m.load = 0; m.printed = [null, null];
+  if (m === my) { sitInCab(); snapGaze = true; }
+}
+// The operator of a machine picks another kind of crane: it takes over where the old one stands. A toy can stand inside
+// a wall, a crawler then starts on the nearest clear ground.
+function chooseCrane(kind, m = my) {
+  if (m === my) { state.crane = kind; showKind(); }
+  if (kind === m.kind || (net.active && net.role === 1)) return;     // a guest's machine is changed by the host
+  if (m.grabbed) grabEnd(m);
+  const t = m.rig.body.translation(), { heading, slew } = m.rig;
+  fitCrane(m, kind);
+  m.rig.place(t.x, 0.01, t.z, heading);
+  if (kind === 'crawler') setUpright(m); else hangBall(m, slew);
+  if (m === my) reflectSliders();
+}
 function makeBall(m = my) {
   if (!m.rig) return;
   if (m.ballBody) { world.removeRigidBody(m.ballBody); m.ballBody = null; m.rope = null; }
@@ -1988,7 +2178,8 @@ function hangBall(m, slew) {
 function makeRope(m = my) {
   if (!m.ballBody || m.grabbed) return;      // a ball that is held does not hang on the crane
   if (m.rope) { world.removeImpulseJoint(m.rope, true); m.rope = null; }
-  m.rope = world.createImpulseJoint(RAPIER.JointData.rope(m.cable, vec(W.crane.tip(m.rig.slew, m.rig.luff)), { x: 0, y: 0, z: 0 }), m.rig.body, m.ballBody, true);
+  const { body, at } = m.rig.hanger;
+  m.rope = world.createImpulseJoint(RAPIER.JointData.rope(m.cable, vec(at), { x: 0, y: 0, z: 0 }), body, m.ballBody, true);
 }
 
 // --------------------------------------------------------------- stepping
@@ -2029,6 +2220,7 @@ function releaseBlocks(idx, vel, at) {
 }
 // Carry out what the operator asks for, by keys or by sliders, for one step of simulated time.
 function operate(m, dt) {
+  if (m.kind === 'toy') return operateToy(m, dt);
   const { rig, want, rate, ctl } = m, S = W.SPEED;
   rig.blocked = null;
   const on = !m.over;
@@ -2053,14 +2245,26 @@ function operate(m, dt) {
   if (dC) { const L = clamp(m.cable + dC, 4, 20); if (L !== m.cable) { m.cable = L; makeRope(m); } }
   rig.drive(on ? ctl.fwd : 0, on ? ctl.turn : 0, dt);
 }
+// The toy does at once what it is asked, and nothing is in its way.
+function operateToy(m, dt) {
+  const { rig, want, ctl } = m, S = W.toy.SPEED;
+  const next = (key, now) => key in want && !ctl[key] ? want[key] : now + (ctl[key] || 0) * S[key] * dt;
+  m.crane.slew = rig.slew = W.crane.turnTo(0, next('slew', rig.slew));
+  m.crane.luff = rig.luff = clamp(next('luff', rig.luff), ...CRANES.toy.luff);
+  const L = clamp(ctl.hoist || !('cable' in want) ? m.cable + ctl.hoist * S.hoist * dt : want.cable, 4, 20);
+  if (L !== m.cable) { m.cable = L; makeRope(m); }
+  m.want = {};
+  rig.drive(ctl.fwd, ctl.turn, dt);
+  m.hookPos.set(...rig.trail());
+}
 // After the step: where the boom tip is, how the load weighs on the machine, and whether it has gone over.
 function readMachine(m, dt) {
   const { rig } = m;
-  rig.feel(dt);
-  m.hookPos.set(...rig.tip());
+  if (m.kind === 'crawler') { rig.feel(dt); m.hookPos.set(...rig.tip()); }
   if (m.ghost && !m.grabbed && !world.intersectionWithShape(m.ballBody.translation(), Q_IDENT, new RAPIER.Ball(state.radius + 0.05), undefined, undefined, undefined, m.ballBody, c => machineOf.has(c.handle) && c.handle !== machineOf.get(c.handle).rig.cols.boom.handle)) {
     m.ghost = false; m.ballCol.setCollisionGroups(ballGroup(m));
   }
+  if (m.kind === 'toy') return;             // it has no weight to lift
   // the pull of the cable: the ball's weight along it, and what it takes to keep the ball on its arc
   const b = m.ballBody.translation(), v = m.ballBody.linvel(), d = [b.x - m.hookPos.x, b.y - m.hookPos.y, b.z - m.hookPos.z], L = Math.hypot(...d);
   let pull = 0;
@@ -2079,6 +2283,7 @@ function readMachine(m, dt) {
 const Q_IDENT = { x: 0, y: 0, z: 0, w: 1 };
 // Stand a machine upright again on the nearest clear ground, with the ball hanging from the boom.
 function setUpright(m = my) {
+  if (m.kind !== 'crawler') return;
   if (net.active && net.role === 1) { net.rights++; return; }
   const { rig } = m, t = rig.body.translation(), heading = rig.heading, q = W.qYaw(heading), rot = { x: q[0], y: q[1], z: q[2], w: q[3] };
   if (m.grabbed) grabEnd(m);
@@ -2448,7 +2653,8 @@ function updateCraneAudio(dt, ctl) {
   // gear whine, and a clank per track link; turning is slower, one-sided,
   // and adds the scrape and squeal of a track slewing on the spot
   const driving = ctl.fwd !== 0, turning = ctl.turn !== 0;
-  const rate = (Math.abs(ctl.fwd) * W.SPEED.drive + Math.abs(ctl.turn) * W.SPEED.turn) / BELT.pitch; // links per second
+  const rate = my.kind === 'toy' ? (Math.abs(ctl.fwd) * W.toy.SPEED.drive + Math.abs(ctl.turn) * 1.6) / 0.45
+    : (Math.abs(ctl.fwd) * W.SPEED.drive + Math.abs(ctl.turn) * W.SPEED.turn) / BELT.pitch; // links per second
   A.rumbleFlt.frequency.setTargetAtTime(driving ? 70 : 95, t, 0.2);
   A.rumbleGain.gain.setTargetAtTime(rolling ? 0.16 : 0, t, rolling ? 0.1 : 0.25);
   A.shakeGain.gain.setTargetAtTime(driving ? 0.09 : turning ? 0.05 : 0, t, 0.15);
@@ -2706,7 +2912,19 @@ for (const name of Object.keys(W.assets)) {
   b.addEventListener('click', () => loadAsset(name));
   $('assetButtons').appendChild(b);
 }
-// A slider asks the crane to go somewhere; it gets there at the speed of its winches and slew gear.
+for (const kind of KINDS) {
+  const b = document.createElement('button');
+  b.textContent = CRANES[kind].label; b.dataset.kind = kind;
+  b.addEventListener('click', () => chooseCrane(kind));
+  $('kindButtons').appendChild(b);
+}
+function showKind() {
+  for (const b of document.querySelectorAll('#kindButtons button')) b.classList.toggle('on', b.dataset.kind === state.crane);
+  $('kindInfo').textContent = CRANES[state.crane].info;
+  $('crawlerOnly').hidden = state.crane !== 'crawler';
+}
+showKind();
+// A slider asks the crane to go somewhere; a crawler gets there at the speed of its winches and slew gear.
 function ask(key, value) { my.want[key] = value; if (net.active && net.role === 1) net.set[key] = value; updateLabels(); }
 $('btnReset').addEventListener('click', () => loadAsset(state.asset));
 for (const id of ['btnUp', 'overUp']) $(id).addEventListener('click', () => setUpright());
@@ -2936,6 +3154,7 @@ function netClose() {
 // Which machine this computer steers, and which controls belong to the host alone.
 function netRoles(msg) {
   my = machines[net.active && net.role === 1 ? 1 : 0];
+  my.kind = state.crane;                    // the loadAsset that follows builds it
   for (const m of machines) { m.cabMesh.visible = true; m.cabFrame.visible = false; m.chainMesh.visible = true; m.grabbed = false; }
   showMachine(machines[1], twoUp);
   const guest = net.active && net.role === 1;
@@ -2972,6 +3191,7 @@ function guestInput(m) {
   const ax = k => Math.sign(+m.c[k] || 0);
   g.ctl = { fwd: ax(0), turn: ax(1), slew: ax(2), luff: ax(3), hoist: ax(4) };
   const num = v => typeof v === 'number' && isFinite(v);
+  if (KINDS.includes(m.k) && m.k !== g.kind) chooseCrane(m.k, g);
   if (m.set) {
     if (num(m.set.slew)) g.want.slew = clamp(m.set.slew, -Math.PI, Math.PI);
     if (num(m.set.luff)) g.want.luff = clamp(m.set.luff, GEO.luffMin, GEO.luffMax);
@@ -2985,7 +3205,7 @@ function guestInput(m) {
 // One report: a header, both machines, then the blocks.
 // A block is 16 bytes: its number, a flag byte, its damage, where it is to the centimetre, and three parts of its
 // rotation (the fourth follows from the other three; its sign is in the flag byte).
-const SNAP_HEAD = 12, SNAP_MACH = 92, SNAP_BLOCK = 16, SNAP_BLOCKS = 900;
+const SNAP_HEAD = 12, SNAP_MACH = 104, SNAP_BLOCK = 16, SNAP_BLOCKS = 900;
 const cm = x => clamp(Math.round(x * 100), -32767, 32767);
 const ctlCode = c => [c.fwd, c.turn, c.slew, c.luff, c.hoist].some(Boolean) ? 1 : 0;
 function buildSnapshot() {
@@ -3002,13 +3222,13 @@ function buildSnapshot() {
   if (awake.length <= room) list.push(...awake);
   else { for (let k = 0; k < room; k++) list.push(awake[(net.cursor + k) % awake.length]); net.cursor = (net.cursor + room) % awake.length; }
   const buf = new ArrayBuffer(SNAP_HEAD + 2 * SNAP_MACH + list.length * SNAP_BLOCK), v = new DataView(buf);
-  v.setUint8(0, 2); v.setUint16(2, list.length, true); v.setUint16(4, loose.length, true);
+  v.setUint8(0, 3); v.setUint16(2, list.length, true); v.setUint16(4, loose.length, true);
   v.setUint16(6, structure.released.reduce((a, b) => a + b, 0), true); v.setUint16(8, stats.asleep, true); v.setUint16(10, Math.min(65535, impactsPerStep), true);
   let o = SNAP_HEAD;
   for (const m of machines) {
     const c = m.crane, p = m.ballBody.translation(), q = m.ballBody.rotation(), t = m.rig.body.translation();
     const flags = (m.grabbed ? 1 : 0) + (m.over ? 2 : 0) + 4 * (m.warn ? 1 + Object.keys(WARNINGS).indexOf(m.warn) : 0);
-    for (const x of [t.x, t.y, t.z, ...m.rig.q, c.slew, c.luff, m.cable, p.x, p.y, p.z, q.x, q.y, q.z, q.w, ...m.rig.phase, m.load, flags, ctlCode(m.ctl), 0]) { v.setFloat32(o, x, true); o += 4; }
+    for (const x of [t.x, t.y, t.z, ...m.rig.q, c.slew, c.luff, m.cable, p.x, p.y, p.z, q.x, q.y, q.z, q.w, ...m.rig.phase, m.load, flags, ctlCode(m.ctl), KINDS.indexOf(m.kind), m.hookPos.x, m.hookPos.y, m.hookPos.z]) { v.setFloat32(o, x, true); o += 4; }
   }
   for (const i of list) {
     const rb = bodies[i];
@@ -3044,7 +3264,7 @@ function hostConfig(m) {
 }
 function applySnapshot(buf) {
   const v = new DataView(buf);
-  if (!asset || !machines[1].ballBody || buf.byteLength < SNAP_HEAD + 2 * SNAP_MACH || v.getUint8(0) !== 2) return;
+  if (!asset || !machines[1].ballBody || buf.byteLength < SNAP_HEAD + 2 * SNAP_MACH || v.getUint8(0) !== 3) return;
   const n = v.getUint16(2, true);
   if (buf.byteLength !== SNAP_HEAD + 2 * SNAP_MACH + n * SNAP_BLOCK) return;
   net.hostStats = { loose: v.getUint16(4, true), released: v.getUint16(6, true), asleep: v.getUint16(8, true), impacts: v.getUint16(10, true) };
@@ -3052,6 +3272,7 @@ function applySnapshot(buf) {
   let o = SNAP_HEAD;
   for (const m of machines) {
     const f = []; for (let k = 0; k < SNAP_MACH / 4; k++) { f.push(v.getFloat32(o, true)); o += 4; }
+    if (KINDS[f[22]] && KINDS[f[22]] !== m.kind) fitCrane(m, KINDS[f[22]]);
     const c = m.crane, { rig } = m;
     rig.body.setTranslation({ x: f[0], y: f[1], z: f[2] }, false); rig.body.setRotation({ x: f[3], y: f[4], z: f[5], w: f[6] }, false);
     // a slider that asked for something shows that until the machine has got there
@@ -3059,7 +3280,7 @@ function applySnapshot(buf) {
     if (Math.abs(W.crane.turnTo(c.slew, m.want.slew)) < 0.02) delete m.want.slew;
     if (Math.abs(c.luff - m.want.luff) < 0.02) delete m.want.luff;
     if (Math.abs(m.cable - m.want.cable) < 0.1) delete m.want.cable;
-    m.hookPos.set(...rig.tip());
+    m.hookPos.set(f[23], f[24], f[25]);
     rig.phase = [f[17], f[18]]; m.load = f[19];
     m.over = !!(f[20] & 2); m.warn = Object.keys(WARNINGS)[(f[20] >> 2) - 1] || null;
     if (m !== my) m.ctl = f[21] ? { ...IDLE, fwd: 1 } : IDLE;
@@ -3093,7 +3314,7 @@ function netGuestTick(real) {
   if (net.sendAcc < 1 / 30) return;
   net.sendAcc = 0;
   const c = my.ctl, t = my.grabTarget;
-  netSend({ t: 'in', c: [c.fwd, c.turn, c.slew, c.luff, c.hoist], g: my.grabbed ? [t.x, t.y, t.z] : null, sh: net.shoves, up: net.rights ? 1 : 0, set: net.set });
+  netSend({ t: 'in', k: state.crane, c: [c.fwd, c.turn, c.slew, c.luff, c.hoist], g: my.grabbed ? [t.x, t.y, t.z] : null, sh: net.shoves, up: net.rights ? 1 : 0, set: net.set });
   net.shoves = 0; net.rights = 0; net.set = {};
 }
 
@@ -3135,7 +3356,7 @@ window.__wreck = {
   step(n = 1) { for (let i = 0; i < n; i++) physicsStep(); syncVisuals(); renderer.render(scene, camera); },
   // one frame as the page's own loop would run it, for a tab whose loop is not running
   tick(n = 1) { for (let i = 0; i < n; i++) tick(DT); syncVisuals(DT); renderer.render(scene, camera); },
-  net, netHost, netJoin, netAccept, machines, get my() { return my; }, setUpright, renderer, scene, camera, centre,
+  net, netHost, netJoin, netAccept, machines, get my() { return my; }, setUpright, chooseCrane, renderer, scene, camera, centre,
   // where a block is drawn, to compare the two computers of a network game
   blockAt(i) { const b = asset.blocks[i]; (b.shape === 'cyl' ? cylMesh : boxMesh).getMatrixAt(b.inst, tmpM); tmpM.decompose(tmpP, tmpQ, tmpS); return [tmpP.x, tmpP.y, tmpP.z, tmpS.x].map(v => +v.toFixed(2)); },
   shove,

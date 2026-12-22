@@ -1,11 +1,20 @@
-# Wrecking Ball: a crawler crane with weight
+# Wrecking Ball: a toy crane and a crawler crane with weight
 
 **Date:** 2026-12-22
 **Directory:** `wrecking-ball/`
 
 ## Purpose
 
-The crane should look like a real machine and behave like one: run on tracks, stop at buildings, climb over a few stones, and tip over.
+Two kinds of crane to pick from in the panel:
+
+- **Toy**, the default, because it is the funnier one: boxes and lines, no weight, glides through walls, never tips. Only its ball is solid.
+- **Crawler, 50 t**: looks like a real machine and behaves like one. It runs on tracks, stops at buildings, climbs over a few stones, and tips over.
+
+`CRANES` in the page lists the kinds: label, rig class, look, luff range and a line of text. Both rigs answer the same calls (`place`, `pose`, `tip`, `hanger`, `drive`, `remove`), so ball, chain, cameras, sound and network do not care which one it is. The toy's rig (`Wreck.ToyRig`) is two kinematic bodies without colliders: where it stands, and the hook, which follows the boom tip with a little lag.
+
+Changing kind keeps the place, heading and ball settings. A toy can stand inside a wall; the crawler then starts on the nearest clear ground.
+
+The rest of this note is about the crawler.
 
 ## The machine
 
@@ -36,7 +45,7 @@ The crane should look like a real machine and behave like one: run on tracks, st
 
 ## Two players
 
-- The report carries the full pose of both machines, the run of the belts, the load and whether a machine is over (version 2 of the format).
+- The report carries the full pose of both machines, the run of the belts, the load and whether a machine is over (version 3 of the format). Each player picks their own kind: the guest names it in its input messages, the host changes the machine and reports the kind of both.
 
 ## Testing
 
