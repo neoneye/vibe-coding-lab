@@ -5,6 +5,11 @@ sliders, press Start, and watch it drive itself. Reach 10 with at least one carg
 2016 concept deck: *it's addictive to tweak sliders over and over and see how the new vehicle behaves
 and if it passes the track.*
 
+- **Two looks:** the game opens in a 3D canyon, where the car belongs to a delivery firm called Questionable
+  Freight. A crash-test dummy drives, a skull in a headset comments over the radio, and every run ends with a
+  delivery note. V, or the "flat look" button in the garage, switches to the plain blue and yellow look and back,
+  also during a run. The choice is remembered. Only the picture changes: the same car drives exactly the same way
+  in both. If the 3D look can't start, the game uses the flat one.
 - **Garage:** 12 sliders. Wheel sizes front and rear, wheel type (smooth, hex, gear, horse carriage, airless tire, continuous track,
   Reuleaux triangle), motor speed and torque, leg length,
   chassis width and height, suspension, cargo, cargo type, booster fuel.
@@ -22,10 +27,10 @@ and if it passes the track.*
   iPad have a "Full screen" button in the garage; an iPhone has no such thing for web pages, there Share → Add to
   Home Screen opens the game without the browser bars. In an upright desktop window the panel lies below the car
   instead of beside it.
-  The Music switch at the top right turns the music on or off and leaves the other sounds. M mutes sound
+  The Music switch at the top right turns the music on or off and leaves the other sounds. V changes the look. M mutes sound
   and music (the help line then shows "muted"), F goes fullscreen (Esc or F leaves it), R restarts a run (also during the brief game-over
   pause), 1–7 picks a level. Stop and R keep the best score reached so far. Sound is suspended
-  while the tab is hidden. The win flash is fast, like the 2016 prototype's; with the system setting
+  while the tab is hidden. In the flat look the win flash is fast, like the 2016 prototype's; with the system setting
   "reduce motion" it is three slow flashes (200 ms each) instead.
 - **Airless tire:** a hub, a tread and nothing but springy spokes between, as on a non-pneumatic tire. The tread
   flattens on the ground and folds round the bumps; the lower spokes buckle (they turn red) while the upper ones
@@ -71,7 +76,7 @@ The soundtrack, `music.mp3`, is the owner's own song. It starts with the first c
 don't allow sound before then) and loops. To change it, replace the file; without it the game runs without
 music.
 
-Built with three.js (flat orthographic rendering) and planck.js (Box2D port: wheel joints with a
+Built with three.js and planck.js (Box2D port: wheel joints with a
 suspension spring and a motor).
 
 ## Tests
@@ -82,6 +87,18 @@ suspension spring and a motor).
 ## Screenshot
 
     index.html?shot=1&level=1&t=8   # starts a run on level 2 and advances 8 s synchronously
+    index.html?look=flat            # or look=sculpted: opens in that look
+
+## The 3D look
+
+It lives in its own script, `sculpted-look`, and only reads the simulation. Everything that touches the car is
+drawn where the physics has it: wheels, posts, cargo, holes, seesaws and gates. The rest is scenery and touches
+nothing: the driver, the skeletons, the signs, the cactuses and the wrecks in the canyon. The canyon is a stage
+set and not a real place. When the car falls, it hangs in the air for a second before it drops; the run is
+already over by then.
+
+The texts are in the shared code: `RADIO` (what dispatch says), `SLIP` (remarks on the delivery note) and
+`BOARDS` (signs by the road).
 
 ## Known issues
 
