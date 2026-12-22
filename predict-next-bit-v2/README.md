@@ -128,7 +128,9 @@ Enabled extras other than Retry precede the four counts. The whole-byte count **
 
 Enable **Float stream** under **Prediction mode** for any of the three architectures. **Shuffle execution order** changes the order in which the model receives position IDs during training, prompt warm-up and generation. The seed picks one order that repeats for every byte. Switch it off to run in position ID order.
 
-**Output positions** keeps the cards in fixed ID order. **Step** shows when each position runs, starting at 0. The value below it is the clean target for the letter `A`. With **8 bits**, T1–T4, both ones bounds, Ones and seed 42, Bit 2 stays at ID 9 and runs first. The model receives IDs 9, 2, 3, 10 and so on. **Retry** keeps the last position ID and is a control for each direct bit, outside the data stream.
+**Output positions** explains each field using the byte `A` (`01000001`). The raw value is the training target. The resolved value translates it into bits, counts or a signed balance. For example, T1 has two transitions, so its target is 2 ÷ 4 = 0.500. Ones has two set bits, so its target is 2 ÷ 8 = 0.250. Retry depends on the attempt and has no fixed target for the byte.
+
+**Default** lists the original positions in numeric order. **Shuffle** previews the order for the selected seed, even when shuffling is disabled in the sidebar. These buttons only change the preview. With Float stream off, shuffling changes the position IDs and leaves the fields in execution order. With Float stream on, read the shuffled fields from top to bottom. With **8 bits**, T1–T4, both ones bounds, Ones and seed 42, Bit 2 stays at ID 9 and runs first. The model receives IDs 9, 2, 3, 10 and so on. **Retry** keeps the last position ID and is a control for each direct bit, outside the data stream.
 
 For example, use the default split groups, enable T1–T4, both ones bounds and Retry, then shuffle with seed 42. The first four targets for `A` are Count 4–5 (0), T3 (0.5), T4 (0.5) and Bit 0 (1). When predicting T4 during prompt warm-up the model has already seen the first two values. The last value of one byte enters history before the first prediction of the next byte.
 
@@ -190,7 +192,7 @@ Forward-Forward supports **1–16 layers**. Transformer supports 1–6 layers an
 | Transformer | Heads (2), Weight decay (0.01) | Attention splits the width among heads. Each layer has separate weights. AdamW shrinks weights during training, with zero disabling decay. |
 | Looped Transformer | Heads (2), Weight decay (0.01) | The same controls apply to a single block that runs once per loop with shared weights. |
 
-Use the same seed and chunk size for matching training excerpts at each step. The seed also controls model initialization, noise, shuffled position labels and sampling. When seeds differ and shuffling is on, **Output positions** shows a row for each model. The corpus, extra predictions, noise controls and generation controls stay shared.
+Use the same seed and chunk size for matching training excerpts at each step. The seed also controls model initialization, noise, shuffled position labels and sampling. When the selected architectures have different seeds, choose a seed in the **Shuffle** preview to inspect its order. The corpus, extra predictions, noise controls and generation controls stay shared.
 
 ## Choosing the next byte
 

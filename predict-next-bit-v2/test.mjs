@@ -322,6 +322,43 @@ for(const mode of ["bits","split"]){
   assert.deepEqual([...layout.hints],["Min ones","Max ones","Balance","Ones",...groups]);
   assert.deepEqual([...layout.metricHints],["Ones","Min ones","Max ones","Balance",...groups]);
 }
+// The position table uses the same IDs and example targets as training.
+const positionRows=runInNewContext(html.slice(html.indexOf("function positionExample("),html.indexOf("function renderPositions("))+"positionRows");
+for(const floatsEnabled of [true,false]){
+  const enabled=["opt17","opt18","opt4","opt5","opt20","opt21"];
+  if(floatsEnabled)enabled.push("floatStream");
+  const layout=runInNewContext(layoutCode+"predictionPlan()",{$:id=>({checked:enabled.includes(id)})});
+  const numeric=positionRows(wasm,layout,false,42);
+  assert.deepEqual(Array.from(numeric,r=>r.position),Array.from({length:14},(_,i)=>i));
+  assert.deepEqual(Array.from(numeric.slice(0,6),r=>[r.raw,r.resolved]),[
+    ["0.500","2 transitions"],["0.500","2 transitions"],
+    ["0.250","2 ones"],["0.250","2 ones"],
+    ["0.500","0 (equal)"],["0.500","0 (equal)"]
+  ]);
+  assert.equal(numeric[6].type,"Bool");
+  assert.equal(numeric[6].raw,"1");
+  assert.equal(numeric[7].raw,"0");
+  const shuffled=positionRows(wasm,layout,true,42);
+  if(floatsEnabled){
+    assert.deepEqual(Array.from(shuffled,r=>r.position),[10,8,1,11,4,13,12,0,2,7,9,3,6,5]);
+    for(const row of shuffled)assert.deepEqual(row,numeric[row.position]);
+  }else{
+    wasm.positions(layout.flags,true,42);
+    assert.deepEqual(Array.from(shuffled,r=>r.position),read(14));
+    assert.deepEqual(shuffled.map(r=>r.name),numeric.map(r=>r.name));
+  }
+}
+{
+  const fields={predictionMode:{value:"split"},branch0:{value:"Bits 0–3"},branch1:{value:"Bits 0–1"},branch2:{value:"Bits 4–5"}};
+  const layout=runInNewContext(layoutCode+"predictionPlan()",{$:id=>fields[id]??{checked:["floatStream","opt7"].includes(id),selectedIndex:0}});
+  const rows=positionRows(wasm,layout,true,42);
+  assert.equal(rows.find(r=>r.name==="Count 0–3").formula,"1 ÷ 4");
+  assert.equal(rows.find(r=>r.name==="Count 0–1").formula,"1 ÷ 2");
+  assert.equal(rows.at(-1).name,"Retry");
+  assert.equal(rows.at(-1).raw,"—");
+}
+console.log("Passed position examples, seeded execution, encoding order and split counts with Retry.");
+
 const plan={hints:["Min ones"],bounds:["Min ones"]};
 const short=[8,4,2,0,0,0.125,1,1,4/64,0,0,0,1,1,0];
 const long=[24,24,1,0,0,0.25,0,0,0,1,2,4/64,2,0,1];
