@@ -384,6 +384,28 @@ for(const floatsEnabled of [true,false]){
   assert.equal(rows.find(r=>r.name==="Count 0–1").formula,"1 ÷ 2");
   assert.equal(rows.at(-1).name,"Retry");
   assert.equal(rows.at(-1).raw,"—");
+
+  // Seeds 42 and 551 give the same split order. A click must still change it.
+  const button=()=>({setAttribute(k,v){this[k]=String(v)},getAttribute(k){return this[k]}});
+  const ui={positionDefault:button(),positionShuffle:button(),seed0:{value:"42"},
+    positionSeed:{replaceChildren(){},add(){}},seedChoice:{},total:{},layout:{},positionHelp:{},shuffle:{checked:true}};
+  const context={positionRows,preview:wasm,predictionPlan:()=>layout,selected:()=>[0],
+    $:id=>ui[id],Option:class {},Math:{floor:Math.floor,random:()=>551/2**32}};
+  runInNewContext(html.slice(html.indexOf("let exampleSeed="),html.indexOf("function refresh()")),context);
+  const click=button=>{button.onclick();return ui.layout.innerHTML};
+  const numeric=click(ui.positionDefault);
+  const first=click(ui.positionShuffle);
+  const next=click(ui.positionShuffle);
+  assert.notEqual(first,numeric);
+  assert.notEqual(next,first);
+  context.renderPositions();
+  assert.equal(ui.layout.innerHTML,next);
+  assert.equal(click(ui.positionDefault),numeric);
+  assert.notEqual(click(ui.positionShuffle),next);
+  ui.positionSeed.value="42";
+  ui.positionSeed.onchange();
+  assert.equal(ui.layout.innerHTML,first);
+  assert.equal(ui.seed0.value,"42");
 }
 console.log("Passed position examples, seeded execution, encoding order and split counts with Retry.");
 

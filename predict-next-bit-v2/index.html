@@ -129,7 +129,7 @@ article small{font-weight:400}
 .metrics b{font:600 13px var(--mono);margin-left:5px;color:var(--ink)}
 .spark{width:130px;height:26px;margin-left:auto;color:var(--ink)}
 #positions{padding:18px 21px;margin-top:15px;container-type:inline-size}
-#positions .row{flex-wrap:wrap}
+#positions .row,#positions .row>.inline{flex-wrap:wrap}
 #positions .help{margin-top:8px;font-size:13px}
 #positions code{font:600 13px var(--mono);color:var(--ink)}
 #positions .caption{color:var(--sub)}
@@ -460,7 +460,7 @@ a{color:var(--accent)}
 <p>With <b>Float stream</b> off, <b>8 bits</b> predicts one bit at a time, starting with bit 0 (least significant). Training supplies the true bit after each prediction. Generation feeds back the sampled bit.</p>
 <p>In <b>4 counts + 4 bits</b> mode four values estimate the fraction of ones in the whole byte, one half and one pair from each half. Subtracting a group’s count from its parent gives the other group’s count. Each pair gets one direct bit. If its estimated count minus that bit is at least 0.5, the inferred bit is 1. With Float stream off, both bits enter history together.</p>
 <p><b>Random padding</b> picks a new length from 1 to 7 for the first byte of each training chunk. For a length of 3, only bits 2, 1 and 0 remain. The other bytes stay aligned. In <b>8 bits</b> mode the retained bits are scored, with whole-byte predictions skipped. In <b>4 counts + 4 bits</b> mode they supply context only. Generation always uses whole bytes.</p>
-<p><b>Float stream</b> runs high-level predictions first, followed by individual bits. <b>Shuffle execution order</b> shuffles each group separately using the seed. The order repeats for each byte. Position IDs stay fixed. In <b>Output positions</b>, choose <b>Default</b> for numeric order or <b>Shuffle</b> to preview the seeded order. Neither button changes training. With Float stream off, <b>Shuffle position encodings</b> shuffles IDs within each group and keeps the execution order fixed. The prompt supplies source values. With <b>Use predicted counts during training</b> enabled, training feeds back the model’s estimates for counts, transitions, balance and bounds. Turn it off to supply the true values. Generation always predicts them. The decoder infers missing bits after the last value. Retry stays a separate control. Training accuracy can be high because earlier targets reveal information about later ones.</p>
+<p><b>Float stream</b> runs high-level predictions first, followed by individual bits. <b>Shuffle execution order</b> shuffles each group separately using the seed. The order repeats for each byte. Position IDs stay fixed. In <b>Output positions</b>, choose <b>Default</b> for numeric order or <b>Shuffle</b> for a different order each time. Select a model seed to see its order again. These controls only change the preview. With Float stream off, <b>Shuffle position encodings</b> shuffles IDs within each group and keeps the execution order fixed. The prompt supplies source values. With <b>Use predicted counts during training</b> enabled, training feeds back the model’s estimates for counts, transitions, balance and bounds. Turn it off to supply the true values. Generation always predicts them. The decoder infers missing bits after the last value. Retry stays a separate control. Training accuracy can be high because earlier targets reveal information about later ones.</p>
 <p><b>KPIs</b> highlights the best training score for each metric. Choose an error or accuracy measure in <b>Extra predictions</b> to compare T1–T4 and the other counts. Rounding is for reporting only. The comparison window applies to both tables and all bound panels. The trend chart always shows individual reports. Select a direction to track its frequency or penalty. Changing training text clears the KPI window.</p>
 <p><b>History</b> follows the whole run in active training time. Hover, touch or use the arrow keys to inspect an earlier score. Smoothing weights bit metrics by bits scored and count metrics by complete bytes. Changes of training text break the line and start a fresh comparison. These scores describe training performance. Use generated text to judge the continuations. Reset or reload clears the run.</p>
 <p><b>Pause</b> to change learning rate, chunk size, random retry chance, Forward-Forward threshold and memory, or Transformer weight decay. <b>Resume</b> applies changes and keeps the learned weights and optimizer state. <b>Reset</b> discards the model and unlocks all settings.</p>
@@ -852,21 +852,35 @@ function positionRows(engine,plan,shuffle,seed){
   return rows;
 }
 
-function renderPositions(){
+let exampleSeed=null;
+let lastShuffle=[];
+function renderPositions(reshuffle=false){
   const plan=predictionPlan();
   const shuffle=$("positionShuffle").getAttribute("aria-pressed")==="true";
   const seeds=[...new Set(selected().map(i=>+$("seed"+i).value))];
   if(!seeds.length)return;
   const picker=$("positionSeed");
-  const seed=picker.value && seeds.includes(+picker.value)?+picker.value:seeds[0];
-  $("seedChoice").hidden=!shuffle || seeds.length<2;
+  let seed=exampleSeed ?? (picker.value && seeds.includes(+picker.value)?+picker.value:seeds[0]);
+  let rows=positionRows(preview,plan,shuffle,seed);
+  if(shuffle && reshuffle){
+    // Different seeds can give the same order, especially with just four direct bits.
+    let candidate=Math.floor(Math.random()*2**32);
+    while(rows.every((r,i)=>r.position===i) || rows.every((r,i)=>r.position===lastShuffle[i])){
+      seed=candidate;
+      candidate=(candidate+1)>>>0;
+      rows=positionRows(preview,plan,true,seed);
+    }
+    exampleSeed=seeds.includes(seed)?null:seed;
+  }
+  if(shuffle)lastShuffle=rows.map(r=>r.position);
+  $("seedChoice").hidden=!shuffle || (seeds.length<2 && exampleSeed===null);
   picker.replaceChildren(...seeds.map(s=>new Option(s,s)));
-  picker.value=seed;
-  const rows=positionRows(preview,plan,shuffle,seed);
+  if(exampleSeed!==null)picker.add(new Option("Example","example"));
+  picker.value=exampleSeed===null?seed:"example";
   $("total").textContent=rows.length+" positions";
-  let help="Default lists positions in numeric order. Shuffle previews the seeded order without changing training.";
+  let help="Default lists positions in numeric order. Shuffle shows a different order each time without changing training.";
   if(shuffle){
-    help="Seed "+seed+". ";
+    help=(exampleSeed===null?"Seed ":"Example seed ")+seed+". ";
     if(plan.floats){
       help+=plan.hints.length?"High-level predictions run first, then individual bits. Each group shuffles separately.":"Bits run in the order shown.";
     }else{
@@ -885,10 +899,13 @@ for(const button of [$("positionDefault"),$("positionShuffle")]){
   button.onclick=()=>{
     $("positionDefault").setAttribute("aria-pressed",button===$("positionDefault"));
     $("positionShuffle").setAttribute("aria-pressed",button===$("positionShuffle"));
-    renderPositions();
+    renderPositions(button===$("positionShuffle"));
   };
 }
-$("positionSeed").onchange=renderPositions;
+$("positionSeed").onchange=()=>{
+  exampleSeed=null;
+  renderPositions();
+};
 function refresh(){
   const ids=selected();
   $("modelSettings").hidden=$("positions").hidden=!ids.length;
@@ -1607,8 +1624,8 @@ const descriptions={
   threshold0:"Each layer learns to put goodness above this threshold for a correct candidate and below it for an incorrect one.",
   memory0:"Fraction of recurrent memory replaced after each bit or float. Zero disables memory and one replaces it entirely.",
   positionDefault:"List fields by their original position number. This only changes the preview.",
-  positionShuffle:"Preview the selected seed. High-level predictions always come before individual bits. Training settings stay unchanged.",
-  positionSeed:"Preview one of the different seeds in your settings. This does not change any seed.",
+  positionShuffle:"Show a new order each time. High-level predictions always come before individual bits. Training settings stay unchanged.",
+  positionSeed:"Choose a training seed to see its order again. This only changes the preview.",
   textTab:"Compare continuations of a shared prompt and inspect the output positions.",
   historyTab:"Inspect the whole training run, including earlier training texts, until Reset or reload.",
   historyMetric:"Choose a training score for the chart and the comparison below.",
