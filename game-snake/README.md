@@ -14,6 +14,30 @@ the last predicted move as the forecast becomes less certain.
 When a human is playing, the game is turn-based: it waits for your key each
 step, and **undo** lets you backtrack out of certain death — that's the puzzle.
 
+## The radioactive look
+
+The board is a waste store, the food is a leaking barrel, and the snakes eat it
+whole. It is drawn in 3D with plain WebGL2, no libraries, and none of it changes
+the rules: every cell is still one move.
+
+- **Snakes.** A body is a tube of overlapping scales, green with diamonds or blue
+  with saddles, on a flat belly. It slithers along one wavy track, so every part
+  passes over the same spot on the floor, as it does with a real snake. The head is
+  a viper's: slit pupils that follow the food, a forked tongue, fangs that fold out.
+- **Barrels.** The nearer a snake comes, the more the barrel trembles. A swallowed
+  one shows as a glowing barrel-shaped bulge that stays put while the snake crawls
+  on over it, and for a moment you can count the ribs.
+- **Mutations.** Each barrel adds one: a glow, a third eye, legs, spikes, a face on
+  the tail, more legs, then eyes all along the back. The two snakes mutate in a
+  different order. The number of barrels decides it alone, so undo is also a cure.
+- **Deaths.** A dead snake rolls onto its back with its tongue out, which hognose
+  snakes really do when they play dead. Then come the chalk outline and the flies.
+- **Incident log.** The line above the board reports the latest barrel, or the
+  cause of death.
+
+**Look** switches to flat sprites, which are also used where there is no WebGL2.
+With "reduce motion" set in the system, the 3D board is a still picture per move.
+
 ## Two players on two computers
 
 **Network game** (or `N`) connects two browsers directly with WebRTC, with no
@@ -108,7 +132,9 @@ and SnakeBot6 still takes 5 of 24 games off it.
 ## Development
 
 The engine and bot are pure JS in the `shared-code` script block, shared
-between the page, the worker, and the test runner:
+between the page, the worker, and the test runner. The same block holds the
+track a snake glides along and the mutation table. The 3D view is in the
+`toxic-view` block:
 
 ```sh
 node test.mjs          # run the engine/bot test suite
