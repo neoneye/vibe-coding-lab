@@ -156,8 +156,7 @@ impl Training<'_> {
         }
     }
 
-    /// A shuffled bit may precede the counts needed to infer its partner.
-    /// Keep predictions in canonical slots and score only after the last item.
+    /// Keep predictions in canonical slots regardless of the order within each group.
     fn byte(
         &mut self,
         layout: &Layout,
@@ -820,9 +819,42 @@ mod tests {
             .iter()
             .map(|&i| shuffled.positions[i])
             .collect();
-        assert_eq!(inputs, [9, 2, 3, 10, 6, 13, 7, 0, 5, 4, 1, 8, 12, 11, 14]);
-        assert_eq!(shuffled.tasks[inputs[0]], Task::Bit(2));
+        assert_eq!(inputs, [1, 6, 5, 0, 4, 2, 3, 8, 9, 11, 12, 10, 14, 7, 13]);
+        assert_eq!(shuffled.tasks[inputs[0]], Task::Transition(2));
         assert_eq!(shuffled.tasks[0], Task::Transition(1));
+    }
+
+    #[test]
+    fn shuffle_keeps_high_level_predictions_before_direct_bits() {
+        for flags in [0, 1, 0x7f, 0x1bf, 0x3e00ff, 0x3effff] {
+            for mode in [0, FLOAT_STREAM] {
+                let plain = Layout::new(flags | mode, false, 42);
+                for seed in 0..64 {
+                    let layout = Layout::new(flags | mode, true, seed);
+                    let n = layout.tasks.len();
+                    if layout.retry {
+                        assert_eq!(layout.positions[n], n);
+                    }
+                    if layout.float_stream {
+                        assert_eq!(layout.positions, plain.positions);
+                    } else {
+                        assert_eq!(layout.order, plain.order);
+                    }
+                    for (step, &i) in layout.order.iter().enumerate() {
+                        let bit = matches!(layout.tasks[i], Task::Bit(_));
+                        assert_eq!(bit, step >= layout.aux);
+                        assert_eq!(bit, layout.positions[i] >= layout.aux);
+                    }
+                    let mut ids = layout
+                        .order
+                        .iter()
+                        .map(|&i| layout.positions[i])
+                        .collect::<Vec<_>>();
+                    ids.sort_unstable();
+                    assert_eq!(ids, plain.order);
+                }
+            }
+        }
     }
 
     #[test]

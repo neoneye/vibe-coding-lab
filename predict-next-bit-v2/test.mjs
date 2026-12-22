@@ -46,14 +46,14 @@ for (const [arch,limit] of [[0,16],[1,6],[2,6]]) {
   }
 }
 
-// Preserve the shuffled stream for A with the original extras, including Retry.
+// For A, shuffle the ten high-level fields before the four direct bits. Retry stays separate.
 const floats = 1 << 16;
 assert.equal(wasm.positions(floats|0x1bf,true,42),15);
 const preview=read(15+14+14);
 const order=preview.slice(29);
 assert.deepEqual(preview.slice(0,15),Array.from({length:15},(_,i)=>i));
-assert.deepEqual(order,[9,2,3,10,6,13,7,0,5,4,1,8,12,11]);
-assert.deepEqual(order.map(i=>preview[i+15]),[0,.5,.5,1,.25,1,.25,.5,.25,.25,.25,.5,0,0]);
+assert.deepEqual(order,[7,9,5,3,2,8,1,6,0,4,10,13,12,11]);
+assert.deepEqual(order.map(i=>preview[i+15]),[.25,0,.25,.5,.5,.5,.25,.25,.5,.25,1,1,0,0]);
 assert.equal(wasm.positions(floats|0x1bf,false,42),15);
 assert.deepEqual(read(29),preview.slice(0,29));
 assert.deepEqual(read(43).slice(29),Array.from({length:14},(_,i)=>i));
@@ -363,9 +363,13 @@ for(const floatsEnabled of [true,false]){
   assert.equal(numeric[6].raw,"1");
   assert.equal(numeric[7].raw,"0");
   const shuffled=positionRows(wasm,layout,true,42);
+  assert.ok(shuffled.slice(0,6).every(r=>r.type==="Float" && r.position<6));
+  assert.ok(shuffled.slice(6).every(r=>r.type==="Bool" && r.position>=6));
   if(floatsEnabled){
-    assert.deepEqual(Array.from(shuffled,r=>r.position),[10,8,1,11,4,13,12,0,2,7,9,3,6,5]);
+    assert.deepEqual(Array.from(shuffled,r=>r.position),[3,0,1,5,4,2,7,8,10,11,9,13,6,12]);
     for(const row of shuffled)assert.deepEqual(row,numeric[row.position]);
+    const bitsOnly=positionRows(wasm,{...layout,flags:floats,hints:[]},true,42);
+    assert.deepEqual(shuffled.slice(6).map(r=>r.name),bitsOnly.map(r=>r.name));
   }else{
     wasm.positions(layout.flags,true,42);
     assert.deepEqual(Array.from(shuffled,r=>r.position),read(14));

@@ -143,19 +143,19 @@ impl Layout {
         let retry = flags & 128 != 0;
         let mut positions: Vec<_> = (0..tasks.len() + retry as usize).collect();
         if shuffle {
-            let mut rng = Rng::new(seed);
-            for i in (1..positions.len()).rev() {
-                positions.swap(i, rng.below(i + 1));
+            // Separate seeds keep the bit order stable when extras change.
+            // Retry is a separate control and keeps its final ID.
+            let (high, bits) = positions[..tasks.len()].split_at_mut(aux);
+            for (group, group_seed) in [(high, seed ^ 23), (bits, seed)] {
+                let mut rng = Rng::new(group_seed);
+                for i in (1..group.len()).rev() {
+                    group.swap(i, rng.below(i + 1));
+                }
             }
         }
         let float_stream = flags & FLOAT_STREAM != 0;
         let mut order: Vec<_> = (0..tasks.len()).collect();
-        if float_stream {
-            // Reserve the last ID for the control token outside the data stream.
-            if retry {
-                let last = positions.iter().position(|&id| id == tasks.len()).unwrap();
-                positions.swap(last, tasks.len());
-            }
+        if float_stream && shuffle {
             // The seeded permutation assigns execution steps to tasks.
             // Keep each task's original input ID as it moves between steps.
             order.sort_unstable_by_key(|&i| positions[i]);

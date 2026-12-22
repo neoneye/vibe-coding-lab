@@ -122,17 +122,17 @@ To decode the example, bits 4–7 contain 5 − 2 = 3 ones. Bits 6–7 contain 3
 
 With **Float stream** off, the four predicted fractions guide later decisions. After each decision, training feeds back both source bits and generation feeds back the sampled bit and its inferred partner. Noise applies independently to the two feedback bits. Accuracy covers all eight bits. The table shows direct and inferred accuracy separately, along with MAE for each predicted count.
 
-Enabled extras other than Retry precede the four counts. The whole-byte count **Ones** is included automatically. **Min ones** and **Max ones** remain optional. **Retry** applies to the four direct decisions. With **Float stream** off, **Shuffle position encodings** changes position IDs while preserving execution order.
+In default order, enabled extras other than Retry precede the four counts. The whole-byte count **Ones** is included automatically. **Min ones** and **Max ones** remain optional. **Retry** applies to the four direct decisions. With **Float stream** off, **Shuffle position encodings** changes position IDs while preserving execution order.
 
 ## Float stream
 
-Enable **Float stream** under **Prediction mode** for any of the three architectures. **Shuffle execution order** changes the order in which the model receives position IDs during training, prompt warm-up and generation. The seed picks one order that repeats for every byte. Switch it off to run in position ID order.
+Enable **Float stream** under **Prediction mode** for any of the three architectures. **Shuffle execution order** changes the order in which the model receives position IDs during training, prompt warm-up and generation. The model always runs high-level predictions first, including all counts, transitions, bounds and balance fields. It then predicts the individual bits. The seed shuffles each group separately and the same order repeats for every byte. Adding or removing high-level fields leaves the bit order unchanged. Switch it off to run in position ID order.
 
 **Output positions** explains each field using the byte `A` (`01000001`). The raw value is the training target. The resolved value translates it into bits, counts or a signed balance. For example, T1 has two transitions, so its target is 2 ÷ 4 = 0.500. Ones has two set bits, so its target is 2 ÷ 8 = 0.250. Retry depends on the attempt and has no fixed target for the byte.
 
-**Default** lists the original positions in numeric order. **Shuffle** previews the order for the selected seed, even when shuffling is disabled in the sidebar. These buttons only change the preview. With Float stream off, shuffling changes the position IDs and leaves the fields in execution order. With Float stream on, read the shuffled fields from top to bottom. With **8 bits**, T1–T4, both ones bounds, Ones and seed 42, Bit 2 stays at ID 9 and runs first. The model receives IDs 9, 2, 3, 10 and so on. **Retry** keeps the last position ID and is a control for each direct bit, outside the data stream.
+**Default** lists the original positions in numeric order. **Shuffle** previews the order for the selected seed, even when shuffling is disabled in the sidebar. These buttons only change the preview. With Float stream off, shuffling changes the position IDs within each group and leaves the fields in execution order. With Float stream on, read the shuffled fields from top to bottom. With **8 bits**, T1–T4, both ones bounds, Ones and seed 42, the model receives IDs 1, 6, 5, 0, 4, 2, 3 for the high-level predictions, then 8, 9, 11, 12, 10, 14, 7, 13 for the bits. **Retry** keeps the last position ID and is a control for each direct bit, outside the data stream.
 
-For example, use the default split groups, enable T1–T4, both ones bounds and Retry, then shuffle with seed 42. The first four targets for `A` are Count 4–5 (0), T3 (0.5), T4 (0.5) and Bit 0 (1). When predicting T4 during prompt warm-up the model has already seen the first two values. The last value of one byte enters history before the first prediction of the next byte.
+For example, use the default split groups, enable T1–T4, both ones bounds and Retry, then shuffle with seed 42. The first four targets for `A` are Count 0–3 (0.25), Count 4–5 (0), Max ones (0.25) and T4 (0.5). The first direct bit is Bit 0, after all ten high-level predictions. The last value of one byte enters history before the first prediction of the next byte.
 
 * Prompt warm-up uses the source values in execution order. The page defaults to ground truth for bits and the model’s estimates for counts, transitions, balance and bounds. Turn off **Use predicted counts during training** to supply true counts again. Those values can reveal information about later bits that the model will have to predict for itself during generation. The loss target stays the same in both cases.
 * While drafting a byte, generation feeds back the model’s continuous estimates and sampled 0/1 bits by default. Split mode reconstructs the missing bits after the full set of predictions. Those inferred bits never become additional inputs.
@@ -215,7 +215,7 @@ Turn off the alphabet to write individual bits directly and keep the original fe
 
 ### Forward-Forward comparison
 
-Run `node compare-feedback.mjs` in this directory to repeat the comparison with the embedded WASM. The script trains on the first 90% of Shakespeare and evaluates 1,024 evenly spaced prompts of 16 bytes from the remaining 10%. Each run uses 83,072 updates, 16 bytes per update, width 32, depth 2, learning rate 0.003, shuffled Float stream, ground truth bits and cycling noise. The 17 positions are the eight bits plus T1, Ones, Balance and both bounds for each. The model uses predicted probabilities during generation with zero feedback noise.
+The results below predate grouped shuffling. Run `node compare-feedback.mjs` in this directory to compare feedback settings with the current engine. The script trains on the first 90% of Shakespeare and evaluates 1,024 evenly spaced prompts of 16 bytes from the remaining 10%. Each run uses 83,072 updates, 16 bytes per update, width 32, depth 2, learning rate 0.003, shuffled Float stream, ground truth bits and cycling noise. The 17 positions are the eight bits plus T1, Ones, Balance and both bounds for each. The model uses predicted probabilities during generation with zero feedback noise.
 
 | Training counts | Sampler | Exact next byte | Distinct bytes per 32 | Adjacent repeats |
 | --- | --- | ---: | ---: | ---: |
@@ -253,7 +253,7 @@ With **Float stream** off, both prediction modes use the partial byte as an inpu
 
 **Ones** (formerly **Count**), **Min ones** and **Max ones** all target the fraction of ones. For `11010011`, the target is 5/8. Min penalizes underestimates four times as heavily as overestimates. Max reverses this weighting.
 
-In **8 bits** mode with all extra predictions enabled, the 21 position labels are T1–T4, Min T1, Max T1, Min ones, Max ones, Balance, Min balance, Max balance, Ones, bits 0–7 and Retry. With **Float stream** off, Shuffle permutes input IDs once using the seed and preserves prediction order. Each model sees earlier predicted hints, with no gradients through those estimates. The true counts are only loss targets.
+In **8 bits** mode with all extra predictions enabled, the 21 position labels are T1–T4, Min T1, Max T1, Min ones, Max ones, Balance, Min balance, Max balance, Ones, bits 0–7 and Retry. With **Float stream** off, Shuffle permutes input IDs within each group once using the seed and preserves prediction order. Each model sees earlier predicted hints, with no gradients through those estimates. The true counts are only loss targets.
 
 **Retry** is a shared decision position reused per bit. Forward-Forward recomputes goodness with the proposed probability and attempt index as feedback. Transformers insert one causal Retry token per bit before revealing that bit. Its outputs supply three successive corrections to the bit logit and their gates. Gates learn from the reduction in squared error and a cost of 0.02 times the retry number. Only training can randomly override a stop. A retried bit counts once for accuracy and loss.
 
@@ -305,7 +305,7 @@ done
 
 ## Float stream benchmark on Frankenstein
 
-These measurements predate the change to fixed position IDs. The shuffled float runs used the execution step as the model input ID. The current version keeps the same task sequence and sends each task’s own ID, so a seeded rerun may give different results.
+These measurements predate the change to fixed position IDs. The shuffled float runs used the execution step as the model input ID. The current version shuffles high-level predictions and bits separately and sends each task’s own ID, so a seeded rerun may give different results.
 
 The [native Rust benchmark](rust/examples/float_stream.rs) trains on the first 90% of the book before the Gutenberg end marker. It uses 512 fixed 16-byte prompts from the remaining 10%. For each prompt the model generates all positions of the following byte at temperature zero before seeing any part of the target. Each cell gives **bit accuracy / exact byte accuracy**, averaged over seeds 42, 43 and 44.
 
