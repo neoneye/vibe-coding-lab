@@ -186,7 +186,7 @@ needs a wrapper.
 - Verify in the Browser pane (`.claude/launch.json` config `static-auto`, URL with `?limit=…&sync`), then in
   headless Firefox:
   `/Applications/Firefox.app/Contents/MacOS/firefox --headless --no-remote -profile <dir> --window-size=1300,4200 --screenshot out.png URL`.
-- Repository rules (`CLAUDE.md`): `<meta name="description">` of at most about 160 characters, `screenshot1.jpg`,
+- Repository rules (`AGENTS.md`): `<meta name="description">` of at most about 160 characters, `screenshot1.jpg`,
   a `math` tag in `gallery-tags.yaml`, a line in the root `README.md`, `python3 build_gallery.py`, browser check
   before committing. Replace this brief with a README of the findings, keeping the brief below it.
 - Link the sibling pages both ways where a result connects them.

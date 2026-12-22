@@ -66,7 +66,7 @@ conclusions.
 - Label every statement as proved, computed (say up to which n) or heuristic. Do not write a positive sales
   pitch: if the sequence is a known object in disguise, say that first.
 - When there is something worth showing, build one self-contained `index.html` in this folder with a `test.mjs`
-  that recomputes every number quoted on the page. Follow the repository's `CLAUDE.md` (meta description,
+  that recomputes every number quoted on the page. Follow the repository's `AGENTS.md` (meta description,
   `screenshot1.*`, `gallery-tags.yaml` with the `math` tag, README line, `python3 build_gallery.py`, browser
   check before committing).
 - Numbers above 2^53 need BigInt.
