@@ -55,12 +55,12 @@ The **Recent trend** chart plots individual reports, with the most recent on the
 
 Enable any of **T1–T4**, **Min T1**, **Max T1**, **Ones**, **Min ones**, **Max ones**, **Balance**, **Min balance** or **Max balance** in the sidebar. The **Extra predictions** table on the **KPIs** tab compares each enabled count separately. It also includes all four counts in split mode. Select a measure above the table or track a single output in **Recent trend**.
 
-* **Rounded count accuracy** measures how often the nearest whole count matches the target. Halfway values round up.
+* **Rounded count accuracy** measures how often the nearest valid count matches the target. Circular transition counts round to the nearest even number, and other counts round to the nearest integer. Halfway values round up.
 * **Error in count units** gives the mean absolute error before rounding, in transitions for T1–T4 and their bounds, units of A − B for balance, and set bits for other counts.
-* **Normalized MAE** measures the same error on the 0–1 scale. One missed transition is an error of 0.25. One missed set bit in the whole byte is an error of 0.125.
+* **Normalized MAE** measures the same error on the 0–1 scale. One transition unit represents 0.125. Consecutive valid transition counts differ by two, or 0.25. One missed set bit in the whole byte is an error of 0.125.
 * **Rounded too low** and **Rounded too high** show the share of predictions on each side of the target after rounding. Together with rounded accuracy they sum to 100% before display rounding. These directional shares have no winner.
 
-For example, if T1 has a target of 2 transitions and the model predicts 0.56, its estimate is 2.24 transitions. That counts as a rounded hit with an absolute error of 0.24 transitions, or 0.06 normalized. Rounding only affects reporting. **Retry** has separate model and random retry counts per 100 direct bits.
+For example, if T1 has a target of 4 transitions and the model predicts 0.56, its estimate is 4.48 transitions. That counts as a rounded hit with an absolute error of 0.48 transitions, or 0.06 normalized. Rounding only affects reporting. **Retry** has separate model and random retry counts per 100 direct bits.
 
 ### Nibble balance
 
@@ -79,7 +79,7 @@ The signed balance is `A − B`, from −4 to +4. The model predicts `(A − B +
 
 Enable any combination of the six bounds under **Extra predictions** before training. Each gets its own position, unrounded penalty panel and trend metrics.
 
-* **Min T1** and **Max T1** predict the number of adjacent 0 → 1 transitions around the byte, including the wrap from bit 7 to bit 0. Both use the same target as **T1** (0–4 transitions divided by 4). They work with T1 on or off.
+* **Min T1** and **Max T1** count adjacent changes in both directions (0 → 1 and 1 → 0), including the wrap from bit 7 to bit 0. Both use the same target as **T1** (0, 2, 4, 6 or 8 changes divided by 8). They work with T1 on or off.
 * **Min ones** and **Max ones** predict the number of ones (0–8 divided by 8).
 * **Min balance** and **Max balance** use the same normalized difference as **Balance**. Either bound can run alone. For a true difference of +1, predicting a tie is an underestimate. It costs 0.0625 for Min balance and 0.015625 for Max balance.
 
@@ -95,7 +95,7 @@ The bar shows the share of predictions below, exactly on and above the target. O
 
 For every prediction, square the difference between the normalized prediction and the normalized target, then multiply by the weight. Each **Penalty** column entry sums these values for that direction and divides by all bytes in the window. The two entries add up to the mean penalty before rounding. Forward-Forward reports the emitted prediction, while its internal layers train on their own goodness scores.
 
-For example, `00000101` has two circular 0 → 1 transitions. A Min T1 estimate of one costs `4 × (1/4)² = 0.25`, while an estimate of three costs `1 × (1/4)² = 0.0625`. Max T1 reverses those costs. An estimate of two costs zero for either bound.
+For example, `00000101` has four transitions, two in each direction. A Min T1 estimate of two costs `4 × (2/8)² = 0.25`, while an estimate of six costs `1 × (2/8)² = 0.0625`. Max T1 reverses those costs. An estimate of four costs zero for either bound.
 
 If the byte contains five ones, a Min ones estimate of four costs `4 × (1/8)² = 0.0625`. An estimate of six costs `1 × (1/8)² = 0.015625`. A few large misses can outweigh many smaller ones. Select the corresponding undershoot or overshoot rate and penalty in **Recent trend** to inspect this over time.
 
@@ -128,7 +128,7 @@ In default order, enabled extras other than Retry precede the four counts. The w
 
 Enable **Float stream** under **Prediction mode** for any of the three architectures. **Shuffle execution order** changes the order in which the model receives position IDs during training, prompt warm-up and generation. The model always runs high-level predictions first, including all counts, transitions, bounds and balance fields. It then predicts the individual bits. The seed shuffles each group separately and the same order repeats for every byte. Adding or removing high-level fields leaves the bit order unchanged. Switch it off to run in position ID order.
 
-**Output positions** starts with the byte `A` (`01000001`). The raw value is the training target. The resolved value translates it into bits, counts or a signed balance. For example, T1 has two transitions, so its target is 2 ÷ 4 = 0.500. Ones has two set bits, so its target is 2 ÷ 8 = 0.250. Retry depends on the attempt and has no fixed target for the byte.
+**Output positions** starts with the byte `A` (`01000001`). The raw value is the training target. The resolved value translates it into bits, counts or a signed balance. For example, T1 has four transitions, so its target is 4 ÷ 8 = 0.500. Ones has two set bits, so its target is 2 ÷ 8 = 0.250. Retry depends on the attempt and has no fixed target for the byte.
 
 **Default** restores numeric order and the example byte `A`. **Shuffle** changes the order and the example byte, even when shuffling is disabled in the sidebar. The preview checks all 256 bytes and collects the distinct targets for each enabled field. It picks a set of bytes that covers them all, including 0 and 1, then shuffles the set. The counter shows your progress. Every row describes the same byte, so related fields can share a value. For example, Min ones and Max ones always have the same target.
 
@@ -261,7 +261,7 @@ With **Float stream** off, both prediction modes use the partial byte as an inpu
 
 ## Optional predictions
 
-**T1–T4** count circular 0 → 1 transitions at distances 1–4 and divide by four. For `01010101`, T1 is 1 and T2 is 0.
+**T1–T4** compare each bit with the bit one to four places ahead, wrapping around the byte. Both 0 → 1 and 1 → 0 count. Divide the changes by 8 to get the normalized target. For `00001111`, T1 counts one change in the middle and one at wraparound, giving 2 ÷ 8 = 0.250. For `01010101`, T1 counts all eight changes and T2 counts none.
 
 **Ones** (formerly **Count**), **Min ones** and **Max ones** all target the fraction of ones. For `11010011`, the target is 5/8. Min penalizes underestimates four times as heavily as overestimates. Max reverses this weighting.
 

@@ -20,6 +20,7 @@ pub enum Task {
 impl Task {
     pub fn target(self, byte: u8) -> f32 {
         match self {
+            // Each differing pair counts once, in either direction, including wraparound.
             Self::Transition(k) => (byte ^ byte.rotate_left(k)).count_ones() as f32 / 8.,
             Self::MinT1 | Self::MaxT1 => Self::Transition(1).target(byte),
             Self::Balance | Self::MinBalance | Self::MaxBalance => {
@@ -40,8 +41,10 @@ impl Task {
     /// Number of count units represented by a full-scale prediction.
     pub(super) fn scale(self) -> f32 {
         match self {
-            Self::Transition(_) | Self::MinT1 | Self::MaxT1 => 4.,
-            Self::Count
+            Self::Transition(_)
+            | Self::MinT1
+            | Self::MaxT1
+            | Self::Count
             | Self::Min
             | Self::Max
             | Self::Balance
@@ -49,6 +52,15 @@ impl Task {
             | Self::MaxBalance => 8.,
             Self::Group(_, len) => len as f32,
             Self::Bit(_) | Self::Retry => 1.,
+        }
+    }
+
+    fn rounded_count(self, prediction: f32) -> f32 {
+        let count = prediction * self.scale();
+        match self {
+            // Every rise has a matching fall in a circular sequence.
+            Self::Transition(_) | Self::MinT1 | Self::MaxT1 => (count / 2.).round() * 2.,
+            _ => count.round(),
         }
     }
 
@@ -394,7 +406,7 @@ impl Stats {
             let task = layout.tasks[i];
             let prediction = sigmoid(logit);
             let error = prediction - target;
-            let rounded = (prediction * task.scale()).round();
+            let rounded = task.rounded_count(prediction);
             let actual = target * task.scale();
             if rounded != actual {
                 self.rounded_misses[i][(rounded > actual) as usize] += 1;
@@ -419,10 +431,10 @@ mod tests {
         let layout = Layout::new(0x141, false, 42);
         let mut stats = Stats::default();
         for i in 0..layout.aux {
-            // sigmoid(0.5) ≈ 0.622. Alternating bits give T1=4 and half the bits set.
+            // sigmoid(0.5) ≈ 0.622. Alternating bits give T1=8 and half the bits set.
             stats.record(&layout, i, 0.5, 0x55, &[]);
         }
-        assert_eq!(stats.rounded_misses[0], [1, 0]); // 2 of 4 transitions
+        assert_eq!(stats.rounded_misses[0], [1, 0]); // 4 of 8 transitions
         assert_eq!(stats.rounded_misses[1], [0, 1]); // 5 vs 4 ones
         assert_eq!(stats.rounded_misses[2], [0, 0]); // 2 of 4
         assert_eq!(stats.rounded_misses[3], [0, 0]); // 1 of 2
@@ -488,13 +500,13 @@ mod tests {
         let mut stats = Stats::default();
         for (i, task) in [Task::MinT1, Task::MaxT1].into_iter().enumerate() {
             assert_eq!(task.grad(0.5, 0.5), 0.);
-            // Predict two transitions against three, two and one.
+            // Predict four transitions against six, four and two.
             for byte in [0b00010101, 0b00000101, 0b00000001] {
                 stats.record(&layout, i, 0., byte, &[]);
             }
             let [under, over] = &stats.bounds[i];
             assert_eq!((under.count, over.count), (1, 1));
-            assert_eq!((under.distance, over.distance), (1., 1.));
+            assert_eq!((under.distance, over.distance), (2., 2.));
             let (low, high) = if i == 0 { (4., 1.) } else { (1., 4.) };
             assert_eq!(under.penalty, low / 16.);
             assert_eq!(over.penalty, high / 16.);

@@ -745,10 +745,12 @@ mod tests {
         for b in 0..=255u8 {
             assert_eq!(Task::Count.target(b), b.count_ones() as f32 / 8.);
             for k in 1..=4 {
-                let rises = (0..8)
-                    .filter(|i| (b >> i) & 1 == 0 && (b >> ((i + k) % 8)) & 1 == 1)
+                let changes = (0..8)
+                    .filter(|i| (b >> i) & 1 != (b >> ((i + k) % 8)) & 1)
                     .count();
-                assert_eq!(Task::Transition(k).target(b), rises as f32 / 4.);
+                let task = Task::Transition(k);
+                assert_eq!(task.target(b), changes as f32 / 8.);
+                assert_eq!(task.target(b) * task.scale(), changes as f32);
             }
             let mut h = History::default();
             for k in 0..8 {

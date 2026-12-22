@@ -66,7 +66,7 @@ for(const flags of [minT1,maxT1,t1Bounds,255|t1Bounds,0xffff|t1Bounds]){
   const values=read(n+tasks*2);
   assert.deepEqual(values.slice(n+tasks).sort((a,b)=>a-b),Array.from({length:tasks},(_,i)=>i));
   const offset=n+(flags&1?4:0);
-  assert.equal(values[offset],0.5); // A has two circular 0 → 1 transitions.
+  assert.equal(values[offset],0.5); // A has four circular transitions, two in each direction.
   if((flags&t1Bounds)===t1Bounds)assert.equal(values[offset+1],0.5);
 }
 
@@ -449,10 +449,18 @@ for(const floatsEnabled of [true,false]){
   const numeric=positionRows(wasm,layout,false,42);
   assert.deepEqual(Array.from(numeric,r=>r.position),Array.from({length:14},(_,i)=>i));
   assert.deepEqual(Array.from(numeric.slice(0,6),r=>[r.raw,r.resolved]),[
-    ["0.500","2 transitions"],["0.500","2 transitions"],
+    ["0.500","4 transitions"],["0.500","4 transitions"],
     ["0.250","2 ones"],["0.250","2 ones"],
     ["0.500","0 (equal)"],["0.500","0 (equal)"]
   ]);
+  assert.equal(numeric[0].formula,"4 ÷ 8");
+  for(const [byte,changes] of [[0,0],[0x0f,2],[0x80,2],[0x55,8],[0xaa,8]]){
+    const rows=positionRows(wasm,layout,true,42,byte);
+    for(const row of rows.filter(r=>r.name.endsWith("T1"))){
+      assert.equal(row.resolved,changes+" transitions");
+      assert.equal(+row.raw,changes/8);
+    }
+  }
   assert.equal(numeric[6].type,"Bool");
   assert.equal(numeric[6].raw,"1");
   assert.equal(numeric[7].raw,"0");
@@ -548,7 +556,7 @@ for(const arch of [0,1,2]){
     const result=reportMetrics(row,{split,hints,bounds});
     assert.equal(result.bytes,20);
     for(const name of hints){
-      const scale=name.includes("T") || name==="half"?4:["left","right"].includes(name)?2:8;
+      const scale=name==="half"?4:["left","right"].includes(name)?2:8;
       assert.equal(result.scores[name+" count MAE"],scale*result.scores[name+" MAE"]);
       const shares=["accuracy","low rate","high rate"].map(m=>result.scores[name+" rounded "+m]);
       assert.ok(shares.every(v=>v>=0 && v<=1));
@@ -557,8 +565,7 @@ for(const arch of [0,1,2]){
     for(const name of bounds){
       const {sides,total,exact}=result.bounds[name];
       assert.ok(total>0 && exact>=0 && exact<=1);
-      const scale=name.endsWith("T1")?4:8;
-      const mae=sides.reduce((sum,s)=>sum+s.rate*(s.miss??0)/scale,0);
+      const mae=sides.reduce((sum,s)=>sum+s.rate*(s.miss??0)/8,0);
       assert.ok(Math.abs(mae-result.scores[name+" MAE"])<1e-6);
     }
     write(Buffer.from("I was "));
