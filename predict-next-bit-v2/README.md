@@ -91,7 +91,7 @@ The direction of the miss determines the weight on squared error. The two estima
 | Exact | Zero penalty | Zero penalty |
 | Overshoot | 1× | 4× |
 
-The bar shows the share of predictions below, exactly on and above the target. Dark gray marks the 4× penalty, medium gray the 1× penalty and light gray an exact match. **Miss** averages the absolute distance among misses in that direction only, in transitions for T1, bits for ones and units of A − B for balance. A dash means there were none.
+The bar shows the share of predictions below, exactly on and above the target. Orange marks the 4× penalty, blue the 1× penalty and light gray an exact match. **Miss** averages the absolute distance among misses in that direction only, in transitions for T1, bits for ones and units of A − B for balance. A dash means there were none.
 
 For every prediction, square the difference between the normalized prediction and the normalized target, then multiply by the weight. Each **Penalty** column entry sums these values for that direction and divides by all bytes in the window. The two entries add up to the mean penalty before rounding. Forward-Forward reports the emitted prediction, while its internal layers train on their own goodness scores.
 
