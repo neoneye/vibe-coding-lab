@@ -22,10 +22,10 @@ assert.equal(wasm.tune(4,0,2.5,0.3,0.01),0);
 
 for (let flags = 0; flags < 256; flags++) {
   const n = 8 + flags.toString(2).split("1").length - 1;
-  assert.equal(wasm.positions(flags, false, 42), n);
+  assert.equal(wasm.positions(flags, false, 42,65), n);
   const ordered = read(n);
   assert.deepEqual(ordered, Array.from({ length:n }, (_, i) => i));
-  assert.equal(wasm.positions(flags, true, 42), n);
+  assert.equal(wasm.positions(flags, true, 42,65), n);
   assert.deepEqual(read(n).sort((a,b) => a-b), ordered);
 }
 
@@ -48,20 +48,20 @@ for (const [arch,limit] of [[0,16],[1,6],[2,6]]) {
 
 // For A, shuffle the ten high-level fields before the four direct bits. Retry stays separate.
 const floats = 1 << 16;
-assert.equal(wasm.positions(floats|0x1bf,true,42),15);
+assert.equal(wasm.positions(floats|0x1bf,true,42,65),15);
 const preview=read(15+14+14);
 const order=preview.slice(29);
 assert.deepEqual(preview.slice(0,15),Array.from({length:15},(_,i)=>i));
 assert.deepEqual(order,[7,9,5,3,2,8,1,6,0,4,10,13,12,11]);
 assert.deepEqual(order.map(i=>preview[i+15]),[.25,0,.25,.5,.5,.5,.25,.25,.5,.25,1,1,0,0]);
-assert.equal(wasm.positions(floats|0x1bf,false,42),15);
+assert.equal(wasm.positions(floats|0x1bf,false,42,65),15);
 assert.deepEqual(read(29),preview.slice(0,29));
 assert.deepEqual(read(43).slice(29),Array.from({length:14},(_,i)=>i));
 
 const minT1=1<<17,maxT1=1<<18,t1Bounds=minT1|maxT1;
 for(const flags of [minT1,maxT1,t1Bounds,255|t1Bounds,0xffff|t1Bounds]){
   const n=flags&256?17:flags&128?18:flags===t1Bounds?10:9;
-  assert.equal(wasm.positions(flags|floats,true,42),n);
+  assert.equal(wasm.positions(flags|floats,true,42,65),n);
   const tasks=n-Number(!!(flags&128));
   const values=read(n+tasks*2);
   assert.deepEqual(values.slice(n+tasks).sort((a,b)=>a-b),Array.from({length:tasks},(_,i)=>i));
@@ -88,7 +88,7 @@ for(const arch of [0,1,2]){
 }
 
 for(const [flags,n] of [[balance,9],[minBalance,9],[maxBalance,9],[allBalance,11],[allBits,21],[allSplit,20]]){
-  assert.equal(wasm.positions(flags|floats,true,42),n);
+  assert.equal(wasm.positions(flags|floats,true,42,65),n);
   const tasks=n-Number(!!(flags&128));
   const values=read(n+tasks*2);
   assert.deepEqual(values.slice(n+tasks).sort((a,b)=>a-b),Array.from({length:tasks},(_,i)=>i));
@@ -105,7 +105,7 @@ for (const arch of [0,1,2]) {
   for (const flags of [256,0xff00,0xffff,floats|256,floats|0x1bf,floats|0xffff]) {
     const aux = flags&1 ? 10 : 4;
     const n = aux+4+Number(Boolean(flags&128));
-    assert.equal(wasm.positions(flags,true,42),n);
+    assert.equal(wasm.positions(flags,true,42,65),n);
     assert.deepEqual(read(n).sort((a,b)=>a-b), Array.from({length:n},(_,i)=>i));
     write(Buffer.from("Z"));
     assert.ok(init(arch,16,2,4,42,flags,true,0.1));
@@ -347,11 +347,36 @@ for(const mode of ["bits","split"]){
   assert.deepEqual([...layout.metricHints],["Ones","Min ones","Max ones","Balance",...groups]);
 }
 // The position table uses the same IDs and example targets as training.
-const positionRows=runInNewContext(html.slice(html.indexOf("function positionExample("),html.indexOf("function renderPositions("))+"positionRows");
+const {positionRows,positionExampleBytes}=runInNewContext(
+  html.slice(html.indexOf("function positionExample("),html.indexOf("let exampleSeed="))+"({positionRows,positionExampleBytes})"
+);
+function checkExamples(layout){
+  const bytes=positionExampleBytes(wasm,layout,65);
+  assert.notEqual(bytes[0],65);
+  assert.equal(new Set(bytes).size,bytes.length);
+  const seen=new Map();
+  for(const byte of bytes){
+    const rows=positionRows(wasm,layout,true,42,byte);
+    for(const {name,raw} of rows){
+      if(name==="Retry"){assert.equal(raw,"—");continue;}
+      if(!seen.has(name))seen.set(name,new Set());
+      seen.get(name).add(+raw);
+      if(name.startsWith("Bit "))assert.equal(+raw,(byte>>Number(name.slice(4)))&1);
+    }
+  }
+  for(const [name,values] of seen){
+    const group=name.match(/^Count (\d)–(\d)$/);
+    const scale=group?group[2]-group[1]+1:name.startsWith("Bit ")?1:name.includes("T")?4:8;
+    assert.deepEqual([...values].sort((a,b)=>a-b),Array.from({length:scale+1},(_,i)=>i/scale),name);
+  }
+  return bytes;
+}
 for(const floatsEnabled of [true,false]){
   const enabled=["opt17","opt18","opt4","opt5","opt20","opt21"];
   if(floatsEnabled)enabled.push("floatStream");
   const layout=runInNewContext(layoutCode+"predictionPlan()",{$:id=>({checked:enabled.includes(id)})});
+  checkExamples(layout);
+  assert.equal(checkExamples({...layout,flags:layout.flags&floats,hints:[]}).length,2);
   const numeric=positionRows(wasm,layout,false,42);
   assert.deepEqual(Array.from(numeric,r=>r.position),Array.from({length:14},(_,i)=>i));
   assert.deepEqual(Array.from(numeric.slice(0,6),r=>[r.raw,r.resolved]),[
@@ -371,7 +396,7 @@ for(const floatsEnabled of [true,false]){
     const bitsOnly=positionRows(wasm,{...layout,flags:floats,hints:[]},true,42);
     assert.deepEqual(shuffled.slice(6).map(r=>r.name),bitsOnly.map(r=>r.name));
   }else{
-    wasm.positions(layout.flags,true,42);
+    wasm.positions(layout.flags,true,42,65);
     assert.deepEqual(Array.from(shuffled,r=>r.position),read(14));
     assert.deepEqual(shuffled.map(r=>r.name),numeric.map(r=>r.name));
   }
@@ -379,6 +404,7 @@ for(const floatsEnabled of [true,false]){
 {
   const fields={predictionMode:{value:"split"},branch0:{value:"Bits 0–3"},branch1:{value:"Bits 0–1"},branch2:{value:"Bits 4–5"}};
   const layout=runInNewContext(layoutCode+"predictionPlan()",{$:id=>fields[id]??{checked:["floatStream","opt7"].includes(id),selectedIndex:0}});
+  checkExamples(layout);
   const rows=positionRows(wasm,layout,true,42);
   assert.equal(rows.find(r=>r.name==="Count 0–3").formula,"1 ÷ 4");
   assert.equal(rows.find(r=>r.name==="Count 0–1").formula,"1 ÷ 2");
@@ -388,23 +414,28 @@ for(const floatsEnabled of [true,false]){
   // Seeds 42 and 551 give the same split order. A click must still change it.
   const button=()=>({setAttribute(k,v){this[k]=String(v)},getAttribute(k){return this[k]}});
   const ui={positionDefault:button(),positionShuffle:button(),seed0:{value:"42"},
-    positionSeed:{replaceChildren(){},add(){}},seedChoice:{},total:{},layout:{},positionHelp:{},shuffle:{checked:true}};
-  const context={positionRows,preview:wasm,predictionPlan:()=>layout,selected:()=>[0],
+    positionSeed:{replaceChildren(){},add(){}},seedChoice:{},total:{},layout:{},positionHelp:{},exampleByte:{},exampleRange:{},shuffle:{checked:true}};
+  const context={positionRows,positionExampleBytes,preview:wasm,predictionPlan:()=>layout,selected:()=>[0],
     $:id=>ui[id],Option:class {},Math:{floor:Math.floor,random:()=>551/2**32}};
   runInNewContext(html.slice(html.indexOf("let exampleSeed="),html.indexOf("function refresh()")),context);
-  const click=button=>{button.onclick();return ui.layout.innerHTML};
+  const orderIds=()=>Array.from(ui.layout.innerHTML.matchAll(/<td>(\d+)<\/td><th/g),m=>Number(m[1]));
+  const click=button=>{button.onclick();return orderIds()};
   const numeric=click(ui.positionDefault);
   const first=click(ui.positionShuffle);
+  const firstByte=ui.exampleByte.textContent;
   const next=click(ui.positionShuffle);
-  assert.notEqual(first,numeric);
-  assert.notEqual(next,first);
+  assert.notEqual(ui.exampleByte.textContent,firstByte);
+  const second=ui.layout.innerHTML;
+  assert.notDeepEqual(first,numeric);
+  assert.notDeepEqual(next,first);
   context.renderPositions();
-  assert.equal(ui.layout.innerHTML,next);
-  assert.equal(click(ui.positionDefault),numeric);
-  assert.notEqual(click(ui.positionShuffle),next);
+  assert.equal(ui.layout.innerHTML,second);
+  assert.deepEqual(click(ui.positionDefault),numeric);
+  assert.equal(ui.exampleByte.textContent,"A (01000001)");
+  assert.notDeepEqual(click(ui.positionShuffle),next);
   ui.positionSeed.value="42";
   ui.positionSeed.onchange();
-  assert.equal(ui.layout.innerHTML,first);
+  assert.deepEqual(orderIds(),first);
   assert.equal(ui.seed0.value,"42");
 }
 console.log("Passed position examples, seeded execution, encoding order and split counts with Retry.");

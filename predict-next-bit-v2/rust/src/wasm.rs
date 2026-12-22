@@ -230,14 +230,14 @@ pub extern "C" fn sample(
 }
 
 #[no_mangle]
-pub extern "C" fn positions(flags: u32, shuffle: bool, seed: u32) -> usize {
+pub extern "C" fn positions(flags: u32, shuffle: bool, seed: u32, byte: u8) -> usize {
     STATE.with_borrow_mut(|s| {
         let layout = Layout::new(flags, shuffle, seed as u64);
         s.report = layout.positions.iter().map(|&p| p as f32).collect();
         // Preview the same clean targets used by both training paths.
         if layout.float_stream {
             s.report
-                .extend(layout.tasks.iter().map(|task| task.target(b'A')));
+                .extend(layout.tasks.iter().map(|task| task.target(byte)));
             // Execution order excludes Retry, which is a per-bit control.
             s.report.extend(layout.order.iter().map(|&i| i as f32));
         }
