@@ -1,12 +1,29 @@
 # Colosseum Dash
 
-A Boulder Dash-inspired top-down 2D game set in the Roman Colosseum. You are
-a gladiator digging through the arena sand, gathering gold while the crowd
-roars from the stands and the emperor watches from his box. Single
-self-contained `index.html`; open it directly from disk, no server or build
-step needed.
+A Boulder Dash-inspired game set in the Roman Colosseum. You are a gladiator
+digging through the sand of the arena, gathering gold while the crowd roars
+from the stands and the emperor watches from his box. Single self-contained
+`index.html`; open it directly from disk, no server or build step needed.
 
-![Colosseum Dash — The Lions' Den](screenshot1.jpg)
+![Colosseum Dash: Elephant March](screenshot1.jpg)
+
+## Two looks
+
+**Sculpted** (the default) is a cutaway of a pit below the Colosseum, in 3D.
+The sand is carved as you dig, and skulls, sandals and amphorae fall out of
+it. What earlier contestants wrote on the back wall comes into view. Lions
+wear a napkin, elephants carry the sign "Bank of Roma", and both walk on
+whichever wall they follow, ceilings included. Your three lives are three men
+waiting in a queue: Gaius, Lucius and Titus. Each one lost becomes an urn on
+the shelf, a ghost with a harp and a tombstone with a remark. Three experts
+hold up Roman scorecards, and a herald comments on it all.
+
+**Pixel** is drawn with sprites, seen from above. V switches between the two
+at any time, also in the middle of a level, and the browser remembers the
+choice. `?look=pixel` and `?look=sculpted` open the page in one of them.
+
+The sculpted look loads three.js from a CDN and needs WebGL. Without them the
+game runs in the pixel look.
 
 ## How it maps to Boulder Dash
 
@@ -20,12 +37,13 @@ step needed.
 | Butterflies | Elephants — hug the right wall, burst into a 3×3 of gold when crushed |
 | Exit | Portcullis gate, opens at the gold quota |
 
-The engine is a classic deterministic cell simulation: one top-to-bottom,
+The rules are the same in both looks. The engine is a classic deterministic cell simulation: one top-to-bottom,
 left-to-right scan per tick, falling/rolling physics, 3×3 explosions. The
 audience in the stands is reactive — every gold pickup draws scattered
 applause and a swell of crowd roar (a looping WebAudio noise bed that follows
 the excitement level), and explosions and victories bring the house down.
-Caesar watches from his box with Cleopatra at his side, attended by servant
+
+In the pixel look, Caesar watches from his box with Cleopatra at his side, attended by servant
 girls — two sway palm fans over the royals, one bears a tray with a gold jug.
 On a win Caesar salutes you with a wave and a thumbs-up and Cleopatra raises
 a hand with him; when you fall he lifts his chin, puts a hand on his hip, and
@@ -55,6 +73,7 @@ box is a proper temple front with fluted columns and a pediment.
 | R | Retreat (restart level, costs a life) |
 | P | Pause |
 | M | Mute |
+| V | Switch between the sculpted and the pixel look |
 | F | Fullscreen (Esc leaves) |
 
 ## Development
@@ -62,7 +81,11 @@ box is a proper temple front with fluted columns and a pediment.
 The game engine lives in the `shared-code` script block of `index.html` and
 is fully deterministic (no RNG, no DOM). `node test.mjs` extracts and runs
 the embedded test suite: physics, beast AI golden paths, explosion
-semantics, a scripted full walkthrough of level 1, and map validity/stability
-checks for all shipped levels.
+semantics, a scripted full walkthrough of level 1, map validity/stability
+checks for all shipped levels, and the parts of the sculpted look that need no
+browser (the surface mesher, the herald, which way up a beast stands).
 
-Design spec: `docs/superpowers/specs/2026-07-15-colosseum-boulder-dash-design.md`.
+Design notes: `docs/superpowers/specs/2026-07-15-colosseum-boulder-dash-design.md`
+in this folder for the game, and
+`docs/superpowers/specs/2026-12-22-colosseum-dash-sculpted-look-design.md` in the
+root of the repository for the sculpted look.
