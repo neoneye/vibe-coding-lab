@@ -39,6 +39,7 @@ pub struct Config {
     pub generation_feedback: BitFeedback,
     pub training_noise: f32,
     pub cycle_noise: bool,
+    pub random_padding: bool,
     pub generation_noise: f32,
 }
 
@@ -62,8 +63,77 @@ impl Default for Config {
             generation_feedback: BitFeedback::Original,
             training_noise: 0.05,
             cycle_noise: false,
+            random_padding: false,
             generation_noise: 0.,
         }
+    }
+}
+
+/// A short first byte is never represented by a zero-padded training target.
+/// Complete bytes retain their original layout and execution order.
+struct Chunk<'a> {
+    complete: &'a [u8],
+    partial: u8,
+    keep: u8,
+    first_order: Vec<usize>,
+}
+
+impl<'a> Chunk<'a> {
+    fn new(bytes: &'a [u8], layout: &Layout, keep: u8) -> Self {
+        let mut chunk = Self {
+            complete: bytes,
+            partial: 0,
+            keep,
+            first_order: Vec::new(),
+        };
+        if keep < 8 {
+            chunk.partial = bytes[0] & ((1 << keep) - 1);
+            chunk.complete = &bytes[1..];
+            if !layout.split {
+                chunk.first_order.extend(
+                    layout
+                        .order
+                        .iter()
+                        .copied()
+                        .filter(|&i| matches!(layout.tasks[i], Task::Bit(k) if k < keep)),
+                );
+            }
+        }
+        chunk
+    }
+
+    fn examples<'b>(&'b self, layout: &'b Layout) -> impl Iterator<Item = (u8, &'b [usize])> {
+        let first =
+            (!self.first_order.is_empty()).then_some((self.partial, self.first_order.as_slice()));
+        first.into_iter().chain(
+            self.complete
+                .iter()
+                .map(|&byte| (byte, layout.order.as_slice())),
+        )
+    }
+
+    /// Split mode has no independent output for every bit. Use the retained bits
+    /// as context only, without inventing a missing partner or whole-byte counts.
+    fn prime(
+        &self,
+        layout: &Layout,
+        noise: &mut FeedbackNoise,
+        mut step: impl FnMut(History, usize),
+    ) -> History {
+        let mut h = History::default();
+        if layout.split && self.keep < 8 {
+            for k in 0..self.keep {
+                step(h, layout.aux + (k / 2) as usize);
+                let bit = noise.apply((self.partial >> k) & 1);
+                if layout.float_stream {
+                    h.push_float(bit as f32);
+                } else {
+                    h.push(bit, k);
+                }
+            }
+            h.prefix = 0;
+        }
+        h
     }
 }
 
@@ -92,13 +162,14 @@ impl Training<'_> {
         &mut self,
         layout: &Layout,
         byte: u8,
+        order: &[usize],
         mut predict: impl FnMut(&mut Self, usize, &[f32]) -> f32,
     ) {
         let mut logits = [0.; stream::MAX_ITEMS];
         let mut hints = [0.; stream::MAX_AUX];
-        for &i in &layout.order {
+        for &i in order {
             self.target = layout.tasks[i].target(byte);
-            let known = if layout.float_stream {
+            let known = if layout.float_stream || order.len() != layout.tasks.len() {
                 0
             } else {
                 i.min(layout.aux)
@@ -108,7 +179,7 @@ impl Training<'_> {
                 hints[i] = sigmoid(logits[i]);
             }
         }
-        for &i in &layout.order {
+        for &i in order {
             self.stats.record(layout, i, logits[i], byte, &hints);
         }
     }
@@ -160,6 +231,7 @@ pub struct Session {
     corpus: Vec<u8>,
     alphabet: Vec<u8>,
     chunks: Rng,
+    padding: Rng,
     retry_rng: Rng,
     noise: FeedbackNoise,
     cycle: NoiseCycle,
@@ -167,6 +239,9 @@ pub struct Session {
 
 impl Session {
     fn validate(c: Config) -> Result<(), &'static str> {
+        if c.random_padding && c.bytes < 2 {
+            return Err("Random padding needs at least two bytes per chunk.");
+        }
         let max_depth = match c.arch {
             Architecture::Forward => 16,
             Architecture::Transformer | Architecture::Looped => 6,
@@ -248,6 +323,7 @@ impl Session {
             alphabet: alphabet::contexts(&corpus),
             corpus,
             chunks: Rng::new(c.seed ^ 11),
+            padding: Rng::new(c.seed ^ 37),
             retry_rng: Rng::new(c.seed ^ 17),
             noise: FeedbackNoise::new(c.seed ^ 23, c.training_noise),
             cycle: NoiseCycle::new(c.seed ^ 31),
@@ -271,6 +347,14 @@ impl Session {
             .map(|i| self.corpus[(start + i) % self.corpus.len()])
             .collect::<Vec<_>>();
         let layout = &self.layout;
+        let keep = if c.random_padding {
+            1 + self.padding.below(7) as u8
+        } else {
+            8
+        };
+        let chunk = Chunk::new(&chunk, layout, keep);
+        stats.full_bytes += chunk.complete.len();
+        let targets = chunk.complete.len() * layout.tasks.len() + chunk.first_order.len();
         let mut t = Training {
             stats,
             predicted_counts: layout.float_stream && layout.aux > 0 && c.predicted_counts,
@@ -280,7 +364,7 @@ impl Session {
                 BitFeedback::Original
             },
             target: 0.,
-            scale: 1. / (c.bytes * layout.tasks.len()) as f32,
+            scale: 1. / targets as f32,
             rng: &mut self.retry_rng,
             explore: c.explore,
         };
@@ -289,9 +373,12 @@ impl Session {
             Model::Attention(m) => m.train(layout, &chunk, &mut self.noise, &mut t),
             Model::Forward(m) => {
                 let mut memory = m.memory();
-                let mut h = History::default();
-                for &byte in &chunk {
-                    t.byte(layout, byte, |t, i, hints| {
+                let mut h = chunk.prime(layout, &mut self.noise, |h, i| {
+                    m.step(layout, h, &mut memory, i, &[], None);
+                });
+                for (byte, order) in chunk.examples(layout) {
+                    h.prefix = 0;
+                    t.byte(layout, byte, order, |t, i, hints| {
                         let z = m.step(layout, h, &mut memory, i, hints, Some(t));
                         let task = layout.tasks[i];
                         let value = t.feedback_value(task, z);
@@ -468,6 +555,79 @@ impl Session {
 mod tests {
     use super::{Architecture::*, *};
     const ALL: [Architecture; 3] = [Forward, Transformer, Looped];
+
+    #[test]
+    fn padding_filters_by_bit_number_and_preserves_every_later_byte() {
+        let bytes = *b"Example: 16 byte";
+        for flags in [0, FLOAT_STREAM | 255] {
+            let layout = Layout::new(flags, true, 42);
+            for keep in 1..=7 {
+                let chunk = Chunk::new(&bytes, &layout, keep);
+                let mut examples = chunk.examples(&layout);
+                let (partial, order) = examples.next().unwrap();
+                assert_eq!(partial, bytes[0] & ((1 << keep) - 1));
+                let positions: Vec<_> = order.iter().map(|&i| layout.tasks[i]).collect();
+                assert_eq!(positions.len(), keep as usize);
+                for k in 0..keep {
+                    assert!(positions.contains(&Task::Bit(k)));
+                }
+                assert_eq!(
+                    examples.collect::<Vec<_>>(),
+                    bytes[1..]
+                        .iter()
+                        .map(|&b| (b, layout.order.as_slice()))
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn discarded_bits_have_no_effect_on_training() {
+        // Force a draw of three for the first chunk, regardless of architecture.
+        let seed = (0..100)
+            .find(|seed| Rng::new(seed ^ 37).below(7) == 2)
+            .unwrap();
+        for arch in ALL {
+            for flags in [255, FLOAT_STREAM | 255, 0xffff, FLOAT_STREAM | 0xffff] {
+                for feedback in [BitFeedback::Original, BitFeedback::Probability] {
+                    let c = Config {
+                        arch,
+                        flags,
+                        width: 16,
+                        depth: 1,
+                        bytes: 4,
+                        seed,
+                        random_padding: true,
+                        training_noise: 0.,
+                        explore: 1.,
+                        training_feedback: feedback,
+                        predicted_counts: feedback == BitFeedback::Probability,
+                        ..Config::default()
+                    };
+                    let train = |first| {
+                        let mut net = Session::new(c, vec![first, 0x81, 0xa5, 0x22]).unwrap();
+                        let mut stats = Stats::default();
+                        net.train(0.003, &mut stats).unwrap();
+                        assert_eq!(stats.full_bytes, 3);
+                        assert_eq!(stats.bits, if net.layout.split { 24 } else { 27 });
+                        assert_eq!(stats.retries, if net.layout.split { 36 } else { 81 });
+                        let mut values = vec![stats.loss];
+                        net.model
+                            .params()
+                            .visit(&mut |p| values.extend_from_slice(&p.w));
+                        values
+                    };
+                    let reference = train(0b0000_0101);
+                    assert_eq!(reference, train(0b1111_1101));
+                    assert!(
+                        reference != train(0b0000_0001),
+                        "{arch:?} {flags} {feedback:?}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn noise_cycle_shuffles_once_per_five_updates() {

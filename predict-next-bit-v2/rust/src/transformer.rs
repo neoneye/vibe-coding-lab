@@ -1,6 +1,6 @@
 //! Causal decoder. The looped variant reuses one block's parameters at
 //! every depth, with a distinct KV cache for each application.
-use super::{stream::*, Architecture, Config, Training};
+use super::{stream::*, Architecture, Chunk, Config, Training};
 use ncm::{
     block::{incremental::Cache, Block},
     ops::{layernorm_fwd, linear_fwd, Rope, Seg},
@@ -136,13 +136,19 @@ impl Transformer {
             let x = t.add(bit, pos);
             t.add(x, prefix)
         };
+        // The attention kernel visits every mask entry, including during backprop.
+        let mask = if inputs.len() == self.mask.len() {
+            self.mask.clone()
+        } else {
+            Rc::new(self.mask[..inputs.len()].to_vec())
+        };
         for l in 0..self.depth {
             x = self.blocks[l % self.blocks.len()].fwd(
                 &mut t,
                 x,
                 1,
                 inputs.len(),
-                &self.mask,
+                &mask,
                 Some(&self.rope),
             );
         }
@@ -249,11 +255,12 @@ impl Transformer {
         }
     }
 
-    fn inputs(layout: &Layout, bytes: &[u8], noise: &mut FeedbackNoise) -> Vec<Input> {
+    fn inputs(layout: &Layout, chunk: &Chunk<'_>, noise: &mut FeedbackNoise) -> Vec<Input> {
         let mut inputs = Vec::new();
-        let mut h = History::default();
-        for &byte in bytes {
-            for &i in &layout.order {
+        let mut h = chunk.prime(layout, noise, |h, i| inputs.push(Input::new(layout, h, i)));
+        for (byte, order) in chunk.examples(layout) {
+            h.prefix = 0;
+            for &i in order {
                 let task = layout.tasks[i];
                 Self::append_inputs(&mut inputs, layout, h, i);
                 h.feed(layout, byte, task, task.target(byte), noise);
@@ -269,17 +276,22 @@ impl Transformer {
     fn predicted_inputs(
         &self,
         layout: &Layout,
-        bytes: &[u8],
+        chunk: &Chunk<'_>,
         noise: &mut FeedbackNoise,
         t: &mut Training<'_>,
     ) -> (Vec<Input>, Vec<f32>) {
         let mut caches = self.caches();
-        let mut h = History::default();
         let mut inputs = Vec::with_capacity(self.mask.len());
+        let mut h = chunk.prime(layout, noise, |h, i| {
+            let input = Input::new(layout, h, i);
+            self.incremental(input, &mut caches);
+            inputs.push(input);
+        });
         let mut grad = vec![0.; self.mask.len() * self.outputs];
         let mut row = Vec::with_capacity(2 * self.outputs);
-        for &byte in bytes {
-            t.byte(layout, byte, |t, i, hints| {
+        for (byte, order) in chunk.examples(layout) {
+            h.prefix = 0;
+            t.byte(layout, byte, order, |t, i, hints| {
                 let start = inputs.len();
                 Self::append_inputs(&mut inputs, layout, h, i);
                 row.clear();
@@ -295,22 +307,23 @@ impl Transformer {
                 z
             });
         }
+        grad.truncate(inputs.len() * self.outputs);
         (inputs, grad)
     }
 
     pub fn train(
         &mut self,
         layout: &Layout,
-        bytes: &[u8],
+        chunk: &Chunk<'_>,
         noise: &mut FeedbackNoise,
         t: &mut Training<'_>,
     ) {
         let (mut tape, out, grad) = if t.feedback == BitFeedback::Original && !t.predicted_counts {
-            let (tape, out) = self.batch(&Self::inputs(layout, bytes, noise));
-            let grad = self.batch_grad(layout, bytes, t, tape.val(out));
+            let (tape, out) = self.batch(&Self::inputs(layout, chunk, noise));
+            let grad = self.batch_grad(layout, chunk, t, tape.val(out));
             (tape, out, grad)
         } else {
-            let (inputs, grad) = self.predicted_inputs(layout, bytes, noise, t);
+            let (inputs, grad) = self.predicted_inputs(layout, chunk, noise, t);
             let (tape, out) = self.batch(&inputs);
             (tape, out, grad)
         };
@@ -321,14 +334,18 @@ impl Transformer {
     fn batch_grad(
         &self,
         layout: &Layout,
-        bytes: &[u8],
+        chunk: &Chunk<'_>,
         t: &mut Training<'_>,
         rows: &[f32],
     ) -> Vec<f32> {
         let mut grad = vec![0.; rows.len()];
-        let mut offset = 0;
-        for &byte in bytes {
-            t.byte(layout, byte, |t, i, hints| {
+        let mut offset = if layout.split && chunk.keep < 8 {
+            chunk.keep as usize * self.outputs
+        } else {
+            0
+        };
+        for (byte, order) in chunk.examples(layout) {
+            t.byte(layout, byte, order, |t, i, hints| {
                 let len = if layout.retry && i >= layout.aux {
                     2
                 } else {
@@ -383,7 +400,8 @@ mod tests {
                 assert_eq!(m.blocks[0].heads, heads);
                 assert_eq!(m.blocks.len(), if looped { 1 } else { 3 });
                 let mut clean = FeedbackNoise::new(1, 0.);
-                let inputs = Transformer::inputs(&layout, b"one", &mut clean);
+                let inputs =
+                    Transformer::inputs(&layout, &Chunk::new(b"one", &layout, 8), &mut clean);
                 let (t, out) = m.batch(&inputs);
                 let mut caches = m.caches();
                 for (&input, expected) in inputs.iter().zip(t.val(out).chunks_exact(m.outputs)) {
@@ -410,7 +428,11 @@ mod tests {
                     continue;
                 }
                 // Toggle bit 3. No prediction for bits 0..=3 can change.
-                let changed = Transformer::inputs(&layout, &[b'o' ^ 8, b'n', b'e'], &mut clean);
+                let changed = Transformer::inputs(
+                    &layout,
+                    &Chunk::new(&[b'o' ^ 8, b'n', b'e'], &layout, 8),
+                    &mut clean,
+                );
                 let (u, other) = m.batch(&changed);
                 let decisions = if layout.split { 2 } else { 4 };
                 let n = (layout.aux + decisions * (1 + layout.retry as usize)) * m.outputs;

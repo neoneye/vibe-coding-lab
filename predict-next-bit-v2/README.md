@@ -37,7 +37,7 @@ Open **History** next to **KPIs** at any point in a run. The chart records every
 
 * **Metric** includes bit accuracy, direct loss and the enabled extra predictions, penalties and retries. Hover, touch or focus the chart and use the arrow keys to inspect earlier scores. **Home** and **End** jump to the beginning and latest values.
 * **Time range** defaults to **Full run**. Zoom in on the last minute, 5 minutes, 30 minutes or hour.
-* **Smoothing** averages scores over a trailing interval, weighted by the number of bits scored. **Auto** uses about one thirtieth of the visible duration with a minimum of two seconds. Pick a fixed interval or turn smoothing off. As a run grows, the page combines adjacent older reports by summing their raw counts. Recent reports retain finer detail.
+* **Smoothing** averages scores over a trailing interval, weighted by the number of bits scored for bit metrics and complete bytes for count metrics. **Auto** uses about one thirtieth of the visible duration with a minimum of two seconds. Pick a fixed interval or turn smoothing off. As a run grows, the page combines adjacent older reports by summing their raw counts. Recent reports retain finer detail.
 
 **Is the model improving?** compares three intervals on the current text. Within the selected period, **Start** covers the first 20%, **Previous** covers 60–80% and **Latest** covers 80–100%. The table compares Latest with Start and Previous independently of chart smoothing. A lower loss or higher accuracy counts as better. Percentage changes use percentage points. Retry counts and directional rates have no preferred direction. A change describes the measured difference, without a significance test.
 
@@ -177,6 +177,15 @@ Training continues on the current text while the new one loads. Each model finis
 | Retry enabled | Random retry chance for all selected models |
 
 A new chunk size changes the training excerpt length and the amount of prompt used for generation. The Transformers also resize their attention window. The byte counter keeps the actual total across all chunk sizes. Changing the architecture, width, depth, heads, seed or output layout requires **Reset**. Training text and noise controls remain available while running.
+
+## Random padding
+
+Enable **Random padding** above **Extra predictions** before training. It is off by default. Each training chunk starts with a uniformly sampled 1–7 low bits of its first byte. For a draw of 3, positions `76543210` become `210`. In a 16-byte chunk the next 15 bytes stay intact, so the chunk contains 123 bits. Discarded bits are never replaced with zeros or carried into the next byte.
+
+* **8 bits** trains on the retained bit positions in their usual execution order, including any shuffle. Whole-byte predictions are skipped for the partial byte. Accuracy and loss include the retained bits. Count metrics use only complete bytes.
+* **4 counts + 4 bits** uses the retained bits as initial context, since partial pairs can lack a partner. Scoring begins with the next complete byte.
+
+The seed controls padding lengths independently of chunk selection, noise and sampling. Generation is unchanged. The progress counter measures scored bits in byte units. **Reset** unlocks this setting.
 
 ## Model settings
 

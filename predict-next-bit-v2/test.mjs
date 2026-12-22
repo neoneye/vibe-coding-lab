@@ -311,6 +311,30 @@ console.log("Embedded WASM passed layouts, training, pause and resume, corpus ch
 // Run the page's actual arithmetic on uneven reporting intervals.
 const core=html.slice(html.indexOf("// Add raw counts"),html.indexOf("const tabs="));
 const {reportMetrics,addReport,leaders}=runInNewContext(core+"\n({reportMetrics,addReport,leaders})");
+// A partial byte contributes 1–7 bit targets but no count or bound targets.
+// All architectures must draw the same lengths, even with separate retry RNGs.
+let expectedLengths;
+for(const arch of [0,1,2]){
+  const lengths=[];
+  write(book);
+  assert.ok(wasm.init(arch,8,1,16,42,floats|16,true,0,2.5,0.3,2,0.01,true));
+  for(let n=0;n<40;n++){
+    assert.ok(wasm.train(1,0.003,0,false,0,false));
+    const totals=read(16);
+    const keep=totals[0]-15*8;
+    assert.ok(keep>=1 && keep<=7);
+    lengths.push(keep);
+    assert.equal(totals.at(-1),15);
+    const result=reportMetrics(totals,{hints:["Min ones"],bounds:["Min ones"],randomPadding:true});
+    assert.equal(result.bytes,15);
+    assert.equal(result.scores["Min ones MAE"],totals[5]/15);
+    assert.equal(result.scores["Direct loss"],totals[2]/(120+keep));
+  }
+  assert.equal(new Set(lengths).size,7);
+  expectedLengths??=lengths;
+  assert.deepEqual(lengths,expectedLengths);
+}
+console.log("Random padding kept the same 1–7 low bits per chunk across all models.");
 // Group related rows without changing the order of the WASM report.
 const layoutCode=html.slice(html.indexOf("const extras="),html.indexOf("const url="))+
   html.slice(html.indexOf("function predictionPlan()"),html.indexOf("const formatBytes="));
@@ -435,6 +459,11 @@ for(const version of [0,1]){
   assert.equal(aggregated[0],160000);
   assert.equal(reportMetrics(aggregated,plan).scores['Bit accuracy'],28/32);
 }
+// Two partial chunks can have the same number of full bytes but different bit counts.
+const paddedHistory=[{time:1,totals:[25,20,1,0,0,0,0,0,0,3]},{time:2,totals:[31,15,2,0,0,3,12,0,3,3]}];
+const paddedPlan={hints:["T1"],bounds:[],randomPadding:true};
+assert.equal(historySeries(paddedHistory,paddedPlan,"T1 MAE",0,10).at(-1).value,0.5);
+assert.equal(historySeries(paddedHistory,paddedPlan,"Bit accuracy",0,10).at(-1).value,35/56);
 const full=historySeries(timeline,plan,"Bit accuracy",0,20000);
 assert.equal(full.at(-1).value,28/32);
 const recent=historySeries(timeline,plan,"Min ones penalty",9940,1);

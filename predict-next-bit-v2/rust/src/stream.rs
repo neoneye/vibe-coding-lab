@@ -361,6 +361,7 @@ pub struct Misses {
 
 #[derive(Default)]
 pub struct Stats {
+    pub full_bytes: usize,
     pub bits: usize,
     pub correct: usize,
     pub inferred_correct: usize,

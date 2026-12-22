@@ -71,6 +71,7 @@ pub extern "C" fn init(
     memory_rate: f32,
     heads: usize,
     weight_decay: f32,
+    random_padding: bool,
 ) -> usize {
     STATE.with_borrow_mut(|s| {
         let Some(arch) = architecture(arch) else {
@@ -89,6 +90,7 @@ pub extern "C" fn init(
             memory_rate,
             heads,
             weight_decay,
+            random_padding,
             ..Config::default()
         };
         let Ok(net) = Session::new(c, std::mem::take(&mut s.input)) else {
@@ -192,6 +194,9 @@ pub extern "C" fn train(
             let [low, high] = stats.rounded_misses[i];
             s.report
                 .extend([stats.errors[i] * task.scale(), low as f32, high as f32]);
+        }
+        if net.config.random_padding {
+            s.report.push(stats.full_bytes as f32);
         }
         true
     })
