@@ -1,6 +1,8 @@
 # Spartan Arena
 
-A fighting game for two players on one keyboard, for one player against the computer, or just to watch: left alone, it plays itself. Two Spartan gladiators fight in a Roman arena in front of Caesar and a roaring crowd. They begin as unarmed beginners, earn a sword and shield, and finally share the sand with a lion or an elephant that attacks them both. Every model is made of stacked pixel-art voxel slices that you can repaint in any pixel editor.
+A fighting game for two players on one keyboard, for one player against the computer, or just to watch: left alone, it plays itself. Two Spartan gladiators fight in a Roman arena in front of Caesar and a roaring crowd. They begin as unarmed beginners, earn a sword and shield, and finally share the sand with a lion or an elephant that attacks them both.
+
+There are two looks, and **V** switches between them. In the sculpted look the gladiators, beasts and crowd are smooth, shaded 3D figures, and the arena staff have a dry sense of humour. In the voxel look every model is made of stacked pixel-art slices that you can repaint in any pixel editor. The fight is the same in both.
 
 The game was inspired by the classic arcade fighters, and the staging by the C64 karate games, with their painted landmark backdrops and a judge standing at the side. Everything here is original: the names, the art, the moves and the finishing move, *Caesar's verdict*.
 
@@ -21,6 +23,7 @@ The game was inspired by the classic arcade fighters, and the staging by the C64
 - **Block** by holding away from your opponent. A crouching block stops low and mid attacks; a standing block stops mid and high attacks. A standing punch passes over someone who is crouching.
 - **Charged strike:** with a sword, hold slash for a second after the swing, then release for a heavy overhead blow.
 - **M** turns the sound on or off.
+- **V** changes the look. The choice is remembered in the browser.
 
 ## Playing against the AI
 
@@ -66,9 +69,25 @@ After each level, three random cards are offered. The level's winner picks first
 | Thunder blade | Every sword hit you land charges it by 20. When full, a blast of light does 25 damage, and blocking it only halves the damage. |
 | Shield bash | Charges forward shield first: 6 damage and a half-second stun. |
 
+## The sculpted look
+
+Red wears the Spartan lambda on the shield. Blue wears a goose. Things to look out for:
+
+- **The herald** comments on the fight at the foot of the screen, and never repeats a line on a subject until the others are used up.
+- **Cut-off arms** try to crawl home. The lion may carry one away. Those left at the end of the round are hung up in Lost Property.
+- **Caesar** eats grapes, and dozes off when nothing happens. Two senators with daggers behind the throne are waiting for that.
+- **Three judges** hold up a score for the heavier hits.
+- **Vultures** on the canopy take an interest in whoever is losing.
+- **Mittens** is the lion and **Daisy** is the elephant.
+- **Blood on the lens** is wiped off with the communal sponge.
+
+The figures are drawn without image files. Each one is described as a set of rounded shapes blended together, turned into a mesh when the page opens (this takes a few seconds), and hung on the same joints as the voxel figure, so the two looks share every pose. If the browser asks for less motion, the picture doesn't shake and the sponge stays away. On a slow machine the page lowers the resolution by itself.
+
+This look also works when the page is opened straight from disk, though the music may be missing there, and three.js is still fetched from the network.
+
 ## Run it locally
 
-The page loads its voxel art from PNG files. A browser won't let a page opened straight from disk read the pixels of those files, so run a small web server from the **repository root**:
+The voxel look loads its art from PNG files. A browser won't let a page opened straight from disk read the pixels of those files, so run a small web server from the **repository root**:
 
 ```bash
 python3 -m http.server 8000
@@ -114,7 +133,7 @@ At 60 ticks per second:
 node test.mjs
 ```
 
-This runs the tests built into `index.html`: the slice mesher, the rig table, input, movement, combat, arms, the match flow and draft, every reward card and the beasts. The AI tests cover each difficulty's habit, the seats (drop-in, join, idle hand-back) and a difficulty ladder, where each level beats the one below it. Button-mashing scripts (punch spam, kick spam, random keys) are a floor that Hard must beat at Levels 1 and 2, and Medium beats the random masher at Level 1. It also plays a random brawl through a whole match, and checks the size of every PNG.
+This runs the tests built into `index.html`: the slice mesher, the mesher for the sculpted figures, the herald, the rig table, input, movement, combat, arms, the match flow and draft, every reward card and the beasts. The AI tests cover each difficulty's habit, the seats (drop-in, join, idle hand-back) and a difficulty ladder, where each level beats the one below it. Button-mashing scripts (punch spam, kick spam, random keys) are a floor that Hard must beat at Levels 1 and 2, and Medium beats the random masher at Level 1. It also plays a random brawl through a whole match, and checks the size of every PNG.
 
 URL parameters for reviewing:
 
@@ -122,6 +141,7 @@ URL parameters for reviewing:
 |---|---|
 | `?level=2&round=1` | starts straight into a fight |
 | `?phase=draft`, `?phase=salute`, `?phase=champion` | opens that screen |
+| `?look=sculpted`, `?look=voxel` | picks the look |
 | `?seed=7` | fixes the random seed |
 | `?demo=1` | attract AI against AI with the title panel hidden; any key still drops in |
 | `?ai=hard,easy` | the AI level of Red and Blue: `easy`, `medium`, `hard` or `human` (no AI) |
@@ -132,4 +152,4 @@ URL parameters for reviewing:
 
 `window.__sa` exposes `match`, `step(n)` and `render()` for driving the game from the console.
 
-This experiment is an `index.html` plus a folder of PNGs, not a single self-contained page, so that the art stays editable.
+This experiment is an `index.html` plus a folder of PNGs, not a single self-contained page, so that the voxel art stays editable.
