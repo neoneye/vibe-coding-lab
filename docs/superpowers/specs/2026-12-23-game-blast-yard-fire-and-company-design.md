@@ -31,6 +31,5 @@ describes how the page is put together and which choices hold it.
 - Screen shake is a setting, and off with reduced motion. Signs over the figures replace colour for those who need it.
 
 ## Known limits
-- Two tabs of one Firefox do not always connect to each other, because the second finds no network address. The panel
-  says so. Two browsers do connect.
+- An invitation or reply without a network address in it is refused with a message, because it could never connect.
 - Gamepads follow the standard layout, in the order in which they are plugged in.
