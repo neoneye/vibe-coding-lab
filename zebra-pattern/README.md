@@ -1,8 +1,36 @@
 # Zebra pattern generator
 
 A standalone page that generates zebra stripes, with a slider for every feature
-of them. Sister of [leopard-pattern](../leopard-pattern/). Open `index.html` in
-a browser; nothing is loaded from the network.
+of them, and puts them on a living animal. Sister of
+[leopard-pattern](../leopard-pattern/). Open `index.html` in a browser; nothing
+is loaded from the network.
+
+## The animal
+
+A plains, mountain or Grévy's zebra, or a quagga, with up to 330,000 short hairs, a
+stiff mane and a tail, alone or in a herd of 25. Its coat is the pattern from
+the generator, looked up hair by hair, so every stripe slider and the Turing
+growth change the animal too. It stands at a water hole, on a green plain, a
+salt pan, a pedestrian crossing or a supermarket till, and can be looked at
+through the eyes of a lion, hyena, zebra, person or horsefly.
+
+| Group | What it changes |
+|---|---|
+| Herd | animals, room between them, pace, age, dust kicked up |
+| Coat and mane | hair length, number, thickness and lie, mane, tail, sheen, dust, mud, wet, white belly and legs, brown stripes, or a barcode in place of the pattern |
+| Other eyes | whose eyes, distance, facet size, horseflies, motion arrows |
+| Pose | head, neck, ears, eyes, tail, breath, how well fed |
+| Light | sun or moon, sky, lamp, eyeshine, warmth |
+| Air and ground | wind, dust, rain, fireflies, haze, mist, clouds, rainbow, ripples, grass, wet road, scanner |
+| Lens | distance, focal length, blur, exposure, bloom, colour, contrast, grain |
+
+Twelve moments and *Surprise me* set many of them at once. The embryo's age when
+the stripes are laid down sets their number: 28, 43 and 80 for weeks 3, 4 and 5.
+
+Keys: `1`-`9` views, `space` stops time, `R` surprise, `S` save picture,
+`H` hide the controls, `V` switch between the animal and the plain generator.
+The page needs WebGL2 with half-float targets for the animal, and shows the plain
+generator without it (`?fallback` forces that).
 
 ## Two modes
 
@@ -46,7 +74,11 @@ are drawn by eye. Using Barrio's model for a zebra, the form and size of the
 anisotropy, and when to stop the growth are this page's choices. The page's
 own panel lists these next to what comes from the literature (Turing 1952;
 Bard 1977; Barrio et al. 1999; Shoji et al. 2002; Liu, Liaw & Maini 2006).
-The zebra facts and citations were written from memory and not re-checked.
+The papers on Turing patterns and Bard's are cited from memory or summaries.
+
+The sharpness of sight comes from Melin et al. 2016, and how often horseflies
+land and how long they stay from Caro et al. 2019; both were read. The body,
+the gaits, the paths of the flies, the light and the weather are made by eye.
 
 ## Tests
 
@@ -54,8 +86,10 @@ The zebra facts and citations were written from memory and not re-checked.
 node test.mjs
 ```
 
-About 3 seconds. They check the whole-number wave vector, the stripe count and
+About 7 seconds. They check the whole-number wave vector, the stripe count and
 black share of plain stripes, that the tile and the hair noise wrap, that fork
 noise creates dislocations in ± pairs, that breaks, taper and fade remove
 black, seeds, every preset, the dispersion peak (k = 0.27 at δ = 6) and that
-anisotropy combs the Turing stripes along the fast direction.
+anisotropy combs the Turing stripes along the fast direction. For the animal:
+that each skin is finite and stands on the ground, that no hoof sinks in, that a
+seed gives the same hairs and herd, the lion's 80, 46 and 11 m, and the barcode.
