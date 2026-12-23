@@ -9,6 +9,7 @@ The turbine is shown where it works: in a low river plant that is cut open, on a
 - Ambient occlusion reads the depth at texel centres. Reading between them gives faint horizontal stripes on water seen at a low angle.
 - Water and mist are laid over the picture per surface. A pixel on an outline holds two surfaces, a blade and the water behind it, but only one depth; it is split by colour and each part gets the water of its own distance. Without this the rims of the blades look like a saw. Every half-size pixel stands for one certain full-size pixel, the same in all passes.
 - The number of pixels falls when frames are late and rises again only while the view is at rest. Nothing is drawn when paused or off the screen.
+- The outline of a painted cut face ends at whole pixels; the run of its steps tells how to share those pixels out. The cut face is drawn before the solids that end in it, and rooms in the distance field overlap a little where they open into each other. Otherwise dotted lines appear.
 - Plain picture: button or `V`. It is also the fallback without WebGL 2 or half-float targets; the panels that need the plant are hidden then.
 
 ## The river
