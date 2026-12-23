@@ -1729,7 +1729,8 @@ function create(canvas) {
     const w = Math.max(16, Math.round(canvas.width * scale)), h = Math.max(16, Math.round(canvas.height * scale));
     if (!hist || hist.w !== w || hist.h !== h) { drop(held); held = hist; drop(histB); drop(cur); hist = target(w, h, { mips: true }); histB = target(w, h, { mips: true }); cur = target(w, h); samples = 0; }
     if (changed || camMoved) samples = Math.min(samples, camMoved ? 0 : 2);
-    const j = seed++ % 256 + 1, jit = [halton(j, 2) - .5, halton(j, 3) - .5], c = S.cam, cy = Math.cos(c.yaw), sy = Math.sin(c.yaw), cp = Math.cos(c.pitch), sp = Math.sin(c.pitch);
+    const j = seed++ % 256 + 1, jit = camMoved ? [0, 0] : [halton(j, 2) - .5, halton(j, 3) - .5], c = S.cam,   // the offsets smooth a still picture; in motion they would shake it
+      cy = Math.cos(c.yaw), sy = Math.sin(c.yaw), cp = Math.cos(c.pitch), sp = Math.sin(c.pitch);
     const f = [sy * cp, cy * cp, -sp], r = [cy, -sy, 0], u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
     let eye = [c.tx - f[0] * c.dist, c.ty - f[1] * c.dist, c.tz - f[2] * c.dist]; if (eye[2] < S.zt + 1.2) eye[2] = S.zt + 1.2;
     const foc = .5 / Math.tan(S.fov * Math.PI / 360); U.uCloud[3] = 1 / (foc * h);
@@ -2749,10 +2750,21 @@ return { FS: { VS, FS_PROFILE, FS_SKEL, FS_ENV, FS_LIGHT, FS_MAIN, VS_PHOTON, FS
   const VIEWS = { play: { yaw: -0.16, pitch: 0.20, zoom: 1, up: 0 }, feast: { yaw: -0.24, pitch: 0.24, zoom: 1.04, up: 0.10 } };
   const TOURCAM = [{ yaw: -0.30, pitch: 0.235, zoom: 1.0, up: 0 }, { yaw: 0, pitch: 0.15, zoom: 1.0, up: 0 }, { yaw: -0.10, pitch: 0.19, zoom: 1.02, up: 0 }, { yaw: 0.12, pitch: 0.17, zoom: 1.35, up: 0.13 }, { yaw: 0.05, pitch: 0.15, zoom: 1.75, up: 0.10 }, { yaw: -0.12, pitch: 0.17, zoom: 1.05, up: 0 }, { yaw: -0.24, pitch: 0.40, zoom: 0.92, up: -0.08 }];
   const cam = { yaw: -0.3, pitch: 0.235, zoom: 1, up: 0 };
-  let camTween = null, awake = 0, scale = 0.6, lagAvg = 16, capScale = 1, capT = 0;
+  let camTween = null, awake = 0, dragging = false, movedAt = -1e9, wasMoving = false, scale = 0.6, lagAvg = 16, capScale = 1, capT = 0;
+  // The camera glides after the pointer: events come unevenly, frames do not.
+  const glide = { yaw: 0, pitch: 0, zoom: 0 };
+  const zoomTo = (z) => Math.max(0.45, Math.min(5, z)), pitchTo = (v) => Math.max(-0.12, Math.min(1.45, v));
+  function glideStep(wall) {
+    if (!glide.yaw && !glide.pitch && !glide.zoom) return;
+    const k = reducedMotion ? 1 : 1 - Math.exp(-wall / 0.04), done = Math.abs(glide.yaw) + Math.abs(glide.pitch) + Math.abs(glide.zoom) < 2e-4, f = done ? 1 : k;
+    cam.yaw += glide.yaw * f; cam.pitch = pitchTo(cam.pitch + glide.pitch * f); cam.zoom = zoomTo(cam.zoom * Math.exp(glide.zoom * f));
+    for (const n in glide) glide[n] = done ? 0 : glide[n] * (1 - f);
+    wake();
+  }
+  function handled() { camTween = null; movedAt = performance.now(); wake(); }
   function wake(n = 2) { awake = Math.max(awake, n); }
   function tourCamera(i) { if (App.light) viewTo(TOURCAM[i]); }
-  function viewTo(v) { if (!v) return; if (App.savedCam) { [cam.yaw, cam.pitch, cam.zoom] = App.savedCam; cam.up = v.up; App.savedCam = null; camTween = null; wake(); return; }
+  function viewTo(v) { if (!v) return; glide.yaw = glide.pitch = glide.zoom = 0; if (App.savedCam) { [cam.yaw, cam.pitch, cam.zoom] = App.savedCam; cam.up = v.up; App.savedCam = null; camTween = null; wake(); return; }
     if (reducedMotion || !App.ready) { Object.assign(cam, v); camTween = null; } else camTween = { a: Object.assign({}, cam), b: v, t: 0 }; wake(); }
   const zTable = () => geo().tableZ - (P.stand < 0.2 ? 0 : P.stand);
   const outerR = () => Math.max(geo().bowlR, innerR(geo(), geo().rimZ)) + geo().wall;
@@ -2842,14 +2854,15 @@ return { FS: { VS, FS_PROFILE, FS_SKEL, FS_ENV, FS_LIGHT, FS_MAIN, VS_PHOTON, FS
   window.addEventListener("resize", () => { if (App.lookOn) { sizeView(); wake(); } });
   { // drag, wheel, pinch
     const pts = new Map(); let pinch = 0;
-    view.addEventListener("pointerdown", (e) => { view.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); pinch = 0; camTween = null; });
+    view.addEventListener("pointerdown", (e) => { view.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); pinch = 0; dragging = true; camTween = null; });
+    view.addEventListener("mousedown", (e) => { if (e.shiftKey) e.preventDefault(); });   // Shift would select the text of the panels
     view.addEventListener("pointermove", (e) => { const p = pts.get(e.pointerId); if (!p) return;
-      if (pts.size === 1) { cam.yaw += (e.clientX - p[0]) * 0.006; cam.pitch = Math.max(-0.12, Math.min(1.45, cam.pitch + (e.clientY - p[1]) * 0.005)); }
+      if (pts.size === 1) { glide.yaw += (e.clientX - p[0]) * 0.006; glide.pitch = pitchTo(cam.pitch + glide.pitch + (e.clientY - p[1]) * 0.005) - cam.pitch; }
       p[0] = e.clientX; p[1] = e.clientY;
-      if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) cam.zoom = Math.max(0.45, Math.min(5, cam.zoom * d / pinch)); pinch = d; }
-      wake(); });
-    for (const n of ["pointerup", "pointercancel"]) view.addEventListener(n, (e) => { pts.delete(e.pointerId); pinch = 0; });
-    view.addEventListener("wheel", (e) => { e.preventDefault(); camTween = null; cam.zoom = Math.max(0.45, Math.min(5, cam.zoom * Math.exp(-e.deltaY * (e.deltaMode ? 0.03 : 0.0014)))); wake(); }, { passive: false });
+      if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch && d > 0) glide.zoom = Math.log(zoomTo(cam.zoom * Math.exp(glide.zoom) * d / pinch) / cam.zoom); pinch = d; }
+      handled(); });
+    for (const n of ["pointerup", "pointercancel"]) view.addEventListener(n, (e) => { pts.delete(e.pointerId); pinch = 0; dragging = pts.size > 0; });
+    view.addEventListener("wheel", (e) => { e.preventDefault(); glide.zoom = Math.log(zoomTo(cam.zoom * Math.exp(glide.zoom - e.deltaY * (e.deltaMode ? 0.03 : 0.0014))) / cam.zoom); handled(); }, { passive: false });
     view.addEventListener("dblclick", () => $("viewBtn").click());
   }
   function savePicture() {
@@ -2885,16 +2898,19 @@ return { FS: { VS, FS_PROFILE, FS_SKEL, FS_ENV, FS_LIGHT, FS_MAIN, VS_PHOTON, FS
     if (!App.lookOn || document.hidden) return;
     sizeView();
     if (camTween) { camTween.t = Math.min(1, camTween.t + wall / 1.3); const u = camTween.t, e = u * u * (3 - 2 * u); for (const k of ["yaw", "pitch", "zoom", "up"]) cam[k] = camTween.a[k] + (camTween.b[k] - camTween.a[k]) * e; if (u >= 1) camTween = null; wake(); }
+    glideStep(wall);
     if (P.turn && !camTween) { cam.yaw += wall * 0.12; wake(); }
     const S0 = litState(), cups = S0.cups;
     cups.forEach((c, i) => { const p = App.overS && App.overS[i]; if (p !== undefined && c.spilled > p + 1e-9) App.overT[i] = 0.7; else if (App.overT[i] > 0) App.overT[i] -= wall; }); App.overS = cups.map(c => c.spilled);
     const still = App.light.tick(reducedMotion ? 0 : Math.min(wall, 0.05) * Math.min(App.speed, 1), S0);
     const m = App.model, flow = cups.some(c => c.phase === "siphon" || c.phase === "breaking" || (c.phase === "spilling" && App.running)) && App.running, busy = still || App.pouring || flow || (App.jugE > 0.002 && App.jugE < 0.998) || !!App.revealTween || App.overT.some(t => t > 0) || (App.pressureView && flow);
     if (busy) { App.simW += wall; wake(); }
-    const moving = awake > 0; if (awake > 0) awake--;
-    if (moving) { // keep the pace: fewer pixels when frames come late
+    // A hand on the camera pauses between events. Stay at the pace of motion for a moment, or the sharpness flickers.
+    const byHand = performance.now() - movedAt < 300, moving = awake > 0 || byHand; if (awake > 0) awake--;
+    const timed = moving && wasMoving; wasMoving = moving;   // the first frame's delay belongs to the sharp still picture before it
+    if (timed) { // keep the pace: fewer pixels when frames come late
       lagAvg += (Math.min(wall * 1000, 80) - lagAvg) * 0.12; capT -= wall;
-      if (lagAvg > 21) { capScale = scale; capT = 6; scale = Math.max(0.3, scale - 0.05); lagAvg = 17; } else if (lagAvg < 17.6 && scale < 1 && !(capT > 0 && scale + 0.05 >= capScale)) { lagAvg = 18.6; scale = Math.min(1, scale + 0.05); }
+      if (lagAvg > 21) { capScale = scale; capT = 6; scale = Math.max(0.3, scale - 0.05); lagAvg = 17; } else if (lagAvg < 17.6 && scale < 1 && !(dragging || byHand) && !(capT > 0 && scale + 0.05 >= capScale)) { lagAvg = 18.6; scale = Math.min(1, scale + 0.05); }
     }
     App.light.frame(litState(), busy, wall, moving ? scale : 1);
     drawPins(frameCam());
