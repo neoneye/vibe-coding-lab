@@ -1,10 +1,14 @@
-# Marble generator
+# Marble
 
-A standalone page that generates marble textures, with a slider for every
-feature. Open `index.html` in a browser; nothing is loaded from the network.
-It needs WebGL2.
+A standalone page that generates stone, with a slider for every feature, and
+shows it in seven places: a sphere in a hall with an inlaid floor, a block under
+a saw, a bathroom, a kitchen worktop, a bar with onyx lit from behind, a quarry
+and a broken hand specimen. `V` switches between the places and the flat tile,
+where the maps and the export are. Open `index.html` in a browser; nothing is
+loaded from the network. It needs WebGL2, and the places also need float or
+half-float render targets. Without those the page shows the tile only.
 
-## How it works
+## The tile
 
 Everything is laid out in a flow frame: coordinates across and along the
 direction the rock flowed, after the tile has been bent by a smooth noise
@@ -23,6 +27,10 @@ direction the rock flowed, after the tile has been bent by a smooth noise
   the middle of a broken zone until the clasts become islands; finer cracks
   inside the clasts.
 - Pores (stretched along the layers, in clusters), crystal grain and specks.
+- Bands: level sheets, rings round scattered centres, or both (onyx, agate,
+  malachite).
+- Terrazzo chips in cement, fossils (ammonites, cones, sea-lily discs), and
+  cracks mended with gold.
 - Tiles: a grid cut from the block as continuous, random cuts, bookmatched
   pairs or one cut turned, with joints, bevels and tone differences.
 
@@ -35,22 +43,52 @@ level or upright, so the tile wraps. A slanted flow could only wrap with a
 whole-number direction such as (2,1), and noise read in that frame repeats
 |a|² times inside the tile, so slanted flows are left non-repeating.
 
+## The rock behind the tile
+
+The same shader is compiled a second time with `#define SOLID`. Noise and cells
+then get a third coordinate, and their layer at depth zero is the flat tile, so
+the front of a block shows the tile and the veins go on inwards as sheets.
+"Vein dip" leans them. Clasts, chips and fossils just behind the front can reach
+through it; compared point by point, 0 to 6 in 100 points of a preset differ
+clearly. The tile grid ("Tiles and slabs") exists only on flat pieces. Floors,
+tiled walls and book-matched slabs are cut from the flat tile.
+
+## The places
+
+- `buildPlace` describes a place as charts (flat faces, sphere, column, lump),
+  lamps and small distance functions. Each chart has a rectangle in an atlas of
+  stone and one in a light map.
+- The atlas is filled in patches, coarse first. The light map is path traced
+  with three bounces and settles in a few seconds. A blur, wider in red than in
+  blue, stands for light that spreads inside the stone.
+- The picture is ray cast. While something moves, one sharp frame without random
+  numbers is drawn, at a lower resolution if needed. At rest 96 frames are
+  averaged for soft reflections and lens blur, and then drawing stops.
+
 ## Controls
 
-Flow and folding, ground, main veins, vein network, hairline cracks, accent
-veins, breccia, pores/grain/specks, tiles, finish, light and grade: 119
-parameters. Eleven presets (Calacatta, Statuario, Carrara, Paonazzo, Verde,
-Green wall, Nero, Perla, Ivory, Travertine, Rosa), seed, randomise, 1x1 / 2x2
-view, share link, and PNG export (1024 to 4096) of whichever map is showing:
-lit, colour, height, normal or vein mask.
+147 parameters of the stone, 33 of the places, and eighteen presets (Calacatta,
+Statuario, Carrara, Paonazzo, Verde, Green wall, Nero, Perla, Ivory, Travertine,
+Rosa, Mended, Honey onyx, Agate, Malachite, Terrazzo, Orthoceras, Ammonite red).
+Seed, randomise, surprise me, 1x1 / 2x2 view, share link, a PNG of the place, and
+PNG export (1024 to 4096) of whichever map of the tile is showing: lit, colour,
+height, normal or vein mask.
 
-URL parameters for screenshots: `?preset=Verde`, `?bare` (texture only),
+Drag to look round, wheel or pinch to move closer, Shift-drag to shift the view,
+double-click to go back. Arrow keys work when the picture has the focus. `H`
+hides the controls.
+
+URL parameters: `?place=hall` (`block`, `bath`, `kitchen`, `bar`, `quarry`,
+`lump`), `?plain` (the tile), `?preset=Verde`, `?bare` (texture only),
 `?view=normal`, `?tile=2`, `?still` (show the first frame as an image, for tools
-that cannot capture a WebGL canvas). Settings can also go in the hash, as the
-share link does: `#preset=Calacatta&seamless=1&angle=0`.
+that cannot capture a WebGL canvas), `?noroom` (the page as it is without the
+places). Settings can also go in the hash, as the share link does:
+`#preset=Calacatta&seamless=1&angle=0`. With `place=` in the hash the link opens
+the place, without it the tile.
 
 ## Tests
 
-`node test.mjs` checks the parameter table, that every shader uniform is a
-parameter and the other way round, the flow frame and seamless snapping, and
-that presets survive sanitising.
+`node test.mjs` checks the parameter tables, that every shader uniform is a
+parameter and the other way round, the flow frame and seamless snapping, that
+presets and place settings survive sanitising, the geometry of every place, the
+packing of the atlases, the plane of the saw and the path of the sun.
