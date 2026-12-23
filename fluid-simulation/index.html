@@ -12,7 +12,7 @@
 <meta property="og:title" content="2D Fluid Simulation">
 <meta property="og:url" content="https://neoneye.github.io/vibe-coding-lab/fluid-simulation/">
 <meta property="og:description" content="A 2D particle fluid using double-density relaxation SPH, with draggable obstacles and stirring.">
-<meta property="og:image" content="https://neoneye.github.io/vibe-coding-lab/fluid-simulation/screenshot1.jpg?v=ee68760f">
+<meta property="og:image" content="https://neoneye.github.io/vibe-coding-lab/fluid-simulation/screenshot1.jpg?v=6b123383">
 <meta property="og:image:width" content="1500">
 <meta property="og:image:height" content="940">
 <meta property="og:image:alt" content="Screenshot of 2D Fluid Simulation">
@@ -22,7 +22,7 @@
 <style>
 :root{
   --accent:#6fd3ff;
-  --panel-bg:rgba(9,17,27,.86);
+  --panel-bg:rgba(9,17,27,.92);
   --panel-border:rgba(120,180,255,.14);
   --txt:#cfe6f7;
   --txt-dim:#8fa9bd;
@@ -40,14 +40,14 @@ canvas{position:fixed;inset:0;width:100vw;height:100vh;display:block;touch-actio
 #hud p{margin:2px 0 0;font-size:11px;color:var(--txt-dim)}
 #hints{position:fixed;left:14px;bottom:12px;z-index:5;display:flex;gap:6px;flex-wrap:wrap;
   max-width:min(70vw,720px);pointer-events:none}
-#hints span{font-size:10.5px;color:var(--txt-dim);background:rgba(8,16,26,.55);
-  border:1px solid var(--panel-border);border-radius:20px;padding:3px 9px;backdrop-filter:blur(6px)}
+#hints span{font-size:10.5px;color:var(--txt-dim);background:rgba(8,16,26,.7);
+  border:1px solid var(--panel-border);border-radius:20px;padding:3px 9px}
 #panelToggle{position:fixed;top:10px;right:12px;z-index:7;background:rgba(9,17,27,.8);
   color:var(--txt);border:1px solid var(--panel-border);border-radius:8px;padding:6px 12px;
-  font-size:13px;cursor:pointer;backdrop-filter:blur(8px)}
+  font-size:13px;cursor:pointer}
 #panelToggle:hover{color:var(--accent);border-color:var(--accent)}
 #panel{position:fixed;top:0;right:0;bottom:0;width:308px;z-index:6;background:var(--panel-bg);
-  border-left:1px solid var(--panel-border);backdrop-filter:blur(14px);
+  border-left:1px solid var(--panel-border);
   overflow-y:auto;overscroll-behavior:contain;padding:10px 14px 40px;
   transition:transform .25s ease;font-size:12.5px;color:var(--txt)}
 #panel.hidden{transform:translateX(105%)}
@@ -65,7 +65,7 @@ details[open] summary::before{transform:rotate(90deg)}
   font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:var(--txt)}
 input[type=range]{flex:1.6;appearance:none;-webkit-appearance:none;height:3px;border-radius:2px;
   background:linear-gradient(90deg,var(--accent) var(--fill,50%),rgba(130,170,200,.22) var(--fill,50%));
-  outline:none;cursor:pointer;padding:0;margin:0}
+  outline:none;cursor:pointer;padding:0;margin:0;min-width:0}
 input[type=range]::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:13px;height:13px;
   border-radius:50%;background:#dff4ff;border:2px solid var(--accent);box-shadow:0 1px 4px rgba(0,0,0,.5)}
 input[type=range]::-moz-range-thumb{width:11px;height:11px;border-radius:50%;background:#dff4ff;
@@ -80,8 +80,8 @@ button.act{flex:1;background:rgba(111,211,255,.08);color:var(--txt);border:1px s
 button.act:hover{background:rgba(111,211,255,.18);border-color:var(--accent);color:#fff}
 button.warn:hover{background:rgba(255,110,110,.16);border-color:#ff8f8f;color:#ffd9d9}
 .note{font-size:10.5px;color:var(--txt-dim);padding:4px 2px;line-height:1.5}
-#stats .srow{display:flex;justify-content:space-between;padding:2.5px 2px;color:var(--txt-dim)}
-#stats .srow b{color:var(--txt);font-weight:500;font-variant-numeric:tabular-nums;
+.srow{display:flex;justify-content:space-between;padding:2.5px 2px;color:var(--txt-dim)}
+.srow b{color:var(--txt);font-weight:500;font-variant-numeric:tabular-nums;
   font-family:ui-monospace,Menlo,monospace}
 @media (max-width:700px){
   #panel{width:min(88vw,308px)}
@@ -554,7 +554,10 @@ Object.assign(cfg, {
 
 const bg = $('bg'), fx = $('fx');
 const bctx = bg.getContext('2d');
-const fctx = fx.getContext('2d');
+// The water is drawn with WebGL. Without it, or with ?canvas2d in the address, a 2D canvas and an
+// SVG filter draw the same picture, but slowly.
+const glw = /[?&]canvas2d\b/.test(location.search) ? null : makeWater(fx);
+const fctx = glw ? null : fx.getContext('2d');
 const gooBlurEl = $('gooBlur'), gooMatEl = $('gooMat');
 
 const THEMES = {
@@ -588,17 +591,20 @@ function resize() {
   const q = cfg.renderScale;
   bg.width = Math.round(view.cw * view.dpr);
   bg.height = Math.round(view.ch * view.dpr);
-  fx.width = Math.max(64, Math.round(view.cw * view.dpr * q));
-  fx.height = Math.max(64, Math.round(view.ch * view.dpr * q));
+  bgKey = '';   // setting the size empties the canvas
+  // With WebGL the render scale applies to the picture of the blobs, and the edge of the water
+  // is cut at full resolution. The 2D canvas is itself the picture of the blobs.
+  view.fw = Math.max(64, Math.round(view.cw * view.dpr * q));
+  view.fh = Math.max(64, Math.round(view.ch * view.dpr * q));
+  fx.width = glw ? bg.width : view.fw;
+  fx.height = glw ? bg.height : view.fh;
   const H = 100;
   const W = clamp(H * view.cw / Math.max(view.ch, 1), 50, 240);
   SIM.setDims(W, H);
   view.us = view.ch / H;
   view.ox = (view.cw - W * view.us) / 2;
-  const bs = view.dpr * view.us;
   const fs = view.dpr * q * view.us;
-  bctx.setTransform(bs, 0, 0, bs, view.dpr * view.ox, 0);
-  fctx.setTransform(fs, 0, 0, fs, view.dpr * q * view.ox, 0);
+  if (fctx) fctx.setTransform(fs, 0, 0, fs, view.dpr * q * view.ox, 0);
 }
 
 function buildSprite() {
@@ -620,18 +626,27 @@ function buildSprite() {
   g.fillStyle = grd;
   g.fillRect(0, 0, 96, 96);
   sprite = s;
+  if (glw) glw.setSprite(s);
 }
 
 function updateGoo() {
+  if (glw) return;   // the shader reads the settings itself
   gooBlurEl.setAttribute('stdDeviation', String(cfg.gooBlur));
   const A = cfg.gooContrast, C = -(A * cfg.gooThresh).toFixed(2);
   gooMatEl.setAttribute('values',
     `1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 ${A} ${C}`);
   fx.style.filter = cfg.renderMode === 'liquid' ? 'url(#goo)' : 'none';
 }
-let bgGrad = null, bgGradKey = '';
+let bgGrad = null, bgGradKey = '', bgKey = '';
 function drawBackground() {
   const th = THEMES[cfg.theme];
+  // Painting a full window is slow in some browsers, so do it only when something in it has changed.
+  const ring = pointer.inside && !dragOb && toolActive();
+  let key = [bg.width, bg.height, view.us, view.ox, cfg.theme, cfg.showGrid, cfg.faucetOn && cfg.faucetX,
+    ring && [pointer.x, pointer.y, cfg.toolRadius]].join();
+  for (const ob of SIM.obstacles) key += `;${ob.x},${ob.y},${ob.r},${ob === dragOb}`;
+  if (key === bgKey) return;
+  bgKey = key;
   if (bgGradKey !== cfg.theme) {
     bgGradKey = cfg.theme;
     bgGrad = bctx.createLinearGradient(0, 0, 0, 100);
@@ -641,7 +656,8 @@ function drawBackground() {
   bctx.setTransform(1, 0, 0, 1, 0, 0);
   bctx.fillStyle = th.bot;
   bctx.fillRect(0, 0, bg.width, bg.height);
-  const { w: W } = SIM.dims();
+  const { w: W } = SIM.dims(), bs = view.dpr * view.us;
+  bctx.setTransform(bs, 0, 0, bs, view.dpr * view.ox, 0);   // from here on in world units
   bctx.fillStyle = bgGrad;
   bctx.fillRect(-4, -4, W + 8, 108);
   if (cfg.showGrid) {
@@ -680,7 +696,7 @@ function drawBackground() {
     bctx.lineWidth = ob === dragOb ? 0.45 : 0.28;
     bctx.stroke();
   }
-  if (pointer.inside && !dragOb && toolActive()) {
+  if (ring) {
     bctx.beginPath();
     bctx.arc(pointer.x, pointer.y, cfg.toolRadius, 0, 6.2832);
     bctx.strokeStyle = 'rgba(255,255,255,.35)';
@@ -703,12 +719,12 @@ function drawBackground() {
 }
 
 function dotColor(speed) {
-  const ms = cfg.maxSpeed || 1;
-  let s = speed / ms;
-  if (s > 1) s = 1;
-  const idx = Math.round(s * 31);
+  return dotColorAt(Math.round(Math.min(speed / (cfg.maxSpeed || 1), 1) * 31));
+}
+function dotColorAt(idx) {
   let c = dotColors[idx];
   if (!c) {
+    const s = idx / 31;
     const hue = THEMES[cfg.theme].light ? 215 - s * 160 : 205 + s * 130;
     const lig = THEMES[cfg.theme].light ? 34 + s * 26 : 42 + s * 40;
     c = `hsl(${hue.toFixed(0)},88%,${lig.toFixed(0)}%)`;
@@ -717,7 +733,231 @@ function dotColor(speed) {
   return c;
 }
 
+// Every blob or dot is one instanced quad, drawn into picture A at the render scale. For liquid,
+// A is blurred (in linear light, as an SVG filter does it) and its alpha is cut at a steep threshold,
+// which melts neighbouring blobs together and leaves a sharp surface.
+function makeWater(canvas) {
+  const gl = canvas.getContext('webgl2', { alpha: true, antialias: false, depth: false });
+  if (!gl) return null;
+  const TAPS = 14;             // pairs of samples on each side of the blur
+  let prog, buf, vaoDots, vaoQuad, A, B, C, spriteTex, paletteTex, paletteKey, hdr, sprite = null;
+
+  const LIN = `
+    vec3 toLin(vec3 c) { return mix(c / 12.92, pow((max(c, 0.) + .055) / 1.055, vec3(2.4)), step(.04045, c)); }
+    vec3 toSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 0.), vec3(1. / 2.4)) - .055, step(.0031308, c)); }`;
+  const FULL = `#version 300 es
+    out vec2 uv;
+    void main() { uv = vec2(gl_VertexID & 1, gl_VertexID >> 1); gl_Position = vec4(uv * 2. - 1., 0., 1.); }`;
+  const HEAD = `#version 300 es
+    precision highp float; in vec2 uv; out vec4 o; uniform sampler2D tex;`;
+  const SRC = {
+    dots: [`#version 300 es
+      layout(location = 0) in float px; layout(location = 1) in float py;
+      layout(location = 2) in float vx; layout(location = 3) in float vy;
+      uniform vec4 map;        // world to picture: scale x, scale y, offset x, unused
+      uniform float r, maxSpeed, pad;
+      out vec2 q; out float level;
+      void main() {
+        vec2 c = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.;
+        q = c * (1. + pad / r);
+        vec2 p = (vec2(px, py) + q * r) * map.xy + vec2(map.z, 0.);
+        level = floor(min(length(vec2(vx, vy)) / maxSpeed, 1.) * 31. + .5);
+        gl_Position = vec4(p.x * 2. - 1., 1. - p.y * 2., 0., 1.);
+      }`, `#version 300 es
+      precision highp float; in vec2 q; in float level; out vec4 o;
+      uniform sampler2D tex, palette; uniform float rpx; uniform bool liquid;
+      void main() {
+        if (liquid) { o = texture(tex, q * .5 + .5); return; }
+        float a = clamp((1. - length(q)) * rpx + .5, 0., 1.);
+        o = vec4(texelFetch(palette, ivec2(int(level + .5), 0), 0).rgb * a, a);
+      }`],
+    fade: [FULL, `#version 300 es
+      precision highp float; out vec4 o; void main() { o = vec4(0., 0., 0., .16); }`],
+    copy: [FULL, HEAD + `void main() { o = texture(tex, uv); }`],
+    lin: [FULL, HEAD + LIN + `
+      void main() { vec4 c = texture(tex, uv); o = c.a > 0. ? vec4(toLin(min(c.rgb / c.a, 1.)) * c.a, c.a) : vec4(0.); }`],
+    blur: [FULL, HEAD + `uniform vec2 dir; uniform vec2 taps[${TAPS}]; uniform float mid;
+      // There is no water outside the picture. A sample half a texel over the border counts half.
+      vec4 at(vec2 p) {
+        vec2 s = vec2(textureSize(tex, 0)), i = clamp(min(p, 1. - p) * s + .5, 0., 1.);
+        return texture(tex, p) * i.x * i.y;
+      }
+      void main() {
+        o = at(uv) * mid;
+        for (int i = 0; i < ${TAPS}; i++) o += (at(uv + dir * taps[i].x) + at(uv - dir * taps[i].x)) * taps[i].y;
+      }`],
+    cut: [FULL, HEAD + LIN + `uniform vec2 edge;
+      void main() {
+        vec4 c = texture(tex, uv);
+        float a = clamp(c.a * edge.x - edge.y, 0., 1.);
+        o = a > 0. ? vec4(toSrgb(min(c.rgb / c.a, 1.)) * a, a) : vec4(0.);
+      }`]
+  };
+
+  function program([vs, fs]) {
+    const p = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src); gl.compileShader(sh); gl.attachShader(p, sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(sh));
+    }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(p));
+    const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0;
+    for (let i = 0; i < n; i++) {
+      const name = gl.getActiveUniform(p, i).name;
+      u[name.replace('[0]', '')] = gl.getUniformLocation(p, name);
+    }
+    return { p, u };
+  }
+  function texture(filter) {
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return t;
+  }
+  // A picture to draw into, made again when its size changes.
+  function target(old, w, h, fmt) {
+    if (old && old.w === w && old.h === h) return old;
+    if (old) { gl.deleteTexture(old.t); gl.deleteFramebuffer(old.f); }
+    const t = texture(gl.LINEAR), f = gl.createFramebuffer();
+    gl.texStorage2D(gl.TEXTURE_2D, 1, fmt, w, h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    return { t, f, w, h };
+  }
+  function init() {
+    hdr = gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float');
+    A = B = C = null; paletteKey = '';
+    prog = {};
+    for (const k in SRC) prog[k] = program(SRC[k]);
+    vaoQuad = gl.createVertexArray();
+    vaoDots = gl.createVertexArray();
+    gl.bindVertexArray(vaoDots);
+    buf = [0, 1, 2, 3].map(i => {
+      const b = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i, 1, gl.FLOAT, false, 0, 0);
+      gl.vertexAttribDivisor(i, 1);
+      return b;
+    });
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    spriteTex = texture(gl.LINEAR);
+    paletteTex = texture(gl.NEAREST);
+    if (sprite) setSprite(sprite);
+  }
+  function setSprite(s) {
+    sprite = s;
+    gl.bindTexture(gl.TEXTURE_2D, spriteTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, s);
+  }
+  function setPalette() {
+    if (paletteKey === cfg.theme) return;
+    paletteKey = cfg.theme;
+    const s = document.createElement('canvas');
+    s.width = 32; s.height = 1;
+    const g = s.getContext('2d');
+    for (let i = 0; i < 32; i++) { g.fillStyle = dotColorAt(i); g.fillRect(i, 0, 1, 1); }
+    gl.bindTexture(gl.TEXTURE_2D, paletteTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, s);
+  }
+  function use(name, to) {
+    const { p, u } = prog[name];
+    gl.useProgram(p);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, to ? to.f : null);
+    gl.viewport(0, 0, to ? to.w : canvas.width, to ? to.h : canvas.height);
+    return u;
+  }
+  function pass(from) {
+    if (from) gl.bindTexture(gl.TEXTURE_2D, from.t);
+    gl.bindVertexArray(vaoQuad);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  // Weights of the blur. Two neighbouring texels are read with one sample between them.
+  const taps = new Float32Array(TAPS * 2);
+  let mid = 1, tapsFor = -1;
+  function setTaps(sigma) {
+    if (tapsFor === sigma) return;
+    tapsFor = sigma;
+    const g = i => Math.exp(-i * i / (2 * sigma * sigma));
+    let sum = 1;
+    for (let i = 1; i <= TAPS * 2; i++) sum += 2 * g(i);
+    for (let k = 0; k < TAPS; k++) {
+      const a = g(2 * k + 1), b = g(2 * k + 2), w = a + b;
+      taps[2 * k] = 2 * k + 1 + (w > 0 ? b / w : 0);
+      taps[2 * k + 1] = w / sum;
+    }
+    mid = 1 / sum;
+  }
+
+  function draw() {
+    if (gl.isContextLost()) return;
+    const n = SIM.count(), liquid = cfg.renderMode === 'liquid', light = THEMES[cfg.theme].light;
+    A = target(A, view.fw, view.fh, gl.RGBA8);
+    setPalette();
+    gl.activeTexture(gl.TEXTURE0);
+
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    if (cfg.trails) { use('fade', A); gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA); pass(null); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
+    let u = use('dots', A);
+    if (!cfg.trails) { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
+    const r = cfg.radius * (liquid ? cfg.blobScale * 0.5 : 0.34);
+    const px = view.us * view.fh / view.ch;             // pixels of A per world unit
+    gl.uniform4f(u.map, view.us / view.cw, view.us / view.ch, view.ox / view.cw, 0);
+    gl.uniform1f(u.r, r);
+    gl.uniform1f(u.rpx, r * px);
+    gl.uniform1f(u.pad, liquid ? 0 : 1 / px);
+    gl.uniform1f(u.maxSpeed, cfg.maxSpeed || 1);
+    gl.uniform1i(u.liquid, liquid ? 1 : 0);
+    gl.uniform1i(u.tex, 0);
+    gl.uniform1i(u.palette, 1);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, paletteTex);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, spriteTex);
+    if (liquid && !light) gl.blendFunc(gl.ONE, gl.ONE);
+    gl.bindVertexArray(vaoDots);
+    [SIM.X, SIM.Y, SIM.VX, SIM.VY].forEach((a, i) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf[i]);
+      gl.bufferData(gl.ARRAY_BUFFER, a, gl.STREAM_DRAW, 0, n);
+    });
+    if (n) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+    gl.disable(gl.BLEND);
+
+    if (!liquid) { use('copy', null); pass(A); return; }
+
+    // The blur runs on a smaller picture when it is wide, so its cost stays the same.
+    const sigma = cfg.gooBlur * view.dpr, k = Math.min(1, 8 / sigma);
+    const w = Math.max(1, Math.round(canvas.width * k)), h = Math.max(1, Math.round(canvas.height * k));
+    const fmt = hdr ? gl.RGBA16F : gl.RGBA8;
+    B = target(B, w, h, fmt);
+    C = target(C, w, h, fmt);
+    use('lin', B); pass(A);
+    setTaps(sigma * k);
+    u = use('blur', C);
+    gl.uniform2fv(u.taps, taps); gl.uniform1f(u.mid, mid);
+    gl.uniform2f(u.dir, 1 / w, 0); pass(B);
+    use('blur', B);
+    gl.uniform2f(u.dir, 0, 1 / h); pass(C);
+    u = use('cut', null);
+    gl.uniform2f(u.edge, cfg.gooContrast, cfg.gooContrast * cfg.gooThresh);
+    pass(B);
+  }
+
+  canvas.addEventListener('webglcontextlost', e => e.preventDefault());
+  canvas.addEventListener('webglcontextrestored', init);
+  init();
+  return { draw, setSprite };
+}
+
 function drawFluid() {
+  if (glw) { glw.draw(); return; }
   const { w: W } = SIM.dims();
   const X = SIM.X, Y = SIM.Y, VX = SIM.VX, VY = SIM.VY;
   const n = SIM.count();
