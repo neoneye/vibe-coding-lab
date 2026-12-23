@@ -8,18 +8,48 @@ stages:
 - **As the animal grows,** three parameters change in turn. The spots open
   into rings, and the rings break into rosettes.
 
-The page also has an instant procedural mode. Every pattern tiles seamlessly.
-You can shade it as fur, export it as a PNG at up to 4096 px, and preview it
-on a 3D cat.
+The coat is shown where it belongs: on the animal, as 330,000 hairs that catch
+the light and move in the wind. Below it is the chemistry: the tile, the
+timeline and the dispersion curve. The page also has an instant procedural
+mode. Every pattern tiles seamlessly, and the tile can be exported as a PNG at
+up to 4096 px.
 
-Open `index.html` in a browser that supports WebGL2. Three.js loads from
-jsDelivr.
+Open `index.html` in a browser. The animal needs WebGL2 with float render
+targets; without them the page shows the plain look. Only the plain look's 3D
+preview loads anything from outside (three.js, from jsDelivr).
 
-## Features
+## The animal
+
+- **Ten cats:** leopard, jaguar, cheetah, snow leopard, clouded leopard, ocelot,
+  serval, king cheetah, black panther with ghost rosettes, and custom.
+- **Five places:** a kopje at sunset, a snow ridge, a rainforest, a studio, and
+  a living room with a leopard-print sofa. Ten ready-made moments and
+  *Surprise me* combine them.
+- **Growing up:** drag the time slider, or press Restart, to watch the coat and
+  the body change together from newborn to adult.
+- **The pointer:** look, stroke the fur, paint pigment or erase it. Painted
+  pigment goes into the running simulation.
+- **About 55 sliders:** marks, melanism, hair length, density, tufts, curl,
+  undercoat, sheen, wetness, age, mood, sun, moon, torch, eyeshine, wind, haze
+  and the lens.
+- **Keeping it:** the settings survive a reload. *Copy link* puts them in the
+  address, and *Save picture* writes a PNG without the controls.
+- **Keys:** 1–7 camera, G grow again, Space pause, R surprise, S save,
+  H hide the controls, V plain look.
+- **In the address:** `?look=plain`, `?moment=dark`, `?species=ocelot`,
+  `?place=snow`, `?view=face`, `?t=230`, `?fallback`.
+
+How it is made: the body is a distance field (rounded cones and ellipsoids)
+turned into a mesh in a worker. Hairs are instanced ribbons that look up the
+pattern once, at the root. It is drawn in raw WebGL2 with a shadow map, depth
+of field and bloom. The resolution follows the frame time and never rises while
+the camera moves.
+
+## The chemistry
 
 - **Presets:**
   - leopard and jaguar, which follow the paper's schedules;
-  - cheetah and snow leopard, which are the page's own analogies;
+  - the others, which are the page's own analogies on the same model;
   - custom, with live sliders for D, δ and r₂.
 - **The growth view:** play, pause and step through the simulation. A timeline
   marks the stages and the parameter changes, and a dispersion-curve plot shows
@@ -61,7 +91,9 @@ The page's own choices, which it also lists:
   [0, 1], sometimes blew up.
 - **Periodic boundaries,** so the pattern tiles seamlessly.
 - **The numerics:** a 9-point Laplacian and explicit Euler.
-- **Everything about rendering.**
+- **Everything about rendering,** and the animal itself: body shapes, sizes of
+  the marks on them, tail bands, the flecks kept on the legs, the spots of the
+  face, and the timing of the ageing. They were judged by eye, not measured.
 
 The simulation runs on the GPU as a WebGL2 shader. A copy of the same step in
 plain JS is the reference that the tests run.
@@ -72,7 +104,7 @@ plain JS is the reference that the tests run.
 node test.mjs
 ```
 
-The tests run in about 10 seconds. They check:
+The tests run in about half a minute. They check:
 
 - the dispersion relation: the peak is at k = 0.27, as in the paper, and it
   shifts as 1/√δ;
@@ -80,4 +112,9 @@ The tests run in about 10 seconds. They check:
 - stage 1 gives about the expected number of solid flecks;
 - the leopard and jaguar schedules turn the spots into rings and broken rings;
 - the simulation stays finite for eight seeds;
-- the procedural tile wraps exactly, and its seed is deterministic.
+- the procedural tile wraps exactly, and its seed is deterministic;
+- the timings of all presets, solid spots for the serval, large rings for the
+  clouded leopard and bars for the king cheetah;
+- the faces: lips, lids, nose and spots, and the differences between the cats;
+- the bodies: the mesh lies on the shape, hairs grow from the skin, the same
+  seed gives the same fur, and the ground is level under the animal.
