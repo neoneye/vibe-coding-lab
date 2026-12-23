@@ -80,7 +80,7 @@ The famous group photo with a clickable circle over each of the 29 attendees, li
 
 ### The Pythagorean Cup
 
-The greedy cup, cut open and explained. A guided tour, a pressure view along the siphon path, and free-play pouring on top of a small one-dimensional hydraulics model. SVG.
+The greedy cup by lamplight, cut open and explained. Pour wine, honey or mercury into clay, glass or silver, tilt it, take it to the Moon, or serve a banquet and see whose lap it ends up in. A guided tour, a pressure view along the siphon path and a section drawing, all driven by a small one-dimensional hydraulics model. WebGL2 and SVG.
 
 ![pythagorean-cup](pythagorean-cup/screenshot1.jpg)
 
