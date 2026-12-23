@@ -4078,6 +4078,7 @@ function frame(now) {
     if (sim.liq && !sim.liq.done && tShow > sim.T0) tShow = Math.min(tShow, Math.max(sim.T0, sim.liq.times[sim.liq.times.length - 1]));
     if (playing && tShow < t) t = tShow;
     if (playing || dirty || tShow !== shownT) { shownT = tShow; dirty = true; show(tShow, dtReal); }
+    if (cmapLate && !playing) drawCrackMap(shownT);
   }
   if (camGoal.active) {
     const k = 1 - Math.exp(-dtReal * 5);
@@ -4126,7 +4127,7 @@ function seek(tt) {
 
 // ------------------------------------------------------------------ crack map
 const cmap = $("cmap"), cmx = cmap.getContext("2d");
-let cmapBase = null, cmapPieces = null, cmapSize = 0;
+let cmapBase = null, cmapPieces = null, cmapSize = 0, cmapKey = null, cmapAt = 0, cmapLate = false;
 function cmapGeom() {
   const css = cmap.clientWidth || 300;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -4141,7 +4142,7 @@ function chartToMap(X, Y, gm) {
 }
 function drawCrackMapBase() {
   const gm = cmapGeom();
-  cmapSize = gm.N;
+  cmapSize = gm.N; cmapKey = null;
   // pieces image: per pixel, look up the cell
   const { chart, L, pieces } = res;
   const img = cmx.createImageData(gm.N, gm.N);
@@ -4181,6 +4182,13 @@ function drawCrackMap(tt) {
   if (!res) return;
   const gm = cmapGeom();
   if (gm.N !== cmapSize) drawCrackMapBase();
+  // Thousands of line segments are slow to draw in Firefox, so the map is redrawn only
+  // when something on it changes, and about 14 times a second while the cracks run.
+  const key = tt >= sim.T0 && res.imp.breaks ? "after" : tt < 0 ? "before" : res.imp.breaks || tt * res.imp.gp.cPlate < res.prof.L * 2.2 ? tt : "whole";
+  if (key === cmapKey) { cmapLate = false; return; }
+  const now = performance.now();
+  if (playing && !SHOT && typeof key === "number" && typeof cmapKey === "number" && now - cmapAt < 70) { cmapLate = true; return; }
+  cmapKey = key; cmapAt = now; cmapLate = false;
   const g = cmx;
   g.clearRect(0, 0, gm.N, gm.N);
   const after = tt >= sim.T0 && res.imp.breaks;
