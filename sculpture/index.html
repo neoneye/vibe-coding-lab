@@ -845,6 +845,17 @@ const Tests = {
         ok(st.stages.every(s => s.name && s.text && s.dur > 0), st.id + " stages are described");
       }
     });
+    t("a rough form holds the whole finished head and hands", () => {
+      const o = [0], rough = SculptCore.STATUES.filter(s => s.rough); ok(rough.length > 0, "there is one");
+      for (const st of rough) {
+        const pk = st.pack(), pr = st.pack(true), { min, max } = st.box, h = (max[1] - min[1]) / 190; let n = 0;
+        for (let y = st.head.min[1] - 0.4 * (max[1] - min[1]); y < max[1]; y += h) for (let x = min[0]; x < max[0]; x += h) for (let z = min[2]; z < max[2]; z += h) {
+          const d = evalPacked(pk, x, y, z, o); if (d > 0 || d < -h || !["skin", "hair"].includes(pk.tags[o[0]])) continue;
+          n++; const r = evalPacked(pr, x, y, z); ok(r < 0.05, `${st.id}: ${r.toFixed(2)} m too thin at ${[x, y, z].map(v => v.toFixed(1))}`);
+        }
+        ok(n > 300, st.id + " points " + n); const v0 = stageState(st, 0).vals.core, tl = timeline(st), v1 = stageState(st, tl.spans[st.stages.findIndex(s => s.final)].t1).vals.core; ok(v0 === 1 && v1 === 0, "from the rough form to the finished one");
+      }
+    });
     t("statues have their real sizes", () => {
       for (const st of SculptCore.STATUES) {
         const pk = st.pack(), [x0, y0, z0] = st.box.min, [x1, y1, z1] = st.box.max;
@@ -908,7 +919,7 @@ return { DEG, clamp, smooth, lerp, rng, Builder, evalPacked, bake, bakeGen, undo
 // Modelled from memory of photographs and published measurements, not from scans.
 (() => {
 const C = SculptCore, { Builder } = C;
-const def = st => { st.pack = () => st._pk || (st._pk = (() => { const B = new Builder(); st.build(B); return B.pack(); })()); C.STATUES.push(st); return st; };
+const def = st => { st.pack = rough => { const k = rough ? "_pr" : "_pk"; if (!st[k]) { const B = new Builder(); st.build(B, rough); st[k] = B.pack(); } return st[k]; }; C.STATUES.push(st); return st; };
 const mid = (a, b, t = 0.5) => a.map((v, i) => v + (b[i] - v) * t);
 
 // A human head, one unit from chin to crown, origin between the eyes at the centre of the skull, facing +z.
@@ -1004,6 +1015,11 @@ function hand(B, wrist, dir, palm, thumb, size, curl = 0.3, o = {}) {
     B.cone(t0, t1, 0.07, 0.056, { k: 0.04, ...o }); B.cone(t1, t2, 0.055, 0.05, { k: 0.02, ...o }); B.cone(t2, t3, 0.052, 0.042, { k: 0.01, ...o });
     if (o.tendons) for (let f = 0; f < 4; f++) B.cap([0.05 - f * 0.035, 0.06, -0.075], [0.142 - f * 0.095, 0.44, -0.062], 0.01, { k: 0.03, ...o });
   } finally { B.stack.pop(); }
+}
+// what a hand is before it has fingers: a rounded block that holds all of the finished one
+function mitten(B, wrist, dir, palm, thumb, size, r, c, o = {}) {
+  const m = C.frameYZ(dir, palm); if (thumb < 0) { m[0] = -m[0]; m[3] = -m[3]; m[6] = -m[6]; }
+  B.stack.push(C.compose(B.M, { m: m.map(v => v * size), t: wrist })); try { B.box(c, r, { round: 0.14, k: 0.08, ...o }); } finally { B.stack.pop(); }
 }
 // a foot: heel, arch, ball and five toes; toe is where the second toe ends, side = 1 when the big toe lies towards -x
 function foot(B, ankle, toe, len, side, o = {}) {
@@ -1121,17 +1137,6 @@ def({
     } else if (!ss.vals.today || ss.vals.today < 0.5) { crew.push(["masterE", -5.5, 0, 11.4, -2.3, 0xe0c69a], ["carrierE", -6.9, 0, 14.8, -2.7, 0xc0a070], ["idlerR", -6.0, 0, 13.6, 0.6, 0xb09468]); }
     else crew.push(["visitor", -3.4, 0, 11.2, -1.9, 0xd9542c]);
   },
-//moai: tags: { eye: { col: [0.93, 0.91, 0.85], gate: "eyes" }, pupil: { col: [0.07, 0.06, 0.06], gate: "eyes" } } => tags: { eye: { col: [0.9, 0.87, 0.79], gate: "eyes" }, iris: { col: [0.42, 0.13, 0.08], gate: "eyes" }, pupil: { col: [0.05, 0.04, 0.04], gate: "eyes" } }
-//moai: face: { target: [0, 3.1, 0.4], dist: 3.6 } => face: { target: [0, 3.05, 0.4], dist: 4.4, az: 32, el: 0 }
-//moai: view: { target: [0, 2.0, 0], dist: 11, az: 30, el: 12 } => view: { target: [0, 2.05, 0], dist: 10.5, az: 38, el: 3 }
-//cam moai "Choose the rock" { target: [0, 1.8, 0.2], dist: 12, az: 30, el: 12 }
-//cam moai "Cut channels around the figure" { target: [0, 2.0, 0.1], dist: 9.5, az: 38, el: 22 }
-//cam moai "Carve the face and front" { target: [0, 2.4, 0.1], dist: 8, az: -34, el: 26 }
-//cam moai "Undercut to a keel" { target: [0, 2.0, -0.2], dist: 8.5, az: -48, el: 12 }
-//cam moai "Break it free" { target: [0, 2.0, 0], dist: 10, az: -36, el: 14 }
-//cam moai "Raise it in a pit" { target: [0, 2.2, 0], dist: 11, az: 40, el: 8 }
-//cam moai "Finish the back" { target: [0, 2.4, 0], dist: 9.5, az: 148, el: 6 }
-//cam moai "Move it to the ahu" { target: [0, 2.0, 0], dist: 15, az: 36, el: 9 }
 });
 
 // ===== David ======================================================================================================
@@ -1255,16 +1260,6 @@ def({
     // his supper, forgotten
     kit.tube([[-1.95, 0.755, -2.1], [-1.95, 0.775, -2.1]], 0.09, [0.72, 0.6, 0.45]); kit.tube([[-1.98, 0.79, -2.1], [-1.9, 0.79, -2.08]], 0.03, [0.55, 0.36, 0.18]);
   },
-//david: box: { min: [-1.05, -0.02, -0.72], max: [1.3, 5.25, 0.95] }, cells: 330 => box: { min: [-1.05, -0.02, -0.72], max: [1.3, 5.25, 0.95] }, cells: 376
-//david: head: { min: [-0.42, 4.3, -0.42], max: [0.48, 5.25, 0.45], cells: 170 } => head: { min: [-0.42, 4.34, -0.42], max: [0.48, 5.25, 0.46], cells: 208 }
-//david: dist: 2.6, az: 50, el: 2 } => dist: 2.5, az: 58, el: 0 }
-//david: ground: 0, groundCol: [0.56, 0.52, 0.46], fig: [2.0, 1.4] => room: { h: [4.6, 4.1, 5.2], x: 0.4, z: 0.4, win: [0.2, 4.6, 1.1, 2.1], col: [0.62, 0.5, 0.36] }, ground: 0, groundCol: [0.56, 0.52, 0.46], fig: [2.0, 1.4]
-//cam david "The Giant" { target: [0.1, 2.5, 0], dist: 11.5, az: 34, el: 8 }
-//cam david "A wax model" { target: [1.9, 1.0, 0.8], dist: 5.5, az: 38, el: 14 }
-//cam david "Down through the water" { target: [0.1, 2.7, 0], dist: 9.5, az: 42, el: 6 }
-//cam david "Toothed chisels" { target: [0.1, 3.4, 0], dist: 6.6, az: 14, el: 0 }
-//cam david "The drill" { target: [0.05, 4.7, 0.1], dist: 3.0, az: 52, el: 2 }
-//cam david "Files and rasps" { target: [0.1, 3.0, 0], dist: 7.5, az: -24, el: 4 }
 });
 
 // ===== Nefertiti =================================================================================================
@@ -1331,16 +1326,6 @@ def({
     if (ss.idx >= 5) { [[0.5, 0.16, [0.05, 0.14, 0.4]], [0.6, 0.2, [0.6, 0.12, 0.05]], [0.42, 0.22, [0.75, 0.5, 0.12]], [0.68, 0.12, [0.06, 0.3, 0.2]]].forEach(([x, z, c]) => { kit.tube([[x, T, z], [x, T + 0.02, z], [x, T + 0.035, z]], u => 0.028 + 0.012 * u, jar); kit.tube([[x, T + 0.034, z], [x, T + 0.037, z]], 0.033, c); }); kit.pole([0.46, T + 0.045, 0.13], [0.62, T + 0.05, 0.24], 0.004, [0.6, 0.5, 0.3]); }
     if (ss.idx === 7) kit.tube([[0.3, T, 0.24], [0.3, T + 0.004, 0.24]], 0.012, [0.9, 0.88, 0.82]);
   },
-//nefertiti: size: { height: 0.47 }, inside: [0, 0.1, 0] => size: { height: 0.47 }, inside: [0, 0.07, 0]
-//nefertiti: cells: 260 => cells: 288
-//nefertiti: head: { min: [-0.1, 0.19, -0.08], max: [0.1, 0.36, 0.15], cells: 200 } => head: { min: [-0.075, 0.195, -0.045], max: [0.075, 0.355, 0.13], cells: 216 }
-//nefertiti: view: { target: [0, 0.24, 0], dist: 1.1, az: 35, el: 8 }, face: { target: [0, 0.29, 0.05], dist: 0.55, az: 25, el: 4 } => view: { target: [0, 0.235, 0], dist: 1.08, az: 38, el: 4 }, face: { target: [0, 0.285, 0.03], dist: 0.5, az: 28, el: 2 }
-//nefertiti: ground: 0, groundCol: [0.5, 0.44, 0.36] => room: { h: [2.2, 1.6, 2.4], win: [0.3, 2.0, 0.4, 0.5], col: [0.66, 0.5, 0.34] }, ground: 0, groundCol: [0.5, 0.44, 0.36]
-//cam nefertiti "Grid and drawings" { target: [0, 0.24, 0], dist: 1.0, az: 48, el: 6 }
-//cam nefertiti "Cut to the outlines" { target: [0, 0.24, 0], dist: 1.0, az: 52, el: 8 }
-//cam nefertiti "Grind smooth" { target: [0, 0.27, 0], dist: 0.75, az: 62, el: 2 }
-//cam nefertiti "Layers of stucco" { target: [0, 0.28, 0], dist: 0.7, az: 24, el: 3 }
-//cam nefertiti "The right eye" { target: [-0.01, 0.285, 0.05], dist: 0.42, az: -8, el: 1 }
 });
 // ===== Buddha of Bamiyan (the western, larger one) ======================================================================
 const BH = 55;
@@ -1350,11 +1335,13 @@ def({
   facts: ["Two giant Buddhas stood in the cliff of the Bamiyan valley: the western one 55 m tall, the eastern one 38 m.", "Radiocarbon dating puts the eastern Buddha at about 544–595 and the western one at about 591–644 CE.", "The bodies were cut from the sandstone; the robe's folds, the hands and the faces were modelled in mud and straw over ropes and wooden frames, then coated with stucco and painted.", "The Chinese monk Xuanzang saw them in 630 and wrote that they shone with gold and jewels. The western Buddha's robe was red.", "They were destroyed by the Taliban in March 2001. The empty niches are part of a UNESCO World Heritage Site."],
   sizeText: "55 m tall in a niche 58 m high, the larger of the two Buddhas. Destroyed in March 2001.",
   size: { height: 55 }, inside: [0, 20, 0],
-  box: { min: [-12, -0.5, -6.6], max: [12, 57, 8.2] }, cells: 368,
+  box: { min: [-12, -0.5, -6.6], max: [12, 57, 9.9] }, cells: 368,
   head: { min: [-3.4, 45.6, -4.4], max: [3.4, 56.6, 5], cells: 184 },
   patch: { min: [0.4, 27.3, 3.4], max: [3.4, 30.3, 7.6], cells: 230, label: "the robe's folds over the belly, 3 m across", view: { target: [1.9, 1.5, 0.6], dist: 4.6, az: 20, el: 12 } },
-  texScale: 8, coreDepth: 0.35, plasterCol: [0.72, 0.62, 0.5], finalFinish: 0, plane: [0, 1, 0],
-  build(B) {
+  texScale: 8, plasterCol: [0.72, 0.62, 0.5], finalFinish: 0, plane: [0, 1, 0],
+  rough: true,
+  // rough: the figure as it stands in the rock before the mud goes on, with a block for a head, no fingers and no folds
+  build(B, rough) {
     B.tag("robe");
     B.at([0, 0, 0], null, BH, () => {
       B.box([0, 0.012, 0.03], [0.16, 0.012, 0.1], { round: 0.006, tag: "stone" });
@@ -1370,11 +1357,20 @@ def({
         B.ell(sh, [0.044, 0.05, 0.046], { k: 0.03 }); B.cone(sh, el, 0.044, 0.04, { k: 0.03 }); B.cone(el, mid(el, wr, 0.75), 0.038, 0.034, { k: 0.02 }); B.cone(mid(el, wr, 0.6), wr, 0.021, 0.018, { k: 0.004, tag: "skin" });
         // cloth hanging from the wrist, in a fan
         B.tube([mid(el, wr, 0.72), [mid(el, wr, 0.6)[0], 0.5, 0.055], [sh[0] * 0.98, 0.34, 0.012], [sh[0] * 0.9, 0.2, -0.004]], [0.034, 0.018], { flat: 0.55, nrm: [1, 0, 0], k: 0.02 });
-        hand(B, wr, hd, pl, s, 0.098, s < 0 ? 0.1 : 0.5, { tag: "skin" });
+        if (rough) mitten(B, wr, hd, pl, s, 0.098, ...(s < 0 ? [[0.3, 0.58, 0.22], [0.02, 0.43, 0.02]] : [[0.3, 0.46, 0.33], [0.04, 0.29, 0.1]]), { tag: "skin" }); else hand(B, wr, hd, pl, s, 0.098, s < 0 ? 0.1 : 0.5, { tag: "skin" });
       }
+      if (rough) { B.cone([0, 0.79, -0.014], [0, 0.88, -0.006], 0.038, 0.034, { k: 0.02, tag: "skin" }); return; }
       B.cone([0, 0.79, -0.014], [0, 0.88, -0.006], 0.031, 0.0275, { k: 0.01, tag: "skin" }); for (let i = 0; i < 3; i++) B.tor([0, 0.832 + i * 0.011, -0.009], 0.0272, 0.0028, { rot: [8, 0, 0], k: 0.007, tag: "skin" });
       B.tube([[-0.066, 0.822, -0.03], [-0.045, 0.798, 0.028], [0, 0.782, 0.05], [0.045, 0.798, 0.028], [0.066, 0.822, -0.03]], 0.0115, { k: 0.008 });
     });
+    if (rough) {   // a smooth egg with a ridge for the nose and a block for each ear, everywhere a little outside the finished head
+      B.tag("skin");
+      B.at([0, 0.922 * BH, 0.004 * BH], [6, 0, 0], 0.122 * BH, () => {
+        B.ell([0, 0.12, -0.05], [0.43, 0.49, 0.53], { k: 0.04 }); B.ell([0, -0.14, 0.05], [0.36, 0.48, 0.46], { k: 0.15 }); B.ell([0, 0.47, -0.09], [0.29, 0.24, 0.31], { k: 0.12 });
+        B.cone([0, 0.12, 0.46], [0, -0.13, 0.55], 0.055, 0.09, { k: 0.09 }); B.mirror(() => B.box([0.4, -0.12, -0.05], [0.07, 0.29, 0.1], { round: 0.05, k: 0.05 }));
+      });
+      return;
+    }
     // folds: ridges laid over the body like the ropes that carried them, hanging in curves from the shoulders and between the legs
     const body = B.pack();
     const ridge = (f, y0, sag, r, th0, th1, n) => { let run = []; const flush = () => { if (run.length > 2) B.tube(run, u => r * (0.45 + 0.55 * Math.sin(Math.min(1, u * 1.15 + 0.06) * 3.0)), { k: 0.22 }, 1); run = []; }; for (let s = 0; s <= n; s++) { const u = s / n, th = th0 + (th1 - th0) * u, y = f(u, y0, sag); if (y < 0.115 * BH || y > 0.8 * BH) { flush(); continue; } const q = outside(body, y, th, [0, 0], 0.32 * BH); if (q.r < 1) { flush(); continue; } if (run.length && Math.hypot(...run[run.length - 1].map((v, i) => v - q.p[i])) > 3.4) flush(); run.push(add3(q.p, q.n, -r * 0.15)); } flush(); };
@@ -1390,13 +1386,13 @@ def({
     });
   },
   tags: { robe: { col: [0.36, 0.07, 0.045] }, skin: { col: [0.8, 0.55, 0.18] }, hair: { col: [0.06, 0.09, 0.2] }, stone: { col: [0.6, 0.5, 0.4], a: 0 } },
-  init: { mA: 2.5, mB: 2.5, keep: 60 },
+  init: { mA: 2.5, mB: 2.5, keep: 60, core: 1 },
   stages: [
     { name: "The cliff", dur: 3, tool: null, finish: 0, set: {}, hist: "", text: "A sandstone cliff above the Bamiyan valley, on the Silk Road between Central Asia and India. Buddhist monks had cut hundreds of caves into it." },
     { name: "Cut the niche", cam: { target: [0, 30, 2], dist: 112, az: -26, el: 4 }, dur: 14, tool: "point", ease: "linear", set: { keep: 0 }, hist: "years", text: "From scaffolding, workers cut a tall arched niche into the cliff from the top down, leaving a pillar of rock inside it for the figure." },
-    { name: "Rough out the figure", cam: { target: [0, 32, 2], dist: 92, az: 22, el: 2 }, dur: 10, tool: "point", set: { mA: -0.35, mB: -0.35 }, hist: "years", text: "The body is cut from the rock, a little smaller than the finished statue: the soft sandstone cannot hold fine detail." },
+    { name: "Rough out the figure", cam: { target: [0, 32, 2], dist: 92, az: 22, el: 2 }, dur: 10, tool: "point", set: { mA: 0, mB: 0 }, hist: "years", text: "The body is cut from the rock, a little smaller than the finished statue: the soft sandstone cannot hold fine detail." },
     { name: "Pegs and ropes", cam: { target: [0, 34, 3], dist: 62, az: 28, el: 0 }, dur: 5, tool: null, finish: 0, set: { pegs: 1, coreOn: 1 }, hist: "", text: "Rows of holes are drilled for wooden pegs, which carried ropes and the wooden frames of the forearms. The ropes became the cores of the robe's folds." },
-    { name: "Mud and straw", cam: { target: [0, 38, 3], dist: 66, az: -20, el: -2 }, dur: 10, tool: "add", finish: 0, set: { coreOn: 1, mA: 0, mB: 0, pegs: 0 }, hist: "", text: "The folds, the face and the hands are modelled in mud mixed with straw, then coated with fine stucco. The upper part of the face was probably a wooden mask." },
+    { name: "Mud and straw", cam: { target: [0, 38, 3], dist: 66, az: -20, el: -2 }, dur: 10, tool: "add", finish: 0, set: { coreOn: 1, core: 0, pegs: 0 }, hist: "", text: "The folds, the face and the hands are modelled in mud mixed with straw, then coated with fine stucco. The upper part of the face was probably a wooden mask." },
     { name: "Paint and gold", dur: 6, tool: null, finish: 0, final: true, set: { paint: 1 }, hist: "", text: "The robe is painted red (carmine) and the face and hands gilded. The Chinese pilgrim Xuanzang, passing in 630, saw the Buddhas 'decorated with gold and fine jewels'." },
     { name: "Today", dur: 5, tool: null, finish: 0, set: { today: 1, paint: 0 }, hist: "", text: "The faces were lost long ago. In March 2001 the Taliban destroyed both Buddhas with explosives and artillery. The empty niches remain; the fragments are kept and studied, and whether to rebuild is still debated." },
   ],
@@ -1420,14 +1416,6 @@ def({
     }
     crew.push(["masterB", 6, 0, 19, 3.4, 0x8a4a2a], ["masterB", 7.2, 0, 19.4, 3.5, 0xc78f3a], ["carrierE", -6, 0, 20, 2.8, 0xcaa66a]);
   },
-//bamiyan: cells: 330 => cells: 368
-//bamiyan: head: { min: [-5, 44.5, -4.6], max: [5, 56.6, 7.4], cells: 150 } => head: { min: [-3.4, 45.6, -4.4], max: [3.4, 56.6, 5], cells: 184 }
-//bamiyan: robe: { col: [0.62, 0.16, 0.12] }, skin: { col: [0.78, 0.6, 0.3] }, hair: { col: [0.2, 0.22, 0.3] }, mask: { col: [0.82, 0.64, 0.28] } => robe: { col: [0.36, 0.07, 0.045] }, skin: { col: [0.8, 0.55, 0.18] }, hair: { col: [0.06, 0.09, 0.2] }
-//bamiyan: view: { target: [0, 28, 0], dist: 120, az: 18, el: 4 }, face: { target: [0, 50, 3], dist: 28, az: 18, el: 2 } => view: { target: [0, 29, 2], dist: 118, az: 24, el: -6 }, face: { target: [0, 49, 2], dist: 24, az: 22, el: -4 }
-//cam bamiyan "Cut the niche" { target: [0, 30, 2], dist: 112, az: -26, el: 4 }
-//cam bamiyan "Rough out the figure" { target: [0, 32, 2], dist: 92, az: 22, el: 2 }
-//cam bamiyan "Pegs and ropes" { target: [0, 34, 3], dist: 62, az: 28, el: 0 }
-//cam bamiyan "Mud and straw" { target: [0, 38, 3], dist: 66, az: -20, el: -2 }
 });
 
 // ===== a soldier of the Terracotta Army ========================================================================================
@@ -1522,18 +1510,6 @@ def({
     // the box of ears
     kit.box([1.18, 0.6, -0.78], [0.11, 0.02, 0.09], [0.42, 0.3, 0.2]); for (let i = 0; i < 9; i++) kit.box([1.1 + (i % 3) * 0.07, 0.63, -0.84 + Math.floor(i / 3) * 0.055], [0.014, 0.008, 0.024], clay, { rot: [0, 40 * i, 0] });
   },
-//terracotta: cells: 300 => cells: 344
-//terracotta: head: { min: [-0.17, 1.5, -0.17], max: [0.17, 1.92, 0.2], cells: 170 } => head: { min: [-0.14, 1.56, -0.14], max: [0.14, 1.95, 0.16], cells: 216 }
-//terracotta: box: { min: [-0.42, -0.01, -0.3], max: [0.42, 1.92, 0.34] } => box: { min: [-0.42, -0.01, -0.3], max: [0.42, 1.96, 0.38] }
-//terracotta: skin: { col: [0.82, 0.66, 0.56] }, lips: { col: [0.66, 0.32, 0.28] }, hair: { col: [0.12, 0.1, 0.09] }, band: { col: [0.62, 0.22, 0.18] } => skin: { col: [0.74, 0.5, 0.39] }, lips: { col: [0.55, 0.17, 0.13] }, hair: { col: [0.045, 0.036, 0.032] }, band: { col: [0.6, 0.07, 0.04] }, scarf: { col: [0.62, 0.1, 0.05] }, hem: { col: [0.34, 0.14, 0.4] }, eyew: { col: [0.86, 0.82, 0.74] }
-//terracotta: robe: { col: [0.34, 0.5, 0.36] }, trousers: { col: [0.3, 0.36, 0.55] }, legging: { col: [0.52, 0.38, 0.5] }, shoe: { col: [0.2, 0.15, 0.12] } => robe: { col: [0.09, 0.32, 0.2] }, trousers: { col: [0.09, 0.16, 0.42] }, legging: { col: [0.36, 0.17, 0.36] }, shoe: { col: [0.09, 0.065, 0.05] }
-//terracotta: armour: { col: [0.22, 0.15, 0.1] }, rivet: { col: [0.78, 0.5, 0.34] }, plinth => armour: { col: [0.105, 0.052, 0.034] }, rivet: { col: [0.72, 0.13, 0.06] }, plinth
-//terracotta: view: { target: [0, 1.0, 0], dist: 4.2, az: 28, el: 6 }, face: { target: [0, 1.72, 0.08], dist: 1.0, az: 22, el: 2 } => view: { target: [0, 0.98, 0], dist: 4.2, az: 28, el: 4 }, face: { target: [0, 1.74, 0.02], dist: 1.0, az: 26, el: 1 }
-//terracotta: ground: 0, groundCol: [0.55, 0.47, 0.38] => room: { h: [3.2, 2.0, 3.4], win: [0.4, 2.3, 0.8, 0.8], col: [0.58, 0.42, 0.28] }, ground: 0, groundCol: [0.55, 0.47, 0.38]
-//cam terracotta "Plinth and legs" { target: [0, 0.6, 0], dist: 3.4, az: 32, el: 14 }
-//cam terracotta "Body from coils" { target: [0, 0.95, 0], dist: 3.6, az: 20, el: 14 }
-//cam terracotta "A head from moulds" { target: [0, 1.45, 0], dist: 2.3, az: 34, el: 6 }
-//cam terracotta "Details at leather hard" { target: [0, 1.5, 0], dist: 1.9, az: -26, el: 3 }
 });
 
 // ===== the Great Sphinx of Giza ==================================================================================================
@@ -1608,17 +1584,6 @@ def({
       const st = [0.72, 0.6, 0.42]; kit.box([11.3, 0.75, 45], [0.9, 0.65, 1.3], st, { b: 0.06 }); kit.box([12.4, 0.7, 50], [0.8, 0.7, 1.1], st, { b: 0.06, rot: [0, 12, 0] }); for (const s of [-1, 1]) { kit.box([11.3 + s * 0.6, 0.08, 45], [0.1, 0.08, 1.9], w); kit.rope([11.3 + s * 0.6, 0.2, 46.9], [11.3 + s * 0.25, 1.05, 51.5], 0.03, 0.1); crew.push(["pullerR", 11.3 + s * 0.6, 0, 50.0, 3.14159, 0xe8dcc4], ["pullerR", 11.3 + s * 0.6, 0, 51.4, 3.14159, 0xe8dcc4]); }
     } else crew.push(["masterE", 9, 14, 24, -2.2, 0xf2ead8], ["masterE", 10.4, 14, 24.8, -2.3, 0xe8dcc4]);
   },
-//sphinx: cells: 360 => cells: 392
-//sphinx: head: { min: [-5.2, 11.5, 15], max: [5.2, 21, 25.5], cells: 150 } => head: { min: [-4.8, 11.2, 14.4], max: [4.8, 20.6, 23.2], cells: 184 }
-//sphinx: patch: { min: [-1.6, 14.2, 21.0], max: [1.4, 17.2, 25.2], cells: 230 => patch: { min: [-1.7, 14.2, 19.4], max: [1.3, 17.2, 23.0], cells: 230
-//sphinx: beard: { a: [0, 12.9, 23.0], b: [0, 10.8, 23.4], r: 0.42, k: 0.3 } => beard: { a: [0, 13.2, 21.3], b: [0, 9.6, 21.9], r: 0.42, k: 0.3 }
-//sphinx: damage: [{ a: [0, 15.8, 23.7], b: [0, 15.2, 24.2], r: 0.7 }, { a: [0, 18.5, 22.8], b: [0, 18.9, 23.5], r: 0.35 }] => damage: [{ a: [0, 15.5, 22.4], b: [0, 14.9, 22.6], r: 0.72 }, { a: [0, 18.2, 22.0], b: [0, 19.1, 22.2], r: 0.42 }]
-//sphinx: tags: { face: { col: [0.66, 0.3, 0.2] }, nemes: { col: [0.85, 0.7, 0.3], col2: [0.22, 0.32, 0.55], period: 0.45 }, uraeus: { col: [0.85, 0.7, 0.3] }, body: { col: [0.8, 0.62, 0.38], a: 0.5 } } => gilded: false, tags: { face: { col: [0.47, 0.13, 0.06] }, liner: { col: [0.05, 0.05, 0.07] }, eyew: { col: [0.85, 0.8, 0.68] }, nemes: { col: [0.76, 0.5, 0.13], col2: [0.07, 0.17, 0.42], period: 200.62 }, uraeus: { col: [0.78, 0.55, 0.15] }, body: { col: [0.72, 0.46, 0.2], a: 0.55 } }
-//sphinx: view: { target: [0, 8, 2], dist: 105, az: 50, el: 24 }, face: { target: [0, 16, 21], dist: 26, az: 12, el: 3 } => view: { target: [0, 8.5, 8], dist: 84, az: 38, el: 9 }, face: { target: [0, 15.4, 19.5], dist: 27, az: 24, el: 1 }
-//cam sphinx "The plateau" { target: [0, 8, 2], dist: 105, az: 44, el: 22 }
-//cam sphinx "Quarry the enclosure" { target: [0, 8, 2], dist: 98, az: 52, el: 20 }
-//cam sphinx "The head" { target: [0, 13, 18], dist: 42, az: 30, el: 6 }
-//cam sphinx "The lion's body" { target: [0, 7, 0], dist: 88, az: 62, el: 14 }
 });
 C.MOMENTS.push(
   { name: "Evening on the island", statue: "moai", look: { hour: 17.45, haze: 0.35, blur: 0.2 }, cam: { target: [0, 2.15, 0], dist: 9.4, az: 40, el: 1 } },
@@ -1769,13 +1734,15 @@ float sdCap(vec3 p, vec3 a, vec3 b, float r) { vec3 pa = p - a, ba = b - a; floa
 float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0.) / k; return min(a, b) - h * h * k * .25; }
 
 vec3 toL(vec3 p) { return (uW2L * vec4(p, 1.)).xyz; }
-float sampleMain(vec3 q) { vec3 u = (q - uMainMin) / uMainSize, c = clamp(u, 0., 1.); return textureLod(uMain, c, 0.).r + length((u - c) * uMainSize); }
+float gFin = 0.;
+float form(vec4 a) { return mix(a.r, a.g, P_core * (1. - gFin)); }   // from the finished statue to the rough form it is made from
+float sampleMain(vec3 q) { vec3 u = (q - uMainMin) / uMainSize, c = clamp(u, 0., 1.); return form(textureLod(uMain, c, 0.)) + length((u - c) * uMainSize); }
 float Tq(vec3 q) {
   float m = sampleMain(q);
   if (uHeadOn < .5) return m;
   vec3 u = (q - uHeadMin) / uHeadSize; vec3 a = min(u, 1. - u) * uHeadSize; float ins = min(a.x, min(a.y, a.z));
   if (ins <= 0.) return m;
-  return mix(m, textureLod(uHead, u, 0.).r, smoothstep(0., uHeadBlend, ins));
+  return mix(m, form(textureLod(uHead, u, 0.)), smoothstep(0., uHeadBlend, ins));
 }
 float tagAt(vec3 q) {
   if (uHeadOn > .5) { vec3 u = (q - uHeadMin) / uHeadSize; if (all(greaterThan(u, vec3(0.))) && all(lessThan(u, vec3(1.)))) return texelFetch(uHeadTag, ivec3(u * vec3(textureSize(uHeadTag, 0))), 0).r * 255.; }
@@ -1895,7 +1862,7 @@ vec2 map(vec3 p) {
   if (uScene == 3) return sceneBamiyan(p);
   return sceneBlock(p);
 }
-float ghostMap(vec3 p) { return Tq(toL(p)); }
+float ghostMap(vec3 p) { gFin = 1.; float d = Tq(toL(p)); gFin = 0.; return d; }
 
 vec3 calcNormal(vec3 p, float e) {
   vec2 k = vec2(1., -1.);
@@ -2035,13 +2002,14 @@ void main() {
     if (code == 9) alb = uAddCol;
     if (im == 1) {
       // plaster or stucco shell over a core
-      if (P_coreOn > .5 && tT > -uCoreDepth * .8) alb = uPlasterCol * (.94 + .1 * vnoise(q * 12. / uTexScale));
+      bool mud = P_coreOn > .5 && (uCoreDepth <= 0. ? fbm(q * 4. / uTexScale) < 1.35 * (1. - P_core) + .1 : tT > -uCoreDepth * .8);
+      if (mud) alb = uPlasterCol * (.94 + .1 * vnoise(q * 12. / uTexScale));
       // Egyptian grid and guide lines on the rough faces
       if (P_grid > .01 && rough > .5) { vec3 g = abs(fract(q / uGridSp + .5) - .5) * uGridSp; vec3 an = abs(n); float lw = .0025 * uTexScale + fp;
         float l = an.z > .55 ? min(g.x, g.y) : an.x > .55 ? min(g.z, g.y) : min(g.x, g.z);
         alb = mix(alb, vec3(.55, .12, .06), P_grid * smoothstep(lw, lw * .4, l)); }
       // peg holes for the plaster
-      if (P_pegs > .01 && tT < -uCoreDepth * .5) { vec2 g = abs(fract(q.xy / .7 + .5) - .5) * .7; alb = mix(alb, vec3(.12, .09, .07), P_pegs * smoothstep(.06, .04, length(g))); }
+      if (P_pegs > .01 && !mud && q.y < uHeadMin.y) { vec2 g = abs(fract(q.xy / .7 + .5) - .5) * .7; alb = mix(alb, vec3(.12, .09, .07), P_pegs * smoothstep(.06, .04, length(g))); }
       // paint and inlays
       float tg = tagAt(q); int ti = int(tg + .5);
       if (ti > 0 && ti < 16 && rough < .5 && !edited) {
@@ -2146,15 +2114,16 @@ float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0.) / k; r
 float smax(float a, float b, float k) { return -smin(-a, -b, k); }
 
 // ---- the statue's field
-bool gCubic = false; float gLod = 0.; bool gDetail = true; float gFloor = 1., gStep = 1.;
+bool gCubic = false; float gLod = 0.; bool gDetail = true; float gFloor = 1., gStep = 1., gPix = 1e-6;
 vec4 cub(float v) { vec4 n = vec4(1., 2., 3., 4.) - v, s = n * n * n; float x = s.x, y = s.y - 4. * s.x, z = s.z - 4. * s.y + 6. * s.x; return vec4(x, y, z, 6. - x - y - z) / 6.; }
+float form(vec4 a) { return mix(a.r, a.g, P_core); }   // from the finished statue to the rough form it is made from
 float cubic(sampler3D t, vec3 u) {   // smooth (B-spline) sampling from eight taps: no facets in the reflections
   vec3 sz = vec3(textureSize(t, 0)), c = u * sz - .5, f = fract(c); c -= f;
   vec4 x = cub(f.x), y = cub(f.y), z = cub(f.z);
   vec2 sx = x.xz + x.yw, sy = y.xz + y.yw, szz = z.xz + z.yw;
   vec2 ox = (c.x + vec2(-.5, 1.5) + x.yw / sx) / sz.x, oy = (c.y + vec2(-.5, 1.5) + y.yw / sy) / sz.y, oz = (c.z + vec2(-.5, 1.5) + z.yw / szz) / sz.z;
   float gx = sx.x / (sx.x + sx.y), gy = sy.x / (sy.x + sy.y), gz = szz.x / (szz.x + szz.y);
-  #define TT(a, b, d) textureLod(t, vec3(a, b, d), 0.).r
+  #define TT(a, b, d) form(textureLod(t, vec3(a, b, d), 0.))
   float a = mix(mix(TT(ox.y, oy.y, oz.x), TT(ox.x, oy.y, oz.x), gx), mix(TT(ox.y, oy.x, oz.x), TT(ox.x, oy.x, oz.x), gx), gy);
   float b = mix(mix(TT(ox.y, oy.y, oz.y), TT(ox.x, oy.y, oz.y), gx), mix(TT(ox.y, oy.x, oz.y), TT(ox.x, oy.x, oz.y), gx), gy);
   return mix(b, a, gz);
@@ -2167,12 +2136,12 @@ float Tl(vec3 q, float lod) {
     vec3 v = (q - uHeadMin) / uHeadSize; vec3 a = min(v, 1. - v) * uHeadSize; float ins = min(a.x, min(a.y, a.z));
     if (ins > 0.) {
       float w = smoothstep(0., uHeadBlend, ins), hl = lod > 0. ? lod + uHLod : 0.;
-      float h = gCubic && hl < .05 ? cubic(uHead, v) : textureLod(uHead, v, hl).r;
+      float h = gCubic && hl < .05 ? cubic(uHead, v) : form(textureLod(uHead, v, hl));
       if (w >= 1.) return h;
-      return mix((gCubic && lod < .05 ? cubic(uMain, c) : textureLod(uMain, c, lod).r) + ex, h, w);
+      return mix((gCubic && lod < .05 ? cubic(uMain, c) : form(textureLod(uMain, c, lod))) + ex, h, w);
     }
   }
-  return (gCubic && lod < .05 ? cubic(uMain, c) : textureLod(uMain, c, lod).r) + ex;
+  return (gCubic && lod < .05 ? cubic(uMain, c) : form(textureLod(uMain, c, lod))) + ex;
 }
 float Tq(vec3 q) { return Tl(q, gLod); }
 vec4 tagCell(sampler3D t, vec3 u) { return vec4(0.); }
@@ -2204,7 +2173,7 @@ float strokes(vec3 q, float f) {
   float g = mix(h.x, h.y, smoothstep(.44, .56, vn(q * f * .16))); return mix(g, .55, .75 * smoothstep(.5, .72, vn(q * f * .8 + 9.)));
 }
 float roughen(vec3 q, float t, float d) {
-  float a = min(max(t - d - .0015 * TSQ, 0.) * .55, uToolSize * 1.5 * uMarks);   // t - d: the stone still left on the finished form
+  float a = min(max(t - d - .0015 * TSQ, 0.) * .55, uToolSize * 1.5 * uMarks) * smoothstep(gPix * (uAccum > .5 ? 1. : 2.5), gPix * (uAccum > .5 ? 3. : 5.5), uToolSize * 3.);   // furrows of a few pixels would only glitter; t - d: the stone still left on the finished form
   if (a <= 0. || d > a * 3.) return d;
   float k = min(1.5 - .5 * d / a, 1.); a *= k; gStep = 1. - .4 * k;   // fades out away from the stone, so the distance has no jump
   // without the furrows: a smooth stone as low as their bottoms. A stone as high as their tops would bury the
@@ -2666,12 +2635,13 @@ Surf statueSurf(vec3 p, vec3 q, vec3 n, float fpw, int im) {
   if (code == 9 && uEditOn > .5) s.alb = lin(uAddCol);
   bool raw = cut > .004 * T || edited;
   if (inside) {
-    if (P_coreOn > .5 && tT > -uCoreDepth * .8 && !raw) { float f = fb(q * 5. / T, fp * 5. / T); s.alb = lin(uPlasterCol) * (.86 + .22 * f); s.rough = .8; nn = normalize(mix(nn, nq, .7)); }
+    bool mud = P_coreOn > .5 && (uCoreDepth <= 0. ? fb(q * 4. / T) < 1.35 * (1. - P_core) + .1 : tT > -uCoreDepth * .8) && !raw;
+    if (mud) { float f = fb(q * 5. / T, fp * 5. / T); s.alb = lin(uPlasterCol) * (.86 + .22 * f); s.rough = .8; nn = normalize(mix(nn, nq, .7)); }
     if (P_grid > .01 && (rough > .5 || blockFace)) { vec3 g = abs(fract(q / uGridSp + .5) - .5) * uGridSp; vec3 an = abs(nq); float lw = .0016 * T + fp * .7;
       float l = an.z > .55 ? min(g.x, g.y) : an.x > .55 ? min(g.z, g.y) : min(g.x, g.z); l += .0012 * T * (vn(q * 40. / T) - .5);
       s.alb = mix(s.alb, vec3(.36, .03, .015), P_grid * .85 * smoothstep(lw, lw * .4, l));
       vec3 u = (q - uMainMin) / uMainSize; if (uProfOn > .5) { float o = abs(an.z > .55 ? texture(uProfF, u.xy).r : an.x > .55 ? texture(uProfS, u.zy).r : 1.) ; s.alb = mix(s.alb, vec3(.02, .015, .012), P_grid * .9 * smoothstep(lw * 1.5, lw * .6, o)); } }
-    if (P_pegs > .01 && tT < -uCoreDepth * .5) { vec2 g = abs(fract(q.xy / 1.4 + .5) - .5) * 1.4; s.alb = mix(s.alb, vec3(.012, .009, .006), P_pegs * smoothstep(.16, .1, length(g))); }
+    if (P_pegs > .01 && !mud && q.y < uHeadMin.y) { /* the peg holes, on the body only */ vec2 g = abs(fract(q.xy / 1.4 + .5) - .5) * 1.4; s.alb = mix(s.alb, vec3(.012, .009, .006), P_pegs * smoothstep(.16, .1, length(g))); }
     if (rough < .5 && !raw || P_eyes > .01 && uLook == 2 && !raw) {
       vec4 pc = paintAt(q, nq); 
       if (pc.a > .004) {
@@ -2927,6 +2897,7 @@ void main() {
     outColor = vec4(t, 0., 0., 1.); return;
   }
   if (uPick == 0) t = max(t, texelFetch(uPre, ivec2(gl_FragCoord.xy) / 8, 0).r);
+  gPix = max(t * uPixAng / uObjS, 1e-6);
   vec2 h = t < tmax ? march(ro, rd, t, tmax, 200, uPixAng) : vec2(-1., 0.);
   if (uPick > 0) {
     if (h.x < 0.) { outColor = vec4(0., 0., 0., -1.); return; } vec3 p = ro + rd * h.x;
@@ -3383,7 +3354,7 @@ const cacheR = {};
 const crewW = (() => {
   if (Q.has("noworkers")) return null;
   try {
-    const src = $("shared-code").textContent + `; const packs = {}; onmessage = e => { const { n, id, spec, z0, z1 } = e.data, pk = packs[id] = packs[id] || SculptCore.STATUES.find(s => s.id === id).pack(), g = SculptCore.bakeGen(pk, spec, { z0, z1 }); let r; do r = g.next(); while (!r.done); postMessage({ n, z0, dist: r.value.dist, tag: r.value.tag }, [r.value.dist.buffer, r.value.tag.buffer]); };`;
+    const src = $("shared-code").textContent + `; const packs = {}; onmessage = e => { const { n, id, spec, z0, z1 } = e.data, [who, rough] = id.split("|"), pk = packs[id] = packs[id] || SculptCore.STATUES.find(s => s.id === who).pack(!!rough), g = SculptCore.bakeGen(pk, spec, { z0, z1 }); let r; do r = g.next(); while (!r.done); postMessage({ n, z0, dist: r.value.dist, tag: r.value.tag }, [r.value.dist.buffer, r.value.tag.buffer]); };`;
     const url = URL.createObjectURL(new Blob([src], { type: "text/javascript" })), N = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 1)), free = [], queue = [], done = {}; let serial = 0, broken = false;
     const next = () => { while (free.length && queue.length) free.pop().postMessage(queue.shift()); };
     for (let i = 0; i < N; i++) { const w = new Worker(url); w.onmessage = e => { free.push(w); const f = done[e.data.n]; delete done[e.data.n]; next(); f.ok(e.data); }; w.onerror = () => { broken = true; for (const k in done) { done[k].bad(); delete done[k]; } }; free.push(w); }
@@ -3405,18 +3376,22 @@ async function resources(s) {
   const pk = s.pack(), out = { pk };
   busy("Modelling the " + s.name + "…", 0);
   out.main = await bakeAsync(pk, C.gridSpec(s.box.min, s.box.max, s.cells), "Modelling the " + s.name + "…", 0, s.head ? 0.6 : 1, s.id);
+  if (s.rough) await addRough(s, out.main);
   out.mainTex = gridTextures(out.main);
-  if (s.head) { out.head = await bakeAsync(pk, C.gridSpec(s.head.min, s.head.max, s.head.cells), "Modelling the face…", 0.6, 1, s.id); out.headTex = gridTextures(out.head); }
+  if (s.head) { out.head = await bakeAsync(pk, C.gridSpec(s.head.min, s.head.max, s.head.cells), "Modelling the face…", 0.6, 1, s.id); if (s.rough) await addRough(s, out.head); out.headTex = gridTextures(out.head); }
   busy(null);
   out.surf = surfacePoints(out.main, 3000);
   if (s.profiles) out.prof = profileTextures(out.main);
   cacheR[s.id] = out; return out;
 }
+// the rough form on the same grid: the shader and the STL blend from the one to the other
+async function addRough(s, g) { g.rough = (await bakeAsync(s.pack(true), { min: g.min, h: g.h, dims: g.dims }, "Modelling the rough form…", 0, 1, s.id + "|rough")).dist; }
 async function patchResources(s) {
   const r = await resources(s);
   if (r.patch) return r.patch;
   busy("Modelling a life-size patch…", 0);
   const g = await bakeAsync(r.pk, C.gridSpec(s.patch.min, s.patch.max, s.patch.cells), "Modelling a life-size patch…", 0, 1, s.id);
+  if (s.rough) await addRough(s, g);
   busy(null);
   r.patch = { grid: g, tex: gridTextures(g), surf: surfacePoints(g, 1500) };
   return r.patch;
@@ -3440,8 +3415,9 @@ function surfacePoints(g, n) {
   return pts;
 }
 // a coarser copy of the field for every level of wear, made on the graphics card
+const half2 = (a, b) => { const o = new Uint16Array(a.length * 2); for (let i = 0; i < a.length; i++) { o[2 * i] = THREE.DataUtils.toHalfFloat(a[i]); o[2 * i + 1] = THREE.DataUtils.toHalfFloat(b[i]); } return o; };
 function gridTextures(g) {
-  const d = tex3D(half(g.dist), g.dims, THREE.RedFormat, THREE.HalfFloatType, THREE.LinearFilter); if (canLight) { d.minFilter = THREE.LinearMipmapLinearFilter; d.generateMipmaps = true; }
+  const d = tex3D(g.rough ? half2(g.dist, g.rough) : half(g.dist), g.dims, g.rough ? THREE.RGFormat : THREE.RedFormat, THREE.HalfFloatType, THREE.LinearFilter); if (canLight) { d.minFilter = THREE.LinearMipmapLinearFilter; d.generateMipmaps = true; }
   return { d, t: tex3D(g.tag, g.dims, THREE.RedFormat, THREE.UnsignedByteType, THREE.NearestFilter) };
 }
 
@@ -3597,7 +3573,7 @@ function currentState() {
   const c = carve[S.id];
   if (st.mode === "carve" && c) {
     const ss = C.stageState(S, c.t);
-    if (cfg.fresh || (S.patch && st.from === "block")) { ss.vals = { ...ss.vals, mA: 50, mB: 50, keep: 1e3, grow: 1e3, coreOn: 0, paint: 0, grid: 0, pegs: 0, eyes: 0, pukao: 0, today: 0, inlay: 0, pose: S.scene === 1 ? 1 : ss.vals.pose }; ss.finish = 0; }
+    if (cfg.fresh || (S.patch && st.from === "block")) { ss.vals = { ...ss.vals, mA: 50, mB: 50, keep: 1e3, grow: 1e3, core: 0, coreOn: 0, paint: 0, grid: 0, pegs: 0, eyes: 0, pukao: 0, today: 0, inlay: 0, pose: S.scene === 1 ? 1 : ss.vals.pose }; ss.finish = 0; }
     return ss;
   }
   return C.stageState(S, st.t);
@@ -3740,7 +3716,7 @@ function modelSTL() {
   const g = cfg.grid, [nx, ny, nz] = g.dims, ss = currentState(), v = ss.vals, c = carve[S.id], e = st.mode === "carve" && c ? c.edit : null, D = new Float32Array(g.dist.length), n = S.region ? S.region.n : [0, 1, 0], w = S.region ? S.region.w : 0.1, rd = S.region ? S.region.d : 1e3, pl = S.plane || [0, 0, 1], B = cfg.block;
   for (let k = 0, o = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++, o++) {
     const x = g.min[0] + (i + 0.5) * g.h, y = g.min[1] + (j + 0.5) * g.h, z = g.min[2] + (k + 0.5) * g.h, s = C.smooth(-w, w, n[0] * x + n[1] * y + n[2] * z - rd);
-    let d = g.dist[o] - (v.mA + (v.mB - v.mA) * s); if (S.scene === 0 || cfg.scene === 0) d = Math.min(d, pl[0] * x + pl[1] * y + pl[2] * z - v.keep); d = Math.max(d, y - v.grow); if (B) d = Math.max(d, Math.abs(x - B.c[0]) - B.h[0], Math.abs(y - B.c[1]) - B.h[1], Math.abs(z - B.c[2]) - B.h[2]);
+    let d = (g.rough ? C.lerp(g.dist[o], g.rough[o], v.core) : g.dist[o]) - (v.mA + (v.mB - v.mA) * s); if (S.scene === 0 || cfg.scene === 0) d = Math.min(d, pl[0] * x + pl[1] * y + pl[2] * z - v.keep); d = Math.max(d, y - v.grow); if (B) d = Math.max(d, Math.abs(x - B.c[0]) - B.h[0], Math.abs(y - B.c[1]) - B.h[1], Math.abs(z - B.c[2]) - B.h[2]);
     if (e) { const U1 = C.decE(e.data[o * 4], e.band), A = C.decE(e.data[o * 4 + 1], e.band); d = Math.max(Math.min(d, A), -U1); }
     D[o] = i < 1 || j < 1 || k < 1 || i > nx - 3 || j > ny - 3 || k > nz - 3 ? Math.max(d, g.h * 0.5) : d;
   }
