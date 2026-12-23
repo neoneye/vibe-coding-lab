@@ -74,7 +74,7 @@ Black holes, a bouncing ball, a spinning disk and the AI singularity are the sam
 
 ### 1927 Solvay Conference
 
-The famous group photo with a clickable circle over each of the 29 attendees, linking to their Wikipedia pages. Face positions were found offline with OpenCV's YuNet detector.
+The famous group photo as a print on a desk, under a lamp you can move. Zoom in or pick up the loupe, and click any of the 29 people for a card: what they had done by October 1927, what came later, and how often they spoke. Threads show who taught, worked with or argued with whom, the week in Brussels runs day by day, and Einstein's experiment with the loose slit can be tried against Bohr's answer. There is a quiz too. The photograph itself is left as it is.
 
 ![solvey-conference](solvey-conference/screenshot1.jpg)
 
