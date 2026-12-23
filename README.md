@@ -62,7 +62,7 @@ A Wolfenstein-style raycaster horror game with VHS post-processing. Every textur
 
 ### Pulleys
 
-Drag pulleys from the tray onto the beam or the hook, or start from a ready-made rig, then haul on the rope. Computes mechanical advantage and rope pull, lets the load swing on its sling and the wind push on it, and if you hang a unicorn from the hook its jointed legs dangle, its mane trails, and its horn will eventually snap off.
+Drag pulleys onto a beam or a hook, or start from a ready-made rig, and haul: in a warehouse at night, on a quay, in an unfinished cathedral, 60 floors up or on the Moon. The tension is followed through every part of the rope, so the page shows both the ideal advantage and what friction leaves of it. Choose the bearings, rope, crew, winch or capstan, colour the rope by its tension, and overload it until it parts strand by strand. Do not drop the unicorn.
 
 ![pulleys](pulleys/screenshot1.jpg)
 
