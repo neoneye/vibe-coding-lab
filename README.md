@@ -44,7 +44,7 @@ Swing a crane-hung wrecking ball into a stone castle, a Mesoamerican pyramid, a 
 
 ### Stair Dismount
 
-A homage to Porrasturvat's Stair Dismount. A ragdoll stands on top of a straight flight, a dogleg, a spiral or a long walled staircase. Click a spot on the body, aim the arrow, choose the force and push; every impact on the way down scores, head hits most. Retry replays the exact push. Synthesized screams, thuds and grunts, M to mute. Three.js + Rapier.
+A homage to Porrasturvat's Stair Dismount. A crash-test dummy stands at the top of a museum stair, a mouldy cellar, a lighthouse spiral, an underground station or a department-store escalator. Click a spot on the body, aim the ram, choose the force and push; every impact on the way down scores, head hits most. A slow-motion camera, a load view and replay show what happened, and an accident report puts it in writing. Change the steps, treads, gravity and dummy, or hang a grand piano over the stairs. Retry replays the exact push. M for sound, V for a plain look. Three.js + Rapier.
 
 ![stair-dismount](stair-dismount/screenshot1.jpg)
 
