@@ -14,7 +14,6 @@ window.SE = window.SE || {};
     var match = null;    // {slots, totalRounds, round, scores[]}
     var game = null;     // per-round state
     var menuTerrain = null;
-    var menuStrata = null;
     var keys = {};
     var autoAdvanceTimer = null;
 
@@ -30,7 +29,7 @@ window.SE = window.SE || {};
     var NAME_MAX = 12; // fits the label over a tank
     var CONTROLS = ['off', 'human', 'ai'];
     var DIFFICULTIES = ['easy', 'normal', 'hard'];
-    var ROUNDS = [1, 3, 5];
+    var ROUNDS = [1, 3, 5, 7, 9, 15];
 
     // Settings (the battle setup and sound on/off) kept between visits.
     // localStorage may be missing or refuse (a page opened from disk in some
@@ -208,12 +207,189 @@ window.SE = window.SE || {};
         };
     }
 
+    // ---------------------------------------------------------------- rules and look
+
+    var rules = null;      // the chosen rules; SE.rules.set puts them in force
+    var lookSaved = null;  // the chosen look, SE.look holds the same
+
+    // From a link first (#gravity=0.2&sky=night), else what was chosen last time.
+    function loadRules() {
+        var R = SE.rules, saved = loadSettings();
+        var link = R.fromQuery(location.hash) || R.fromQuery(location.search);
+        rules = R.clean(R.RULES, link ? link.rules : saved.rules);
+        SE.look = R.clean(R.LOOKS, link ? Object.assign({ paint: (saved.look || {}).paint, detail: (saved.look || {}).detail }, link.look) : saved.look);
+        R.set(rules);
+    }
+    function keep() { saveSettings({ rules: rules, look: SE.look }); }
+
+    // The ground behind the menus shows the chosen land, liquid and look.
+    var menuSeed = 1 + Math.floor(Math.random() * 1e6), menuT = 2;
+    function menuGround(again) {
+        if (again !== true) menuSeed = 1 + Math.floor(Math.random() * 1e6);
+        SE.rules.set(rules);
+        var seed = SE.env.seed ? SE.env.seed * 100 + 1 : menuSeed;
+        menuTerrain = makeLand(SE.mulberry32(seed), []).hm;
+        menuT = 2;
+        camera.x = W / 2; camera.y = H / 2; camera.zoom = 1; camera.slow = 1;
+        SE.paint.ground({ hm: menuTerrain, tanks: [], seed: seed });
+    }
+    var previewTimer = null;
+    function previewSoon() {
+        clearTimeout(previewTimer);
+        previewTimer = setTimeout(function () { if (state !== 'playing' && state !== 'roundEnd') menuGround(true); }, 140);
+    }
+
+    // A war far too close, behind the title: nobody is in it.
+    function menuWar(dt) {
+        if (!painted() || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+        menuT -= dt;
+        if (menuT > 0) return;
+        menuT = 2.2 + Math.random() * 4;
+        var big = Math.random() < 0.22, r = big ? 72 + Math.random() * 16 : 20 + Math.random() * 24, x = 40 + Math.random() * (W - 80), y = menuTerrain[Math.round(x)];
+        if (y > H - 90) return;
+        SE.terrain.carve(menuTerrain, x, y, r * 0.8, H);
+        SE.paint.blast(x, y, r, 'fire');
+    }
+
+    var LAND = ['land', 'relief', 'rough', 'loose', 'sea', 'seaLevel', 'seed'];
+    var PLAY = ['gravity', 'air', 'windMax', 'windMode', 'walls', 'blast', 'hp', 'fuel', 'arsenal', 'stock', 'temper', 'pace'];
+    var LOOK = Object.keys(SE.rules.LOOKS);
+    var PLAIN_TOO = ['paint', 'shake', 'words'];       // what the plain picture also knows
+    var BAKED = ['ground', 'relics', 'scenery', 'haze', 'sky', 'weather', 'sunSide'];
+
+    function setRules(patch) {
+        rules = SE.rules.clean(SE.rules.RULES, Object.assign({}, rules, patch));
+        keep();
+        refreshControls();
+        if (Object.keys(patch).some(function (k) { return LAND.indexOf(k) >= 0; })) previewSoon();
+    }
+    function setLook(patch) {
+        var was = painted();
+        SE.look = SE.rules.clean(SE.rules.LOOKS, Object.assign({}, SE.look, patch));
+        keep();
+        refreshControls();
+        if (was !== painted()) { ['spectacleCanvas', 'fireCanvas'].forEach(function (id) { var c = document.getElementById(id); if (c) c.style.display = 'none'; }); }
+        if (!Object.keys(patch).some(function (k) { return BAKED.indexOf(k) >= 0; })) return;
+        if (state === 'playing' || state === 'roundEnd') {
+            clearTimeout(previewTimer);
+            previewTimer = setTimeout(function () { if (game) SE.paint.ground({ hm: game.hm, tanks: game.tanks, seed: game.seed }); }, 140);
+        } else previewSoon();
+    }
+
+    // A control for every entry of a spec: a slider, a list or a box to tick.
+    var controls = []; // {key, look, row, input, out}
+    // On a stage turned a quarter, browsers take a drag along a slider for a scroll.
+    function slideTurned(input) {
+        function move(e) {
+            if (!rotated || input.disabled || e.pointerType === 'mouse' || !input.hasPointerCapture(e.pointerId)) return;
+            var f = Math.max(0, Math.min(1, localFrac(input, e).x)), lo = Number(input.min), hi = Number(input.max), v = String(lo + (hi - lo) * f);
+            if (input.value === v) return;
+            input.value = v;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        input.addEventListener('pointerdown', function (e) { if (rotated && e.pointerType !== 'mouse') input.setPointerCapture(e.pointerId); });
+        input.addEventListener('pointermove', move);
+    }
+    function buildControls(host, keys, look) {
+        var spec = look ? SE.rules.LOOKS : SE.rules.RULES, set = look ? setLook : setRules;
+        keys.forEach(function (key) {
+            var s = spec[key], row = document.createElement('label'), input, out = document.createElement('output');
+            row.className = 'ctl';
+            row.innerHTML = '<span>' + s.name + '</span>';
+            if (s.pick) {
+                input = document.createElement('select');
+                s.pick.forEach(function (p) { input.add(new Option(p[1], p[0])); });
+            } else {
+                input = document.createElement('input');
+                input.type = s.bool ? 'checkbox' : 'range';
+                if (s.num) { input.min = s.num[0]; input.max = s.num[1]; input.step = s.num[2]; }
+            }
+            input.dataset.key = key;
+            input.addEventListener(s.num ? 'input' : 'change', function () {
+                var patch = {};
+                patch[key] = s.num ? Number(input.value) : s.bool ? input.checked : input.value;
+                set(patch);
+            });
+            if (s.num) slideTurned(input);
+            // the arrow keys belong to the cannon again
+            ['change', 'pointerup'].forEach(function (n) { input.addEventListener(n, function () { if (state === 'playing' && !s.pick) input.blur(); }); });
+            row.appendChild(input);
+            if (s.num) row.appendChild(out); else row.classList.add('noout');
+            host.appendChild(row);
+            controls.push({ key: key, look: look, row: row, input: input, out: out, spec: s });
+        });
+    }
+    function refreshControls() {
+        controls.forEach(function (c) {
+            var v = (c.look ? SE.look : rules)[c.key];
+            if (c.spec.bool) c.input.checked = v; else c.input.value = String(v);
+            if (c.spec.num) c.out.textContent = c.spec.show(v);
+            // what would do nothing is not offered
+            var idle = (c.look && !painted() && PLAIN_TOO.indexOf(c.key) < 0) || (c.key === 'paint' && !SE.paint.ok) ||
+                (c.key === 'seaLevel' && rules.sea === 'none') || (c.key === 'windMode' && rules.windMax === 0);
+            c.row.classList.toggle('idle', idle);
+            c.input.disabled = idle;
+        });
+        document.querySelectorAll('#wars button').forEach(function (b) {
+            var war = SE.rules.WARS.filter(function (w) { return w.id === b.dataset.war; })[0];
+            if (war) b.classList.toggle('picked', JSON.stringify(SE.rules.clean(SE.rules.RULES, war.rules)) === JSON.stringify(rules));
+        });
+        document.getElementById('noPaint').classList.toggle('hidden', SE.paint.ok);
+    }
+    // Everything at once; the picture's sharpness and plainness stay as they are.
+    function goToWar(r, l) {
+        rules = SE.rules.clean(SE.rules.RULES, r);
+        SE.look = SE.rules.clean(SE.rules.LOOKS, Object.assign({}, SE.look, { clouds: SE.rules.LOOKS.clouds.def, haze: SE.rules.LOOKS.haze.def, sunSide: SE.rules.LOOKS.sunSide.def }, l));
+        keep();
+        refreshControls();
+        menuGround();
+    }
+    function showTab(id) {
+        document.querySelectorAll('#tabs button').forEach(function (b) { b.classList.toggle('picked', b.dataset.tab === id); });
+        document.querySelectorAll('.tabpage').forEach(function (p) { p.classList.toggle('hidden', p.id !== id); });
+    }
+    function link() { return location.href.replace(/[?#].*$/, '') + '#' + SE.rules.toQuery(rules, SE.look); }
+    function copyLink() {
+        var b = document.getElementById('btnLink'), url = link();
+        var done = function (ok) { b.textContent = ok ? 'Link copied' : 'Link is in the address bar'; if (!ok) location.hash = url.split('#')[1]; setTimeout(function () { b.textContent = 'Copy link'; }, 1800); };
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(function () { done(true); }, function () { done(false); });
+        else done(false);
+    }
+    function lookPanelOpen() { return !document.getElementById('lookPanel').classList.contains('hidden'); }
+    function toggleLookPanel() {
+        if (state !== 'playing') { if (lookPanelOpen()) document.getElementById('lookPanel').classList.add('hidden'); return; }
+        closePicker();
+        document.getElementById('lookPanel').classList.toggle('hidden');
+    }
+    function bindRules() {
+        buildControls(document.getElementById('landControls'), LAND, false);
+        buildControls(document.getElementById('playControls'), PLAY, false);
+        buildControls(document.getElementById('lookControls'), LOOK, true);
+        buildControls(document.getElementById('lookPanelControls'), LOOK, true);
+        var wars = document.getElementById('wars');
+        SE.rules.WARS.forEach(function (w) {
+            var b = document.createElement('button');
+            b.textContent = w.name;
+            b.dataset.war = w.id;
+            b.addEventListener('click', function () { goToWar(w.rules, w.look); });
+            wars.appendChild(b);
+        });
+        document.querySelectorAll('#tabs button').forEach(function (b) { b.addEventListener('click', function () { showTab(b.dataset.tab); }); });
+        document.getElementById('btnSurprise').addEventListener('click', function () { var s = SE.rules.surprise(Math.random); goToWar(s.rules, s.look); showTab('tabWar'); });
+        document.getElementById('btnLink').addEventListener('click', copyLink);
+        document.getElementById('btnLook').addEventListener('click', function () { this.blur(); toggleLookPanel(); });
+        document.getElementById('btnLookClose').addEventListener('click', toggleLookPanel);
+        showTab('tabTanks');
+        refreshControls();
+    }
+
     // ---------------------------------------------------------------- screens
 
     function showScreen(id) {
         ['title', 'setup', 'roundEnd', 'matchEnd'].forEach(function (s) {
             document.getElementById(s).classList.toggle('hidden', s !== id);
         });
+        document.getElementById('lookPanel').classList.add('hidden');
         document.getElementById('hud').classList.toggle('hidden', id !== null);
         if (id !== null) document.getElementById('hud').classList.add('hidden');
         showPads(id === null);
@@ -264,22 +440,29 @@ window.SE = window.SE || {};
     function startRound() {
         if (autoAdvanceTimer) { clearTimeout(autoAdvanceTimer); autoAdvanceTimer = null; }
         match.round++;
-        var hm = SE.terrain.generate(W, H, Math.random);
-        var strata = SE.terrain.strata(hm, H, Math.random);
-        hm.strata = strata; // what digs, digs through the layers
+        SE.rules.set(rules);
         var n = match.slots.length;
-        var tanks = match.slots.map(function (slot, i) {
+        // a seed gives the same land again; without one it is drawn
+        var seed = SE.env.seed ? SE.env.seed * 100 + match.round : 1 + Math.floor(Math.random() * 1e6);
+        var rng = SE.mulberry32(seed);
+        var land = makeLand(rng, match.slots.map(function (slot, i) {
             var margin = 90;
             var x = margin + (W - 2 * margin) * (n === 1 ? 0.5 : i / (n - 1));
-            x += (Math.random() * 2 - 1) * 25;
-            x = Math.min(W - 40, Math.max(40, Math.round(x)));
+            x += (rng() * 2 - 1) * 25;
+            return Math.min(W - 40, Math.max(40, Math.round(x)));
+        }));
+        var hm = land.hm, strata = hm.strata;
+        var tanks = match.slots.map(function (slot, i) {
+            var x = land.places[i];
             var tank = new SE.Tank({
                 x: x,
                 country: slot.country,
                 control: slot.control,
                 difficulty: slot.difficulty,
                 name: slot.name,
-                facingLeft: x > W / 2
+                facingLeft: x > W / 2,
+                style: SE.rules.styleOf(i),
+                rng: rng
             });
             tank.matchIdx = i;
             tank.settle(hm);
@@ -289,7 +472,8 @@ window.SE = window.SE || {};
             hm: hm,
             strata: strata,
             tanks: tanks,
-            wind: Math.round((Math.random() * 2 - 1) * 6),
+            seed: seed,
+            wind: SE.rules.nextWind(null, Math.random),
             turnPtr: (match.round - 1) % n - 1, // beginTurn advances first
             phase: 'idle',
             projectiles: [],
@@ -299,6 +483,8 @@ window.SE = window.SE || {};
             scorch: new Float32Array(W),     // 0..1, how burnt each column looks
             frost: new Float32Array(W),      // 0..1, and how icy
             stuck: [],                       // arrows in the ground, see SE.machines
+            shotAcc: 0,                      // s of flight not yet stepped
+            words: [],                       // what the fallen say: {x, y, lines, t}
             explosions: [],
             floats: [],
             aiTimer: 0,
@@ -308,13 +494,23 @@ window.SE = window.SE || {};
             move: null,  // while a human picks where to drive, see enterMove
             drive: null  // while a tank drives, see startDrive
         };
-        SE.fireGl.init(canvas);
-        SE.spectacle.init(canvas); // below the fire
         resetEffects();
+        camera.x = W / 2; camera.y = H / 2; camera.zoom = 1; camera.slow = 1; camera.hold = 0;
+        SE.paint.ground({ hm: hm, tanks: tanks, seed: seed });
         state = 'playing';
         showHud();
         banner('Round ' + match.round + ' of ' + match.totalRounds, 1600);
         beginTurn();
+    }
+
+    // The ground of a round by the rules in force, dry where the tanks go.
+    function makeLand(rng, wanted) {
+        var hm = SE.terrain.generate(W, H, rng, SE.env);
+        hm.sea = SE.terrain.sea(SE.env.sea, SE.env.seaLevel, H);
+        var places = wanted.map(function (x) { return SE.terrain.dryLand(hm, x, 45); });
+        if (SE.env.loose > 0) SE.terrain.settle(hm, SE.env.loose);
+        hm.strata = SE.terrain.strata(hm, H, rng); // what digs, digs through the layers
+        return { hm: hm, places: places };
     }
 
     function resetEffects() {
@@ -332,32 +528,32 @@ window.SE = window.SE || {};
     }
 
     // While a turn is aimed the wind gusts around the turn's wind: every 1.5-4
-    // s it heads for a new value up to GUST_RANGE away and eases there. It
+    // s it heads for a new value up to SE.rules.gustRange() away and eases there. It
     // holds still from the moment of firing, so a shot flies in the wind that
     // was shown when it left (and the AI, which plans and fires at once,
     // plans in the wind it gets).
-    var GUST_RANGE = 3;
     function gustWind(dt) {
         var g = game.gust;
         if (!g) return;
         g.timer -= dt;
         if (g.timer <= 0) {
-            g.target = Math.max(-10, Math.min(10, g.base + (Math.random() * 2 - 1) * GUST_RANGE));
+            g.target = Math.max(-SE.env.windMax, Math.min(SE.env.windMax, g.base + (Math.random() * 2 - 1) * SE.rules.gustRange()));
             g.timer = 1.5 + Math.random() * 2.5;
         }
         game.wind += (g.target - game.wind) * Math.min(1, dt * 0.9);
     }
 
-    var MAGMA_BURN = 15; // hit points a turn in the magma costs
+    // what a tank stands in, in words, by the cause SE.terrain.peril gives
+    var PERIL_IN = { magma: 'in the magma', drowning: 'under water', acid: 'in the acid', lava: 'in the lava' };
 
-    // The drive out of the magma, the shorter way; null when there is none
-    // (stuck by a wall, a tank or the fuel).
-    function magmaEscape(tank) {
+    // The drive out of the magma or the liquid, the shorter way; null when
+    // there is none (stuck by a wall, a tank or the fuel).
+    function escapeFrom(tank) {
         var best = null;
         [-1, 1].forEach(function (dir) {
             var p = SE.drive.plan(tank, dir, game.hm, game.tanks);
             for (var i = 0; i < p.steps.length; i++) {
-                if (!SE.terrain.inMagma(game.hm, p.steps[i].x)) {
+                if (!SE.terrain.peril(game.hm, p.steps[i].x)) {
                     // a little further, so the whole tank is out
                     var n = Math.min(p.steps.length, i + 1 + 8);
                     if (!best || n < best.n) best = { plan: p, n: n };
@@ -374,18 +570,19 @@ window.SE = window.SE || {};
             var idx = (game.turnPtr + k) % n;
             if (game.tanks[idx].alive) { game.turnPtr = idx; break; }
         }
-        game.wind = Math.max(-10, Math.min(10,
-            game.wind + (Math.random() * 2 - 1) * 3));
+        game.wind = SE.rules.nextWind(game.wind, Math.random);
         game.gust = { base: game.wind, target: game.wind, timer: 1 + Math.random() * 1.5 };
         game.shotExplosions = [];
         game.currentTarget = null;
         game.move = null;
         var tank = currentTank();
-        // magma burns a tank sitting in it, at the start of each of its turns,
-        // which gives it the turn to drive out
-        if (SE.terrain.inMagma(game.hm, tank.x)) {
-            tank.hp = Math.max(0, tank.hp - MAGMA_BURN);
-            addFloat(tank, MAGMA_BURN, 'magma');
+        // magma, acid, lava and deep water hurt a tank standing in it, at the
+        // start of each of its turns, which gives it the turn to drive out
+        var peril = SE.terrain.peril(game.hm, tank.x);
+        if (peril) {
+            var dmg = Math.min(tank.hp, peril.dmg);
+            tank.hp -= dmg;
+            addFloat(tank, dmg, peril.why);
             SE.fx.sparks(tank.x, tank.y + 6, 14, 120);
             SE.audio.playPop();
             if (tank.hp === 0) {
@@ -412,8 +609,7 @@ window.SE = window.SE || {};
             banner(tank.name + ' (AI) thinking…', 1000);
         } else {
             game.phase = 'aim';
-            banner(tank.name + (SE.terrain.inMagma(game.hm, tank.x)
-                ? ' — in the magma! Drive out (MOVE)' : ' — your turn'), 1800);
+            banner(tank.name + (peril ? ' — ' + PERIL_IN[peril.why] + '! Drive out (MOVE)' : ' — your turn'), 1800);
         }
     }
 
@@ -421,14 +617,13 @@ window.SE = window.SE || {};
         var me = currentTank();
         var enemies = livingTanks().filter(function (t) { return t !== me; });
         if (enemies.length === 0) return;
-        var target = enemies.reduce(function (a, b) {
-            return Math.abs(a.x - me.x) < Math.abs(b.x - me.x) ? a : b;
-        });
-        // out of the magma first, if it can
-        if (SE.terrain.inMagma(game.hm, me.x)) {
-            var escape = magmaEscape(me);
+        var target = SE.ai.pickTarget(me, enemies, me.style, Math.random);
+        // out of the magma or the liquid first, if it can
+        var peril = SE.terrain.peril(game.hm, me.x);
+        if (peril) {
+            var escape = escapeFrom(me);
             if (escape) {
-                banner(me.name + ' climbs out of the magma', 1300);
+                banner(me.name + ' gets out: it was ' + PERIL_IN[peril.why], 1300);
                 driveAlong(escape);
                 return;
             }
@@ -457,7 +652,8 @@ window.SE = window.SE || {};
     function fire() {
         var tank = currentTank();
         var weapon = tank.weapon();
-        if (tank.ammo[weapon.id] <= 0) return;
+        if (!(tank.ammo[weapon.id] > 0)) return;
+        foresee(tank, weapon);
         tank.ammo[weapon.id]--;
         tank.movesInRow = 0;
         tank.thawed = false;
@@ -466,26 +662,38 @@ window.SE = window.SE || {};
             game.projectiles.push(p);
         });
         if (weapon.old) SE.audio.playLaunch(weapon.old);
+        else if (weapon.type === 'rail') SE.audio.playZap();
         else SE.audio.playFire();
+        SE.paint.event('shot', { tank: tank });
         if (weapon.old === 'cannon') SE.fx.gunsmoke(tank.muzzle(), tank.angle);
         game.phase = 'fire';
     }
 
+    // A flash for either picture.
+    function boom(x, y, r, dur, kind) {
+        game.explosions.push({ x: x, y: y, maxR: r, t: 0, dur: dur, dirt: kind === 'dirt' });
+        SE.paint.blast(x, y, r, kind);
+    }
+
+    function painted() { return SE.look.paint === 'painted' && SE.paint.ok; }
+
+    function ignite(x, y, k) {
+        SE.paint.ignite(x, y, k);
+        if (!painted()) SE.fireGl.ignite(x, y, W, H, k);
+    }
+
     function resolveExplosion(x, y, weapon, shell) {
-        var shooter = shell.shooter;
+        var shooter = shell.shooter, radius = weapon.radius * SE.env.blast;
         // a fire bomb brings its own fireball
         if (weapon.type === 'stone') {
             SE.fx.rubble(x, y, 46, 290);
             SE.fx.dust(x, y, 22, 130);
             SE.fx.shake(7);
             SE.spectacle.ring(x, y, 10, 0.6);
-        } else if (weapon.type !== 'fire' || !SE.fireGl.ok) {
-            game.explosions.push({
-                x: x, y: y,
-                maxR: Math.max(14, weapon.radius),
-                t: 0, dur: 0.45,
-                dirt: weapon.type === 'dirt'
-            });
+            SE.paint.blast(x, y, radius, 'stone');
+        } else if (weapon.type !== 'fire' || !(painted() || SE.fireGl.ok)) {
+            boom(x, y, Math.max(14, radius), radius > 90 ? 0.9 : 0.45, weapon.type === 'dirt' ? 'dirt' : 'fire');
+            if (radius > 50 && weapon.type !== 'dirt') SE.fx.shake(Math.min(16, radius * 0.11));
         }
         if (weapon.type === 'keg') {
             SE.fx.rubble(x, y, 40, 300);
@@ -494,23 +702,23 @@ window.SE = window.SE || {};
         }
         if (weapon.type === 'hazard') SE.audio.playExplosion(22, true);
         else if (weapon.type === 'stone') SE.audio.playThud(420);
-        else SE.audio.playExplosion(weapon.type === 'fire' ? 75 : weapon.radius, weapon.type === 'dirt');
+        else SE.audio.playExplosion(weapon.type === 'fire' ? 75 : radius, weapon.type === 'dirt');
         game.shotExplosions.push(x);
         var lasting = weapon.type === 'fire' || weapon.type === 'hazard';
         game.tanks.forEach(function (t) {
-            var near = lasting ? 140 : weapon.radius + 30;
+            var near = lasting ? 140 : radius + 30;
             if (t !== shooter && Math.abs(t.x - x) < near) t.threatX = x;
         });
         var out = SE.sim.impact(x, y, weapon, shell, world(), Math.floor(Math.random() * 4294967296));
         if (out.fire) {
             game.fires.push(out.fire);
-            SE.fireGl.ignite(x, y, W, H, weapon.volume ? 0.6 : 1);
+            ignite(x, y, weapon.volume ? 0.6 : 1);
         }
         if (out.hazard) {
             game.hazards.push(out.hazard);
             SE.audio.playHazard(out.hazard.kind);
         }
-        if (!lasting) freshGround(x, weapon.radius);
+        if (!lasting) freshGround(x, radius);
         out.hits.forEach(function (h) { addFloat(h.tank, h.dmg, h.fall ? 'fall' : ''); });
         announceDeaths();
     }
@@ -526,7 +734,14 @@ window.SE = window.SE || {};
 
     // A number above a tank, higher up if another one is still there.
     function addFloat(tank, dmg, why) {
-        var y = tank.y - 30;
+        if (tank.hp !== undefined) { // a tank, not only a place
+            tank.lastWhy = why || '';
+            var by = currentTank();
+            tank.byItself = by === tank && game.phase !== 'aim' && !SE.terrain.peril(game.hm, tank.x);
+            if (by !== tank && game.phase === 'fire') tank.grudge = by; // the spiteful remember
+            SE.paint.event('hit', { tank: tank, dmg: dmg });
+        }
+        var y = tank.y - (painted() ? 64 : 30); // clear of the name
         game.floats.forEach(function (f) {
             if (f.t < 0.7 && Math.abs(f.x - tank.x) < 70 && Math.abs(f.y - y) < 14) y = f.y - 15;
         });
@@ -562,8 +777,26 @@ window.SE = window.SE || {};
             game.shotExplosions.push(ev.x);
             game.stuck.push({ x: ev.x, y: ev.y, a: ev.a, kind: ev.kind, ground: game.hm[Math.max(0, Math.min(W - 1, Math.round(ev.x)))] });
             if (game.stuck.length > 140) game.stuck.shift();
+        } else if (ev.type === 'crash') {
+            SE.audio.playPiano();
+            SE.paint.event('crash', ev);
+            SE.fx.rubble(ev.x, ev.y, 26, 260);
+            SE.fx.dust(ev.x, ev.y, 16, 120);
+            SE.fx.shake(8);
+            SE.spectacle.ring(ev.x, ev.y, 8, 0.5);
+            freshGround(ev.x, 20);
+        } else if (ev.type === 'squeak') {
+            SE.audio.playSqueak();
+            SE.fx.dust(ev.x, ev.y, 3, 40);
+            game.shotExplosions.push(ev.x);
+        } else if (ev.type === 'swap') {
+            SE.audio.playSplit();
+            SE.paint.event('swap', ev);
+            [ev.a, ev.b].forEach(function (t) { SE.fx.sparks(t.x, t.y, 20, 200); });
+            banner(ev.a.name + ' and ' + ev.b.name + ' change places', 1500);
         } else if (ev.type === 'bolt') {
             SE.audio.playThunder();
+            SE.paint.event('bolt', ev);
             SE.fx.sparks(ev.x, ev.y, 22, 260);
             SE.fx.rubble(ev.x, ev.y, ev.tank ? 3 : 10, 170);
             SE.fx.shake(4);
@@ -572,7 +805,7 @@ window.SE = window.SE || {};
                 game.scorch[c] = Math.max(game.scorch[c], 1 - Math.abs(c - ev.x) / 13);
             }
         } else if (ev.type === 'blast') {
-            game.explosions.push({ x: ev.x, y: ev.y, maxR: ev.radius, t: 0, dur: 0.5, dirt: false });
+            boom(ev.x, ev.y, ev.radius, 0.5, 'fire');
             SE.audio.playExplosion(ev.radius, false);
             SE.fx.rubble(ev.x, ev.y, Math.round(ev.radius * 0.9), 130 + ev.radius * 3);
             SE.fx.dust(ev.x, ev.y, Math.round(ev.radius * 0.35), 50 + ev.radius * 1.5);
@@ -583,14 +816,14 @@ window.SE = window.SE || {};
             SE.audio.playFreeze();
         } else if (ev.type === 'fire') {
             game.fires.push(ev.fire);
-            SE.fireGl.ignite(ev.fire.x, game.hm[ev.fire.x], W, H, 0.35);
+            ignite(ev.fire.x, game.hm[ev.fire.x], 0.35);
         } else if (ev.type === 'erupt') {
             SE.audio.playErupt();
-            SE.fireGl.ignite(ev.x, ev.y - 10, W, H, 0.4);
+            ignite(ev.x, ev.y - 10, 0.4);
         } else if (ev.type === 'pop') {
             SE.audio.playPop();
             SE.fx.sparks(ev.x, ev.y, ev.dud ? 4 : 12, ev.dud ? 70 : 170);
-            if (!ev.dud) game.explosions.push({ x: ev.x, y: ev.y, maxR: 10, t: 0, dur: 0.25, dirt: false });
+            if (!ev.dud) boom(ev.x, ev.y, 10, 0.25, 'fire');
         } else if (ev.type === 'land') {
             SE.audio.playExplosion(22, true);
             SE.fx.dust(ev.tank.x, ev.tank.y + 6, 12, 60);
@@ -603,8 +836,9 @@ window.SE = window.SE || {};
         game.tanks.forEach(function (t) {
             if (!t.alive && !t.deathAnnounced) {
                 t.deathAnnounced = true;
-                game.explosions.push({ x: t.x, y: t.y, maxR: 30, t: 0, dur: 0.5, dirt: false });
+                boom(t.x, t.y, 30, 0.5, 'fire');
                 SE.audio.playDeath();
+                if (SE.look.words) speak(t);
                 banner(t.name + ' destroyed!', 1500);
             }
         });
@@ -715,7 +949,85 @@ window.SE = window.SE || {};
             shooter.lastMiss = { targetName: game.currentTarget.name, dx: bestDx };
         }
         game.phase = 'post';
-        game.postTimer = 0.9;
+        game.postTimer = game.words.length ? 2.3 : 0.9;
+    }
+
+    // Loose ground slides after a shot until it holds; tanks ride along.
+    // Returns whether it still moves.
+    function slide(dt) {
+        if (!(SE.env.loose > 0)) return false;
+        var steep = SE.terrain.repose(SE.env.loose), before = null, moved = 0, i;
+        game.slideT = (game.slideT || 0) + dt;
+        if (game.slideT > 5) return false;
+        before = Float64Array.from(game.hm);
+        for (i = 0; i < 24; i++) { moved = SE.terrain.slump(game.hm, steep); if (moved < 0.05) break; }
+        game.tanks.forEach(function (t) { if (t.alive && !t.air) t.settle(game.hm); });
+        for (i = 0; i < 10; i++) {
+            var x = Math.floor(Math.random() * W);
+            if (Math.abs(game.hm[x] - before[x]) > 0.4) SE.fx.dust(x, game.hm[x], 1, 26);
+        }
+        if (moved > 0.4) {
+            game.slideSoundT = (game.slideSoundT || 0) - dt;
+            if (game.slideSoundT <= 0) { SE.audio.playSlide(); game.slideSoundT = 0.12; }
+        }
+        return moved >= 0.05;
+    }
+
+    // ---- last words
+
+    function speak(tank) {
+        var text = SE.words.last(tank.lastWhy, tank.byItself), lines = [''];
+        text.split(' ').forEach(function (w) {
+            if ((lines[lines.length - 1] + ' ' + w).length > 27) lines.push(w);
+            else lines[lines.length - 1] = (lines[lines.length - 1] + ' ' + w).trim();
+        });
+        tank.words = text;
+        game.words.push({ x: tank.x, y: tank.y, lines: lines, t: 0, life: 3.6 });
+        game.postTimer = Math.max(game.postTimer, 2.3);
+    }
+
+    // ---- slow motion: a shot that will kill is known when it leaves, since
+    // the trial of the AI flies it first
+
+    var camera = { x: W / 2, y: H / 2, zoom: 1, slow: 1, hold: 0 };
+
+    function foresee(tank, weapon) {
+        game.doomed = [];
+        var how = SE.look.killcam;
+        if (how === 'off' || !painted() || weapon.type === 'hazard' || weapon.type === 'dirt') return;
+        var lost = SE.sim.trial(game.tanks, game.turnPtr, tank.angle, tank.power, weapon, game.wind, game.hm, W, H);
+        game.doomed = game.tanks.filter(function (t, i) { return t.alive && (how === 'always' ? lost[i] > 4 : lost[i] >= t.hp); });
+    }
+
+    // Moves the camera, in real time; returns how fast the game runs.
+    function direct(dt) {
+        var to = null, slow = 1;
+        if (state === 'playing' && game && game.phase === 'fire' && game.doomed && game.doomed.length) {
+            game.projectiles.forEach(function (p) {
+                if (p.wait > 0) return;
+                game.doomed.forEach(function (t) {
+                    var d = Math.hypot(t.x - p.x, t.y - p.y), reach = 70 + Math.hypot(p.vx, p.vy) * 0.2;
+                    if (d < reach && (!to || d < to.d)) to = { d: d, x: t.x + (p.x - t.x) * 0.35, y: t.y - 14 + (p.y - t.y) * 0.35 };
+                });
+            });
+            if (to) { camera.hold = 1.5; camera.at = to; slow = 0.2; }
+        }
+        if (!to && camera.hold > 0) {
+            camera.hold -= dt;
+            to = camera.at;
+            slow = 0.34;
+        }
+        if (state !== 'playing' || !painted()) { to = null; slow = 1; camera.hold = 0; }
+        var zoom = to ? 2 : 1, k = Math.min(1, dt * (to ? 6 : 3.4));
+        camera.zoom += (zoom - camera.zoom) * k;
+        if (camera.zoom < 1.004 && !to) camera.zoom = 1;
+        camera.x += ((to ? to.x : W / 2) - camera.x) * k;
+        camera.y += ((to ? to.y : H / 2) - camera.y) * k;
+        var hw = W / 2 / camera.zoom, hh = H / 2 / camera.zoom;
+        camera.x = Math.min(W - hw, Math.max(hw, camera.x));
+        camera.y = Math.min(H - hh, Math.max(hh, camera.y));
+        camera.slow += (slow - camera.slow) * Math.min(1, dt * 12);
+        return camera.slow > 0.99 ? 1 : camera.slow;
     }
 
     function checkRoundEnd() {
@@ -738,6 +1050,7 @@ window.SE = window.SE || {};
                 control: slot.control === 'human' ? 'Human' : 'AI ' + slot.difficulty,
                 score: match.scores[i],
                 alive: tank ? tank.alive : true,
+                words: tank && !tank.alive ? tank.words : '',
                 country: slot.country
             };
         }).sort(function (a, b) { return b.score - a.score; });
@@ -751,12 +1064,14 @@ window.SE = window.SE || {};
 
     function fillTable(tableId) {
         var rows = scoreRows();
-        var html = '<tr><th></th><th>Tank</th><th>Player</th><th>Score</th></tr>';
+        var talk = rows.some(function (r) { return r.words; });
+        var html = '<tr><th></th><th>Tank</th><th>Player</th>' + (talk ? '<th>Last words</th>' : '') + '<th>Score</th></tr>';
         rows.forEach(function (r) {
             html += '<tr class="' + (r.alive ? '' : 'dead') + '">' +
                 '<td><span class="flagchip">' + flagChipInner(r.country) + '</span></td>' +
                 '<td>' + escapeHtml(r.name) + '</td>' +
                 '<td>' + r.control + '</td>' +
+                (talk ? '<td class="quote">' + (r.words ? '“' + escapeHtml(r.words) + '”' : '') + '</td>' : '') +
                 '<td class="score">' + r.score + '</td></tr>';
         });
         document.getElementById(tableId).innerHTML = html;
@@ -779,6 +1094,7 @@ window.SE = window.SE || {};
     function showMatchEnd() {
         state = 'matchEnd';
         resetEffects(); // the battlefield is not drawn any more
+        menuGround();
         var best = Math.max.apply(null, match.scores);
         var winners = match.slots.filter(function (s, i) {
             return match.scores[i] === best;
@@ -801,6 +1117,7 @@ window.SE = window.SE || {};
         resetEffects();
         game = null;
         match = null;
+        menuGround();
         showScreen('title');
     }
 
@@ -815,6 +1132,7 @@ window.SE = window.SE || {};
         if (state !== 'playing') return;
         if (e.key === 'Escape') {
             if (pickerOpen()) { closePicker(); e.stopImmediatePropagation(); return; }
+            if (lookPanelOpen()) { toggleLookPanel(); e.stopImmediatePropagation(); return; }
             // leaving fullscreen comes first; press Escape again to quit
             if (document.fullscreenElement) document.exitFullscreen();
             else if (window.confirm('Quit to menu?')) quitToTitle();
@@ -900,12 +1218,12 @@ window.SE = window.SE || {};
         var tank = currentTank();
         var host = document.getElementById('picker');
         host.innerHTML = '';
-        [['Modern', false], ['Old', true]].forEach(function (group) {
+        [['Modern', function (w) { return !w.old && !w.odd; }], ['Unreasonable', function (w) { return w.odd; }], ['Old', function (w) { return w.old; }]].forEach(function (group) {
             var box = document.createElement('div');
             box.className = 'pickgroup';
             box.innerHTML = '<h3>' + group[0] + '</h3>';
             SE.WEAPONS.forEach(function (w, i) {
-                if (!!w.old !== group[1]) return;
+                if (!group[1](w)) return;
                 var left = tank.ammo[w.id];
                 var b = document.createElement('button');
                 b.innerHTML = '<span>' + w.name + '</span><i>' + (left === Infinity ? '∞' : '×' + left) + '</i>';
@@ -947,6 +1265,7 @@ window.SE = window.SE || {};
             if (window.confirm('Quit to menu?')) quitToTitle();
         });
         tap('tMute', toggleSound);
+        tap('tLook', toggleLookPanel);
         tap('tWeapon', togglePicker);
         tap('tMove', function () {
             closePicker();
@@ -1055,6 +1374,7 @@ window.SE = window.SE || {};
             showScreen('setup');
         });
         document.getElementById('selRounds').addEventListener('change', saveSetup);
+        bindRules();
         document.querySelectorAll('.presets button').forEach(function (b) {
             b.addEventListener('click', function () { applyPreset(b.dataset.preset); });
         });
@@ -1134,6 +1454,9 @@ window.SE = window.SE || {};
             // letters typed into a name box are not shortcuts
             if (e.target && e.target.tagName === 'INPUT') return;
             if (e.key === 'm' || e.key === 'M') toggleSound();
+            if (e.repeat) return;
+            if (e.key === 'p' || e.key === 'P') { setLook({ paint: SE.look.paint === 'painted' ? 'plain' : 'painted' }); banner(painted() ? 'Painted picture' : 'Plain picture', 900); }
+            if (e.key === 'l' || e.key === 'L') toggleLookPanel();
             // F toggles fullscreen on every screen; Escape (or the browser's
             // native handling) leaves. fitToViewport refits on resize.
             if ((e.key === 'f' || e.key === 'F') && !e.repeat) {
@@ -1149,10 +1472,12 @@ window.SE = window.SE || {};
     // ---------------------------------------------------------------- update
 
     function update(dt) {
-        updateClouds(dt);
+        if (!painted()) updateClouds(dt);
+        SE.paint.update(dt, game && state !== 'matchEnd' ? game : null, game && state !== 'matchEnd' ? game.wind : MENU_WIND * 2);
+        if (state === 'title' || state === 'matchEnd') menuWar(dt);
         // also behind the score table, so a last fire burns out
         if (game) {
-            SE.fireGl.update(dt, game.hm, game.fires, game.wind, H);
+            if (!painted()) SE.fireGl.update(dt, game.hm, game.fires, game.wind, H);
             SE.spectacle.update(dt);
             SE.fx.update(dt, game);
         }
@@ -1167,12 +1492,13 @@ window.SE = window.SE || {};
                 aiTakeTurn();
             }
         } else if (game.phase === 'fire') {
-            // 1.5x playback keeps long lobs snappy; AI planning is unaffected
+            // faster than life keeps long lobs snappy; AI planning is unaffected
             // because simulateShot integrates with its own clock.
-            var steps = Math.max(1, Math.round(dt * 1.5 / SIM_DT));
-            for (var s = 0; s < steps && game.projectiles.length; s++) {
+            game.shotAcc += dt * SE.env.pace;
+            for (; game.shotAcc >= SIM_DT && game.projectiles.length; game.shotAcc -= SIM_DT) {
                 stepProjectiles(SIM_DT);
             }
+            if (!game.projectiles.length) game.shotAcc = 0;
             announceDeaths();
             if (game.projectiles.some(function (p) { return p.drilling; })) {
                 game.drillSoundT = (game.drillSoundT || 0) - dt;
@@ -1181,7 +1507,7 @@ window.SE = window.SE || {};
             // the fire itself burns in real time
             if (game.fires.length) updateFires(Math.max(1, Math.round(dt / SIM_DT)), dt);
             if (game.hazards.length) updateHazards(dt);
-            if (!game.projectiles.length && !game.fires.length && !game.hazards.length) endOfShot();
+            if (!game.projectiles.length && !game.fires.length && !game.hazards.length && !slide(dt)) { game.slideT = 0; endOfShot(); }
         } else if (game.phase === 'drive') {
             updateDrive(dt);
         } else if (game.phase === 'post') {
@@ -1199,6 +1525,10 @@ window.SE = window.SE || {};
         game.floats = game.floats.filter(function (f) {
             f.t += dt;
             return f.t < 1.1;
+        });
+        game.words = game.words.filter(function (w) {
+            w.t += dt;
+            return w.t < w.life;
         });
     }
 
@@ -1231,6 +1561,8 @@ window.SE = window.SE || {};
             events.forEach(function (ev) {
                 if (ev.type === 'explode') {
                     resolveExplosion(ev.x, ev.y, p.weapon, p);
+                } else if (ev.type === 'rest') {
+                    SE.paint.ray(p);
                 } else if (ev.type === 'split') {
                     SE.audio.playSplit();
                     ev.children.forEach(function (c) { survivors.push(c); });
@@ -1383,12 +1715,14 @@ window.SE = window.SE || {};
     // A dashed line out of the muzzle along the aim, the way the shot leaves
     // (shots launch from tank.muzzle() at tank.angle); it fades out and stops
     // at the ground, so young players can see where the cannon points.
-    function drawAimLine(tank) {
+    // from: px along the aim where it starts, beyond a barrel that is drawn longer
+    function drawAimLine(tank, from) {
         if (!tank || !tank.alive) return;
         var LEN = 120;
         var m = tank.muzzle();
         var a = tank.angle * Math.PI / 180;
         var dx = Math.cos(a), dy = -Math.sin(a);
+        if (from) { m.x += dx * from; m.y += dy * from; }
         var len = LEN;
         for (var d = 0; d < LEN; d += 2) {
             var px = Math.round(m.x + dx * d);
@@ -1495,7 +1829,7 @@ window.SE = window.SE || {};
         // arrows and number both from the shown (rounded) wind, so a gusting
         // wind does not flicker between two arrow counts at one number
         var w = Math.round(game.wind);
-        var mag = Math.min(4, Math.ceil(Math.abs(w) / 2.5));
+        var mag = Math.min(4, Math.ceil(Math.abs(w) / Math.max(0.5, SE.env.windMax / 4)));
         var arrows = w < 0 ? '◀'.repeat(mag) : w > 0 ? '▶'.repeat(mag) : '·';
         el.textContent = 'Wind ' + arrows + ' ' + Math.abs(w);
     }
@@ -1550,7 +1884,31 @@ window.SE = window.SE || {};
         drawWindsock();
     }
 
+    // The round, or the ground behind the menus, in the painted picture; the
+    // game's own canvas then only carries names, numbers and the aim.
+    function renderPainted() {
+        var inRound = state === 'playing' || state === 'roundEnd', shake = SE.fx.shakeOffset(), k = SE.look.shake;
+        var cam = { x: camera.x - shake.x * k, y: camera.y - shake.y * k, zoom: camera.zoom };
+        SE.paint.render({ game: inRound ? game : null, cam: cam, px: renderScale, slow: 1 - camera.slow });
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        if (!inRound) return;
+        var z = renderScale * camera.zoom;
+        ctx.setTransform(z, 0, 0, z, (W / 2 - cam.x * camera.zoom) * renderScale, (H / 2 - cam.y * camera.zoom) * renderScale);
+        var active = currentTank(), aiming = state === 'playing' && (game.phase === 'aim' || game.phase === 'aiThink');
+        game.tanks.forEach(function (t) { if (t.alive) t.drawLabel(ctx, aiming && t === active, true); });
+        if (aiming && !game.move) drawAimLine(active, 24);
+        if (state === 'playing' && game.move) drawMove();
+        game.floats.forEach(drawFloat);
+        game.words.forEach(drawWords);
+        updateHud();
+    }
+
     function render() {
+        document.body.classList.toggle('painted', painted());
+        SE.paint.show(painted());
+        if (painted()) { renderPainted(); return; }
+        if (game && !SE.fireGl.ok) { SE.fireGl.init(canvas); SE.spectacle.init(canvas); } // does nothing the second time
         // renderScale maps the fixed 960×600 logical space onto the
         // (viewport-fitted, dpr-aware) canvas backing store
         ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
@@ -1558,7 +1916,7 @@ window.SE = window.SE || {};
         drawClouds();
         if (state === 'playing' || state === 'roundEnd') {
             var shake = SE.fx.shakeOffset();
-            ctx.translate(shake.x, shake.y);
+            ctx.translate(shake.x * SE.look.shake, shake.y * SE.look.shake);
             drawTerrain(game.hm, game.scorch, game.strata);
             SE.fx.drawFrost(ctx, game.hm, game.frost);
             SE.machines.drawStuck(ctx, game.stuck, game.hm);
@@ -1575,14 +1933,71 @@ window.SE = window.SE || {};
             game.projectiles.forEach(function (p) { p.draw(ctx); });
             SE.fx.drawFront(ctx, game);
             if (!SE.fireGl.ok) game.fires.forEach(drawFire);
+            drawSea(game.hm);
             game.explosions.forEach(drawExplosion);
             game.floats.forEach(drawFloat);
+            game.words.forEach(drawWords);
             updateHud();
             SE.spectacle.render(canvas, game.hazards, game.wind, game.hm);
             SE.fireGl.render(canvas);
         } else if (menuTerrain) {
-            drawTerrain(menuTerrain, null, menuStrata);
+            drawTerrain(menuTerrain, null, menuTerrain.strata);
+            drawSea(menuTerrain);
         }
+    }
+
+    // The liquid in the plain picture.
+    var SEA_PLAIN = { water: ['rgba(50, 120, 175, 0.6)', '#bfe3f5'], acid: ['rgba(110, 190, 30, 0.6)', '#dcff7a'], lava: ['rgba(230, 80, 15, 0.92)', '#ffd27a'] };
+    function drawSea(hm) {
+        if (!hm.sea) return;
+        var look = SEA_PLAIN[hm.sea.kind], wet = false;
+        ctx.fillStyle = look[0];
+        ctx.beginPath();
+        for (var x = 0; x <= W; x++) {
+            var deep = x < W && hm[x] > hm.sea.y;
+            if (deep && !wet) ctx.moveTo(x, hm.sea.y);
+            if (deep) ctx.lineTo(x, hm[x]);
+            else if (wet) ctx.lineTo(x, hm.sea.y);
+            wet = deep;
+        }
+        ctx.fill();
+        ctx.fillStyle = look[1];
+        for (x = 0; x < W; x++) if (hm[x] > hm.sea.y) ctx.fillRect(x, hm.sea.y - 0.75, 1, 1.5);
+    }
+
+    // A speech bubble over a wreck, kept inside the picture.
+    function drawWords(w) {
+        var a = Math.min(1, w.t * 5) * Math.min(1, (w.life - w.t) * 2.5);
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, a);
+        ctx.font = 'italic 14px Georgia, "Times New Roman", serif';
+        ctx.textAlign = 'center';
+        var wide = 0;
+        w.lines.forEach(function (l) { wide = Math.max(wide, ctx.measureText(l).width); });
+        var bw = wide + 24, bh = w.lines.length * 18 + 13;
+        // within what the camera shows
+        var hw = W / 2 / camera.zoom, hh = H / 2 / camera.zoom;
+        var x = Math.max(camera.x - hw + bw / 2 + 8, Math.min(camera.x + hw - bw / 2 - 8, w.x));
+        var y = Math.max(camera.y - hh + 60 / camera.zoom + bh, w.y - 52);
+        ctx.fillStyle = 'rgba(247, 238, 214, 0.96)';
+        ctx.strokeStyle = 'rgba(40, 24, 12, 0.9)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        var l = x - bw / 2, t = y - bh, r = 8, tip = Math.max(l + 16, Math.min(l + bw - 16, w.x));
+        ctx.moveTo(l + r, t);
+        ctx.arcTo(l + bw, t, l + bw, y, r);
+        ctx.arcTo(l + bw, y, l, y, r);
+        ctx.lineTo(tip + 7, y);
+        ctx.lineTo(tip, y + 13);
+        ctx.lineTo(tip - 7, y);
+        ctx.arcTo(l, y, l, t, r);
+        ctx.arcTo(l, t, l + bw, t, r);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#2a1a10';
+        w.lines.forEach(function (s, i) { ctx.fillText(s, x, t + 20 + i * 18); });
+        ctx.restore();
     }
 
     // How far the tank can go both ways, and a ghost of it at the chosen spot.
@@ -1697,6 +2112,12 @@ window.SE = window.SE || {};
         ctx.fillStyle = '#ff8080';
         ctx.font = 'bold 13px monospace';
         ctx.textAlign = 'center';
+        if (painted()) {
+            ctx.lineJoin = 'round';
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = 'rgba(30, 0, 0, 0.75)';
+            ctx.strokeText(f.text, f.x, f.y - f.t * 22);
+        }
         ctx.fillText(f.text, f.x, f.y - f.t * 22);
         ctx.globalAlpha = 1;
     }
@@ -1755,11 +2176,14 @@ window.SE = window.SE || {};
 
     var lastTs = 0;
     function frame(ts) {
-        var dt = Math.min(0.05, (ts - lastTs) / 1000) || 0.016;
-        lastTs = ts;
-        update(dt);
-        render();
         requestAnimationFrame(frame);
+        // the menus are fine with half the frames
+        if (state !== 'playing' && ts - lastTs < 30) return;
+        var ms = ts - lastTs, dt = Math.min(0.05, ms / 1000) || 0.016;
+        lastTs = ts;
+        if (state === 'playing' && painted()) SE.paint.pace(ms, renderScale);
+        update(dt * direct(dt));
+        render();
     }
 
     function init() {
@@ -1767,8 +2191,10 @@ window.SE = window.SE || {};
         touchUi = detectTouch();
         if (touchUi) document.body.classList.add('touch');
         ctx = canvas.getContext('2d');
-        menuTerrain = SE.terrain.generate(W, H, Math.random);
-        menuStrata = menuTerrain.strata = SE.terrain.strata(menuTerrain, H, Math.random);
+        loadRules();
+        SE.paint.lost = function () { game && SE.fx.reset(); refreshControls(); };
+        SE.paint.init(canvas);
+        menuGround();
         fitToViewport();
         window.addEventListener('resize', fitToViewport);
         window.addEventListener('orientationchange', function () { setTimeout(fitToViewport, 250); });
@@ -1784,7 +2210,13 @@ window.SE = window.SE || {};
 
     // state() hands the running round to the console and to test scripts
     // (screenshots of situations that are rare in play, such as a pool of magma)
-    SE.game = { init: init, barrelColorAt: barrelColorAt, state: function () { return game; } };
+    SE.game = {
+        init: init, barrelColorAt: barrelColorAt, state: function () { return game; },
+        // step(s) and draw() move the page without its own clock
+        step: function (dt) { update(dt * direct(dt)); }, draw: render, screen: function () { return state; }, start: startMatch, camera: camera, fire: fire,
+        explode: function (x, y, id) { var w = SE.WEAPONS.filter(function (v) { return v.id === id; })[0]; game.phase = 'fire'; resolveExplosion(x, y, w, { shooter: currentTank(), vx: 1 }); },
+        rules: function () { return rules; }, setRules: setRules, setLook: setLook, menu: menuGround
+    };
 
     if (typeof document !== 'undefined') {
         if (document.readyState === 'loading') {

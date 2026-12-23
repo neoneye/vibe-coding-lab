@@ -5,7 +5,7 @@ window.SE = window.SE || {};
 (function (SE) {
     'use strict';
 
-    var FUEL = 120;       // px of ground covered per move, measured along the slope
+    // SE.env.fuel: px of ground covered per move, measured along the slope
     var EDGE = 20;        // closest a tank gets to the side of the map
     var TANK_GAP = 56;    // closest two tanks get; keeps their labels apart
     var CLIMB_SPAN = 12;  // columns ahead (half a tank) that the climb is judged over
@@ -31,7 +31,7 @@ window.SE = window.SE || {};
             var drop = hm[nx] - hm[x];
             var falling = drop > DROP_MIN;
             var cost = falling ? 1 : Math.sqrt(1 + drop * drop); // falling takes no fuel
-            if (used + cost > FUEL) return { steps: steps, stop: 'fuel' };
+            if (used + cost > SE.env.fuel) return { steps: steps, stop: 'fuel' };
             used += cost;
             fall = falling ? fall + drop : 0;
             steps.push({ x: nx, y: hm[nx], cost: cost, fall: fall });
@@ -62,5 +62,5 @@ window.SE = window.SE || {};
         });
     }
 
-    SE.drive = { FUEL: FUEL, EDGE: EDGE, TANK_GAP: TANK_GAP, plan: plan, take: take };
+    SE.drive = { get FUEL() { return SE.env.fuel; }, EDGE: EDGE, TANK_GAP: TANK_GAP, plan: plan, take: take };
 })(window.SE);

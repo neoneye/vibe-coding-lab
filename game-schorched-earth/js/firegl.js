@@ -329,6 +329,16 @@ vec3 fireEmit(float Tr, out float alpha) {
     }`
     };
 
+    // the last pass for a picture in linear light, seen through a camera
+    SRC.compositeInside = SRC.composite
+        .replace('uniform float uTime', 'uniform vec3 uView; uniform float uTime')
+        .replace('vec2 uv = vUv;', 'vec2 uv = (vUv - 0.5) * uView.z + uView.xy;')
+        .replace('{ o = vec4(0.0); return; }', '{ o = vec4(texture(uPic, vUv).rgb, 1.0); return; }')
+        .replace(/pow\(texture\(uPic, uv \+ (.*?)\)\.rgb, vec3\(2\.2\)\)/, 'texture(uPic, vUv + $1).rgb')
+        .replace('+ e * (1.0', '+ min(e, 6.0) * vec3(0.62, 0.42, 0.34) * (1.0')
+        .replace(/col = pow\(clamp[\s\S]*\}\s*$/, 'o = vec4(mix(texture(uPic, vUv).rgb, col, uFade), 1.0); }');
+
+    function make() {
     var gl = null, overlay = null, PR = null, vao = null;
     var T = null;          // textures and targets
     var ground = null;     // Float32Array behind T.ground
@@ -374,6 +384,7 @@ vec3 fireEmit(float Tr, out float alpha) {
                     break;
                 case gl.FLOAT: gl.uniform1f(info.loc, v); break;
                 case gl.FLOAT_VEC2: gl.uniform2fv(info.loc, v); break;
+                case gl.FLOAT_VEC3: gl.uniform3fv(info.loc, v); break;
                 case gl.FLOAT_VEC4: gl.uniform4fv(info.loc, v); break;
             }
         }
@@ -422,6 +433,43 @@ vec3 fireEmit(float Tr, out float alpha) {
         return makeTex(n, 1, gl.RGBA16F, gl.RGBA, gl.FLOAT, gl.LINEAR, data);
     }
 
+    // Programs, textures and targets for a frame of W x H.
+    function build(W, H, withPic) {
+        var vs = compile(gl.VERTEX_SHADER, VS);
+        PR = {};
+        for (var k in SRC) if (withPic ? k !== 'compositeInside' : k !== 'composite') PR[k] = program(vs, SRC[k]);
+        vao = gl.createVertexArray();
+        var ny = GRID, nx = Math.round(GRID * W / H);
+        T = {
+            nx: nx, ny: ny, aspect: nx / ny,
+            vel: pair(nx, ny), pres: pair(nx, ny, true),
+            div: target(nx, ny, true), curl: target(nx, ny, true),
+            row: target(Math.round(nx / 8), Math.round(ny / 8)),
+            dye: pair(nx * DETAIL, ny * DETAIL),
+            hat: target(nx * DETAIL, ny * DETAIL), bar: target(nx * DETAIL, ny * DETAIL),
+            down: [], up: [], lut: buildLut(), ground: null,
+            pic: withPic ? makeTex(0, 0, 0, 0, 0, gl.LINEAR) : null
+        };
+        for (var i = 0, w = 640, h = Math.round(640 / T.aspect); i < 6; i++) {
+            T.down.push(target(w, h));
+            T.up.push(target(w, h));
+            w = Math.max(2, w >> 1);
+            h = Math.max(2, h >> 1);
+        }
+    }
+
+    // The same fire inside a context that is already there (paint.js): no
+    // overlay, and the picture goes from texture to target, brighter than 1.
+    function initInside(context, W, H) {
+        gl = context;
+        overlay = { width: W, height: H };
+        try {
+            build(W, H, false);
+            api.ok = true;
+        } catch (e) { console.warn('fire inside the picture:', e.message); }
+        return api.ok;
+    }
+
     // Puts the overlay right above the game canvas. Safe to call again.
     function init(below) {
         if (overlay) return;
@@ -433,27 +481,7 @@ vec3 fireEmit(float Tr, out float alpha) {
         try {
             gl = overlay.getContext('webgl2', { alpha: true, antialias: false, depth: false, premultipliedAlpha: true });
             if (!gl || !gl.getExtension('EXT_color_buffer_float')) return;
-            var vs = compile(gl.VERTEX_SHADER, VS);
-            PR = {};
-            for (var k in SRC) PR[k] = program(vs, SRC[k]);
-            vao = gl.createVertexArray();
-            var ny = GRID, nx = Math.round(GRID * below.width / below.height);
-            T = {
-                nx: nx, ny: ny, aspect: nx / ny,
-                vel: pair(nx, ny), pres: pair(nx, ny, true),
-                div: target(nx, ny, true), curl: target(nx, ny, true),
-                row: target(Math.round(nx / 8), Math.round(ny / 8)),
-                dye: pair(nx * DETAIL, ny * DETAIL),
-                hat: target(nx * DETAIL, ny * DETAIL), bar: target(nx * DETAIL, ny * DETAIL),
-                down: [], up: [], lut: buildLut(), ground: null,
-                pic: makeTex(0, 0, 0, 0, 0, gl.LINEAR)
-            };
-            for (var i = 0, w = 640, h = Math.round(640 / T.aspect); i < 6; i++) {
-                T.down.push(target(w, h));
-                T.up.push(target(w, h));
-                w = Math.max(2, w >> 1);
-                h = Math.max(2, h >> 1);
-            }
+            build(below.width, below.height, true);
             api.ok = true;
         } catch (e) {
             console.warn('fire without WebGL:', e.message);
@@ -462,7 +490,7 @@ vec3 fireEmit(float Tr, out float alpha) {
 
     function hide() {
         quiet = Infinity;
-        overlay.style.display = 'none';
+        if (overlay.style) overlay.style.display = 'none';
     }
 
     function active() {
@@ -557,17 +585,16 @@ vec3 fireEmit(float Tr, out float alpha) {
         T.dye.swap();
     }
 
-    // scene: the game canvas, already drawn for this frame
-    function render(scene) {
-        if (!active()) return;
-        var oh = Math.min(MAX_H, scene.height), ow = Math.round(scene.width * oh / scene.height);
-        if (overlay.width !== ow || overlay.height !== oh) { overlay.width = ow; overlay.height = oh; }
-        overlay.style.display = 'block';
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, T.pic);
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, scene);
+    function composed(pic) {
+        return {
+            uDye: T.dye.read, uPic: pic, uBloom: T.up[0], uGlowTex: T.up[3], uTime: time, uAspect: T.aspect,
+            uOpacity: P.opacity, uSmokeDark: P.smokeDark, uDetail: P.detail, uShimmer: P.shimmer,
+            uShimScale: P.shimmerScale, uGlow: P.glow, uBloomK: P.bloom * 0.35, uReact: P.react,
+            uFade: Math.min(1, (TAIL - quiet) / FADE)
+        };
+    }
 
+    function glowPasses() {
         var look = { uLut: T.lut, uTempScale: P.tempScale, uExposure: P.exposure, uCore: P.core };
         draw(T.down[0], 'bloomPre', Object.assign({ uDye: T.dye.read }, look));
         var n = T.down.length, i;
@@ -579,14 +606,34 @@ vec3 fireEmit(float Tr, out float alpha) {
             var low = T.up[i + 1];
             draw(T.up[i], 'up', { uSrc: T.down[i], uLow: low, uTexel: [1 / low.w, 1 / low.h], uRadius: 0.35 + P.bloomRadius * 1.1 });
         }
-        draw(null, 'composite', Object.assign({
-            uDye: T.dye.read, uPic: T.pic, uBloom: T.up[0], uGlowTex: T.up[3], uTime: time, uAspect: T.aspect,
-            uOpacity: P.opacity, uSmokeDark: P.smokeDark, uDetail: P.detail, uShimmer: P.shimmer,
-            uShimScale: P.shimmerScale, uGlow: P.glow, uBloomK: P.bloom * 0.35, uReact: P.react,
-            uFade: Math.min(1, (TAIL - quiet) / FADE)
-        }, look));
+        return look;
     }
 
-    var api = { ok: false, P: P, init: init, reset: reset, ignite: ignite, update: update, render: render, active: active };
-    SE.fireGl = api;
+    // From the texture `from` into the target `to`; view: the middle (x, y from below) and size of what is seen, 0..1.
+    function renderInside(from, to, view) {
+        var look = glowPasses();
+        draw(to, 'compositeInside', Object.assign(composed(from), { uView: view }, look));
+    }
+
+    // scene: the game canvas, already drawn for this frame
+    function render(scene) {
+        if (!active()) return;
+        var oh = Math.min(MAX_H, scene.height), ow = Math.round(scene.width * oh / scene.height);
+        if (overlay.width !== ow || overlay.height !== oh) { overlay.width = ow; overlay.height = oh; }
+        overlay.style.display = 'block';
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, T.pic);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, scene);
+
+        var look = glowPasses();
+        draw(null, 'composite', Object.assign(composed(T.pic), look));
+    }
+
+    var api = { ok: false, P: P, init: init, initInside: initInside, reset: reset, ignite: ignite, update: update, render: render, renderInside: renderInside, active: active };
+    return api;
+    }
+
+    SE.makeFireGl = make;
+    SE.fireGl = make();
 })(window.SE);

@@ -49,7 +49,7 @@ window.SE = window.SE || {};
     function blast(x, y, radius, maxDamage, w, why, events) {
         var hits = SE.applyExplosion(x, y, { type: 'missile', radius: radius, maxDamage: maxDamage },
             w.hm, w.tanks, w.H);
-        events.push({ type: 'blast', x: x, y: y, radius: radius });
+        events.push({ type: 'blast', x: x, y: y, radius: radius * SE.env.blast });
         hits.forEach(function (h) {
             events.push({ type: 'hit', tank: h.tank, dmg: h.dmg, why: h.fall ? 'fall' : why });
         });

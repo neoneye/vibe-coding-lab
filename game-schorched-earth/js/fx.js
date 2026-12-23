@@ -141,6 +141,7 @@ window.SE = window.SE || {};
             shake(1.6 * h.strength);
         } else if (h.kind === 'quake') {
             var Q = SE.hazards.QUAKE, d = h.t * Q.speed;
+            cracks(h);
             [-1, 1].forEach(function (dir) {
                 var x = h.x + dir * d;
                 if (d < Q.reach && x > 0 && x < game.hm.length) {
@@ -288,16 +289,19 @@ window.SE = window.SE || {};
         ctx.restore();
     }
 
+    function cracks(h) {
+        if (h.cracks) return;
+        h.cracks = [];
+        for (var i = 0; i < 11; i++) {
+            var pts = [[0, 0]], x = 0, y = 0;
+            for (var k = 0; k < 7; k++) { x += rand(-9, 9); y += rand(4, 13); pts.push([x, y]); }
+            h.cracks.push({ dx: rand(-1, 1) * SE.hazards.QUAKE.reach * 0.8, pts: pts });
+        }
+    }
+
     function drawCracks(ctx, h, game) {
         var Q = SE.hazards.QUAKE;
-        if (!h.cracks) {
-            h.cracks = [];
-            for (var i = 0; i < 11; i++) {
-                var pts = [[0, 0]], x = 0, y = 0;
-                for (var k = 0; k < 7; k++) { x += rand(-9, 9); y += rand(4, 13); pts.push([x, y]); }
-                h.cracks.push({ dx: rand(-1, 1) * Q.reach * 0.8, pts: pts });
-            }
-        }
+        cracks(h);
         h.cracks.forEach(function (c) {
             var since = h.t - Math.abs(c.dx) / Q.speed;
             if (since <= 0) return;
@@ -373,6 +377,7 @@ window.SE = window.SE || {};
     }
 
     SE.fx = {
+        DIRT: DIRT, parts: function () { return parts; },
         reset: reset, update: update, drawBack: drawBack, drawFront: drawFront,
         kinds: kinds, add: add, rand: rand, ground: ground,
         gunsmoke: gunsmoke, shake: shake, shakeOffset: shakeOffset, dust: dust, rubble: rubble, sparks: sparks

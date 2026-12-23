@@ -132,6 +132,7 @@ window.SE = window.SE || {};
         noiseBurst(1800 * k, 50, 0.5 + 0.45 * k, 0.9);      // blast crack + rumble
         sweep(120 * Math.max(0.8, k), 28, 0.55 + 0.4 * k, 0.8); // sub boom
         noiseBurst(6000, 900, 0.1, 0.35);                    // initial snap
+        if (size > 90) { noiseBurst(320, 30, 3.2, 0.8); sweep(55, 18, 2.6, 0.8); } // and it goes on
     }
 
     function playSplit() {
@@ -164,10 +165,13 @@ window.SE = window.SE || {};
         if (kind === 'volcano') { sweep(40, 70, 1.7, 0.8); noiseBurst(140, 260, 1.7, 0.8); }
         if (kind === 'swarm') { noiseBurst(3000, 800, 0.25, 0.4); sweep(300, 900, 0.4, 0.12, 'square'); }
         if (kind === 'beam') sweep(180, 1500, 1.1, 0.2);
+        if (kind === 'piano') sweep(1900, 420, 1.7, 0.16);               // it whistles on the way down
+        if (kind === 'meteors') { noiseBurst(180, 900, 1.4, 0.4); sweep(60, 110, 1.4, 0.3); }
+        if (kind === 'swap') { sweep(300, 2400, 0.8, 0.14); sweep(2400, 300, 0.8, 0.14); }
     }
 
     // and how it goes on: a sound every so often, overlapping
-    var EVERY = { storm: 0.16, quake: 0.13, twister: 0.12, hole: 0.14, frost: 0.2, flood: 0.15, volcano: 0.14, swarm: 0.09, beam: 0.1 };
+    var EVERY = { storm: 0.16, quake: 0.13, twister: 0.12, hole: 0.14, frost: 0.2, flood: 0.15, volcano: 0.14, swarm: 0.09, beam: 0.1, piano: 9, meteors: 0.22, swap: 9 };
     function playHazardOn(hz, dt) {
         hz.soundT = (hz.soundT || 0) - dt;
         if (hz.soundT > 0 || !ready()) return;
@@ -179,6 +183,7 @@ window.SE = window.SE || {};
         if (hz.kind === 'frost' && hz.t < 1.6) sweep(1800 + Math.random() * 2600, 1500, 0.08, 0.05); // crackling
         if (hz.kind === 'flood') noiseBurst(700 + Math.random() * 500, 350, 0.35, hz.t < 4.6 ? 0.26 : 0.1);
         if (hz.kind === 'volcano') { noiseBurst(170 + Math.random() * 80, 60, 0.4, 0.4); sweep(42, 30, 0.35, 0.3); }
+        if (hz.kind === 'meteors' && hz.rocks.length) noiseBurst(1500, 260, 0.3, 0.22);
         if (hz.kind === 'swarm') sweep(230 + Math.random() * 160, 260, 0.12, 0.012 + 0.003 * hz.drones.length, 'sawtooth');
         if (hz.kind === 'beam' && hz.strength > 0) { sweep(110, 105, 0.2, 0.3 * hz.strength + 0.01, 'sawtooth'); noiseBurst(4200, 1500, 0.18, 0.2 * hz.strength + 0.01); }
         if (hz.kind === 'hole') { sweep(44 + Math.random() * 6, 36, 0.4, 0.4 * s + 0.01); noiseBurst(260, 90, 0.3, 0.12 * s + 0.01); }
@@ -243,6 +248,35 @@ window.SE = window.SE || {};
         sweep(120 - 50 * k, 35, 0.1 + 0.2 * k, 0.08 + 0.6 * k);
     }
 
+    // A dropped piano: most of the keys at once, and the strings after them.
+    function playPiano() {
+        if (!ready()) return;
+        [55, 58.3, 73.4, 98, 104, 138.6, 185, 196, 277, 311, 415, 622].forEach(function (f, i) {
+            sweep(f, f * 0.994, 1.6 + 1.6 / (1 + i * 0.4), 0.13, i % 3 ? 'triangle' : 'sawtooth');
+        });
+        noiseBurst(2600, 90, 0.5, 0.9);
+        sweep(80, 30, 0.4, 0.8);
+    }
+
+    function playSqueak() {
+        if (!ready()) return;
+        sweep(720 + Math.random() * 160, 1900, 0.07, 0.2, 'sawtooth');
+        var up = 1500 + Math.random() * 300;
+        setTimeout(function () { if (ready()) sweep(up, 640, 0.13, 0.16, 'sawtooth'); }, 75);
+    }
+
+    function playZap() {
+        if (!ready()) return;
+        sweep(4200, 60, 0.4, 0.4, 'sawtooth');
+        noiseBurst(9000, 500, 0.5, 0.6);
+        sweep(70, 30, 0.6, 0.6);
+    }
+
+    function playSlide() {
+        if (!ready()) return;
+        noiseBurst(700 + Math.random() * 400, 240, 0.3, 0.14);
+    }
+
     function playDeath() {
         if (!ready()) return;
         sweep(400, 45, 0.7, 0.5, 'sawtooth'); // falling whine
@@ -268,6 +302,10 @@ window.SE = window.SE || {};
         playThud: playThud,
         playErupt: playErupt,
         playPop: playPop,
+        playPiano: playPiano,
+        playSqueak: playSqueak,
+        playZap: playZap,
+        playSlide: playSlide,
         playDeath: playDeath
     };
 })(window.SE);

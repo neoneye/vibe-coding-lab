@@ -353,7 +353,43 @@ window.SE = window.SE || {};
             ctx.arc(p.x, p.y - 5, 2 + Math.sin(p.t * 40), 0, 7);
             ctx.fill();
         },
-        powderKeg: function (ctx, p) { keg(ctx, p.x, p.y, p.turn); }
+        powderKeg: function (ctx, p) { keg(ctx, p.x, p.y, p.turn); },
+        kangaroo: function (ctx, p) {
+            var d = p.vx >= 0 ? 1 : -1;
+            ctx.save();
+            ctx.translate(p.x, p.y - 8);
+            ctx.scale(d, 1);
+            ctx.fillStyle = '#a8703c';
+            [[-4, 2, 8, 6, 0.5], [3, -5, 6, 4, 1], [8, -13, 4, 3, 0], [8, -18, 1.2, 4, 0.2], [2, 9, 7, 1.6, -p.vy / 400]].forEach(function (e) { ctx.beginPath(); ctx.ellipse(e[0], e[1], e[2], e[3], e[4], 0, 7); ctx.fill(); });
+            line(ctx, -9, 5, -19, 9 - p.vy * 0.02, 3, '#a8703c');
+            ctx.fillStyle = '#d02020';
+            ctx.beginPath();
+            ctx.arc(11 + 3 * Math.sin(p.t * 18), -6, 2.8, 0, 7);
+            ctx.fill();
+            ctx.restore();
+        },
+        duck: function (ctx, p) {
+            var d = p.vx >= 0 ? 1 : -1, q = 1 + 0.2 * (p.squash || 0) * Math.sin((p.squash || 0) * 9);
+            ctx.save();
+            ctx.translate(p.x, p.y);
+            ctx.scale(d * q, 2 - q);
+            ctx.fillStyle = '#ffd21f';
+            [[-2, 7, 18, 12, 0], [-17, 0, 7, 4, 0.7], [7, -9, 11, 10.5, 0]].forEach(function (e) { ctx.beginPath(); ctx.ellipse(e[0], e[1], e[2], e[3], e[4], 0, 7); ctx.fill(); });
+            ctx.fillStyle = '#ff7a1a';
+            ctx.beginPath();
+            ctx.ellipse(18, -8, 6, 2.6, 0, 0, 7);
+            ctx.fill();
+            ctx.fillStyle = '#111';
+            ctx.beginPath();
+            ctx.arc(10, -12, 2.2, 0, 7);
+            ctx.fill();
+            ctx.restore();
+        },
+        railgun: function (ctx, p) {
+            if (p.fromX === undefined) return;
+            line(ctx, p.fromX, p.fromY, p.x, p.y, 7, 'rgba(90,170,255,0.35)');
+            line(ctx, p.fromX, p.fromY, p.x, p.y, 2, '#eaf6ff');
+        }
     };
     Object.keys(SHOTS).forEach(function (id) { SE.Projectile.DRAWS[id] = SHOTS[id]; });
 

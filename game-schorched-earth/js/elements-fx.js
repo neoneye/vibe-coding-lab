@@ -271,6 +271,56 @@ window.SE = window.SE || {};
         }
     };
 
+    // ------------------------------------------------------------- piano, meteors, swap: only drawn here in the plain picture
+
+    fx.kinds.piano = {
+        emit: function () {},
+        front: function (ctx, h, game) {
+            if (h.landed) return;
+            ctx.fillStyle = 'rgba(0,0,0,' + (0.5 * Math.min(1, h.t / 1.4)).toFixed(3) + ')';
+            ctx.fillRect(h.x - 22, ground(game, h.x) - 1, 44, 2);
+            ctx.save();
+            ctx.translate(h.x, h.y);
+            ctx.rotate(-h.turn);
+            ctx.fillStyle = '#16161a';
+            ctx.fillRect(-23, -8, 46, 9);
+            ctx.beginPath();
+            ctx.moveTo(-21, -9);
+            ctx.lineTo(6, -28);
+            ctx.lineTo(9, -26);
+            ctx.lineTo(-17, -8);
+            ctx.fill();
+            [-19, 0, 17].forEach(function (x) { ctx.fillRect(x, 0, 3, 11); });
+            ctx.fillStyle = '#f2eee2';
+            ctx.fillRect(-20, -4, 40, 3);
+            ctx.fillStyle = '#16161a';
+            for (var i = -18; i < 19; i += 4) ctx.fillRect(i, -4, 1.6, 2);
+            ctx.restore();
+        }
+    };
+    fx.kinds.meteors = {
+        emit: function (h, dt) {
+            h.rocks.forEach(function (r) {
+                for (var n = dt * 50; n > 0 && Math.random() < n; n--) add({ kind: 'ember', x: r.x, y: r.y, vx: r.vx * 0.2 + rand(-20, 20), vy: r.vy * 0.2, size: rand(1, 3), life: rand(0.2, 0.6), color: '255,150,50', light: true });
+            });
+        },
+        front: function (ctx, h) {
+            h.rocks.forEach(function (r) {
+                glow(ctx, r.x, r.y, 26 * r.size, '255,140,40', 0.8);
+                ctx.fillStyle = '#3a2a22';
+                ctx.beginPath();
+                ctx.arc(r.x, r.y, 7 * r.size, 0, 7);
+                ctx.fill();
+            });
+        }
+    };
+    fx.kinds.swap = {
+        emit: function () {},
+        front: function (ctx, h, game) {
+            [h.owner && h.owner.alive ? h.owner.x : h.x, h.x].forEach(function (x) { glow(ctx, x, ground(game, x) - 10, 44, '150,110,255', 0.8 * (h.strength || 0)); });
+        }
+    };
+
     // ------------------------------------------------------------- tanks in ice
 
     function drawIce(ctx, tank) {

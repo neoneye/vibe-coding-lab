@@ -1,6 +1,7 @@
 # Scorched Earth
 
-A standalone turn-based artillery game in the spirit of the 1991 classic.
+A standalone turn-based artillery game in the spirit of the 1991 classic, fought
+over a painted apocalypse: 32 weapons, one of them a piano.
 Pure HTML + JS + CSS — no backend, no build step, no dependencies; the only
 asset is the soundtrack.
 
@@ -15,10 +16,34 @@ Open `index.html` in any modern browser. That's it.
   *2P Hotseat*, *AI Battle* (watch the CPUs fight).
 - Pick a **country** per tank (Iran, Ukraine, Russia, USA, …) — the flag is
   painted on the hull. Cosmetic only; everyone fights fair.
-- Matches run 1, 3, or 5 rounds; last tank alive wins the round.
+- Matches run 1 to 15 rounds; last tank alive wins the round.
 - Give each player a **name** (up to 12 letters); an empty box plays under the
   country's name. The setup (names, players, countries, difficulty, rounds)
-  and sound on/off are kept in the browser's local storage for next time.
+  rules, look and sound on/off are kept in the browser's local storage for next time.
+
+## Battlefield, rules and look
+
+The setup has four pages. Everything on them is part of the address that
+*Copy link* makes, and *Surprise me* throws the dice for the lot.
+
+- **Battlefield**: ten ready-made wars (Moon base, Pinball, Low tide, Doomsday,
+  Sandpit, The floor is lava, Antiques, Heavy weather, Inside the patient), or your
+  own: nine kinds of land, its height and roughness, ground that slides when it is
+  too steep, a level of water, acid or lava, and a seed that brings the same land back.
+- **Rules**: gravity, air, the strongest wind and how it changes, edges of the map
+  that are open, bounce or wrap round, the size of explosions, hit points, fuel,
+  which weapons there are and how many, the temper of the AI, and the speed of shots.
+- **Look** (also **L** during a game): sky, weather, ground, clouds, haze, where the
+  sun stands, what lies buried, what stands on top, flying dirt, glow, shaking, slow
+  motion for hits that kill, last words, and sharpness.
+
+Water drowns a tank it covers a little each turn, acid burns, lava burns more. The AI
+plays by the same rules and tries its shots under them first.
+
+What is simplified: shells are points in a uniform field, and the air only drags them
+along with the wind. They fly through liquid as if it were air. Loose ground slides
+column by column until no slope is steeper than it can hold, and only after a shot;
+the AI does not foresee the slide.
 
 ## Controls
 
@@ -31,6 +56,8 @@ Open `index.html` in any modern browser. That's it.
 | Space | Fire |
 | A / D | Move instead of firing: pick a spot to the left / right |
 | V | Start or cancel a move |
+| L | The look of the picture |
+| P | Painted or plain picture |
 | M | Toggle sound and music |
 | F | Fullscreen |
 | Esc | Leave fullscreen, else quit to menu |
@@ -42,7 +69,7 @@ rotation locked) the page turns itself a quarter, so it always fills the screen
 in landscape. Touch controls sit beside the map:
 
 - drag on the map to aim (in move mode: to pick the spot to drive to)
-- left: quit, sound, weapon list, MOVE, and ◀ ▶ to nudge the angle one degree (hold to keep turning)
+- left: quit, sound, look, weapon list, MOVE, and ◀ ▶ to nudge the angle one degree (hold to keep turning)
 - right: the power slider with + and − for one step, and FIRE
 
 Android and iPad have a "Full screen" button on the title screen. An iPhone has
@@ -91,6 +118,18 @@ on its difficulty, and it does not dodge two turns in a row.
 | Swarm | 2 | drones that fly over obstacles and dive on the tanks in reach |
 | Sunbeam | 2 | a beam from the sky sweeps past the mark and cuts a trench; hills are no cover |
 
+The unreasonable ones:
+
+| Weapon | Ammo | What it does |
+|---|---|---|
+| Tsar | 1 | the Big Nuke's big brother; stand well back, if there is a back |
+| Piano | 2 | a grand piano falls on the mark, slowly enough to be recognised |
+| Kangaroo | 3 | goes off where it lands and hops on, four times, then once more |
+| Rubber Duck | 2 | bounces and squeaks, hurting whom it lands on, then explodes |
+| Rail Gun | 3 | a dead straight shot through tanks and half the map's worth of ground; no wind, no fall |
+| Meteors | 1 | a slanting shower of them around the mark |
+| Swap Places | 2 | the shooter and the nearest tank to the mark change places |
+
 The old weapons turn the tank into their machine while one is chosen: a cannon on
 its carriage, a catapult, a trebuchet, a ballista or a rack of bows.
 
@@ -132,6 +171,18 @@ or key press (browsers don't allow sound before then) and loops. To change it, r
 music. The sound effects are synthesised.
 
 ## Development
+
+`js/env.js` holds the rules, the look and the ready-made wars, and turns them into a
+link and back; `js/oddities.js` has the unreasonable weapons, `js/words.js` the last words.
+
+The painted picture is `js/paint.js`, with its shaders in `js/paint-glsl.js`, palettes in
+`js/paint-themes.js`, drawn things in `js/paint-props.js` and tanks in
+`js/paint-models.js`. It is WebGL2 on a canvas of its own below the game's, which then
+only carries names, numbers and the aim. It reads the game and never changes it. Without
+WebGL2 with float targets the plain picture is used. The sharpness adapts to the time a frame takes.
+
+`SE.game` in the console: `state()`, `step(s)`, `draw()`, `setRules({...})`,
+`setLook({...})`, `explode(x, y, id)`.
 
 The fire is drawn by `js/firegl.js`, a port of the GPU combustion simulation in
 [t2-fire](../t2-fire/) with the terrain solid to the gas. Without WebGL2 the game

@@ -24,6 +24,14 @@ window.SE.WEAPONS = [
     { id: 'volcano',     name: 'Volcano',      radius: 16, maxDamage: 0,   ammo: 1,        type: 'hazard',  price: 18, hazard: 'volcano' },
     { id: 'swarm',       name: 'Swarm',        radius: 16, maxDamage: 0,   ammo: 2,        type: 'hazard',  price: 24, hazard: 'swarm' },
     { id: 'sunbeam',     name: 'Sunbeam',      radius: 16, maxDamage: 0,   ammo: 2,        type: 'hazard',  price: 14, hazard: 'beam' },
+    // the unreasonable ones, see oddities.js
+    { id: 'tsar',        name: 'Tsar',         radius: 125, maxDamage: 150, ammo: 1,       type: 'missile', price: 70, odd: true },
+    { id: 'piano',       name: 'Piano',        radius: 16, maxDamage: 0,   ammo: 2,        type: 'hazard',  price: 14, hazard: 'piano', odd: true },
+    { id: 'kangaroo',    name: 'Kangaroo',     radius: 34, maxDamage: 40,  ammo: 3,        type: 'hopper',  price: 9,  odd: true },
+    { id: 'duck',        name: 'Rubber Duck',  radius: 40, maxDamage: 30,  ammo: 2,        type: 'duck',    price: 9,  odd: true, flight: { w: 1.6 } },
+    { id: 'railgun',     name: 'Rail Gun',     radius: 10, maxDamage: 45,  ammo: 3,        type: 'rail',    price: 9,  odd: true, flight: { speed: 5, g: 0, w: 0 } },
+    { id: 'meteors',     name: 'Meteors',      radius: 16, maxDamage: 0,   ammo: 1,        type: 'hazard',  price: 20, hazard: 'meteors', odd: true },
+    { id: 'swap',        name: 'Swap Places',  radius: 16, maxDamage: 0,   ammo: 2,        type: 'hazard',  price: 5,  hazard: 'swap', odd: true },
     // the old ones; their shots are in arsenal.js, their machines in machines.js
     { id: 'cannonball',  name: 'Cannonball',   radius: 8,  maxDamage: 50,  ammo: 8,        type: 'ball',    price: 4,  old: 'cannon',   flight: { speed: 1.15, w: 0.3 } },
     { id: 'grapeshot',   name: 'Grapeshot',    radius: 4,  maxDamage: 6,   ammo: 4,        type: 'pellet',  price: 7,  old: 'cannon',   flight: { speed: 1.2, w: 0.5 }, volley: { count: 16, spread: 6, speed: 0.1, time: 0.02 } },

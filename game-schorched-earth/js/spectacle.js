@@ -295,14 +295,8 @@ void main() {
         }
     }
 
-    // scene: the game canvas, already drawn for this frame
-    function render(scene, hazards, wind, hm) {
-        if (!api.ok) return;
-        var shown = hazards.filter(function (h) { return SHOWN.indexOf(h.kind) >= 0; });
-        if (shown.length === 0 && rings.length === 0) {
-            overlay.style.display = 'none';
-            return;
-        }
+    // What the shader is told of the hazards and rings; also fills waterData.
+    function uniforms(shown, wind, hm) {
         var hole = [0, 0, 0, 0], funnel = [0, 0, 1, 0], lean = [0, 1], cloud = [0, 0, 1, 0], flash = [0, 0];
         var beam = [0, 0, 1, 0], wet = 0;
         shown.forEach(function (h) {
@@ -327,6 +321,24 @@ void main() {
             var f = r.t / r.life;
             ringData.set([r.x, r.y, 12 + r.t * 420, r.push * (1 - f) * (1 - f)], i * 4);
         });
+        return { uTime: time, uHole: hole, uRing: ringData, uFunnel: funnel, uLean: lean, uCloud: cloud, uFlash: flash, uBeam: beam, uWet: wet };
+    }
+
+    // For the painted picture: null when there is nothing to show.
+    function seen(hazards, wind, hm) {
+        var shown = hazards.filter(function (h) { return SHOWN.indexOf(h.kind) >= 0; });
+        return shown.length || rings.length ? uniforms(shown, wind, hm) : null;
+    }
+
+    // scene: the game canvas, already drawn for this frame
+    function render(scene, hazards, wind, hm) {
+        if (!api.ok) return;
+        var shown = hazards.filter(function (h) { return SHOWN.indexOf(h.kind) >= 0; });
+        if (shown.length === 0 && rings.length === 0) {
+            overlay.style.display = 'none';
+            return;
+        }
+        var u = uniforms(shown, wind, hm), wet = u.uWet;
 
         var oh = Math.min(MAX_H, scene.height), ow = Math.round(scene.width * oh / scene.height);
         if (overlay.width !== ow || overlay.height !== oh) { overlay.width = ow; overlay.height = oh; }
@@ -338,14 +350,14 @@ void main() {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, scene);
         gl.useProgram(prog);
         gl.uniform1i(loc.uScene, 0);
-        gl.uniform1f(loc.uTime, time);
-        gl.uniform4fv(loc.uHole, hole);
-        gl.uniform4fv(loc.uRing, ringData);
-        gl.uniform4fv(loc.uFunnel, funnel);
-        gl.uniform2fv(loc.uLean, lean);
-        gl.uniform4fv(loc.uCloud, cloud);
-        gl.uniform2fv(loc.uFlash, flash);
-        gl.uniform4fv(loc.uBeam, beam);
+        gl.uniform1f(loc.uTime, u.uTime);
+        gl.uniform4fv(loc.uHole, u.uHole);
+        gl.uniform4fv(loc.uRing, u.uRing);
+        gl.uniform4fv(loc.uFunnel, u.uFunnel);
+        gl.uniform2fv(loc.uLean, u.uLean);
+        gl.uniform4fv(loc.uCloud, u.uCloud);
+        gl.uniform2fv(loc.uFlash, u.uFlash);
+        gl.uniform4fv(loc.uBeam, u.uBeam);
         gl.uniform1f(loc.uWet, wet);
         gl.uniform1i(loc.uWater, 1);
         gl.activeTexture(gl.TEXTURE1);
@@ -358,6 +370,6 @@ void main() {
         gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
 
-    var api = { ok: false, HORIZON: HORIZON, init: init, reset: reset, ring: ring, update: update, render: render };
+    var api = { ok: false, FS: FS, nothing: function () { return uniforms([], 0, null); }, HORIZON: HORIZON, seen: seen, water: waterData, init: init, reset: reset, ring: ring, update: update, render: render };
     SE.spectacle = api;
 })(window.SE);

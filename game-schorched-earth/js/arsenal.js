@@ -18,7 +18,7 @@ window.SE = window.SE || {};
     function fly(p, dt, wind, W, H) {
         SE.physics.step(p, wind, dt);
         if (!p.trail.length || p.t - p.trail[p.trail.length - 1].t > 0.03) p.trail.push({ x: p.x, y: p.y, t: p.t });
-        return !(p.x < -50 || p.x > W + 50 || p.y > H + 50);
+        return !(SE.physics.edge(p, W) || p.y > H + 50);
     }
 
     // Hits every tank within reach once; returns how many. dmg may be a function of the tank.
@@ -114,7 +114,10 @@ window.SE = window.SE || {};
             }
             roll(p, dt, hm, R, 30);
             p.rolled += dt;
-            if (p.x < 3 || p.x > W - 4) return GONE;
+            if (p.x < 3 || p.x > W - 4) {
+                if (SE.env.walls === 'open') return GONE;
+                if (SE.env.walls === 'bounce') { p.x = p.x < 3 ? 3 : W - 4; p.roll *= -0.6; } else p.x = p.x < 3 ? W - 5 : 4;
+            }
             v = Math.abs(p.roll);
             if (v > 25 && strike(p, tanks, 20, 14 + v * 0.16, 'crushed')) p.roll *= 0.6;
             p.slow = v < 14 ? (p.slow || 0) + dt : 0;

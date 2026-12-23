@@ -23,8 +23,8 @@ window.SE = window.SE || {};
 
     // volume and splash: for anything but the bomb
     function start(atX, hm, volume, splash) {
-        volume = volume || VOLUME;
-        splash = splash || SPLASH;
+        volume = (volume || VOLUME) * SE.env.blast;
+        splash = Math.round((splash || SPLASH) * Math.sqrt(SE.env.blast));
         var width = hm.length;
         var x = Math.max(0, Math.min(width - 1, Math.round(atX)));
         var from = x, to = x;
@@ -81,6 +81,8 @@ window.SE = window.SE || {};
 
         var left = 0;
         for (x = lo; x <= hi; x++) {
+            // under water it goes out
+            if (hm.sea && hm.sea.kind === 'water' && hm[x] > hm.sea.y + 2) fuel[x] = 0;
             fuel[x] = Math.max(0, fuel[x] - (BURN + BURN_DEEP * fuel[x]) * dt);
             if (fuel[x] > LIT) left++;
         }

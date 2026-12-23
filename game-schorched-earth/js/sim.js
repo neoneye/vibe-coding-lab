@@ -46,6 +46,7 @@ window.SE = window.SE || {};
     function trial(tanks, me, angle, power, weapon, wind, hm, W, H) {
         var w = { hm: Float64Array.from(hm), tanks: tanks.map(copyTank), wind: wind, W: W, H: H };
         w.hm.strata = hm.strata; // the copy digs through the same layers
+        w.hm.sea = hm.sea;
         var shooter = w.tanks[me];
         shooter.angle = angle;
         shooter.power = power;
@@ -78,7 +79,10 @@ window.SE = window.SE || {};
         }
         var lost = w.tanks.map(function (t, k) {
             var before = tanks[k].hp === undefined ? 100 : tanks[k].hp;
-            return before - Math.max(0, t.hp);
+            // and what the place it ends up in will cost it at its next turn
+            var after = t.alive && SE.terrain.peril(w.hm, t.x);
+            var more = after && !SE.terrain.peril(hm, tanks[k].x) ? Math.min(t.hp, after.dmg) : 0;
+            return before - Math.max(0, t.hp) + more;
         });
         // which ones would miss a turn over it
         lost.frozen = w.tanks.map(function (t, k) { return t.alive && !!t.frozen && !tanks[k].frozen; });

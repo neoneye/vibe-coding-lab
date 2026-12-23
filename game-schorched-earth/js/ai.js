@@ -18,6 +18,15 @@ window.SE = window.SE || {};
     var MIN_DODGE = 30;     // px; a shorter move is not worth the turn
     var SPOT_STEP = 30;     // columns between the spots that are considered
 
+    // Which enemy an AI of this style goes for: the nearest, unless it has a reason.
+    function pickTarget(me, enemies, style, rng) {
+        var want = (SE.rules.AI_STYLE[style] || {}).target;
+        if (want === 'grudge' && me.grudge && enemies.indexOf(me.grudge) >= 0) return me.grudge;
+        if (want === 'strongest') return enemies.reduce(function (a, b) { return b.hp > a.hp ? b : a; });
+        if (want === 'any') return enemies[Math.floor(rng() * enemies.length)];
+        return enemies.reduce(function (a, b) { return Math.abs(a.x - me.x) < Math.abs(b.x - me.x) ? a : b; });
+    }
+
     function noise(rng, scale) {
         return (rng() + rng() - 1) * scale;
     }
@@ -51,6 +60,11 @@ window.SE = window.SE || {};
         var y0 = me.y - 10; // roughly the muzzle height
         // the aim depends on how a shot flies
         function aim(flight) {
+            if (flight && flight.g === 0) {
+                // straight ahead: point at it, as far down as the barrel goes
+                var a = Math.atan2(me.y - 4 - target.y, target.x - me.x) * 180 / Math.PI;
+                return { angle: a < -90 ? 180 : Math.max(0, a), power: 100, err: 0 };
+            }
             // the old weapons are many: a coarser first look at each
             var best = searchBest(x0, y0, aimX, wind, hm, W, H, 15, 165, flight ? 6 : 5, 20, 100, flight ? 12 : 8, flight);
             if (best) {
@@ -65,7 +79,8 @@ window.SE = window.SE || {};
 
         var plain = aim();
         var pick = pickWeapon(me, target, plain, aim, wind, hm, W, H, diff, tanks || [me, target], rng);
-        var angle = Math.min(165, Math.max(15, pick.shot.angle + noise(rng, diff.angleErr)));
+        var flat = pick.shot.err === 0 && (pick.shot.angle < 15 || pick.shot.angle > 165);
+        var angle = Math.min(flat ? 180 : 165, Math.max(flat ? 0 : 15, pick.shot.angle + noise(rng, diff.angleErr) * (flat ? 0.3 : 1)));
         var power = Math.min(100, Math.max(15, pick.shot.power + noise(rng, diff.powerErr)));
         return { angle: angle, power: power, weaponId: pick.id, predictedErr: plain.err };
     }
@@ -76,6 +91,9 @@ window.SE = window.SE || {};
     // taken from the others, less its own, less what the shot costs.
     function pickWeapon(me, target, plain, aim, wind, hm, W, H, diff, tanks, rng) {
         var ammo = me.ammo || {};
+        var style = SE.rules.AI_STYLE[me.style] || {};
+        var self = style.self === undefined ? 1.5 : style.self, thrift = style.thrift === undefined ? 1 : style.thrift;
+        var whim = diff.whim * (style.whim || 1);
         var mine = tanks.indexOf(me);
         var best = null;
         SE.WEAPONS.forEach(function (weapon) {
@@ -92,11 +110,11 @@ window.SE = window.SE || {};
                     var hp = tanks[i].hp === undefined ? 100 : tanks[i].hp;
                     var kill = dmg >= hp ? 30 : 0;
                     var stuck = lost.frozen[i] ? 24 : 0; // a turn it misses
-                    worth += (i === mine ? -1.5 * (dmg + 2 * kill + stuck) : dmg + kill + stuck) * (k === 0 ? 0.5 : 0.25);
+                    worth += (i === mine ? -self * (dmg + 2 * kill + stuck) : dmg + kill + stuck) * (k === 0 ? 0.5 : 0.25);
                 });
             });
             // a little whim, so that equals take turns
-            worth = worth * (1 + (rng() - 0.5) * 2 * diff.whim) - (weapon.price || 0);
+            worth = worth * (1 + (rng() - 0.5) * 2 * whim) - (weapon.price || 0) * thrift;
             if (!best || worth > best.worth) best = { worth: worth, id: weapon.id, shot: shot };
         });
         return best;
@@ -138,7 +156,8 @@ window.SE = window.SE || {};
 
         if (typeof me.threatX !== 'number' || me.movesInRow > 0) return null;
         if (target.hp <= 30 && predictedErr < 15) return null; // finish it off instead
-        if (rng() >= diff.dodge) return null;
+        var dodge = (SE.rules.AI_STYLE[me.style] || {}).dodge;
+        if (rng() >= diff.dodge * (dodge === undefined ? 1 : dodge)) return null;
         var now = Math.abs(me.x - me.threatX);
         spots(me, hm, tanks).forEach(function (spot) {
             var gain = Math.abs(spot.x - me.threatX) - now;
@@ -147,5 +166,5 @@ window.SE = window.SE || {};
         return best ? { steps: best.spot.steps, why: 'dodge' } : null;
     }
 
-    SE.ai = { planShot: planShot, planMove: planMove, DIFFICULTY: DIFFICULTY };
+    SE.ai = { pickTarget: pickTarget, planShot: planShot, planMove: planMove, DIFFICULTY: DIFFICULTY };
 })(window.SE);

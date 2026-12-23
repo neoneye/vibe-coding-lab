@@ -14,15 +14,15 @@ window.SE = window.SE || {};
         this.control = opts.control;           // 'human' | 'ai'
         this.difficulty = opts.difficulty || 'normal';
         this.name = opts.name;
-        this.hp = 100;
+        this.maxHp = SE.env.hp;
+        this.hp = this.maxHp;
         this.alive = true;
         this.angle = opts.facingLeft ? 135 : 45;
         this.power = 60;
         this.weaponIdx = 0;
-        this.ammo = {};
-        for (var i = 0; i < SE.WEAPONS.length; i++) {
-            this.ammo[SE.WEAPONS[i].id] = SE.WEAPONS[i].ammo;
-        }
+        this.ammo = SE.rules.ammunition(opts.rng || Math.random);
+        this.style = opts.style || 'balanced'; // how an AI plays, see env.js
+        this.grudge = null;   // the tank that last hurt it
         this.lastMiss = null; // {targetName, dx} — AI shot correction memory
         this.movesInRow = 0;  // turns in a row spent on driving
         this.air = null;      // while a twister has it, see hazards.js
@@ -146,13 +146,28 @@ window.SE = window.SE || {};
 
         if (this.frozen > 0) SE.fx.drawIce(ctx, this);
 
-        // label: name + hp, higher over the tall old machines
+        this.drawLabel(ctx, isActive);
+    };
+
+    // Name and hit points, higher over the tall old machines. large: over the
+    // painted tanks, which are bigger.
+    Tank.prototype.drawLabel = function (ctx, isActive, large) {
+        var x = this.x, y = this.y;
         y -= this.weapon().old ? 14 : 0;
+        if (large) {
+            y -= 20;
+            ctx.lineJoin = 'round';
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = 'rgba(0, 0, 0, 0.65)';
+            ctx.font = '11px monospace';
+            ctx.textAlign = 'center';
+            ctx.strokeText(this.name, x, y - 26);
+        }
         ctx.font = '11px monospace';
         ctx.textAlign = 'center';
         ctx.fillStyle = isActive ? '#ffee66' : '#e8e8e8';
         ctx.fillText(this.name, x, y - 26);
-        var hpFrac = Math.max(0, this.hp) / 100;
+        var hpFrac = Math.max(0, this.hp) / this.maxHp;
         ctx.fillStyle = '#00000088';
         ctx.fillRect(x - 15, y - 22, 30, 4);
         ctx.fillStyle = hpFrac > 0.5 ? '#5fd35f' : hpFrac > 0.25 ? '#e6c229' : '#e05252';

@@ -2,6 +2,7 @@
 'use strict';
 
 global.window = {};
+require('./js/env.js');
 require('./js/countries.js');
 require('./js/weapons.js');
 require('./js/terrain.js');
@@ -20,6 +21,7 @@ require('./js/elements-fx.js');
 require('./js/machines.js');
 require('./js/elements.js');
 require('./js/arsenal.js');
+require('./js/oddities.js');
 require('./js/sim.js');
 require('./js/game.js');  // must load without touching the DOM
 
@@ -45,8 +47,8 @@ check('USA flag: 7 alternating stripes + starred canton',
 check('barrel contrast: light steel high up (dark sky), black low down',
     SE.game.barrelColorAt(60) === '#cfd8e4' &&
     SE.game.barrelColorAt(580) === '#000000');
-check('25 weapons, baby missile unlimited',
-    SE.WEAPONS.length === 25 && SE.WEAPONS[0].ammo === Infinity);
+check('32 weapons, baby missile unlimited',
+    SE.WEAPONS.length === 32 && SE.WEAPONS[0].ammo === Infinity);
 
 // --- terrain ---
 const rng = SE.mulberry32(1234);
@@ -419,7 +421,7 @@ let sane = true, same = true, longest = 0;
 for (let s = 1; s <= 40; s++) {
     const g = SE.terrain.generate(960, 600, SE.mulberry32(s));
     const r = SE.mulberry32(s + 1000);
-    for (const kind of ['storm', 'quake', 'twister', 'hole', 'frost', 'flood', 'volcano', 'swarm', 'beam']) {
+    for (const kind of ['storm', 'quake', 'twister', 'hole', 'frost', 'flood', 'volcano', 'swarm', 'beam', 'piano', 'meteors', 'swap']) {
         const make = () => worldOf(g, [120, 340, 560, 800].map(x => at(x, g)), (s % 21) - 10);
         const x = Math.floor(r() * 960);
         const a = make(), b = make();
@@ -525,9 +527,9 @@ const trialGround = Float64Array.from(firePlain);
 for (const w of SE.WEAPONS) SE.sim.trial(trialTanks, 0, 45, 82, w, 0, trialGround, 960, 600);
 check('a trial changes nothing for real', trialTanks.every(t => t.hp === 100 && t.alive) &&
     trialGround.every(y => y === 400) && trialTanks[0].angle === undefined);
-check('a trial of every damaging weapon ends and can hurt', SE.WEAPONS.filter(w => w.type !== 'dirt').every(w => {
+check('a trial of every damaging weapon ends and can hurt', SE.WEAPONS.filter(w => w.type !== 'dirt' && w.id !== 'swap').every(w => {
     for (let p = 60; p < 100; p += 0.5) {
-        if ([45, 12].some(a => SE.sim.trial(trialTanks, 0, a, p, w, 0, trialGround, 960, 600)[1] > 10)) return true;
+        if ([45, 12, 1, 0].some(a => SE.sim.trial(trialTanks, 0, a, p, w, 0, trialGround, 960, 600)[1] > 10)) return true;
     }
     console.log('     never hurt: ' + w.id);
     return false;
@@ -541,6 +543,152 @@ for (let s = 1; s <= 30; s++) {
     picks.add(SE.ai.planShot(me, foe2, (s % 13) - 6, g, 960, 600, 'normal', null, r).weaponId);
 }
 check('AI has a use for many weapons (' + [...picks].join(' ') + ')', picks.size >= 6);
+
+// --- the rules that can be set ---
+const under_ = (rules, f) => { SE.rules.set(rules); try { return f(); } finally { SE.rules.set({}); } };
+const D = SE.rules.defaults(SE.rules.RULES);
+check('rules: nonsense in, defaults out', JSON.stringify(SE.rules.clean(SE.rules.RULES, { gravity: 'x', land: 7, hp: null, walls: 'moat' })) === JSON.stringify(D) &&
+    JSON.stringify(SE.rules.clean(SE.rules.RULES, null)) === JSON.stringify(D));
+check('rules: numbers are held to their range and step', (() => {
+    const c = SE.rules.clean(SE.rules.RULES, { gravity: 99, hp: 110, seaLevel: '40' });
+    return c.gravity === 2.5 && c.hp === 100 && c.seaLevel === 40;
+})());
+check('rules: every war is made of valid settings', SE.rules.WARS.every(w =>
+    Object.keys(w.rules).every(k => SE.rules.clean(SE.rules.RULES, w.rules)[k] === w.rules[k]) &&
+    Object.keys(w.look).every(k => SE.rules.clean(SE.rules.LOOKS, w.look)[k] === w.look[k])));
+{
+    let ok = true;
+    for (let s = 1; s <= 200; s++) {
+        const { rules, look } = SE.rules.surprise(SE.mulberry32(s));
+        const l = SE.rules.clean(SE.rules.LOOKS, look);
+        const back = SE.rules.fromQuery('#' + SE.rules.toQuery(rules, l)) || { rules: {}, look: {} };
+        if (JSON.stringify(SE.rules.clean(SE.rules.RULES, back.rules)) !== JSON.stringify(rules)) ok = false;
+        if (JSON.stringify(SE.rules.clean(SE.rules.LOOKS, back.look)) !== JSON.stringify(l)) ok = false;
+    }
+    check('rules: 200 surprises survive the trip through a link', ok);
+}
+check('an address without settings is not a set of rules', SE.rules.fromQuery('?touch') === null && SE.rules.fromQuery('') === null);
+
+const shotX = (w = 0) => SE.physics.simulateShot(100, 500, 50, 55, w, flat, 960, 600).hitX - 100;
+const usual = shotX(), windy = shotX(6);
+check('less gravity carries further, more carries less far',
+    under_({ gravity: 0.6 }, () => shotX()) > usual * 1.4 && under_({ gravity: 2 }, () => shotX()) < usual * 0.95);
+check('in a vacuum the wind does nothing', Math.abs(under_({ air: 0 }, () => shotX(6)) - usual) < 1 && windy > usual + 10);
+check('thick air slows a shot down and gives the wind more hold', under_({ air: 3 }, () => shotX()) < usual * 0.9);
+const over_ = () => SE.physics.simulateShot(800, 500, 45, 80, 0, flat, 960, 600);
+check('open edges lose a shot; the walls send it back; round the world it comes in from the left',
+    over_() === null && under_({ walls: 'bounce' }, () => over_().hitX) > 400 && under_({ walls: 'wrap' }, () => over_().hitX) < 700);
+check('explosions grow with their rule', (() => {
+    const deep = b => under_({ blast: b }, () => { const g = Float64Array.from(firePlain); SE.applyExplosion(480, 400, weaponOf('missile'), g, [], 600); return g[480] - 400; });
+    return Math.abs(deep(2) / deep(1) - 2) < 1e-6 && Math.abs(deep(0.5) / deep(1) - 0.5) < 1e-6;
+})());
+check('fuel sets how far a tank drives', under_({ fuel: 200 }, () => SE.drive.plan(driver, 1, plain, [driver]).steps.length) === 200 &&
+    under_({ fuel: 0 }, () => SE.drive.plan(driver, 1, plain, [driver]).steps.length) === 0);
+{
+    const kinds = SE.rules.RULES.land.pick.map(p => p[0]);
+    let ok = true, dry = true, holds = true, kept = true;
+    for (const land of kinds) for (let s = 1; s <= 12; s++) for (const extra of [{}, { relief: 1.6, rough: 2 }, { relief: 0.2, rough: 0 }]) {
+        const g = SE.terrain.generate(960, 600, SE.mulberry32(s), Object.assign({ land }, extra));
+        if (g.length !== 960 || g.some(y => !(y >= 150 && y <= 540))) ok = false;
+        const sum = sumOf(g), st = SE.terrain.repose(0.7);
+        SE.terrain.settle(g, 0.7);
+        if (Math.abs(sumOf(g) - sum) > 0.01) kept = false;
+        for (let x = 1; x < 960; x++) if (Math.abs(g[x] - g[x - 1]) > st + 0.3) holds = false;
+        g.sea = SE.terrain.sea('water', 100, 600);
+        for (const x of [90, 400, 700]) {
+            const at_ = SE.terrain.dryLand(g, x, 60);
+            if (SE.terrain.peril(g, at_)) dry = false;
+        }
+    }
+    check('every land, rough or smooth, fits the map', ok);
+    check('loose ground slides until it holds', holds);
+    check('sliding ground is neither made nor lost', kept);
+    check('a tank never starts under water', dry);
+}
+{
+    const g = Float64Array.from(firePlain, (y, x) => x > 400 ? 500 : 300);
+    g.sea = { kind: 'water', y: 450 };
+    check('deep water, acid and lava hurt; dry land does not', SE.terrain.peril(g, 700).why === 'drowning' && !SE.terrain.peril(g, 100) &&
+        SE.terrain.peril(Object.assign(Float64Array.from(g), { sea: { kind: 'lava', y: 498 } }), 700) === null &&
+        SE.terrain.peril(Object.assign(Float64Array.from(g), { sea: { kind: 'lava', y: 490 } }), 700).why === 'lava');
+    const shallow = Object.assign(Float64Array.from(g), { sea: { kind: 'water', y: 492 } });
+    check('a tank can stand in shallow water', SE.terrain.peril(shallow, 700) === null);
+    const f = SE.fire.start(420, g);
+    for (let i = 0; i < 240; i++) SE.fire.step(f, 1 / 240, g, []);
+    check('fire goes out under water', f.fuel.slice(410, 600).every(v => v <= 0.01) && f.done === true || f.fuel.slice(410, 600).every(v => v <= 0.01));
+}
+{
+    const count = rules => under_(rules, () => { const a = SE.rules.ammunition(SE.mulberry32(3)); return Object.keys(a).filter(k => a[k] > 0); });
+    check('arsenals: all, modern, unreasonable, old, missiles, a lottery of six', count({}).length === 32 && count({ arsenal: 'modern' }).length === 17 &&
+        count({ arsenal: 'odd' }).length === 8 && count({ arsenal: 'old' }).length === 9 && count({ arsenal: 'plain' }).length === 3 && count({ arsenal: 'lottery' }).length === 7);
+    check('stock: half, triple, endless', under_({ stock: 'few' }, () => SE.rules.ammunition().missile) === 5 && under_({ stock: 'many' }, () => SE.rules.ammunition().missile) === 30 &&
+        under_({ stock: 'endless' }, () => SE.rules.ammunition().bigNuke) === Infinity);
+    let ok = true;
+    for (const mode of ['steady', 'gusty', 'wild', 'swing']) under_({ windMode: mode, windMax: 20 }, () => {
+        const r = SE.mulberry32(9);
+        let w = SE.rules.nextWind(null, r), was;
+        for (let i = 0; i < 200; i++) { was = w; w = SE.rules.nextWind(w, r); if (!(Math.abs(w) <= 20) || (mode === 'swing' && w * was > 0)) ok = false; }
+    });
+    check('the wind keeps to its limit, and turns when it should', ok);
+}
+
+// --- AI tempers ---
+const [weakNear, strongFar] = [Object.assign(at(300, firePlain), { hp: 20 }), at(800, firePlain)];
+const angry = Object.assign(at(100, firePlain), { grudge: strongFar });
+check('an AI goes for the nearest, the strongest or the one that hurt it',
+    SE.ai.pickTarget(angry, [weakNear, strongFar], 'balanced', yes) === weakNear && SE.ai.pickTarget(angry, [weakNear, strongFar], 'kingslayer', yes) === strongFar &&
+    SE.ai.pickTarget(angry, [weakNear, strongFar], 'spiteful', yes) === strongFar);
+check('a reckless AI does not take cover', SE.ai.planMove(Object.assign(aiTank(200, firePlain, { threatX: 215 }), { style: 'reckless' }), foe, 2, 0, firePlain, 960, 600, [hunted, foe], 'normal', yes) === null);
+
+// --- the unreasonable weapons ---
+const hit1 = at(480, firePlain), near1 = at(560, firePlain);
+const pw = worldOf(firePlain, [hit1, near1]);
+const pr = runHazard('piano', 480, pw);
+check('a piano falls on the mark and on nobody else', lost(hit1) > 80 && lost(near1) === 0 && pr.events.some(e => e.type === 'crash') && pw.hm[480] > 410);
+let roo = shoot('kangaroo', 45, 40, firePlain, pair(900));
+check('a kangaroo hops on after it goes off, and goes off at every hop',
+    roo.notes.filter(n => n.type === 'blast').length === 4 && roo.ends.some(e => e.type === 'explode') &&
+    roo.notes.filter(n => n.type === 'blast').every((n, i, a) => !i || n.x > a[i - 1].x + 10));
+let duck = shoot('duck', 45, 45, firePlain, pair(420));
+check('a rubber duck bounces along, squeaks and bursts', duck.notes.filter(n => n.type === 'squeak').length === 7 && duck.ends.some(e => e.type === 'explode') && duck.t < 10);
+const duckHits = Math.max(...[38, 40, 42, 44, 46, 48, 50].map(p => { const q = pair(420); shoot('duck', 45, p, firePlain, q); return lost(q[1]); }));
+check('the duck hurts whoever it lands on', duckHits >= 20);
+const wallR = Float64Array.from(firePlain, (y, x) => x >= 250 && x < 345 ? 340 : y), rp = pair(420, wallR);
+const rail = shoot('railgun', 1, 60, wallR, rp);
+check('a rail gun shoots straight through a hill, which sinks a little', lost(rp[1]) === 45 && rail.hm[300] > 345 && rail.hm[300] < 360 && rail.t < 1);
+const mt = worldOf(firePlain, [at(480, firePlain), at(500 + 330, firePlain)]);
+const mr = runHazard('meteors', 480, mt);
+check('meteors: eleven craters round the mark', mr.events.filter(e => e.type === 'blast').length === 11 && lost(mt.tanks[1]) === 0);
+const sa = at(100, firePlain), sb = at(500, tilt), sc = at(800, tilt);
+runHazard('swap', 520, worldOf(tilt, [sa, sb, sc]), { owner: sa });
+check('swap: the shooter and the nearest tank change places', sa.x === 500 && sb.x === 100 && sc.x === 800 && lost(sa) === 0 && Math.abs(sa.y - (tilt[500] - 6)) < 1e-6);
+
+// everything at once, under strange rules
+{
+    let ok = true, slow = 0;
+    for (let s = 1; s <= 60; s++) {
+        const r = SE.mulberry32(s * 7), set = SE.rules.surprise(r).rules;
+        under_(set, () => {
+            const g = SE.terrain.generate(960, 600, r, set);
+            g.sea = SE.terrain.sea(set.sea, set.seaLevel, 600);
+            g.strata = SE.terrain.strata(g, 600, r);
+            const w = SE.WEAPONS[s % SE.WEAPONS.length];
+            const mk = () => [120, 420, 780].map(x => Object.assign(at(x, g), { hp: set.hp }));
+            const ts = mk(), t0 = Date.now();
+            const a = SE.sim.trial(ts, 0, 20 + r() * 140, 20 + r() * 80, w, set.windMax * (r() * 2 - 1), g, 960, 600);
+            slow = Math.max(slow, Date.now() - t0);
+            if (a.some(v => !Number.isFinite(v) || v < 0 || v > set.hp)) ok = false;
+        });
+    }
+    check('any weapon under any rules ends in whole numbers (slowest trial ' + slow + ' ms)', ok && slow < 1500);
+}
+{
+    const plan3 = under_({ gravity: 0.4, walls: 'wrap', windMax: 20 }, () => {
+        const p = SE.ai.planShot({ x: 100, y: 540, ammo: {} }, { x: 700, y: 540, hp: 100 }, 9, flat, 960, 600, 'hard', null, zeroNoise);
+        return SE.physics.simulateShot(100, 530, p.angle, p.power, 9, flat, 960, 600);
+    });
+    check('the AI still hits under other rules', plan3 && Math.abs(plan3.hitX - 700) < 25);
+}
 
 console.log(failures === 0 ? '\nAll checks passed.' : '\n' + failures + ' check(s) FAILED');
 process.exit(failures === 0 ? 0 : 1);

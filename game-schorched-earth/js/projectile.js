@@ -64,7 +64,7 @@ window.SE = window.SE || {};
             this.trail.push({ x: this.x, y: this.y, t: this.t });
         }
 
-        if (this.x < -50 || this.x > W + 50 || this.y > H + 50) {
+        if (SE.physics.edge(this, W) || this.y > H + 50) {
             return [{ type: 'fizzle' }];
         }
 
@@ -169,6 +169,10 @@ window.SE = window.SE || {};
         this.rollT += dt;
         var next = this.x + this.rollDir * ROLL_SPEED * dt;
         var xi = Math.round(next);
+        if (xi < 1 || xi > hm.length - 2) {
+            if (SE.env.walls === 'bounce' && this.rollT < ROLL_MAX_TIME) { this.rollDir = -this.rollDir; return null; }
+            if (SE.env.walls === 'wrap' && this.rollT < ROLL_MAX_TIME) { this.x = xi < 1 ? hm.length - 3 : 2; return null; }
+        }
         if (xi < 1 || xi > hm.length - 2 || this.rollT > ROLL_MAX_TIME) {
             return [{ type: 'explode', x: this.x, y: this.y }];
         }
@@ -244,17 +248,18 @@ window.SE = window.SE || {};
     // Returns [{tank, dmg}] for every tank that took damage.
     SE.applyExplosion = function (x, y, weapon, hm, tanks, H) {
         var results = [];
+        var radius = weapon.radius * SE.env.blast;
         if (weapon.type === 'dirt') {
-            SE.terrain.addDirt(hm, x, weapon.radius);
+            SE.terrain.addDirt(hm, x, radius);
         } else {
-            if (weapon.type !== 'fire') SE.terrain.carve(hm, x, y, weapon.radius, H);
+            if (weapon.type !== 'fire') SE.terrain.carve(hm, x, y, radius, H);
             for (var i = 0; i < tanks.length; i++) {
                 var tank = tanks[i];
                 if (!tank.alive) continue;
                 var dx = tank.x - x, dy = tank.y - y;
                 var dist = Math.sqrt(dx * dx + dy * dy);
-                if (dist < weapon.radius) {
-                    var dmg = Math.round(weapon.maxDamage * Math.max(0, 1 - dist / weapon.radius));
+                if (dist < radius) {
+                    var dmg = Math.round(weapon.maxDamage * Math.max(0, 1 - dist / radius));
                     if (dmg > 0) {
                         tank.hp -= dmg;
                         results.push({ tank: tank, dmg: dmg });
