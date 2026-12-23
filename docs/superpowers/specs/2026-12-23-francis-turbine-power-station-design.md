@@ -10,6 +10,7 @@ The turbine is shown where it works: in a power station that is cut open, with t
 - Ambient occlusion, bloom, optional depth blur, tone mapping partly on the brightest channel. Shadows are renewed every eighth picture. The number of pixels falls when frames are late and rises again only while the view is at rest. Nothing is drawn when paused or off the screen.
 - Water is laid over the picture per surface. A pixel on an outline holds two surfaces but only one depth, so it is split by colour and each part gets the water of its own distance. The outline of a painted cut face ends at whole pixels; the run of its steps tells how to share those pixels out. Ambient occlusion reads the depth at texel centres, or flat floors and water get stripes.
 - Surfaces that meet exactly need a rule for which goes first: the cut face before the solids that end in it, a blade's edge before the glass, a vane's foot a hair above the ring. Rooms in the distance field overlap a little where they open into each other. Otherwise dotted lines appear.
+- Only a back side seen through a cut is painted as a cut face, so every face of a blade has to turn outwards. The six faces of a blade are built to turn alike, and the sign of the volume they enclose tells whether that is outwards. A single triangle is not a safe test on a blade this bent.
 - Plain picture: button or `V`. It is also the fallback without WebGL 2 or half-float targets.
 
 ## Running the station
