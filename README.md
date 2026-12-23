@@ -56,7 +56,7 @@ Browser port of [SwiftSnakeEngine](https://github.com/neoneye/SwiftSnakeEngine),
 
 ### Basement, Sublevel K
 
-A Wolfenstein-style raycaster horror game with VHS post-processing. Every texture, sprite and sound is generated in code at load time; the single HTML file has no assets at all.
+A first-person horror game on a worn videotape. You wake in a bunker's staff restroom and walk north, from the mold to the marble, by lamplight, torchlight and candles. Every wall, guard and sound effect is made in code at load time; the only asset is the menu music. Four difficulties, captions, eight tapes to play it on, and a plain 320 × 200 raycaster one key away (`V`).
 
 ![game-basement](game-basement/screenshot1.jpg)
 
