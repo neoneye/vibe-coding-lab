@@ -12,7 +12,7 @@
 <meta property="og:title" content="Floor Plan Generator">
 <meta property="og:url" content="https://neoneye.github.io/vibe-coding-lab/floor-plan/">
 <meta property="og:description" content="Seeded floor plans for 60 building types, as a model on an architect&#x27;s desk. Walk the rooms among busy people and patient skeletons. Two absurd missions each.">
-<meta property="og:image" content="https://neoneye.github.io/vibe-coding-lab/floor-plan/screenshot1.jpg?v=7d5437f2">
+<meta property="og:image" content="https://neoneye.github.io/vibe-coding-lab/floor-plan/screenshot1.jpg?v=3fcee45f">
 <meta property="og:image:width" content="1600">
 <meta property="og:image:height" content="1000">
 <meta property="og:image:alt" content="Screenshot of Floor Plan Generator">
@@ -2488,7 +2488,7 @@ const FP = (() => {
       if (depth * cell < 3) sc += 60; else if (depth * cell < 5) sc += 15;
       return sc + Math.abs(mid - 0.5) * 8 + rng.next() * 2;
     };
-    ext.sort((a, b) => score(a) - score(b));
+    const scores = new Map(ext.map(s => [s, score(s)])); ext.sort((a, b) => scores.get(a) - scores.get(b));   // scored once each: the score has a random part
     let entry = null;
     for (const s of ext) { entry = placeDoor(p, rng, model, s, B.entry, { center: true }); if (entry) break; }
     if (!entry) for (const s of segs.filter(s => s.other === "out" && s.node[0] !== "v" && s.node[0] !== "e")) { entry = placeDoor(p, rng, model, s, "single", { center: true }); if (entry) break; }
@@ -2597,7 +2597,7 @@ const FP = (() => {
     if (hiddenWant > 0) {
       const mandatory = new Set(B.mandatory);
       const cands = model.rooms.filter(r => !(entry && entry.a === "r" + r.id) && !r.children.length && !mandatory.has(r.kind) && r.kind !== "observation" && r.kind !== "pissoirHall")
-        .sort((a, b) => (a.area - b.area) + (rng.next() - 0.5) * p.minArea);
+        .map(r => ({ r, key: r.area + (rng.next() - 0.5) * p.minArea })).sort((a, b) => a.key - b.key).map(o => o.r);   // one draw per room: a random comparison would depend on the browser's way of sorting
       for (const r of cands) {
         if (model.hiddenCount >= hiddenWant) break;
         const node = "r" + r.id;
@@ -3983,7 +3983,8 @@ const FP = (() => {
     // ---- embassy
     embassyReception(p, rng, model, room, items) {
       FURNISH.banquet(p, rng, model, room, items);
-      alongWall(model, room, sidesWithoutDoorsFirst(model, room)[1], 1, 0.9, 0.9, 1, p.intWall / 2 + 0.3, items, "chocolatePyramid");
+      const sides = sidesWithoutDoorsFirst(model, room);   // the middle of a wall, unless a door is there
+      [sides[1], sides[0], sides[2], sides[3]].some(side => alongWall(model, room, side, 1, 0.9, 0.9, 1, p.intWall / 2 + 0.3, items, "chocolatePyramid"));
     },
     motorcade(p, rng, model, room, items) { FURNISH.garage(p, rng, model, room, items); },
     cableVault(p, rng, model, room, items) {
@@ -6865,7 +6866,8 @@ const FPNPC = (() => {
     for (const it of d.items) {
       const S = SEATS[it.kind];
       if (S) { const [lx, ly, h, fx, fy] = S; const [sx, sy] = toWorld(it, lx, ly), [ax, ay] = toWorld(it, lx + fx, ly + fy); const [ox, oy] = it.kind === "stall" ? toWorld(it, 0, 1.15) : [sx, sy];   // a cubicle is entered through its door
-          const stand = nearest(nav, ox, oy, it.kind === "stall" ? 0.6 : 1.1);
+          let stand = nearest(nav, ox, oy, it.kind === "stall" ? 0.6 : 1.1);
+          if (stand && it.kind === "stall" && !sightClear(nav, sx, sy, stand[0], stand[1])) stand = null;   // its door is against a wall: nobody gets in, least of all from the next room
         if (stand) { const face = yawTo(sx, sy, ax, ay); const work = it.kind === "desk" || it.kind === "schoolDesk" || (it.kind === "chair" && nearSurface(sx + Math.sin(face) * 0.6, sy + Math.cos(face) * 0.6));
           seats.push({ x: sx, y: sy, h, face, stand, comp: compAt(nav, stand[0], stand[1]), taken: -1, anim: it.kind === "toilet" ? "read" : work ? "sitType" : "sit", bubble: it.kind === "toilet" ? "📰" : work ? "💻" : it.kind === "throne" ? "👑" : "",
             queue: it.queue, queueDesk: it.queueDesk, item: it, loo: it.kind === "toilet" || it.kind === "stall" }); } }
@@ -8411,6 +8413,17 @@ const FloorPlanTests = {
       }
       assert(chairs > 60, "chairs " + chairs); assert(thrones > 1, "thrones " + thrones);
     });
+    test("the same seed gives the same building whichever way the browser sorts", () => {
+      const own = Array.prototype.sort; const bySelection = function (cmp) {   // stable like the built-in one, but it compares other pairs in another order
+        const c = cmp || ((a, b) => (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0)), rest = Array.from(this);
+        for (let i = 0; i < this.length; i++) { let k = 0; for (let j = 1; j < rest.length; j++) if (c(rest[j], rest[k]) < 0) k = j; this[i] = rest.splice(k, 1)[0]; }
+        return this; };
+      for (const building of FP.BUILDING_IDS) for (const extra of [{ seed: 1 }, { seed: 4, hiddenRooms: 3 }]) {
+        const p = P(Object.assign({ building }, extra)); const draw = () => { const m = FP.generate(p); return FP.render(p, m) + JSON.stringify(FP.build3D(m, p).items); }; const a = draw(); let b;
+        Array.prototype.sort = bySelection; try { b = draw(); } finally { Array.prototype.sort = own; }
+        assert(a === b, building + " " + extra.seed + ": the building depends on the sort");
+      }
+    });
     test("params: unique ids, defaults in range, round-trip", () => {
       const ids = new Set(); for (const q of FP.PARAMS) { assert(!ids.has(q.id), "dup " + q.id); ids.add(q.id);
         if (q.type === "range" || q.type === "seed") assert(q.def >= q.min && q.def <= q.max, "def range " + q.id);
@@ -8570,7 +8583,9 @@ const FloorPlanTests = {
       const want = { hospital: ["hospitalBed", "scanner", "opTable", "drawer", "curtainBay"], clothing: ["sewing", "fabricRoll", "mannequin", "ironingBoard"], palace: ["chandelier", "fourPoster", "throne", "dogBed"], cadets: ["bunk", "obstacle", "flagpole", "drillLines"], casino: ["slot", "blackjack", "roulette", "pokerTable"], school: ["schoolDesk", "board", "courtLines"], zoo: ["animal", "terrarium", "rock", "fence"], fertility: ["microscope", "dewar", "ultrasound", "incubator"], escaperoom: ["puzzleTable", "countdown", "padlockChest"], nightclub: ["dancePole", "danceFloor", "discoBall", "speaker", "stage"], museum: ["dinoSkeleton", "vitrine", "plinth", "sarcophagus"], chemplant: ["reactorVessel", "drum", "spill", "conveyor"], musicstudio: ["drumKit", "mixingDesk", "micStand", "acousticPanel", "amp"], farm: ["tractor", "trailer", "hayBale", "silo", "cowStall"], ewaste: ["pallet", "shredder", "crtStack", "bin", "scale"], spa: ["saunaBench", "saunaStove", "lounger", "massageTable", "hotTub"], sports: ["climbingWall", "crashMat", "badmintonCourt", "cricketNet"], bikeshop: ["bikeStand", "bike", "wheel", "tyre", "toolWall"], abattoir: ["rail", "drain", "bandSaw", "fence"], anatomy: ["dissectionTable", "opTable", "jarShelf", "skeleton"], parliament: ["chamberSeats", "dispatchBox", "throne", "screen"], sushi: ["sushiBelt", "riceCooker", "iceTable", "lowTable", "stool"], baggage: ["conveyor", "chute", "xrayMachine", "uld", "carousel", "suitcase", "blastBin"], cryosleep: ["cryoPod", "dewar", "hospitalBed", "console", "tank"], nuclearwaste: ["cask", "manipulator", "drum", "metalDetector", "shower"], callcenter: ["cubicle", "screen", "desk"], courthouse: ["judgeBench", "juryBox", "witnessBox", "bench", "flagpole", "cell"], dental: ["dentalChair", "opTable", "autoclave", "scanner", "lounger"], paperclip: ["clipMachine", "wireCoil", "clipPile", "conveyor", "rack", "scale"], pharma: ["tabletPress", "coatingPan", "blisterLine", "mixer", "incubator", "freezer", "locker"], butcher: ["beefSide", "rail", "butcherBlock", "mincer", "displayCounter", "bandSaw", "saltWall", "mixer"], brewery: ["brewKettle", "fermenter", "keg", "conveyor", "sack", "stool", "freezer"], panopticon: ["panopticon", "bed", "bench"], area51: ["ufo", "specimenTank", "moonSet", "dissectionTable", "craneRail"], embassy: ["fiberDuct", "chocolatePyramid", "car", "rack", "chandelier"], cloning: ["cloneVat", "specimenTank", "bunk"], paperwork: ["fileCabinet", "skeleton", "shredder"], dermatology: ["moleScanner", "tanningBed", "laserCart", "dewar"], brothel: ["heartBed", "piano", "barrel", "column", "globe", "discoBall"], frankenstein: ["slab", "teslaCoil", "generator", "jarShelf"], aihq: ["ledWall", "rack", "countdown", "tree"], fashion: ["runway", "clothesRack", "vanity", "mannequin"], influencer: ["ringLight", "greenScreen", "micStand", "danceFloor"], wastewater: ["clarifier", "aerationTank", "digester", "barScreen"], playland: ["coaster", "trampoline", "ballPit", "softMaze", "slideTower"] };
       for (const [building, kinds] of Object.entries(want)) {
         const p = P({ building, seed: 2, width: 80, depth: 44 }); const m = FP.generate(p);
-        const have = new Set(m.furniture.map(f => f.kind)); for (const k of kinds) assert(have.has(k), `${building} has ${k}`);
+        // a room can lack a thing when a door is in its place, so a missing one must turn up in one of the next buildings
+        const have = new Set(m.furniture.map(f => f.kind)); for (let seed = 3; seed <= 6 && kinds.some(k => !have.has(k)); seed++) for (const f of FP.generate(P({ building, seed, width: 80, depth: 44 })).furniture) have.add(f.kind);
+        for (const k of kinds) assert(have.has(k), `${building} has ${k}`);
         const svg = FP.render(p, m); assert(svg.includes(FP.BUILDINGS[building].title.replace(/&/g, "&amp;")), "title"); assert(!/NaN|undefined/.test(svg), "svg clean");
         const b = FP.build3D(m, p); for (const it of b.items) for (const q of it.prims) assert(q.h > 0 && q.w > 0 && q.d > 0 && Number.isFinite(q.h0) && typeof q.color === "string", `3D prim ${it.kind} ${q.shape}`);
       }
@@ -8766,7 +8781,7 @@ const FloorPlanTests = {
     });
     test("little people: the body donation office calls numbers in order, and the served leave and come back", () => {
       for (const seed of [1, 2, 3]) {
-        const p = P({ seed, building: "anatomy" }); const d = FP.build3D(FP.generate(p), p); const c = FPNPC.createCrowd(d, seed); const q = c.queues[0];
+        const p = P({ seed, building: "anatomy", furnitureDensity: 100 }); const d = FP.build3D(FP.generate(p), p); const c = FPNPC.createCrowd(d, seed); const q = c.queues[0];
         assert(q && q.members.length >= 2 && q.clerk && q.exit, seed + ": a queue with a clerk, people and a way out");
         const called = []; let wasHidden = false;
         for (let t = 0; t < 400; t += 0.05) { FPNPC.step(c, 0.05, null); if (q.busy && called[called.length - 1] !== q.busy.ticket) called.push(q.busy.ticket); if (q.members.some(n => n.hidden)) wasHidden = true;

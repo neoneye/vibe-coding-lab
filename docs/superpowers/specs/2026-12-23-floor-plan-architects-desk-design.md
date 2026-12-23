@@ -38,7 +38,11 @@ setting switch.
 - A column could stand on the throne.
 - The "you are here" marker lacked its arrow.
 
-## Known
+## The same seed in every browser
 
-- A shuffle in the layout sorts with a random comparison, so Chrome and Firefox make different buildings of the same seed.
-  Correcting it would change the building behind every existing link.
+The layout used to sort with a random number inside the comparison, for the main entrance and for the hidden rooms. How
+often a browser calls the comparison is its own business, so one seed gave different buildings in Chrome and Firefox. Now
+every item gets its random number once, before the sort. A test generates each building type with two different sorting
+methods and compares the results. The correction changed the building behind existing links, once.
+
+A cubicle with its door against a wall is no longer used by the little people, who entered it from the room behind.
