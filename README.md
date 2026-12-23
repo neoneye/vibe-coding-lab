@@ -86,7 +86,7 @@ The greedy cup, cut open and explained. A guided tour, a pressure view along the
 
 ### Spinor Belt Trick
 
-Dirac's belt trick: a 360 degree turn leaves a twist, 720 degrees undoes it. A scrubbable quaternion homotopy shows why. Three.js.
+Dirac's belt trick in silk and brass: a 360 degree turn leaves the belts twisted, 720 degrees undoes it. Watch up to 80 belts swirl without ever touching, or take hold of one and try to untangle it yourself, while a ball of rotations and the sign of the spinor show why one turn is not enough. Three.js.
 
 ![spinor-belt-trick](spinor-belt-trick/screenshot1.jpg)
 
