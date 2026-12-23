@@ -1,4 +1,4 @@
-// Runs the IonTests embedded in index.html's shared-code script block.
+// Runs the tests embedded in index.html's shared-code script block.
 // Usage: node test.mjs
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -10,5 +10,5 @@ if (!m) {
   console.error("shared-code block not found");
   process.exit(1);
 }
-const ok = new Function(`${m[1]}; return IonTests.run();`)();
+const ok = new Function(`${m[1]}; return [IonTests.run(), FlightTests.run()].every(Boolean);`)();
 process.exit(ok ? 0 : 1);
