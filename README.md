@@ -217,7 +217,7 @@ Dirac's belt trick in silk and brass: a 360 degree turn leaves the belts twisted
 
 ### Audio
 
-- [audio-bird-synth](audio-bird-synth/) -- birdsong synthesizer with species presets, mutating phrases and call-and-response.
+- [audio-bird-synth](audio-bird-synth/) -- birdsong synthesizer: two feathered birds on a misty bough at dawn sing and answer each other, and the song hangs in the air as a line. Eight voices from blackbird to cuckoo, a second voice, trills, echo and slow motion, seasons and weather, invented plumage, and WAV export. `V` shows the plain page.
 - [audio-cat-synth](audio-cat-synth/) -- two synthesized cats argue in hisses, growls, yowls and spits.
 - [audio-fft-landscape](audio-fft-landscape/) -- an FFT analyser that draws the last ten seconds of sound as a 3D landscape and hunts persistent tones, made for tracking down a faint 5 kHz noise in a house that comes and goes. Microphone (with the browser's noise suppression off), audio file or a built-in demo room. Tones are found by comparing each frequency with the median of its neighbours; a watch band is logged for up to twelve hours with start and stop times and automatic captures. Replay turns the kept part up and the rest down with a short-time Fourier filter, at any speed, and saves WAV. Own FFT, WebGL2 height field, 62 parameters, no libraries.
 - [audio-fft-transcribe](audio-fft-transcribe/) -- live microphone spectrogram of the last 10 seconds with speech-to-text from the Web Speech API.
