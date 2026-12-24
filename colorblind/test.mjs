@@ -18,7 +18,7 @@ const test = (name, fn) => { fn(); n++; console.log('ok', name); };
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 
-test('five vision types in the app order', () => {
+test('five vision types in order', () => {
   assert.deepEqual(CBV.MODES, ['normal', 'deuteranopia', 'protanopia', 'tritanopia', 'achromatopsia']);
   for (const mode of CBV.MODES) assert.ok(CBV.INFO[mode].title && CBV.INFO[mode].stats && CBV.INFO[mode].detail);
 });
@@ -120,6 +120,73 @@ const PINS = {
 };
 test('characterization pins', () => {
   for (const [mode, want] of Object.entries(PINS)) assert.deepEqual(COLORS.map((c) => CBV.apply8(mode, c)), want, mode);
+});
+
+// ---------- the tools round the model ----------
+const rng = (a) => () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const near = (a, b, e, what) => assert.ok(Math.abs(a - b) <= e, `${what || ''} ${a} vs ${b}`);
+
+test('OKLab goes there and back', () => {
+  for (const h of ['#d43a2a', '#1f58d8', '#94d878', '#fafafa', '#13245e']) { const c = CBV.parseHex(h); assert.equal(CBV.toHex(CBV.oklabToSrgb(...CBV.oklab(c))), h); }
+  const w = CBV.oklab([1, 1, 1]); near(w[0], 1, 1e-3); near(w[1], 0, 1e-3); near(w[2], 0, 1e-3);
+  assert.equal(CBV.toHex(CBV.parseHex('#fa0')), '#ffaa00');
+});
+
+test('colour names: every name finds itself, plain colours get plain names', () => {
+  for (const n of CBV.NAMES) assert.equal(CBV.colourName(CBV.oklabToSrgb(...n.lab)), n.name);
+  for (const [h, n] of [['#ff0000', 'red'], ['#ffffff', 'white'], ['#000000', 'black'], ['#ffa500', 'orange'], ['#808080', 'grey'], ['#8b4513', 'brown']]) assert.equal(CBV.colourName(CBV.parseHex(h)), n, h);
+});
+
+test('colours on a confusion line are one colour to that eye', () => {
+  for (const mode of DICHROMATS) for (const h of ['#c08a3e', '#6d849c', '#94d878', '#7e2aa4']) {
+    const c = CBV.parseHex(h), s = CBV.simulate(c, mode), line = CBV.confusionLine(mode, c, 11);
+    // The model has two halves with a crease on the grey axis; colours on one line stay in one half.
+    for (const q of line) assert.ok(CBV.distance(CBV.simulate(q, mode), s) < 0.02, `${mode} ${h} ${CBV.toHex(q)}: ${CBV.distance(CBV.simulate(q, mode), s)}`);
+    assert.ok(CBV.distance(line[0], line[10]) > 0.1, 'the ends look different to a normal eye');
+  }
+});
+
+test('dot plates: hidden from one eye, plain to the normal one, and the other way round', () => {
+  const far = (A, B, mode) => Math.max(...A.map((a, i) => CBV.distance(CBV.simulate(a.map(CBV.linearToSrgb), mode), CBV.simulate(B[i].map(CBV.linearToSrgb), mode))));
+  for (const mode of DICHROMATS) { const p = CBV.plateColours(mode, 0.8, false); assert.ok(far(p.fig, p.bg, mode) < 0.02, `${mode} sees it: ${far(p.fig, p.bg, mode)}`); assert.ok(far(p.fig, p.bg, 'normal') > 0.12, `${mode}: normal eye ${far(p.fig, p.bg, 'normal')}`); }
+  for (const mode of DICHROMATS) { const p = CBV.plateColours(mode, 0.8, true); const S = (l) => l.map((c) => CBV.simulate(c.map(CBV.linearToSrgb), mode)), f = S(p.fig), b = S(p.bg); const between = Math.min(...f.flatMap((x) => b.map((y) => CBV.distance(x, y)))); const within = Math.max(CBV.distance(b[0], b[1]), CBV.distance(f[0], f[1])); assert.ok(between > within, `${mode}: ${between} against ${within}`); }
+});
+
+test('dots do not overlap and stay in the disc', () => {
+  const D = CBV.packDots(rng(4), 300, 3.6, 14); assert.ok(D.length > 400, String(D.length));
+  D.forEach(([x, y, r], i) => { assert.ok(Math.hypot(x, y) + r <= 300.001); for (let j = 0; j < i; j++) assert.ok(Math.hypot(x - D[j][0], y - D[j][1]) >= r + D[j][2]); });
+});
+
+test('a suggested palette has a wider worst pair and is repeatable', () => {
+  const modes = ['normal', ...DICHROMATS];
+  for (const p of ['#d43a2a #e8a81c #4a9a3a #7a4a26 #8a9a2a', '#f4b6b6 #b9dcb0 #f2dcae #b8cdeb #d9bfe6']) { const c = p.split(' ').map(CBV.parseHex), a = CBV.saferPalette(c, modes, rng(5), 2600, 1.2), b = CBV.saferPalette(c, modes, rng(5), 2600, 1.2); assert.deepEqual(a, b); assert.ok(CBV.worstPair(a, modes).d > 1.5 * CBV.worstPair(c, modes).d, `${CBV.worstPair(c, modes).d} -> ${CBV.worstPair(a, modes).d}`); for (const q of a) assert.ok(q.every((v) => v >= 0 && v <= 1)); }
+});
+
+test('shifting colours pulls apart pairs that had fallen together', () => {
+  // Only such pairs: colours the eye could already tell apart may come a little closer.
+  for (const mode of DICHROMATS) for (const h of ['#c08a3e', '#6d849c', '#94d878', '#7e2aa4', '#808080']) { const L = CBV.confusionLine(mode, CBV.parseHex(h), 11), d = (f) => CBV.distance(CBV.simulate(f(L[2]), mode), CBV.simulate(f(L[8]), mode)); assert.ok(d((c) => c) < 0.02); assert.ok(d((c) => CBV.shiftColour(c, mode)) > 0.03, `${mode} ${h}`); }
+  assert.deepEqual(CBV.shiftColour([0.2, 0.5, 0.7], 'normal'), [0.2, 0.5, 0.7]);
+});
+
+test('sorting: 0 for the true order, more for any other', () => {
+  const o = Array.from({ length: 12 }, (_, i) => i); assert.equal(CBV.sortDetour(o), 0);
+  assert.ok(CBV.sortDetour([0, 2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11]) > 0); assert.ok(CBV.sortDetour([0, 6, 1, 7, 2, 8, 3, 9, 4, 10, 5, 11]) > 30);
+});
+
+test('family: the odds add up and the drawn children follow them', () => {
+  for (const m of [0, 1, 2]) for (const f of [0, 1]) { const o = CBV.childOdds(m, f); near(o.son.sees + o.son.blind, 1, 1e-9); near(o.daughter.sees + o.daughter.carrier + o.daughter.blind, 1, 1e-9);
+    const rnd = rng(11), n = { s: 0, sb: 0, d: 0, db: 0, dc: 0 }; for (let i = 0; i < 20000; i++) { const k = CBV.drawChild(m, f, rnd); if (k.girl) { n.d++; n.db += CBV.affected(k); n.dc += k.genes === 1; } else { n.s++; n.sb += CBV.affected(k); } } near(n.sb / n.s, o.son.blind, 0.02); near(n.db / n.d, o.daughter.blind, 0.02); near(n.dc / n.d, o.daughter.carrier, 0.02); }
+  assert.deepEqual(CBV.childOdds(0, 1).son, { sees: 1, blind: 0 }); assert.equal(CBV.childOdds(0, 1).daughter.carrier, 1);
+});
+
+test('cones: three curves of one length with their peaks in the right order', () => {
+  const peak = (k) => 400 + 5 * CBV.CONES[k].indexOf(Math.max(...CBV.CONES[k])); for (const k of ['L', 'M', 'S']) { assert.equal(CBV.CONES[k].length, 61); near(Math.max(...CBV.CONES[k]), 1, 0.005); }
+  assert.ok(peak('S') < peak('M') && peak('M') < peak('L')); assert.deepEqual([peak('S'), peak('M'), peak('L')], [440, 545, 565]);
+});
+
+test('without M cones every light from green to red is alike; without S cones lights have twins', () => {
+  const R = CBV.sameLights(600, 1); assert.ok(R.some(([a, b]) => a <= 550 && b >= 680), JSON.stringify(R));
+  const t = CBV.twinLight(440, 2); assert.ok(t, 'a twin'); const q = (x) => { const c = CBV.coneAnswer(x); return c[0] / c[1]; }; near(q(t) / q(440), 1, 0.02);
 });
 
 console.log(`\n${n} tests passed`);
