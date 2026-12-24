@@ -11,7 +11,7 @@ const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
 vm.runInContext(shared + '\n;globalThis.S={parseBound,pickLimit,OEIS,BFILE,C_KOTESOVEC,PRIME_LIMIT,PRIMES_OFFLINE,TAIL,step,orbit,pred,rootOf,val2,log10Big,lnBig,compute,cBounds,kappa,parityStats,residues,buildTree,isProbablePrime,family,firstDiff,threeAdic,rev3,bernoulliBins};', sandbox);
 const S = sandbox.S, { OEIS } = S;
-const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+const scripts = [...html.matchAll(/<script(?! id="sq-)[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]); // the page's own; the blocks sq-… of the picture have their tests at the end
 const text = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 let checks = 0;
 const ok = (c, m) => { assert.ok(c, m); checks++; };
@@ -508,4 +508,51 @@ console.log(`odd T(n) among the first ${N}: ${REF[N].odd} (${pct(REF[N].odd / N)
   ok(J([null, '', 'abc', '-5', '0', 'NaN', 'Infinity'].map(pick)) === J([null, null, null, null, null, null, null]), '?limit: garbage gives the default');
   ok(S.parseBound('1e6') === 1000000 && S.parseBound('10^6') === 1000000 && S.parseBound('1,000,000') === 1000000 && S.parseBound('2·10^8') === 200000000, 'parseBound');
   ok(J(opts) === J([...html.matchAll(/<select id="limit">(.*?)<\/select>/g)][0][1].match(/<option value="[^"]+"/g).map(o => o.slice(15, -1))), 'the options of the page'); }
+
+// ---------------------------------------------------------------- the picture at the top
+// The page's own words, charts and scripts, byte for byte. Change these sums only together with a deliberate change of the text or the arithmetic.
+{ const { createHash } = await import('node:crypto'), sha = s => createHash('sha256').update(s).digest('hex');
+  const own = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).sort((a, b) => b.length - a.length)[0];
+  eq(sha(own), 'cf69462c8dc9d517e30c140a564f8ce5015d366350f83f62bec941816289724b', 'script of the sections');
+  eq(sha(shared), 'fdf476a77f0b917fae66a130edf41fd86fe6382e0f470fe430503d6af5d817bb', 'shared code');
+  eq(sha(html.slice(html.indexOf('<main>'), html.indexOf('</main>') + 7)), '1647012f2b3bf3e660482a98f6b609687dd3d4aeca3897129a11b6f805adc8cb', 'words, tables and links');
+  eq(sha(html.match(/<style>([\s\S]*?)<\/style>/)[1]), '3aaa4d3eb7f4978b73b9c3dc873b653e8edbfd4e5d0278ccaf1fa3f3f36c3bab', 'style of the plain page'); }
+const block = id => { const m = html.match(new RegExp(`<script id="${id}">([\\s\\S]*?)</script>`)); assert.ok(m, `block ${id}`); return m[1]; };
+for (const id of ['sq-early', 'sq-math', 'sq-core', 'sq-figures', 'sq-panel', 'sq-scene', 'sq-start']) { const code = block(id); new vm.Script(code, { filename: id }); ok(!/https?:\/\/|\bimport\b\s*\(|fetch\(/.test(code), `${id} loads nothing`); }
+ok(!/<script[^>]+src=/.test(html) && html.split('<div id="sq-stage"').length === 2, 'one stage, no outside script');
+{ // the numbers of the picture against buildTree, for both ways to count
+  const box = { console, Math, performance }; box.window = box; vm.createContext(box); vm.runInContext(block('sq-math'), box); const Gr = box.Grove;
+  for (const strict of [false, true]) {
+    const tree = S.buildTree(20, strict), T0 = Gr.steps(20, strict);
+    for (const c of tree.counts) for (const k of ['step', 'added', 'edges', 'none', 'one', 'two', 'counted']) eq(T0[c.step][k], c[k], `${k} after step ${c.step}`);
+    const E = tree.counts[19].edges, kids = new Uint8Array(E + 1), wrong = [];
+    for (let i = 1; i <= E; i++) { const v = tree.nodes[i]; kids[v.parent]++; if (Gr.parent(i) !== v.parent || Gr.level(i) !== v.depth || Gr.stepOf(i, T0) !== v.step) wrong.push(i); }
+    for (let i = 0; i <= E; i++) if (Gr.kids(i, E) !== kids[i]) wrong.push(i); eq(wrong.length, 0, 'parent, level, step and children of every node');
+    const w = Gr.load(E); eq(w[0], tree.counts[19].none + tree.counts[19].one, 'the trunk carries every node with fewer than two children'); }
+  same(Gr.steps(24).slice(1).map(c => c.counted), A.slice(1, 25), 'all 24 steps of the slider are terms of the sequence');
+  same(Gr.path(37), [37, 18, 8, 3, 1, 0], 'the way to the root');
+
+  // what is sent to the graphics card, against the nodes of buildTree
+  vm.runInContext(block('sq-core'), box); vm.runInContext(block('sq-scene'), box); const SQ = box.SQ, sent = [], gl = new Proxy({}, { get: (t, k) => k === 'bufferData' ? (a, d) => { sent.push(d); } : /^[A-Z_0-9]+$/.test(k) ? 0 : () => ({}) });
+  const wood = new SQ.Orchard(); wood.gl = gl; wood.stage = { touch() {} }; wood.bits = Uint8Array.from(T.slice(0, 2001), x => Number(x % 2n)); wood.S.plots = 2000; wood.S.row = 12;
+  const R = renderPage(500), REC = 18, near = (a, b, tol = 1e-5) => Math.abs(a - b) < tol;
+  for (const strict of [false, true]) for (const form of Object.keys(Gr.FORMS)) for (const step of [1, 3, 6, 9, 14, 17]) {
+    wood.S.strict = strict; wood.S.form = form; wood.S.step = step; wood.all(); const tree = S.buildTree(20, strict);
+    for (const t of [wood.hero, ...wood.trees]) { const c = tree.counts[t.step - 1], v = t.v; eq(v.length, REC * (c.edges + 1), 'one branch for every edge, and the trunk'); let bad = 0, leaves = 0;
+      for (let i = 0; i <= c.edges; i++) { const o = i * REC, p = REC * Math.max(0, tree.nodes[i].parent); if (v[o + 16] !== i || v[o + 17] !== tree.nodes[i].step) bad++; if (i) for (let k = 0; k < 3; k++) if (v[o + k] !== v[p + 3 + k]) bad++; if (2 * i + 1 > c.edges) leaves++; }
+      eq(bad, 0, 'every branch starts where its parent ends, and knows its step'); eq(leaves, c.none, 'a leaf on every node without a child'); const a = wood.appleOf(t); eq(a >= 0, c.one === 1); if (a >= 0) { eq(Gr.kids(a, c.edges), 1, 'the apple hangs at the node with one child'); } } }
+  // the espalier and the wheel are the page's two drawings: compare with the dots that drawTree really draws
+  wood.S.strict = false;
+  for (const [form, id, radial] of [['fence', 'tree', false], ['wheel', 'v1', true]]) for (let step = 1; step <= 10; step++) {
+    const dots = [], was = R.els[id].getContext; let fill = ''; R.els[id].getContext = () => new Proxy({}, { get: (t, k) => k === 'arc' ? (x, y) => dots.push([x, y, fill]) : k === 'fillStyle' ? fill : () => {}, set: (t, k, v) => { if (k === 'fillStyle') fill = v; return true; } });
+    R.PAGE.drawTree(id, step, radial); R.els[id].getContext = was; wood.S.form = form; wood.build(wood.hero, step); const g = wood.hero.g, E = wood.hero.E; eq(dots.length, E + 1, 'as many dots as nodes');
+    const x0 = dots[0][0], y0 = dots[0][1], far = dots[E], colours = new Set(); let off = 0;
+    const sx = radial ? Math.hypot(far[0] - x0, far[1] - y0) : (dots[2][0] - dots[1][0]) / (g.pos[6] - g.pos[3]), sy = radial ? sx : (far[1] - y0) / (g.pos[3 * E + 1] - g.pos[1]);
+    ok(sx > 0 && sy > 0, 'not mirrored');
+    for (let i = 0; i <= E; i++) { const X = x0 + g.pos[3 * i] * sx, Y = radial ? y0 + g.pos[3 * i + 2] * sx : y0 + (g.pos[3 * i + 1] - g.pos[1]) * sy; if (!near(X, dots[i][0], 1e-3) || !near(Y, dots[i][1], 1e-3)) off++; colours.add(dots[i][2] + Gr.kids(i, E)); }
+    eq(off, 0, `${form}, step ${step}: every node where the page draws it`); eq(colours.size, new Set([...colours].map(c => c.slice(0, -1))).size, 'leaf, apple and fork are the page\'s green, coral and grey'); }
+  // the field: an apple in tree n exactly when T(n − 1) is even, that is, when the tree of step n has a node with one child
+  { const hung = new Set(); for (let i = 4; i < wood.fieldBalls.length; i += 6) hung.add(wood.fieldBalls[i] - SQ.FIELD); let bad = 0; for (let n = 1; n <= 2000; n++) if (hung.has(n) !== (T[n - 1] % 2n === 0n)) bad++; eq(bad, 0, 'apples of the field'); const t = S.buildTree(20).counts; for (const c of t) eq(hung.has(c.step), c.one === 1); }
+}
+console.log('the picture: text and arithmetic of the page unchanged, every branch, leaf and apple as in the page\'s own trees');
 console.log(`all ${checks} checks passed`);

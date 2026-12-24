@@ -7,6 +7,15 @@ McRae's formula, builds the trees, checks the listed OEIS terms and three b-file
 a stub DOM (about 18 seconds; `--full` also tests primality for every n ≤ 5678, about 30 seconds). The original
 brief is kept below under "The brief".
 
+The picture at the top shows the growing tree as a real tree in an orchard at first light: a branch for every edge, a leaf on
+every node without a child, an apple at the node with one child, gold for the shoots of the last step. In front stand the trees
+of steps 1 to 8 with their leaf counts, in the field one small tree for every n, with an apple wherever T(n−1) is even. Drag to
+look round, click a branch for its node and the way to the root, `G` grows the tree from the seed, `N` adds one step, `F` fills
+the window, `S` opens the settings, `V` switches to the plain page of charts. The page needs WebGL 2 for the picture and opens as
+the plain page without it (`?nogl` and `?look=plain` show that). `test.mjs` also checks that the text and arithmetic of the
+sections are unchanged and that every branch, leaf and apple belongs to the node that the page's own `buildTree` and `drawTree`
+give it.
+
 ## Findings
 
 - **The "leaves" are the nodes with fewer than two children.** The author's drawings count a node with one child
