@@ -5,6 +5,22 @@ with `mod 3`, both with `a(0) = 0`. Sibling of [`oeis-a345366`](../oeis-a345366/
 [`oeis-a340649`](../oeis-a340649/) and [`oeis-a347342`](../oeis-a347342/). Open `index.html`; it sieves the primes
 in the browser (10^7 to 10^9) and recounts everything it shows.
 
+## The picture
+
+The page opens on the walk of its fourth chart, laid out as a path along a snow ridge at dusk. Every term is one
+glowing footprint in the colour of its value, and the value is the direction of the step: for A340867 0 is right,
+1 up, 2 left, 3 down. The ridge adds only that n also runs forward. A walker goes along it and says each term with
+its sum.
+
+- Seen from the front the ridge folds up into the fourth chart. From above only the left and right steps remain
+  (modulo 4 the odd n), from the side only the up and down steps (the even n).
+- Twelve scenes, among them the hidden bit in two colours, the longest stretch with `a(n) = a(n-2)`, the walk among
+  40 walks by lot, and 200,000 terms. Moduli 3, 4, 5, 6, 8 and 12, linked with the selectors of the four charts.
+- Point at a footprint for its term, click for a card. Drag to look round. `P` stops the walker, `F` fills the
+  window, `S` opens the settings, `V` or `?look=plain` shows the plain page. Pictures can be saved as PNG.
+- Footprints, colours, numbers and the walks by lot are computed. Mountains, clouds, light and the walker are
+  scenery. Without WebGL 2 the plain page appears by itself.
+
 ## Findings
 
 Proved:
@@ -43,7 +59,7 @@ Verdict: neither sequence has anything of its own beyond the primes and their ga
 ## Test
 
 ```
-node test.mjs              # primes below 10^8, about ten seconds
+node test.mjs              # primes below 10^8, about a minute
 node test.mjs --limit=2e8  # also 1e7, 1e9
 ```
 
@@ -51,6 +67,10 @@ It loads the page's shared-code block through `vm`, recounts every quoted number
 loops, checks the listed terms of A340867, A339448, A008347, A038698, A080148, A098058, A098059 and A057624,
 simulates the walk models, then runs the whole page against a stub DOM, reads its generated text back and asks
 every tooltip.
+
+For the picture it looks up its footprints in the fourth chart for six moduli (every one up to 3,000 terms, a
+sample of 200,000), and checks the colours, the two strands, the stretches that can be lit up and the snow under
+the path. Checksums hold the page's words, tables, style and scripts.
 
 ## The brief
 

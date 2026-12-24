@@ -1,5 +1,5 @@
 // Recompute every number quoted on the page with code written separately from the page.
-// node test.mjs            the primes below 10^8, the page default (about ten seconds)
+// node test.mjs            the primes below 10^8, the page default (about a minute)
 // node test.mjs --limit=N  another bound: 1e7, 1e8, 2e8 or 1e9
 // The shared-code block is loaded through vm and compared with an independent sieve and recount.
 // Then the whole page runs against a stub DOM, its generated text is read back, and every tooltip is asked.
@@ -12,6 +12,7 @@ const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
 vm.runInContext(shared + '\n;globalThis.S={parseBound,pickLimit,OEIS,MODS,BLOCK,mod,makeSieve,makeCollector,compute,blockVar,singular,gapWeights,stayShare,strandVar4,valueVar4,asymVar,chain3,valueVar3,runCoin,runChain,runGeom,phi};', sandbox);
 const S = sandbox.S, { OEIS, MODS, BLOCK } = S;
+const block = id => { const m = html.match(new RegExp(`<script id="${id}">([\\s\\S]*?)</script>`)); assert.ok(m, `block ${id}`); return m[1]; };
 const strip = s => s.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 const text = strip(html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, ''));
 let checks = 0;
@@ -201,7 +202,7 @@ const desc = html.match(/<meta name="description" content="([^"]*)">/)[1]; ok(de
 
 // ---------- the page itself, against a stub DOM
 {
-  const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+  const scripts = [...html.matchAll(/<script(?! id="sq-)[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]);
   const g2d = new Proxy({}, { get: (t, k) => typeof k === 'string' && ['font', 'fillStyle', 'strokeStyle', 'lineWidth', 'textAlign', 'globalAlpha', 'lineJoin'].includes(k) ? '' : () => {}, set: () => true });
   const sizes = { v1: [560, 560], v2: [560, 560], v3: [560, 560], v4: [560, 560], ret4: [420, 420], ret3: [420, 420], bitm: [1020, 340] };
   const values = { limit: String(LIMIT.toExponential()).replace('+', ''), vM: '4', vN: '3000' }, els = {};
@@ -244,6 +245,38 @@ const desc = html.match(/<meta name="description" content="([^"]*)">/)[1]; ok(de
   // a tooltip says what the term is made of
   els.vM.value = '4'; els.vN.value = '3000'; PAGE.drawViews();
   const tip = strip(PAGE.HOVER.v3(6, 6).html.replace(/<br>/g, ' | ')); ok(tip.includes('prime(n) 2') && tip.includes('a(n) 2') && tip.includes('bit b(n) 1'), tip);
+
+  // ---------- the lit picture: every footprint against the page's own functions
+  const W = vm.createContext({}); vm.runInContext(block('sq-math'), W); const K = W.Walk, P = K.primes(200001), pc = PAGE.C; let marks = 0;
+  for (let n = 1; n <= pc.n && n < pc.p.length && n <= 200000; n++) if (P[n] !== pc.p[n]) assert.fail(`prime(${n})`); checks++;
+  for (const m of [3, 4, 5, 6, 8, 12]) for (const N of [300, 3000, 200000]) {
+    els.vM.value = String(m); els.vN.value = String(N); PAGE.drawViews(); const w = K.walk(P, m, N), range = Math.max(w.x1 - w.x0, w.y1 - w.y0);
+    // the terms, from the unrolled definition: the alternating sum of the primes modulo m
+    let sum = 0; for (let n = 1; n <= N; n++) { sum = P[n] - sum; if (w.a[n] !== ((sum % m) + m) % m) assert.fail(`a(${n}) mod ${m}`); } checks++;
+    // the place of the pen: ask the page's fourth picture at the spot where the footprint must be
+    const sc = Math.min(492 / Math.max(w.x1 - w.x0, 2), 492 / Math.max(w.y1 - w.y0, 2)), at = n => [280 + (w.x[n] - (w.x0 + w.x1) / 2) * sc, 280 - (w.y[n] - (w.y0 + w.y1) / 2) * sc], from = N > 3000 ? 4999 : 1; let worst = 0;
+    for (let n = 0; n <= N; n += from) { const [x, y] = at(n), r = PAGE.HOVER.v4(x, y); if (!r) assert.fail(`no term at footprint ${n}, m = ${m}`); worst = Math.max(worst, Math.hypot(r.x - x, r.y - y) / sc); const k = +strip(r.html.replace(/<br>/g, ' ')).match(/after step\D*([\d,]+)/)[1].replace(/,/g, ''); if (Math.hypot(w.x[k] - w.x[n], w.y[k] - w.y[n]) > 1e-5) assert.fail(`the chart names step ${k} at footprint ${n}, m = ${m}`); marks++; }
+    ok(worst < 1e-5, `footprints modulo ${m}, ${N} terms: farthest ${worst} steps from the chart`);
+    // seen from the front the world of the picture is the same drawing: one scale, only moved
+    for (const [stretch, swing] of [[1, 1], [.3, 2.2]]) { const g = K.world(w, stretch, swing); ok(g.k > 0 && g.k * range <= 4 * swing + 1e-9 && g.f > 0, 'the walk fits'); for (let n = 1; n <= N; n += from) { const a = K.place(w, g, n - 1), b = K.place(w, g, n), [dx, dy] = K.step(w.a[n], m); if (Math.abs((b[0] - a[0]) / g.k - dx) > 1e-6 || Math.abs((b[1] - a[1]) / g.k - dy) > 1e-6 || !(b[2] < a[2])) assert.fail(`step ${n} in the picture, m = ${m}`); }
+      // the crest of the snow goes through the footprints where it is finer than the steps, and stays below the path elsewhere
+      const M = 1800, half = K.LONG / 2 + 3, c = K.crest(w, g, M, half); if (c.fine) for (let n = 1; n < N; n++) { const [x, y, z] = K.place(w, g, n), j = (half - z) / (2 * half) * M - .5, i = Math.floor(j), f = j - i, y1 = c.data[4 * i + 1] * (1 - f) + c.data[4 * i + 5] * f; if (Math.abs(y1 - y) > .35 * g.k) assert.fail(`snow at footprint ${n}: ${y1} against ${y}`); } checks++; }
+  }
+  console.log(`${marks.toLocaleString('en-US')} footprints found in the chart "As a walk"`);
+  // colours: value, hidden bit, class of the prime, repeat of two steps before, strand, order
+  { const N = 20000, w = K.walk(P, 4, N), c = k => K.classes(w, P, k), v = c('value'), b = c('bit'), q = c('prime'), r = c('repeat'), s = c('strand'), o = c('order'), Z = K.SLOT; let flips = 1, bad = 0;
+    for (let n = 1; n <= N; n++) { if (P[n] % 4 === 3) flips++; if (v[n] !== w.a[n] || b[n] - Z.bit !== flips % 2 || q[n] - Z.prime !== P[n] % 4 || r[n] - Z.repeat !== +(n > 2 && (P[n] - P[n - 1]) % 4 === 0) || s[n] - Z.strand !== n % 2 || o[n] < Z.order || o[n] < o[n - 1]) bad++; }
+    eq(bad, 0, 'colours of the steps');
+    // the strands: odd n move sideways only, even n up and down only, and together they are the walk
+    const O = K.walk(P, 4, N, 'odd'), E = K.walk(P, 4, N, 'even'); for (let n = 1; n <= N; n++) if (O.x[n] !== w.x[n] || O.y[n] || E.y[n] !== w.y[n] || E.x[n]) bad++; eq(bad, 0, 'the two strands'); }
+  // the stretches that can be lit up, by brute force
+  for (const [m, N] of [[4, 120], [4, 3000], [4, 200000], [3, 120], [3, 3000]]) { const w = K.walk(P, m, N), find = same => { let best = [1, 1], from = 1; for (let n = 2; n <= N; n++) { if (!same(n)) from = n; if (n - from > best[1] - best[0]) best = [from, n]; } return best; };
+    if (m === 4) same(K.longest(w, P, 'run'), find(n => K.bit(w.a[n]) === K.bit(w.a[n - 1])), `longest run of the bit, ${N}`);
+    const [a, b] = K.longest(w, P, 'repeat'); let good = true; for (let n = a + 2; n <= b; n++) if (w.a[n] !== w.a[n - 2]) good = false; let most = 0, len = 0; for (let n = 3; n <= N; n++) { len = w.a[n] === w.a[n - 2] ? len + 1 : 0; most = Math.max(most, len); } ok(good && b - a - 1 === most, `longest repeat modulo ${m}, ${N}: ${a} to ${b}`); }
+  // walks by lot: same rule, classes kept with the given share; the fair share is 1/φ(m)
+  for (const m of [3, 4, 5, 6, 8, 12]) { eq(K.units(m).length, S.phi(m)); const N = 200000, s = K.keepShare(P, m, N); let c = 0; for (let n = 3; n <= N; n++) if (S.mod(P[n] - P[n - 1], m) === 0) c++; ok(Math.abs(s - c / (N - 2)) < 1e-12 && s > .1 && s < .5, `kept classes modulo ${m}: ${s}`);
+    const g = K.ghost(m, 3000, s, 7, 3000), h = K.ghost(m, 3000, s, 7, 3000); same(g, h, 'a lot is repeatable'); let odd = 0; for (let n = 1; n <= 3000; n++) if (Math.abs(Math.hypot(g[2 * n] - g[2 * n - 2], g[2 * n + 1] - g[2 * n - 1]) - 1) > 1e-3) odd++; eq(odd, 0, 'every step by lot is one unit'); }
+  for (const m of [3, 4]) for (let v = 0; v < m; v++) { const [x, y] = K.step(v, m), d = K.direction(v, m); ok((x > .1) === d.includes('right') && (x < -.1) === d.includes('left') && (y > .1) === d.includes('up') && (y < -.1) === d.includes('down'), d); }
 }
 // ---------- ?limit= accepts 1e6, 1000000, 1,000,000 and 10^6 and takes the nearest offered option
 { const opts = ["1e7", "1e8", "2e8", "1e9"], pick = q => S.pickLimit(q, opts), J = JSON.stringify;
@@ -251,4 +284,14 @@ const desc = html.match(/<meta name="description" content="([^"]*)">/)[1]; ok(de
   ok(J([null, '', 'abc', '-5', '0', 'NaN', 'Infinity'].map(pick)) === J([null, null, null, null, null, null, null]), '?limit: garbage gives the default');
   ok(S.parseBound('1e6') === 1000000 && S.parseBound('10^6') === 1000000 && S.parseBound('1,000,000') === 1000000 && S.parseBound('2·10^8') === 200000000, 'parseBound');
   ok(J(opts) === J([...html.matchAll(/<select id="limit">(.*?)<\/select>/g)][0][1].match(/<option value="[^"]+"/g).map(o => o.slice(15, -1))), 'the options of the page'); }
+// ---------- the page's own words, charts and scripts, byte for byte. Change these sums only together with a deliberate change of the text or the arithmetic.
+{ const { createHash } = await import('node:crypto'), sha = s => createHash('sha256').update(s).digest('hex');
+  eq(sha(shared), 'f362c2d3061fc32a572765a7d9264b4841c39c90156f0fc2f656c9dd21a1a93a', 'arithmetic of the sections');
+  eq(sha(html.match(/<script>([\s\S]*?)<\/script>/g).map(s => s.slice(8, -9)).sort((a, b) => b.length - a.length)[0]), 'fea2d9bf7c0a03a71099381db58951c0df1f02ecd320179f6c6063461f81370c', 'script of the sections');
+  eq(sha(html.slice(html.indexOf('<main>'), html.indexOf('</main>') + 7)), '630ec325dd6664eb42f26d65341de251122b83a645aff8dada6c93a38d0a09e2', 'words, tables and links of the sections');
+  eq(sha(html.match(/<style>([\s\S]*?)<\/style>/)[1]), 'b347c54b0fab5a4e984474764d7e802b3d791362073235d00dca95055004c536', 'style of the plain page'); }
+// ---------- the blocks of the picture: each parses and loads nothing from elsewhere
+for (const id of ['sq-early', 'sq-math', 'sq-core', 'sq-figures', 'sq-panel', 'sq-scene', 'sq-start']) { const code = block(id); new vm.Script(code, { filename: id }); ok(!/https?:\/\/|\bimport\b\s*\(|fetch\(/.test(code), id); }
+ok(!/<script[^>]+src=/.test(html), 'no outside script'); eq((html.match(/<div id="sq-stage"/g) || []).length, 1);
+ok(html.match(/<meta name="description" content="([^"]*)"/)[1].length <= 160, 'length of the description');
 console.log(`all ${checks} checks passed`);
