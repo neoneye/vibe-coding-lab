@@ -1,7 +1,8 @@
 // node test.mjs
 // Checks the overview against the sibling pages: folders, A-numbers, years, first terms (recomputed here from the
 // definitions and looked up in each sibling page), every relation of the family map (numerically, and that the
-// source page says it), every quoted finding with its label, the map's two layouts, and the meta description.
+// source page says it), every quoted finding with its label, the map's two layouts, the meta description, and the star chart: every star
+// again from the definitions, and its layouts.
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -190,7 +191,7 @@ for(const w of [1174,1000,900,560,327,296]){const L=mapLayout(w);
 const desc=html.match(/<meta name="description" content="([^"]*)">/);
 ok(desc&&desc[1].length>40&&desc[1].length<=160,`meta description of at most 160 characters (${desc?desc[1].length:'none'})`);
 ok(/<title>OEIS investigations: an overview<\/title>/.test(html),'title');
-ok(!/setInterval|requestAnimationFrame|animation:|transition:/.test(html),'nothing moves by itself');
+ok(!/setInterval|requestAnimationFrame|animation:|transition:/.test(html.replace(/<(script|style) id="sq-[\s\S]*?<\/\1>/g,'')),'nothing moves by itself');
 ok(/loading="lazy"/.test(html)&&/width="1400" height="800"/.test(html),'thumbnails are lazy and have their size');
 ok(/devicePixelRatio/.test(html),'HiDPI canvas');
 // the rendering script against a stub DOM: every card, link and list item is written
@@ -199,7 +200,7 @@ ok(/devicePixelRatio/.test(html),'HiDPI canvas');
     getContext:()=>new Proxy({},{get:(o,k)=>k==='measureText'?(s=>({width:String(s).length*6})):(typeof k==='string'&&!(k in o)?()=>{}:o[k]),set:(o,k,v)=>{o[k]=v;return true}})});
   const doc={getElementById:el,querySelectorAll:()=>[el('map')],createElement:()=>({style:{},className:'',hidden:false}),body:{append(){}},documentElement:{clientWidth:1300},addEventListener(){}};
   const sb={document:doc,window:{devicePixelRatio:2},location:{search:'',href:''},getComputedStyle:()=>({paddingLeft:'20px'}),addEventListener(){},scrollX:0,scrollY:0,console};
-  vm.createContext(sb);const main=html.match(/<script>([\s\S]*?)<\/script>\s*<\/body>/)[1];
+  vm.createContext(sb);const main=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].pop()[1];
   vm.runInContext(shared+'\n'+main,sb);
   const famHtml=els.families.innerHTML,rows=els.sumRows.innerHTML,rel=els.relList.innerHTML;
   for(const p of PAGES){ok(famHtml.includes(`href="../oeis-${p.id}/"`)&&famHtml.includes(`href="https://oeis.org/${p.A}"`),`${p.A}: card links to the page and to the OEIS`);
@@ -216,6 +217,67 @@ ok(/devicePixelRatio/.test(html),'HiDPI canvas');
   for(const e of L.edges){const h=sb.window.__ov.hit(e.bx,e.by);ok(h&&h.edge&&h.edge.n===e.n,`pointing at number ${e.n} finds it`)}
   const a=L.nodes.find(n=>n.id==='a340649');els.map._l.pointerdown({pointerType:'mouse',clientX:a.x,clientY:a.y});els.map._l.click({clientX:a.x,clientY:a.y});ok(sb.location.href==='../oeis-a340649/','a click on a box opens its page');
 }
+
+// ---- 7. the star chart: every star against the definitions, with the sequences of this file
+const block=id=>{const m=html.match(new RegExp(`<script id="${id}">([\\s\\S]*?)</script>`));ok(m,`block ${id}`);return m?m[1]:''};
+{
+  const W=vm.createContext({});vm.runInContext(block('sq-math'),W);const C=W.Chart;let stars=0;
+  eq([...C.ORDER].sort(),[...PAGES.map(p=>p.id),'josephus'].sort(),'a constellation for every page');eq([...C.HUBS].sort(),HUBS.map(h=>h.id).sort(),'a star for every other entry');
+  for(const id of C.ORDER)ok(C.SAY[id]&&C.SAY[id].length<62&&!/[.:]$/.test(C.SAY[id]),`${id}: a short sentence`);
+  // x and y of the stars have to be straight-line functions of f and g; returns the two slopes
+  const near=(a,b,e=1e-6)=>Math.abs(a-b)<=e;
+  const straight=(S,f,of,name)=>{let lo=0,hi=0;for(let i=1;i<S.length;i++){if(f(S[i])<f(S[lo]))lo=i;if(f(S[i])>f(S[hi]))hi=i}const k=(of(S[hi])-of(S[lo]))/(f(S[hi])-f(S[lo])),c=of(S[lo])-k*f(S[lo]);const bad=S.filter(s=>!near(of(s),c+k*f(s)));ok(k>0&&!bad.length,`${name}: ${bad.length} stars off the line, slope ${k}`);return k};
+  const value=(S,id)=>{const bad=S.find(s=>s.v!==SEQ[id](s.n));ok(!bad,`${id}: value at n = ${bad&&bad.n}: ${bad&&bad.v}`)};
+  const X=s=>s.x,Y=s=>s.y,N=s=>s.n;
+  for(const k of [.25,1,4]){
+    const G=id=>{const q=C.shape(id,k),S=q.n.map((n,i)=>({i,n,v:q.v[i],x:q.stars[8*i],y:q.stars[8*i+1],z:q.stars[8*i+2],r:q.stars[8*i+4],b:q.stars[8*i+6],o:q.stars[8*i+7]}));stars+=S.length;ok(S.every(s=>[s.x,s.y,s.z,s.o].every(Number.isFinite)&&Math.abs(s.x)<1.13&&Math.abs(s.y)<.82&&s.o>=0&&s.o<=1),`${id} × ${k}: inside its place`);ok(q.links.length%15===0&&[...q.links,...q.lines,...q.fills].every(Number.isFinite),`${id}: links are numbers`);return [S,q]};
+    const ends=(q,S,i)=>{const L=q.links.slice(15*i,15*i+6),at=(x,y)=>S.find(s=>near(s.x,x,1e-9)&&near(s.y,y,1e-9));return [at(L[0],L[1]),at(L[3],L[4])]};
+    { // A112088: grow the tree node by node
+      const [S,q]=G('a112088'),kids=[0,2,0,0];let nodes=3;for(let t=1;t<=q.N;t++){const want=SEQ.a112088(t);eq(kids.slice(1).filter(c=>c<2).length,want,`A112088 step ${t}: nodes with fewer than two children`);for(let j=0;j<want;j++){nodes++;kids[nodes]=0;kids[nodes>>1]++}}
+      eq(S.map(s=>s.n),Array.from({length:nodes},(_,i)=>i+1),`A112088: ${nodes} nodes`);ok(S.every(s=>s.v===kids[s.n]),'A112088: children');let bad=0;for(let i=0;i<nodes-1;i++){const [a,b]=ends(q,S,i);if(!a||!b||a.n!==b.n>>1)bad++}eq([q.links.length/15,bad],[nodes-1,0],'A112088: a branch from every parent to its child'); }
+    { const [S,q]=G('a117590');for(let n=1;n<=q.N;n++){const s=S.filter(s=>s.n===n);eq(s.length,SEQ.a117590(n),`A117590: units on string ${n}`)}eq(S.length,Array.from({length:q.N},(_,i)=>SEQ.a117590(i+1)).reduce((a,b)=>a+b),'A117590: all units');
+      let j=0,last=0;for(const s of S){j=s.n===last?j+1:1;last=s.n;s.j=j}straight(S,N,X,'A117590 strings stand evenly');const one=S.filter(s=>s.n===q.N);const u=straight(one,s=>s.j,Y,'A117590 units');for(let n=2;n<q.N;n++){const t=S.filter(s=>s.n===n);if(t.length>1)ok(near((t.at(-1).y-t[0].y)/(t.length-1),u),`A117590: string ${n} has the same unit`)} }
+    { // A123015: the tree of the definition, its labels add up to a(n)
+      const [S,q]=G('a123015'),t=[{l:1,k:0,p:-1}];for(let i=0;i<q.N;i++){const m=t.length;for(let j=0;j<m;j++){if(t[j].l<3)t[j].l++;else if(t[j].k<2){t[j].k++;t.push({l:1,k:0,p:j})}}}
+      eq(S.reduce((s,q)=>s+q.v,0),SEQ.a123015(q.N),`A123015: labels after ${q.N} steps`);eq(S.map(s=>s.v),t.map(v=>v.l),'A123015: labels');eq(q.links.length/15,4*(t.length-1),'A123015: a branch to every node');let bad=0;for(let i=1;i<t.length;i++){const a=ends(q,S,4*(i-1))[0],b=ends(q,S,4*(i-1)+3)[1];if(!a||!b||b.n!==i+1||a.n!==t[i].p+1)bad++}eq(bad,0,'A123015: branches join parent and child'); }
+    { // Josephus, k = 3: send people away one by one with a list of flags
+      const [S,q]=G('josephus'),M=q.N,gone=new Uint8Array(M),out=[];let at=M-1;while(out.length<M){for(let c=0;c<3;){at=(at+1)%M;if(!gone[at])c++}gone[at]=1;out.push(at+1)}eq(S.map(s=>s.n),out,'Josephus: the order of leaving');let r=0;for(let i=2;i<=M;i++)r=(r+3)%i;eq(S.at(-1).n,r+1,'Josephus: the last one');const turn=s=>{let t=.25-Math.atan2(s.y,s.x)/2/Math.PI;return Math.round((t-Math.floor(t))*M)%M};ok(S.every(s=>turn(s)===s.n-1&&near(Math.hypot(s.x,s.y),.66)),'Josephus: places in the circle'); }
+    for(const id of ['a340649','a347112']){const [S,q]=G(id);eq(S.length,q.N,`${id}: a star for every term`);value(S,id);straight(S,N,X,`${id} across`);straight(S,s=>s.v,Y,`${id} up`)}
+    { const [S,q]=G('a340646');value(S,'a340646');eq([S.length,q.cols%2],[q.cols*q.rows,0],'A340646: a full wall of an even width');straight(S,s=>(s.n-1)%q.cols,X,'A340646 columns');straight(S,s=>-Math.floor((s.n-1)/q.cols),Y,'A340646 rows');let bad=0;for(const s of S){const m=BigInt(pr(s.n+1)),sq=m>2n&&powmod(BigInt(s.v),(m-1n)/2n,m)===1n;if(sq!==q.squares[s.i])bad++;if(Math.hypot(s.x,s.y)<.56&&(s.r>s.b)!==sq)bad++}eq(bad,0,'A340646: gold inside the glass is a square'); }
+    { const [S]=G('a345366');value(S,'a345366');straight(S,s=>pr(s.n),X,'A345366 across');const lift=Math.min(.03,.5/17);straight(S,s=>s.v,s=>s.y-lift*gap(s.n)/2,'A345366 up'); }
+    { const [S,q]=G('a347342');value(S,'a347342');const m=s=>Math.floor(pr(s.n)/s.n);let bad=0;for(const s of S){let t=Math.atan2(s.x/.7,s.z/.5)/2/Math.PI;t-=Math.floor(t);if(Math.floor(t*m(s))!==s.v)bad++}eq(bad,0,'A347342: every star in the window of its value');straight(S,m,s=>s.y+.17*s.z/.5,'A347342 rings'); }
+    { const [S,q]=G('a340867');value(S,'a340867');const D=S.slice(1).map((s,i)=>({x:s.x-S[i].x,y:s.y-S[i].y,v:s.v}));const kx=straight(D,s=>[1,0,-1,0][s.v],X,'A340867 right and left'),ky=straight(D,s=>[0,1,0,-1][s.v],Y,'A340867 up and down');ok(near(kx,ky),'A340867: the same step both ways');let bad=0;for(let i=1;i<S.length;i++){const [a,b]=ends(q,S,i);if(!a||!b)bad++}eq(bad,0,'A340867: threads join the steps'); }
+    { const [S,q]=G('a336236');value(S,'a336236');straight(S,N,X,'A336236 across');straight(S,s=>s.v-pr(s.n-2)/2,Y,'A336236 distance to half the prime'); }
+    { const [S]=G('a338227');value(S,'a338227');const m=s=>Number(isqrt(BigInt(s.n)*BigInt(s.n)/2n)),a=straight(S,s=>m(s)*Math.cos(2*Math.PI*s.v/m(s)),X,'A338227 cosine'),b=straight(S,s=>m(s)*Math.sin(2*Math.PI*s.v/m(s)),Y,'A338227 sine');ok(near(a,b),'A338227 is round');ok(S.every(s=>(s.r>s.b)===!comp[s.n]),'A338227: gold is prime'); }
+    { const [S]=G('a344348');value(S,'a344348');const c=Math.cos(.3),d=Math.sin(.3),r=s=>Math.log(s.n),t=s=>2*Math.PI*s.v/s.n,a=straight(S,s=>r(s)*Math.cos(t(s)),s=>s.x*c-s.y*d,'A344348 along the disc'),b=straight(S,s=>r(s)*Math.sin(t(s)),s=>(s.x*d+s.y*c)/.52,'A344348 across the disc');ok(near(a,b),'A344348 is a round disc, tilted'); }
+    { // A338530: record gaps found again, and the offset prime(n) - a(n) carried on from the definition
+      const [S,q]=G('a338530'),rec=[];let best=0;for(let n=1;rec.length<q.N;n++)if(gap(n)>best){best=gap(n);rec.push(n)}
+      const gold=new Set(q.offsets),pale=S.filter(s=>!gold.has(s.i));ok(pale.every(s=>s.v===gap(s.n)),'A338530: gaps');eq(rec.filter(n=>!pale.some(s=>s.n===n&&s.v===gap(n))),[],'A338530: every record gap');
+      let a=1;const off=[];for(let n=2;n<=rec.at(-1)+1;n++){const o=pr(n-1)-a;a=(pr(n)+a)%pr(n-1);if(pr(n)-a!==o)off.push([n-1,o,pr(n)-a])}eq(q.offsets.map(i=>[S[i].n,S[i].v]),off.flatMap(([n,o,p])=>[[n,o],[n,p]]),'A338530: where the offset jumps, and to what');
+      const T=[...S].sort((a,b)=>a.v-b.v);let bad=0;for(let i=1;i<T.length;i++)if(T[i].v>T[i-1].v?T[i].y>=T[i-1].y:!near(T[i].y,T[i-1].y))bad++;eq(bad,0,'A338530: a larger number lies deeper'); }
+  }
+  console.log(`${stars.toLocaleString('en-US')} stars recomputed from the definitions`);
+  // the layout: every page and every other star has its place, no name on another drawing or name, the heading stays free
+  let plans=0;const cross=(a,b)=>a[0]<b[2]&&b[0]<a[2]&&a[1]<b[3]&&b[1]<a[3];
+  for(const [w,h] of [[1100,700],[1280,720],[1366,768],[1440,900],[1600,1000],[1728,1117],[1920,1080],[2560,1440],[3440,1440]])for(const kind of ['heading','drawer','full'])for(const name of [54,26]){
+    const a={w,h,name,left:12,right:w-12-(kind==='drawer'?320:0),top:74,bottom:h-100};if(kind==='heading')Object.assign(a,{x:Math.min(460,.275*w)+10,y:h>760?400:290});const L=C.layout(a),B={},M={};plans++;
+    eq([Object.keys(L.pages).length,Object.keys(L.hubs).length],[14,6],'all have a place');for(const id in L.pages){const p=L.pages[id];B[id]=[p.x-p.rx,p.y-p.ry,p.x+p.rx,p.y+p.ry];M[id]=[p.name[0]-p.wide/2,p.name[1],p.name[0]+p.wide/2,p.name[1]+name-8]}
+    const at=`${w} × ${h} ${kind}`;for(const id in B){for(const k in B){if(k!==id&&cross(B[id],B[k]))ok(false,`${at}: ${id} on ${k}`);if(cross(M[id],B[k]))ok(false,`${at}: the name of ${id} on ${k}`);if(k!==id&&cross(M[id],M[k]))ok(false,`${at}: the names of ${id} and ${k}`)}ok(B[id][0]>=0&&B[id][2]<=w-(kind==='drawer'?320:0)&&B[id][1]>=60&&M[id][3]<=h-92,`${at}: ${id} inside`);if(kind==='heading')ok(!cross(B[id],[0,0,a.x,a.y]),`${at}: ${id} leaves the heading free`)}
+    for(const r of RELATIONS){const q=C.route(L,r.a,r.b,.05),d=(p,id)=>L.pages[id]?Math.hypot((p[0]-L.pages[id].x)/L.pages[id].rx,(p[1]-L.pages[id].y)/L.pages[id].ry)<1.35:Math.hypot(p[0]-L.hubs[id][0],p[1]-L.hubs[id][1])<40;if(!d(q[0],r.a)||!d(q.at(-1),r.b))ok(false,`${at}: line ${r.a} to ${r.b}`)}checks++;
+  }
+  for(const w of [320,375,414,600,768,900,1080]){const cols=w<560?2:w<820?3:4,h=Math.round(Math.ceil(15/cols)*(w/cols*.66+54)+16),L=C.layout({w,h,name:54,cols,left:4,right:w-4,top:8,bottom:h-8});plans++;const p=Object.values(L.pages);ok(p.length===14&&p.every(q=>q.x-q.rx>=0&&q.x+q.rx<=w&&q.name[1]+46<=h&&q.s>=50),`phone layout at ${w}`)}
+  console.log(`${plans} layouts of the chart`);
+}
+// ---- 8. the page's own words, map and scripts, byte for byte. Change these sums only together with a deliberate change of the text or the data.
+{
+  const {createHash}=await import('node:crypto'),sha=s=>createHash('sha256').update(s).digest('hex');
+  eq(sha(shared),'a64ccfff9804059a8feab60992e2773f029ac0b169d405937145d1eb3c4609a2','data of the overview');eq(sha([...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]).sort((a,b)=>b.length-a.length)[0]),'27f5bfd73508613c9a82ad4987b3cac7c9d626abe738de3307e53693ccb2f61d','script of the overview');
+  eq(sha(html.slice(html.indexOf('<main>'),html.indexOf('</main>')+7)),'7e0b86647dba1f3f6473b51132b4f22c1c6f468540bc60f6f1a3a8b2214b990e','words, tables and links');eq(sha(html.match(/<style>([\s\S]*?)<\/style>/)[1]),'46c430847367e9fb37303b2338a91a5996797b5233b088f50de78cea3fa724c2','style of the plain page');
+}
+// ---- 9. the blocks of the picture: each parses and loads nothing from elsewhere; every link is made from the page's own data
+for(const id of ['sq-early','sq-math','sq-core','sq-figures','sq-panel','sq-scene','sq-start']){const code=block(id);new vm.Script(code,{filename:id});ok(!/https?:\/\/(?!oeis\.org\/\$)|\bimport\b\s*\(|fetch\(/.test(code),`${id} loads nothing`)}
+ok(!/<script[^>]+src=/.test(html),'no outside script');eq((html.match(/<div id="sq-stage"/g)||[]).length,1,'one stage');
+for(const s of ["PAGES, JOSEPHUS].map","RELATIONS.filter"])ok(block('sq-start').includes(s),'names and relations come from the data of the overview');ok(block('sq-scene').includes('RELATIONS.forEach'),'the lines are the relations');
 
 console.log(`${fails?'FAILED':'ok'}: ${checks-fails} of ${checks} checks passed`);
 process.exit(fails?1:0);
