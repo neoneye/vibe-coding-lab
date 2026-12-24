@@ -10,11 +10,15 @@ const sci=x=>{const a=Math.abs(x);return a===0?'0':a<1e-4||a>=1e6?x.toExponentia
 function setupCanvas(cv){
   const dpr=window.devicePixelRatio||1;
   const w=cv.clientWidth||cv.parentElement.clientWidth||900;
-  const h=cv.getAttribute('height')?parseInt(cv.getAttribute('height')):300;
+  // setting cv.height rewrites the attribute, so the first value is kept
+  const h=cv._h=cv._h||(cv.getAttribute('height')?parseInt(cv.getAttribute('height')):300);
   cv.width=w*dpr; cv.height=h*dpr; cv.style.height=h+'px';
   const ctx=cv.getContext('2d'); ctx.scale(dpr,dpr);
   return {ctx,w,h};
 }
+
+// ---------- hands a finished drawing's numbers to the lit figures ----------
+function lit(id,data,redraw){ if(window.RSFIG) window.RSFIG.show(id,data,redraw); }
 
 // ---------- async chunk runner ----------
 function runChunks(thunks,onDone,barId){
@@ -74,7 +78,6 @@ function argCountBox(sigmaLo,sigmaHi,tLo,tHi,mesh){
 ===================================================================== */
 (function(){
   const cv=$('ladderCanvas'); if(!cv) return;
-  const S=setupCanvas(cv);
   const data=[
     {label:'Hardy 1914 — infinitely many', frac:-1},
     {label:'Selberg 1942 — positive proportion', frac:null},
@@ -85,7 +88,9 @@ function argCountBox(sigmaLo,sigmaHi,tLo,tHi,mesh){
     {label:'Alpöge–Furman 2026 — 2/3 (simple, unconditional)', frac:2/3, hot:true},
     {label:'Alpöge–Furman 2026 — Montgomery–Taylor window', frac:0.672503, hot:true},
   ];
-  const x0=340, x1=S.w-90, yTop=22, dy=34;
+  function plain(){
+  const S=setupCanvas(cv);
+  const x0=400, x1=S.w-90, yTop=22, dy=34;
   const ctx=S.ctx;
   ctx.font='13px '+getComputedStyle(document.body).getPropertyValue('--mono');
   for(const g of [0,0.25,0.5,0.75,1.0]){
@@ -110,6 +115,8 @@ function argCountBox(sigmaLo,sigmaHi,tLo,tHi,mesh){
       ctx.fillText((100*dd.frac).toFixed(2)+'%',x0+(x1-x0)*dd.frac+8,y+13);
     }
   });
+  }
+  plain(); lit('ladderCanvas',{rows:data},plain);
 })();
 
 /* =====================================================================
@@ -173,7 +180,7 @@ function argCountBox(sigmaLo,sigmaHi,tLo,tHi,mesh){
 ===================================================================== */
 (function(){
   const cv=$('zplot'); if(!cv) return;
-  let t0=0,t1=60;
+  let t0=0,t1=60,found=null;
   function plot(){
     const S=setupCanvas(cv); const ctx=S.ctx;
     const lo=t0,hi=t1;
@@ -192,10 +199,11 @@ function argCountBox(sigmaLo,sigmaHi,tLo,tHi,mesh){
       ctx.strokeStyle='#1a1f2c';ctx.beginPath();ctx.moveTo(48,Y(v));ctx.lineTo(S.w-10,Y(v));ctx.stroke(); }
     for(let k=0;k<=6;k++){ const t=lo+(hi-lo)*k/6;
       ctx.fillText(fmt(t,hi-lo>60?0:2),X(t)-10,S.h-6); }
+    const gram=[];
     if($('zpGram').checked){
       const n0=Math.ceil(RH.theta(lo)/Math.PI), nn=Math.floor(RH.theta(hi)/Math.PI);
       if(nn-n0<800){ for(let g=n0;g<=nn;g++){ const p=RH.gramPoint(g);
-          if(p<lo||p>hi)continue; const x=X(p);
+          if(p<lo||p>hi)continue; const x=X(p); gram.push({n:String(g),t:p});
           ctx.strokeStyle='rgba(224,180,88,.35)';ctx.beginPath();ctx.moveTo(x,10);ctx.lineTo(x,S.h-22);ctx.stroke();
           ctx.fillStyle='rgba(224,180,88,.55)';ctx.fillText(String(g),x+2,18); } }
     }
@@ -206,6 +214,8 @@ function argCountBox(sigmaLo,sigmaHi,tLo,tHi,mesh){
     if(mn<0&&mx>0){ctx.strokeStyle='rgba(224,95,95,.6)';ctx.setLineDash([2,4]);
       ctx.beginPath();ctx.moveTo(48,Y(0));ctx.lineTo(S.w-10,Y(0));ctx.stroke();ctx.setLineDash([]);}
     ctx.lineWidth=1;
+    lit('zplot',{lo,hi,mn,mx,vals,gram,zeros:found&&found.lo===lo&&found.hi===hi?found.zeros:null,
+      move:d=>{ $('zpT0').value=+(t0+d).toFixed(3); $('zpT1').value=+(t1+d).toFixed(3); syncRange(); doFind(); }},plot);
   }
   function refreshStats(zeros){
     const st=$('zpStats'); st.innerHTML='';
@@ -225,6 +235,7 @@ function argCountBox(sigmaLo,sigmaHi,tLo,tHi,mesh){
   function doFind(){
     const btn=$('zpFind');btn.disabled=true;
     const zeros=RH.findZeros(t0,t1,0.15);
+    found={lo:t0,hi:t1,zeros};
     refreshStats(zeros);
     const tbl=$('zpTable'),wrap=$('zpTableWrap');
     let rows='<tr><th>#</th><th>t (computed)</th><th>|Z′| at zero</th></tr>';
@@ -244,9 +255,11 @@ function argCountBox(sigmaLo,sigmaHi,tLo,tHi,mesh){
     if(t1>5000){t1=5000;$('zpT1').value=t1;}
     refreshStats(null);plot();
   }
+  // the two boxes hold the window, so they are what a zoom has to change
+  function zoomTo(k){ const m=(t0+t1)/2,w=(t1-t0); $('zpT0').value=+(m-w*k).toFixed(4); $('zpT1').value=+(m+w*k).toFixed(4); syncRange(); }
   $('zpFind').onclick=doFind;
-  $('zpZoomIn').onclick=()=>{const m=(t0+t1)/2;t0=m-(t1-t0)/4;t1=m+(t1-t0)/2;syncRange();};
-  $('zpZoomOut').onclick=()=>{const m=(t0+t1)/2,w=(t1-t0);t0=m-w;t1=m+w;syncRange();};
+  $('zpZoomIn').onclick=()=>{zoomTo(1/4);};
+  $('zpZoomOut').onclick=()=>{zoomTo(1);};
   $('zpT0').onchange=syncRange;$('zpT1').onchange=syncRange;
   $('zpGram').onchange=plot;
   window.addEventListener('resize',()=>plot());
@@ -353,6 +366,7 @@ function argCountBox(sigmaLo,sigmaHi,tLo,tHi,mesh){
       const surmise=x=>32*x*x/(Math.PI*Math.PI)*Math.exp(-4*x*x/Math.PI);
       const poisson=x=>Math.exp(-x);
       const ymax=1.15;
+      const plain=()=>{
       const S=setupCanvas($('pcHist'));const ctx=S.ctx;
       const Y=x=>S.h-24-x/ymax*(S.h-44), X=x=>24+x/hi*(S.w-40);
       ctx.strokeStyle='#262c3a';ctx.beginPath();ctx.moveTo(24,S.h-24);ctx.lineTo(S.w-16,S.h-24);ctx.stroke();
@@ -366,6 +380,8 @@ function argCountBox(sigmaLo,sigmaHi,tLo,tHi,mesh){
       bins.forEach((c,i)=>{ const dens=c/(total*bw);
         ctx.fillStyle='rgba(94,196,182,.55)';
         ctx.fillRect(X(lo+i*bw)+1,Y(dens),(S.w-40)/nb-2,Y(0)-Y(dens)); });
+      };
+      plain(); lit('pcHist',{bins,total,surmise,poisson},plain);
       const mean=sp.reduce((a,b)=>a+b,0)/sp.length;
       const min=Math.min.apply(null,sp);
       const below=sp.filter(d=>d<0.2).length;
@@ -437,7 +453,8 @@ function argCountBox(sigmaLo,sigmaHi,tLo,tHi,mesh){
   };
   // ---- F·ii: the bound on the live zeros, T-ladder plus what-if
   let live=null;
-  function drawPlot(ladder){
+  function drawPlot(ladder){ plainPlot(ladder); lit('lfPlot',{ladder,lines:[2-cMT,(3-cMT)/2]},()=>plainPlot(ladder)); }
+  function plainPlot(ladder){
     const S=setupCanvas($('lfPlot')); const ctx=S.ctx;
     const Tmax=600, ylo=0.6, yhi=1.0;
     const X=t=>40+t/Tmax*(S.w-56), Y=v=>S.h-26-(v-ylo)/(yhi-ylo)*(S.h-44);
@@ -610,7 +627,8 @@ function argCountBox(sigmaLo,sigmaHi,tLo,tHi,mesh){
     }
     return Q;
   }
-  function draw(ev){
+  function draw(ev){ plainDraw(ev); lit('gSpec',{ev},()=>plainDraw(ev)); }
+  function plainDraw(ev){
     const S=setupCanvas(cv);const ctx=S.ctx;
     const d=ev.length;
     const mx=Math.max.apply(null,ev.map(Math.abs).concat([1e-12]));
@@ -728,6 +746,7 @@ function argCountBox(sigmaLo,sigmaHi,tLo,tHi,mesh){
         const wSamples=[];for(let i=0;i<=100;i++)wSamples.push(i/100);
         const st=RH.mixtureStats(frame,wSamples);
         // draw both curves
+        const plain=()=>{
         const S=setupCanvas(cv);const ctx=S.ctx;
         const allV=st.fVals.concat(st.gVals,[st.X,st.Y]);
         let yLo=Math.min.apply(null,allV)*0.97, yHi=Math.max.apply(null,allV)*1.03;
@@ -742,6 +761,8 @@ function argCountBox(sigmaLo,sigmaHi,tLo,tHi,mesh){
         [[st.Y,'MT parent '+st.Y.toFixed(4),'#8ab8e8'],[st.X,'ind-sm parent '+st.X.toFixed(4),'#9a97a3']].forEach(([yv,lab,col])=>{
           ctx.fillStyle=col;ctx.fillText(lab,S.w-190,Ymap(yv)-4);
         });
+        };
+        plain(); lit('mixCanvas',{ws:wSamples,f:st.fVals,g:st.gVals,X:st.X,Y:st.Y},plain);
         const stEl=$('mixStats'); stEl.innerHTML='';
         const ad=(k,v,col)=>{const dd=document.createElement('div');dd.className='stat';
           dd.innerHTML='<span class="k">'+k+'</span><span class="v"'+(col?' style="color:'+col+'"':'')+'>'+v+'</span>';stEl.appendChild(dd);};
