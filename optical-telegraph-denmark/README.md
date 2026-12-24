@@ -1,8 +1,8 @@
 # The Danish optical telegraph
 
-A standalone page about Denmark's optical telegraph, 1801–1862. It shows a 3D
-map of the stations, and you can send a message along the line and watch it
-relay from mast to mast.
+A standalone page about Denmark's optical telegraph, 1801–1862. It shows the
+country as a relief with the stations on their hills, and you can send a message
+along the line and watch it relay from mast to mast.
 
 ## Using the page
 
@@ -30,6 +30,28 @@ relay from mast to mast.
    - rope-men hauling the flaps.
 
    "Look at the mast" shows the sign as the neighbouring stations saw it.
+6. **Look through the telescope.** The round glass shows the neighbour's mast at
+   its true size, with the contrast that the air leaves at that distance. Scroll
+   to change the power, drag to move the glass.
+
+The panel has four tabs:
+
+- **Message:** the ten examples, the codebook, spelling, numbers.
+- **Weather:** how far one can see, wind, clouds, the light and the season. The
+  weather itself is chosen in the bar at the bottom: clear, haze, fog, fog on the
+  Belt, rain, snow, or a rain front that crosses the country and stops one hop
+  after another.
+- **Picture:** living country, engraved map, bronze or porcelain; how much the
+  hills and masts are enlarged; ships, sight lines, lens, blur and exposure;
+  "Surprise me", and a clean PNG of the picture.
+- **Crew:** the telescope's power, how fast the men read and set a sign, how often
+  they misread, and whether the repeat is checked. Without the check a wrong
+  number travels on to the end. "Copy a link" keeps the message, the weather and
+  the picture.
+
+Keys: Space sends or pauses, 1–7 choose a view, H hides the panels, V switches
+to a plain map, Esc goes back. `?plain` opens the plain map, which is also what
+the page shows when the graphics card cannot draw the relief.
 
 Below the map, the page explains:
 
@@ -78,7 +100,15 @@ the page is self-contained, including the Natural Earth coastline.
 - **Most of the codebook.**
 - **The timings and the acknowledgement rule.**
 - **The weather visibilities.**
-- **The watch-house and its crew.**
+- **The watch-house and its crew**, and the notes marked ✎ in the log's margin,
+  which are invented.
+- **The relief.** About thirty hilltops at roughly their real places and heights
+  (general knowledge) are joined by noise and drawn ten times too high. Fields,
+  woods, towns, mills, Kronborg and the ships are drawn to fill the country, not
+  from a map.
+- **The view through the glass.** Contrast falls with distance as in Koschmieder's
+  law. The power of the real telescopes is not in the sources.
+- **The rain front and the misreadings.**
 
 ## Tests
 
@@ -92,6 +122,10 @@ The tests check:
 - the station count of each line matches the sources;
 - every station stands on land, and every hop is within sight;
 - a route exists between every pair of stations;
-- the relay's timing matches the closed-form formula;
+- the relief leaves every sight line free, and hills stay on land;
+- the relay's timing matches the closed-form formula, also with a crew's own times;
+- a misread sign is caught when the repeat is checked, and arrives wrong when not;
+- a rain front stops a hop only while it passes;
+- a shared link gives the same message back;
 - fog stalls the relay, and the night makes it wait until morning;
 - the sunrise and sunset times at Copenhagen on the solstices are right.
