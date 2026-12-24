@@ -96,7 +96,7 @@ Microphone that is off) are drawn dimmed and not computed.
 
 The demo patch has two columns: an 8-voice Keyboard into an oscillator and an envelope, through amp, filter
 and reverb; and the Microphone (off) through compressor, filter and reverb. **Projects ▾** in the toolbar brings it
-back ("Keyboard and microphone"), opens the eighteen tracker projects, opens a patch or a .mod file, and saves the patch
+back ("Keyboard and microphone"), opens the twenty-one tracker projects, opens a patch or a .mod file, and saves the patch
 to a file. It asks first when the current patch has been changed. With a song in the patch it also saves the song as sound.
 
 ## Polyphony
@@ -216,6 +216,18 @@ in them comes from a demo. All their sounds are computed by the nodes:
 One takes its inspiration from four demo groups, farbrausch, Kewlers, Loonies and ASD. It is not a copy of any of them: the tune, the
 notes and the sounds are its own.
 
+- **Plasma Disco** (122 BPM with swing, C minor, 30 positions, just under four minutes; 102 nodes). A disco band behind a filter: a loop of string chords
+  that starts under a wall (00) and comes out from behind it at 04, a slapped bass, a guitar whose right hand never stops, and a lead with
+  a mouth. The tune (08) falls through the circle of fifths. Bass and guitar alone at 10, an electric piano at 12, the filter closes over
+  everything at 16, and the last choruses (23) are a whole tone higher.
+- **Guru Meditation** (160 BPM, E minor, 36 positions, just over three and a half minutes; 102 nodes). A machine that has given up blinks its box, two tones twice
+  a bar, and a metal band plays to it. The riff comes through a small speaker at 02 and with everything at 04; twin leads carry the tune at
+  08, the riff stands at half speed at 16, and at 20 a guitar and a synth take turns and then run in thirds. The guitars are the Guitar and
+  Guitar Amp modules: the riff's choked notes are a track's Control on the palm mute.
+- **Overclock** (100 to 180 BPM, A minor, 32 positions, just under four minutes; 102 nodes). One tune that never changes while the speed does: a slow beat at 100,
+  house at 120 (04), a broken beat with acid at 140 (08), a rave piano at 160 (12), too hot and down to 80 (18), and drum and bass at 180 (20). A robot
+  says the speed, and gives the order for the next one in the beat of silence before it comes. In the end it is switched off and runs down (30). Every
+  pattern begins with its own tempo, so that the song can be entered anywhere, and the echoes change gear with it.
 - **Raster Burn** (130 BPM, F minor, 26 positions, three and a quarter minutes; 102 nodes). One bass riff that never leaves: behind a
   wall at 00, out in the open at 04, under a tune at 08, over a broken beat at 10. A rave piano opens the middle at 12, and at 14 the
   same riff stands at half speed with a second, crushed voice on top of it. The last chorus (21) is a whole tone higher.
