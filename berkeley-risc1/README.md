@@ -9,6 +9,28 @@ dependencies and needs no network.
 
 Open `index.html` in a browser. That is the whole thing.
 
+## The picture
+
+The page opens as a lit 3D picture (WebGL 2): the chip with its lid off, on its
+board in a university laboratory of 1982. Behind it the register windows are a
+drum with one row of 32 bulbs for each physical register. A brass frame with the
+names r10 or r18 to r31 stands still in front of it. A CALL turns the drum up by
+one window, a RET down, and what was LOW lies under HIGH without being copied.
+
+**The drum is a drawing of an idea.** The chip has nothing that turns. The view
+*Columns* shows the same bits where they really lie, as columns on the die.
+
+- The buttons at the bottom choose a view. *Follow the light* (F) goes with one
+  instruction, *Labels* (L) names the parts, *Picture* (P) has places, light,
+  colours and ready-made settings. Drag to turn, scroll to come closer.
+- The buttons at the top open the panels of the page. The keys RUN, STEP, BACK
+  and RESET on the drawn keyboard work, and its letters type to the program.
+- `V` or *Plain page* shows the page without the picture; `?plain` opens it so.
+- Under *Picture > What is true here* the page says what comes from a source and
+  what is simplified or made up. The die is our own sketch after the published
+  photograph and two reports; the patterns inside its blocks, the pad of each
+  signal, the board and the rooms are ours.
+
 Silicon Observatory No. 006, after `intel-4004/`, `mos-6510/`, `zilog-z80a/`,
 `acorn-arm1/` and `mit-scheme-79/`.
 
@@ -73,3 +95,8 @@ The engine lives in the `<script id="shared-code">` block of `index.html`, and
 - the assembler and disassembler;
 - undo;
 - every demo on both register files, checking what its note claims.
+
+It then checks the picture without a browser: the facts table (84 legs, blocks
+inside the die, views, places, presets), that every shape has finite numbers, and
+that the drum shows the register the emulator uses under every name, in every
+window of both register files.
