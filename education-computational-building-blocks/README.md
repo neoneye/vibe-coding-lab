@@ -12,10 +12,32 @@ The current dataset is content-complete for v1:
 
 The v1 direction is to freeze new entries and focus on quality hardening.
 
+## City and board
+
+The page shows the same 263 cards in two ways. `V` or the switch at the top right goes from one to the other.
+
+- **City**: every card is a building in an archipelago at night, every category an island. The shape says what kind of idea it is (`KINDS`), scaffold and crane mean research or speculative, a shaft of light means landmark. Height, colour and the arcs of light between buildings can each show different facts from the cards, a slider goes through the years, and "The way to an idea" walks through all its prerequisites in order.
+- **Board**: the cards as tiles, like a periodic table. It is also what a browser without WebGL 2 gets.
+
+Search, view, category, growth and sort work the same in both.
+
+### Moving pictures
+
+244 of the 263 ideas have a small moving picture: on the building's screen, and larger on the card, with steps, a slider and new data. Each is a real run on random data (`pic(symbol, draw, run, note)` in the `moving-pictures` block). The run returns its frames and `ok`, the comparison with an independent way to get the result, which `test.mjs` checks for several seeds. 19 ideas have only their symbol, because a drawing this small would have to pretend: the page lists them under About.
+
+### Script blocks in `index.html`
+
+- `shared-code`: the cards, their schema and the dataset tests.
+- `moving-pictures`: the runs, and how they are painted.
+- `city-code`: places, heights, colours and routes, worked out from the cards alone.
+- The rest needs a browser: the WebGL 2 renderer, the city's controls, the board.
+
+Links: `#Dj` opens a card, `?sort=year` the timeline, `?look=board` the board. "Copy link" also writes the filters, the camera and the light of the night into the address.
+
 ## Files
 
 - `index.html` - the atlas UI and embedded dataset.
-- `test.mjs` - schema, link, and consistency checks.
+- `test.mjs` - schema, link, and consistency checks, a checksum over all texts and sources, the plan of the city, and the result of every moving picture (`node test.mjs 20` runs each with 20 seeds).
 - `audit.mjs` - internal editorial audit for source tiers, Wikipedia-only entries, priority weak sources, symbol links, and top-50 polish candidates.
 
 ## Verification
@@ -93,7 +115,7 @@ Good cards should state:
 
 ### 5. Routes After Audit
 
-After source and top-50 polish, consider adding small curated routes rather than more entries:
+The city walks the prerequisites of any card in order. After source and top-50 polish, consider adding small curated routes rather than more entries:
 
 - Foundations
 - Systems

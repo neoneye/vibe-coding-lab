@@ -14,7 +14,7 @@ A browser laboratory that builds the zeta function from scratch in double precis
 
 ### Atlas of Computational Building Blocks
 
-A single-page reference atlas of 263 computational ideas across algorithms, data structures, systems, cryptography, ML, optimization, robotics, databases, geometry and compression. Each entry carries prerequisites, invariants and failure modes; the whole thing is filterable like a periodic table, and an audit script keeps the dataset consistent.
+263 computational ideas as a city at night: algorithms, data structures, systems, cryptography, ML, optimization, robotics, databases, geometry and compression, one building each, one island per category. 244 of them play a small computed picture of the idea at work, which can be stepped through on its card. Fly through the streets, let the city grow year by year, or follow the lit way through everything you need before Dijkstra or attention. Each card carries prerequisites, invariants, failure modes and sources, and the whole atlas can also be read as a board like a periodic table (`V`). An audit script keeps the dataset consistent.
 
 ![education-computational-building-blocks](education-computational-building-blocks/screenshot1.jpg)
 
