@@ -30,7 +30,7 @@ console.log(failures.length
 // The picture: facts, shapes and the turns A1 A2 A3 M1 M2 X1 X2 X3.
 function picture() {
   const block = id => html.match(new RegExp('<script id="' + id + '">([\\s\\S]*?)</script>'))[1].replace("'use strict';", '');
-  const { CHIP_FACTS: F, ChipGeometry: G, ChipLink: L, CPU4004, decode } = new Function(m[1] + block('chip-facts') + block('chip-things') + block('chip-geometry') + block('chip-link') + '; return { CHIP_FACTS, ChipGeometry, ChipLink, CPU4004, decode };')();
+  const { CHIP_FACTS: F, ChipGeometry: G, ChipLink: L, CPU4004, decode } = new Function('function render() {} let window = globalThis;' + m[1] + block('chip-facts') + block('chip-things') + block('chip-geometry') + block('chip-link') + '; return { CHIP_FACTS, ChipGeometry, ChipLink, CPU4004, decode };')();
   const problems = [], check = (good, text) => { if (!good && !problems.includes(text)) problems.push(text); };
   check(F.pins.length === 16, 'sixteen pins');
   for (const n of ['D0', 'D1', 'D2', 'D3', 'SYNC', 'TEST', 'CM-ROM', 'CM-RAM0']) check(F.pins.includes(n), 'pin ' + n);
