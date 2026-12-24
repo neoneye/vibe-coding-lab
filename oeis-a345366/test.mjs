@@ -194,4 +194,52 @@ function same(a, b, m) { assert.equal(JSON.stringify(Array.from(a)), JSON.string
   ok(J([null, '', 'abc', '-5', '0', 'NaN', 'Infinity'].map(pick)) === J([null, null, null, null, null, null, null]), '?limit: garbage gives the default');
   ok(S.parseBound('1e6') === 1000000 && S.parseBound('10^6') === 1000000 && S.parseBound('1,000,000') === 1000000 && S.parseBound('2·10^8') === 200000000, 'parseBound');
   ok(J(opts) === J([...html.matchAll(/<select id="limit">(.*?)<\/select>/g)][0][1].match(/<option value="[^"]+"/g).map(o => o.slice(15, -1))), 'the options of the page'); }
-console.log(`all ${checks} checks passed`);
+console.log(`${checks} checks of the numbers passed`);
+
+// ---------- The page's own words, charts and scripts, byte for byte. Change these sums only together with a deliberate change of the text or the arithmetic.
+{ const { createHash } = await import('node:crypto'), sha = s => createHash('sha256').update(s).digest('hex');
+  const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).sort((a, b) => b.length - a.length)[0], main = html.slice(html.indexOf('<main>'), html.indexOf('</main>') + 7), style = html.match(/<style>([\s\S]*?)<\/style>/)[1];
+  eq(sha(shared), 'cd78ad45174e0f635895f91f36ad10ffc7dccf16421f8f456e5db63f8dbf4812', 'shared-code');
+  eq(sha(script), 'a3cca1f970bd7844dde7de9a54b5b5eaaa8fec1817f477c5476ac508720b8cad', 'script of the sections');
+  eq(sha(main), 'a130bf37dbadaf50a5c653e98ea197ebada9c3e1016695503b8fce13e6f5c305', 'words, tables and links of the sections');
+  eq(sha(style), '8b7a598b4e1b74690dc297a2826e7a2cdbea28ce4b31b97bf3d10b43f2bdabc2', 'style of the plain page'); }
+console.log('text and arithmetic of the sections unchanged');
+
+// ---------- The blocks of the lit page: each is a script of its own, parses, and loads nothing from elsewhere.
+const block = id => { const m = html.match(new RegExp(`<script id="${id}">([\\s\\S]*?)</script>`)); assert.ok(m, `block ${id}`); return m[1]; };
+for (const id of ['sq-early', 'sq-math', 'sq-core', 'sq-figures', 'sq-panel', 'sq-props', 'sq-scene', 'sq-start']) { const code = block(id); new vm.Script(code, { filename: id }); ok(!/https?:\/\/|\bimport\b\s*\(|fetch\(/.test(code), `${id} loads nothing`); }
+ok(!/<script[^>]+src=/.test(html)); eq([...html.matchAll(/<div id="sq-stage"/g)].length, 1);
+
+// ---------- Every knot of the picture against the marks that the page's own charts draw.
+{ // a small stand-in for the browser: canvases that write down their rectangles
+  const made = new Map(), element = id => { if (!made.has(id)) { const e = { id, value: '', innerHTML: '', textContent: '', hidden: false, style: {}, classList: { toggle() {} }, options: [], rects: [], addEventListener() {}, append() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 900, bottom: 500, width: 900, height: 500 }) }; const g = { fillStyle: '', measureText: () => ({ width: 10 }), fillRect(x, y, w, h) { e.rects.push([x + w / 2, y + h / 2, g.fillStyle, x, y, w, h]); } }; for (const m of ['scale', 'beginPath', 'moveTo', 'lineTo', 'stroke', 'fill', 'fillText', 'save', 'restore', 'translate', 'rotate', 'rect', 'clip', 'arc', 'setLineDash']) g[m] = () => {}; e.getContext = () => { e.rects.length = 0; return g; }; made.set(id, e); } return made.get(id); };
+  element('limit').options = ['1e7', '1e8', '1e9'].map(value => ({ value })); element('vN').value = element('seqN').value = '3000'; element('seqX').value = 'p';
+  const box = vm.createContext({ console, performance, setTimeout, clearTimeout, URLSearchParams, location: { search: '?sync&limit=1e7' }, document: { getElementById: element, createElement: () => element('made' + made.size), querySelectorAll: () => [], body: { append() {} }, documentElement: { clientWidth: 900 } } }); box.window = box; box.addEventListener = () => {};
+  const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).sort((a, b) => b.length - a.length)[0];
+  vm.runInContext(shared, box); vm.runInContext(script, box); vm.runInContext(block('sq-math'), box); vm.runInContext('var SEEN={};{const real=chart;chart=(id,o)=>{const c=real(id,o);SEEN[id]={o,l:c.l,rr:c.rr,t:c.t,b:c.b};return c}}', box);
+  const run = s => vm.runInContext(s, box), Neon = box.Neon, colour = { '#75ed91': 0, '#7297d8': 1, '#ffda56': 2, '#a9b8cb': 3 }; let marks = 0, worst = 0, bent = 0;
+  const near = (place, seen, n, r) => { const { o, l, rr, t, b } = seen, u = o.xmin + (r[0] - l) / (rr - l) * (o.xmax - o.xmin), v = o.ymin + (b - r[1]) / (b - t) * (o.ymax - o.ymin), q = place.xy; if (!q[3 * n + 2]) assert.fail(`no knot for n = ${n}`); worst = Math.max(worst, Math.hypot(q[3 * n] - place.X(u), q[3 * n + 1] - place.Y(v))); marks++; };
+  for (const N of [63, 300, 3000, 30000, 200000]) {
+    element('vN').value = element('seqN').value = String(N); const T = Neon.terms(N), br = new Uint8Array(N + 1); eq(T.gaps.reduce((s, c) => s + c.list.length, 0), N, 'every term has one tube');
+    for (let n = 1; n <= N; n++) if (T.p[n] !== P[n] || T.g[n] !== P[n + 1] - P[n] || T.a[n] !== def(n)) assert.fail(`term ${n} of the picture`);
+    for (const c of T.gaps) for (const n of c.list) { if (T.g[n] !== c.g) assert.fail('gap of a tube'); br[n] = c.branch; } checks += 2;
+    const order = [0, 1, 2].flatMap(b => { const o = []; for (let n = 2; n <= N; n++) if (br[n] === b) o.push(n); return o; }), check = (id, view, axis, list) => { const rects = element(id).rects, seen = box.SEEN[id], place = Neon.place(T, view, axis, 1); eq(rects.length, list.length, `${id}: as many knots as marks`); list.forEach((n, i) => { near(place, seen, n, rects[i]); if (colour[rects[i][2]] !== br[n]) assert.fail(`${id}: branch of n = ${n}`); }); let shown = 0; for (let n = 1; n <= N; n++) shown += place.xy[3 * n + 2]; return shown; };
+    run('drawViews()'); const from = (a, b, f = () => true) => { const o = []; for (let n = a; n <= b; n++) if (f(n)) o.push(n); return o; };
+    eq(check('v1', 'plot', 'n', order), N); eq(check('v2', 'share', 'log', from(2, N)), N - 1); eq(check('v4', 'next', 'p', from(2, N - 1)), N - 2);
+    { const r = element('v3').rects.slice(1), o = Neon.place(T, 'order'), side = Math.ceil(Math.sqrt(N)), cw = 892 / side, ch = 492 / side; eq(r.length, N); r.forEach((q, i) => { const n = i + 1, u = Math.round((q[3] - 4) / cw), v = -Math.round((q[4] - 4) / ch); worst = Math.max(worst, Math.hypot(o.xy[3 * n] - o.X(u), o.xy[3 * n + 1] - o.Y(v))); marks++; if (colour[q[2]] !== br[n]) assert.fail('branch in the mosaic'); }); }
+    for (const x of ['p', 'n']) { element('seqX').value = x; run('drawSeq();drawDev()'); eq(check('seq', 'plot', x, [...order, 1]), N); eq(check('dev', 'rows', x, from(2, N, n => T.g[n] !== 2)), from(2, N, n => T.g[n] !== 2).length); }
+    // between its bends a tube is straight: no term of the gap lies outside the glass (radius 0.0135)
+    for (const [view, x] of [['plot', 'p'], ['plot', 'n'], ['rows', 'p'], ['share', 'log'], ['share', 'p']]) { const q = Neon.place(T, view, x, 1).xy; for (const c of T.gaps) { if (c.g === 1) continue; const J = Array.from(Neon.joints(T, c.list)).filter(n => q[3 * n + 2]); J.forEach(n => { if (T.g[n] !== c.g) assert.fail('a bend that is no term'); }); let j = 0; for (const n of c.list) { if (!q[3 * n + 2]) continue; while (j + 1 < J.length && J[j + 1] < n) j++; const a = 3 * J[j], b = 3 * (J[j + 1] ?? J[j]), dx = q[b] - q[a], dy = q[b + 1] - q[a + 1], L = Math.hypot(dx, dy) || 1, d = J.length > 1 ? Math.abs((q[3 * n] - q[a]) * dy - (q[3 * n + 1] - q[a + 1]) * dx) / L : 0; if (d > bent) bent = d; } } }
+    // front to back: equal steps of the gap are equal steps in the room, all in front of the wall
+    for (const c of T.gaps) { const z = Neon.depth(T, c.g, 1); ok(z > Neon.WALL && Math.abs(z - Neon.depth(T, 2, 1) + (c.g - 2) / (T.widest - 2) * Neon.DEEP) < 1e-12); eq(Neon.depth(T, c.g, 0), Neon.BACK); }
+  }
+  ok(worst < 2e-6 * Neon.WIDE, `largest distance ${worst}`); ok(bent < 0.0135, `a term ${bent} beside its tube`); console.log(`${marks.toLocaleString('en-US')} knots where the charts put them, largest distance ${worst.toExponential(1)} of ${Neon.WIDE}; largest distance from the middle of a tube ${bent.toFixed(4)}`);
+  // the lens: twice the distance below the top line at 2, nothing below 0
+  { const T = Neon.terms(3000), c = Neon.chart(T, 'plot', 'p', 7); for (let n = 2; n <= 3000; n++) { const g = T.g[n], top = g === 2 ? 0 : g % 4 ? 2 * T.p[n] + 2 : T.p[n] + 1, v = top - 7 * S.deficit(g), q = c.at(n); if (v < 0 ? q !== null : q[1] !== v) assert.fail('lens'); } checks++; }
+  // what the picture says: numbers of tubes, colours, words
+  const sizes = N => Neon.terms(N).gaps.filter(c => c.g > 1).length; eq(sizes(3000), 22); eq(sizes(200000), 62); ok(html.includes('200,000 terms, 62 sizes of gap')); eq(OEIS.A345366.length, 63); ok(html.includes('The 63 terms that the OEIS lists'));
+  const hues = []; for (let g = 2; g <= 160; g += 2) { const h = Neon.hue(g); ok(g === 2 ? h > 110 && h < 160 : g % 4 ? h > -50 && h < 50 : h > 170 && h < 280, `colour family of gap ${g}`); hues.push(h.toFixed(4)); } eq(new Set(hues).size, hues.length, 'a colour of its own for every gap');
+  eq(Neon.line(6), '2p + 2 − 4'); eq(Neon.line(8), 'p + 1 − 12'); eq(Neon.line(2), '0'); eq(Neon.upto(Uint32Array.of(2, 5, 9), 5), 2); eq(Neon.upto(Uint32Array.of(2, 5, 9), 1), 0);
+  // only gaps divisible by 6 mix the remainders modulo 3
+  { const T = Neon.terms(500); for (const c of T.gaps) if (c.g > 1) { const m = new Set(Array.from(c.list, n => T.a[n] % 3)); if (c.g % 6) eq([...m].join(), '0'); else ok(!m.has(1)); } } }
+console.log(`all ${checks} checks passed, with the picture`);

@@ -95,3 +95,7 @@ is a proposed FORMULA or COMMENT line suitable for the OEIS entry if the result 
 The page opens with four pictures of the same terms: the OEIS plot by branch, a(n)/(p + q), a mosaic of the branches in order, and each term against the next.
 
 Every plot has a hover tooltip: a ring on the nearest point, cell or bar and a box with the term and what it is made of.
+
+The picture at the top shows every prime gap as a neon tube in a sign maker's workshop, up to 200,000 terms and 62 tubes. Each bright knot is one term, at its prime and its value; the distance from the wall is the gap. Drag to look round, click a knot or a name for its numbers, `F` fills the window, `S` opens the settings, `V` switches to the plain page of charts. The page needs WebGL 2 for the picture and opens as the plain page without it (`?nogl` and `?look=plain` show that).
+
+`node test.mjs` also checks that the text and arithmetic of the sections are unchanged, and that every knot stands where the charts put its term.
