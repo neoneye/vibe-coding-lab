@@ -133,3 +133,106 @@ function span(ys) { return Math.max(...ys) - Math.min(...ys); }
 }
 
 console.log('all physics tests passed');
+
+// ===== the engine of the 3D view =====
+const m2 = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/);
+assert.ok(m2, 'shared-code script block found');
+const mod2 = { exports: {} };
+new Function('module', 'Physics', m2[1])(mod2, P);
+const S = mod2.exports;
+const cfg = (o = {}) => S.clean({ ...S.DEFAULTS, ...o });
+const close = (a, b, e, msg) => assert.ok(Math.abs(a - b) <= e, `${msg}: ${a} vs ${b}`);
+const contrast = (I, r = 60) => { let a = 0, b = Infinity; for (let y = CY - r; y < CY + r; y++) { a = Math.max(a, I[y]); b = Math.min(b, I[y]); } return (a - b) / (a + b); };
+
+// --- a wider slit counts for more; equal widths give the plain numbers ---
+{
+  const w = P.slitSources(params({ widths: [8, 24] }));
+  close(w[0].a, 0.5, 1e-12, 'narrow slit weight'); close(w[9].a, 1.5, 1e-12, 'wide slit weight');
+  assert.ok(P.slitSources(params()).every(q => q.a === 1), 'equal slits weigh 1');
+}
+// --- both engines agree wherever the plain page can go ---
+for (const o of [{}, { slits: 1 }, { slits: 3, midPos: 0.4, w1: 6, w2: 9, w3: 18 }, { lambda: 9, sep: 140, w1: 20 }]) {
+  const s = cfg(o), r = S.compute(s);
+  const src = P.slitSources({ slitCount: s.slits, sep: s.sep, widths: s.slits === 1 ? [s.w2] : s.slits === 2 ? [s.w1, s.w3] : [s.w1, s.w2, s.w3], midPos: s.midPos, barrierX: BARRIER_X, cy: CY, perSlit: 9 });
+  const a = P.screenIntensity(src, 2 * Math.PI / s.lambda, SCREEN_X, H, true), b = P.screenIntensity(src, 2 * Math.PI / s.lambda, SCREEN_X, H, false);
+  for (let y = 0; y < H; y += 7) { close(r.coh[y], a[y], 1e-9, 'coherent'); close(r.inc[y], b[y], 1e-9, 'incoherent'); }
+}
+// --- half a turn of phase swaps bright and dark; a full turn changes nothing ---
+{
+  const a = S.compute(cfg()).coh, b = S.compute(cfg({ phase: 180 })).coh, c = S.compute(cfg({ phase: 360 })).coh;
+  assert.ok(b[CY] < 0.02 * a[CY], 'dark centre at 180 degrees');
+  for (let y = 0; y < H; y += 5) close(c[y], a[y], 1e-9, '360 degrees');
+}
+// --- a wide source and a short wave train blur the fringes; the blur never makes them stronger ---
+{
+  let last = 1;
+  for (const spread of [0, 1, 2, 4]) { const s = cfg({ spread }), q = S.sharpness(s, S.compute(s)); assert.ok(q <= last + 1e-9, 'spread ' + spread); last = q; }
+  assert.ok(last < 0.05, 'a very wide source leaves no fringes');
+  // for a Gaussian spread the fringes keep exp(-(k d sigma)^2 / 2)
+  const s = cfg({ spread: 1 }), x = 2 * Math.PI / 16 * 90 * Math.PI / 180;
+  close(S.sharpness(s, S.compute(s)), Math.exp(-x * x / 2), 0.02, 'spread law');
+  const t = S.compute(cfg({ train: 2 })), full = S.compute(cfg());
+  assert.ok(contrast(t.coh, 42) > 0.8, 'the middle fringe survives a short train');
+  const side = I => { let a = 0, b = 9; for (let y = CY + 120; y < CY + 210; y++) { a = Math.max(a, I[y] / t.inc[y]); b = Math.min(b, I[y] / t.inc[y]); } return (a - b) / (a + b); };
+  assert.ok(side(t.coh) < 0.8 * side(full.coh), 'the outer fringes fade first');
+}
+// --- looking: V^2 + D^2 = 1 ---
+{
+  for (const D of [0, 0.3, 0.8, 1]) close(S.fringeFactor(D) ** 2 + D * D, 1, 1e-12, 'duality');
+  const s = cfg({ mode: 'look', look: 0.8 }), r = S.compute(s), p = S.pattern(s, r);
+  close(contrast(p, 40) / contrast(r.coh, 40), 0.6, 0.03, 'D 0.8 leaves 60 % of the fringes');
+}
+// --- the eraser: sorted piles have fringes, the whole pile never does ---
+{
+  const r = S.compute(cfg({ mode: 'eraser' })), [plus, minus, top, bottom] = S.sorted(r);
+  for (let y = 0; y < H; y++) { close(plus[y] + minus[y], top[y] + bottom[y], 1e-9, 'same total'); assert.ok(minus[y] > -1e-9, 'no negative chance'); }
+  assert.ok(contrast(plus) > 0.9 && contrast(minus) > 0.9 && contrast(r.inc) < 0.3, 'fringes only after sorting');
+  assert.ok(plus[CY] > 50 * minus[CY], '+ is bright where - is dark');
+  const u = S.rng(5), cdf = P.buildCDF(r.inc), A = new Float64Array(96), B = new Float64Array(96);
+  for (let i = 0; i < 30000; i++) { const y = P.sampleIndex(cdf, u()); (S.partnerAnswer(r, y, 'erase', u()) ? B : A)[y / 5 | 0]++; }
+  const t = S.histogram(plus, 96), n = S.sum(A); let chi = 0, dof = 0;
+  for (let b = 0; b < 96; b++) if (t[b] * n > 5) { chi += (A[b] - t[b] * n) ** 2 / (t[b] * n); dof++; }
+  assert.ok(chi / dof < 1.6, `drawn answers follow the curve (chi2/dof ${(chi / dof).toFixed(2)})`);
+}
+// --- counting: the fit finds the fringes that are there, and the evidence points the right way ---
+for (const D of [0, 0.7, 1]) {
+  const s = cfg({ mode: 'look', look: D }), r = S.compute(s), cdf = P.buildCDF(S.pattern(s, r)), u = S.rng(11), bins = new Float64Array(96);
+  for (let i = 0; i < 8000; i++) bins[P.sampleIndex(cdf, u()) / 5 | 0]++;
+  const f = S.fitFringes(bins, r.coh, r.inc);
+  close(f.g, S.fringeFactor(D), Math.max(0.03, 4 * f.err), 'fringe share at D ' + D);
+  const e = S.evidence(bins, r.coh, r.inc);
+  assert.ok(D === 0 ? e > 50 : D === 1 ? e < -50 : true, 'evidence at D ' + D + ': ' + e.toFixed(0));
+}
+// --- more slits: sharper lines at the same places ---
+{
+  const width = n => { const I = S.compute(cfg({ slits: n, w1: 6, w2: 6, w3: 6, focus: true })).coh; let c = 0; for (let y = CY - 60; y < CY + 60; y++) if (I[y] > I[CY] / 2) c++; return c; };
+  assert.ok(width(7) < width(5) && width(5) < width(3), 'lines get narrower with more slits');
+  // with the lens, seven slits put a line at the grating angle: sin = lambda / pitch
+  const s7 = cfg({ slits: 7, w1: 6, w2: 6, w3: 6, focus: true, lambda: 12, sep: 100 }), I7 = S.compute(s7).coh, pk = P.findPeaks(I7).filter(y => I7[y] > 0.4 * I7[CY]);
+  const want = S.CY + 420 * Math.tan(Math.asin(12 / 50)); assert.ok(pk.some(y => Math.abs(y - want) < 6), `grating line at ${want.toFixed(0)}: ${pk}`);
+  for (const n of [5, 7]) for (const sep of [40, 160]) { const L = S.layout(cfg({ slits: n, sep })); assert.ok(L[0].c - L[0].w / 2 > 10 && L.every((q, i) => !i || q.c - q.w / 2 > L[i - 1].c + L[i - 1].w / 2 + 1), 'slits fit'); }
+}
+// --- white light: the middle is white, the edges are coloured ---
+{
+  const r = S.compute(cfg({ kind: 'light', white: true })); assert.equal(r.bands.length, 9);
+  const at = y => r.bands.map(b => b.coh[y] / b.inc[y]);
+  assert.ok(Math.min(...at(CY)) > 1.9, 'all colours meet in the middle');
+  const e = at(CY + 62); assert.ok(Math.max(...e) - Math.min(...e) > 1, 'they part further out');
+}
+// --- real sizes against published numbers ---
+{
+  const K = S.KINDS;
+  close(S.energyEV(K.electron.mass, S.speedOf(K.electron.mass, 50e-12)), 600, 5, 'electrons: 50 pm at 600 eV (Bach 2013)');
+  close(S.speedOf(K.c60.mass, 2.5e-12), 220, 4, 'C60: 2.5 pm at 220 m/s (Arndt 1999)');
+  close(S.fringeSpacing(1.03e-10, 0.64, 8e-6) * 1e6, 8.2, 0.1, 'helium fringes in micrometres (Carnal 1991)');
+  assert.ok(S.matterWave(4, 1) < 2e-34, 'a cat hardly waves');
+}
+// --- links and sliders ---
+{
+  const s = cfg({ kind: 'c60', slits: 7, lambda: 11, mode: 'look', look: 0.35, names: true, rate: 1200 });
+  assert.deepEqual(S.decode('#' + S.encode(s)), s); assert.equal(S.encode(cfg()), '');
+  assert.deepEqual(S.decode('slits=99&lambda=abc&kind=dog&nonsense=1'), cfg({ slits: 2 }));
+  assert.equal(cfg({ mode: 'eraser', slits: 3 }).slits, 2); assert.equal(cfg({ slits: 1, mode: 'look' }).mode, 'none');
+  for (const r of [0, 60, 300, 1000, 5000]) close(S.rateFromSlider(S.sliderFromRate(r)), r, Math.max(1, r * 0.01), 'rate');
+}
+console.log('all engine tests passed');
