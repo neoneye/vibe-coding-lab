@@ -96,7 +96,7 @@ Microphone that is off) are drawn dimmed and not computed.
 
 The demo patch has two columns: an 8-voice Keyboard into an oscillator and an envelope, through amp, filter
 and reverb; and the Microphone (off) through compressor, filter and reverb. **Projects ▾** in the toolbar brings it
-back ("Keyboard and microphone"), opens the fourteen tracker projects, opens a patch or a .mod file, and saves the patch
+back ("Keyboard and microphone"), opens the fifteen tracker projects, opens a patch or a .mod file, and saves the patch
 to a file. It asks first when the current patch has been changed. With a song in the patch it also saves the song as sound.
 
 ## Polyphony
@@ -212,6 +212,16 @@ in them comes from a demo. All their sounds are computed by the nodes:
 
 - **Monolith encounter** (125 BPM, C minor): fast arpeggios, plucked strings, a gliding two-voice lead, a soft filtered synth; the last choruses go up a tone.
 - **Demoparty invite** (128 BPM, G dorian): chopped ninth chords under a phaser, pushed down by the kick, and a lead that talks.
+
+One takes its inspiration from four demo groups, farbrausch, Kewlers, Loonies and ASD. It is not a copy of any of them: the tune, the
+notes and the sounds are its own.
+
+- **Greetings** (130 BPM, C sharp minor, 35 positions, four and a quarter minutes; 102 nodes and about 140 moving knobs). One tune in four manners. They
+  all stand over the same chords, so that in the end they can be played on top of one another. A crystal behind a wall, in threes and fives
+  against the bar, that is ground clear, and only the question of the tune (00). A kick on every beat, a bass that talks, chords whose filter
+  opens (06), and the tune (10). A swinging acid line, chopped ninth chords and a solo that slides (12). The piano alone (18), guitars at half
+  speed (20), a broken beat with the tune (22). Everything at once (24), a breath (28), and again a minor third higher (29). The crystal and the
+  piano go home together (33). Before each of the three big entries there is one beat of nothing.
 
 Three more are in the spirit of the music for *Blade Runner* and *Alien*, without a tune or a sample from either. They use the
 [saxophone, the whales, the rain and the deep reverb](#saxophone-whales-and-rain), and the song moves about 450 knobs:
