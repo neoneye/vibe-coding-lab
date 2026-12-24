@@ -96,7 +96,7 @@ Microphone that is off) are drawn dimmed and not computed.
 
 The demo patch has two columns: an 8-voice Keyboard into an oscillator and an envelope, through amp, filter
 and reverb; and the Microphone (off) through compressor, filter and reverb. **Projects ▾** in the toolbar brings it
-back ("Keyboard and microphone"), opens the twenty-one tracker projects, opens a patch or a .mod file, and saves the patch
+back ("Keyboard and microphone"), opens the twenty-two tracker projects, opens a patch or a .mod file, and saves the patch
 to a file. It asks first when the current patch has been changed. With a song in the patch it also saves the song as sound.
 
 ## Polyphony
@@ -245,6 +245,11 @@ notes and the sounds are its own.
   opens (06), and the tune (10). A swinging acid line, chopped ninth chords and a solo that slides (12). The piano alone (18), guitars at half
   speed (20), a broken beat with the tune (22). Everything at once (24), a breath (28), and again a minor third higher (29). The crystal and the
   piano go home together (33). Before each of the three big entries there is one beat of nothing.
+- **Copper Rush** (144 BPM, C minor, 23 positions, about two and a half minutes). A chip arpeggio starts alone. The kick comes up through
+  a filter, the bass answers between beats (02), and two Sandstorm voices trade short stabs and a long, high reply (06). The piano
+  takes both parts over strings (10). A snare roll breaks off two rows before the beat comes back (16). The leads overlap, then
+  the chip echoes and one last kick close the song (22). The music was transcribed from an original instrumental generated with Sound.
+  The notes are rounded to sixteenths and all 16 tracks play the synth's own voices.
 
 Three more are in the spirit of the music for *Blade Runner* and *Alien*, without a tune or a sample from either. They use the
 [saxophone, the whales, the rain and the deep reverb](#saxophone-whales-and-rain), and the song moves about 450 knobs:
