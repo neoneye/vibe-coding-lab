@@ -312,6 +312,52 @@ function checkGraph(name, graph, source) {
     && res2.trace.negativeCycle === res2.negativeCycle);
 }
 
+// ---------- the recorded answers: paths, counts and every step of the trace ----------
+{
+  const hash = o => { let a = 2166136261; for (const c of JSON.stringify(o)) { a ^= c.charCodeAt(0); a = Math.imul(a, 16777619) >>> 0; } return a.toString(16); };
+  const recorded = ['99fdcf2e-1d81da5d', '3c53db92-e4dab609', 'f7552450-15c67c2a', '67ce2e8e-40e7a862', '2837f7d9-e6b997b3', 'ff546ede-1fa3d4e6', '8ed88f7c-b6f5ea4c', '7d52c006-9e6347e2', '2523949d-70f4515b', 'eb1194f5-9e59a92c', '1c15e766-40b657cd', '930d7fd0-7f81fe1d', '7344f174-1157868b', '3e5b961a-e82b584d', 'acbffd30-a4a2a7f1', 'c7789ac7-d7f1817c', '4d90d6f0-35e878f5', 'daaa718f-44fc954c', '40b346bf-a647287d', '108151d0-9bfceaa6', '4fb7f865-e8bcad4c', '581e6fe6-a30ffb96', '623d1253-f412028b', '39763445-33b1123d'];
+  recorded.forEach((want, i) => {
+    const seed = i + 1, g = BNW.generateGraph({ n: 36, avgDegree: 2.4, seed }), free = BNW.shortestPaths(g, 0, { seed, trace: true }), a = hash([g.edges, free]);
+    BNW.plantNegativeCycle(g, { seed, len: 3 });
+    check(`recorded ${seed}: graph, distances, parents, rounds, cuts and counts`, `${a}-${hash([BNW.shortestPaths(g, 0, { seed, trace: true })])}` === want);
+  });
+}
+
+// ---------- the landscape ----------
+{
+  const LAND = new Function(`${m[1]}; return LAND;`)();
+  for (const q of ['', 'seed=2', 'seed=9&n=70', 'seed=3&n=8&deg=1.9', 'seed=5&src=7', 'seed=6&dice=4', 'spread=80&noise=0&seed=4', 'n=2']) {
+    const map = LAND.decode(q), { graph } = LAND.build(map), r = BNW.shortestPaths(graph, map.src, { seed: map.dice || map.seed, trace: true }), t = r.trace;
+    check(`link ${q}: survives a round trip`, JSON.stringify(LAND.decode(LAND.encode(map))) === JSON.stringify(map));
+    if (q === '') check('the opening map is seed 1 with 36 nodes', JSON.stringify(graph) === JSON.stringify(BNW.generateGraph({ n: 36, avgDegree: 2.4, seed: 1 })));
+    // the land: no road climbs by more than its toll (plus the crumb of 1 that the shift covers)
+    check(`land ${q}: every road is content`, LAND.reduced(graph, t.phi, t.scale).every(w => w >= -1));
+    // two ways between two towns change by the same amount
+    const clock = LAND.waterClock(graph, t), bf = LAND.bellmanFord(graph, map.src);
+    check(`water ${q}: arrives in settle order`, clock.beats.every((b, i) => i === 0 || b >= clock.beats[i - 1]));
+    check(`water ${q}: takes no longer way`, graph.edges.every((e, i) => clock.arrive[e.from] === Infinity || clock.arrive[e.to] <= clock.arrive[e.from] + clock.lag[i]));
+    check(`routes ${q}: tolls add up to the distance`, r.dist.every((d, v) => d === Infinity || LAND.route(graph, r.parentEdge, v).reduce((s, e) => s + graph.edges[e].weight, 0) === d));
+    check(`Bellman-Ford ${q}: agrees with BNW`, bf.dist.every((d, v) => d === r.dist[v]) && bf.looks === bf.passes * graph.edges.length);
+    check(`by hand ${q}: whole-number heights work too`, LAND.reduced(graph, t.phi.map(p => Math.floor(p / t.scale)), 1).every(w => w >= -1));
+    const pos = LAND.layout(graph.n, graph.edges, map.seed), roads = LAND.roads(pos, graph.edges, 1.6);
+    check(`layout ${q}: same map every time, on the sheet`, JSON.stringify(pos) === JSON.stringify(LAND.layout(graph.n, graph.edges, map.seed)) && pos.every(p => Math.abs(p.x) <= LAND.HALF_X + 0.01 && Math.abs(p.z) <= LAND.HALF_Z + 0.01));
+    let near = Infinity; pos.forEach((p, i) => pos.forEach((o, j) => { if (i < j) near = Math.min(near, Math.hypot(p.x - o.x, p.z - o.z)); })); check(`layout ${q}: towns keep apart`, near > 3, near);
+    check(`roads ${q}: from town to town`, roads.every((o, i) => { const a = pos[graph.edges[i].from], b = pos[graph.edges[i].to], K = LAND.ROAD_PTS; return o.len > 0 && Math.hypot(o.pts[0] - a.x, o.pts[1] - a.z) < 1.7 && Math.hypot(o.pts[2 * K - 2] - b.x, o.pts[2 * K - 1] - b.z) < 1.7; }));
+    const S = LAND.shares(pos, 61, 41, 150, 106), h = pos.map((_, i) => -i), out = LAND.blend(S, h, new Float32Array(61 * 41)); check(`ground ${q}: between the highest and the lowest town`, out.every(x => x <= 1e-3 && x >= -graph.n));
+  }
+  // one toll set by hand can turn a loop negative, and the page's three methods agree on it
+  const map = LAND.decode('tolls=0.-3_5.12'); check('tolls in a link', map.tolls[0] === -3 && map.tolls[5] === 12 && LAND.build(map).graph.edges[0].weight === -3);
+  const bad = LAND.build(LAND.decode('cycle=1&seed=2')).graph; check('Bellman-Ford sees the planted loop', LAND.bellmanFord(bad, 0).negativeCycle === true);
+  check('a self-loop gets a road', LAND.roads([{ x: 3, z: 4 }], [{ from: 0, to: 0, weight: -1 }], 1.6)[0].pts.every(Number.isFinite));
+  // Dijkstra on the tolls as they are: right without red roads, wrong on some maps with them
+  const kind = LAND.build(LAND.decode('spread=0&seed=9')).graph; check('Dijkstra without red roads', LAND.plainDijkstra(kind, 0).said.every((d, v) => d === LAND.bellmanFord(kind, 0).dist[v]));
+  let wrong = 0; for (let s = 1; s <= 20; s++) { const g = LAND.build(LAND.decode('seed=' + s)).graph, b = LAND.bellmanFord(g, 0).dist; if (LAND.plainDijkstra(g, 0).said.some((d, v) => d !== b[v])) wrong++; } check('Dijkstra with red roads goes wrong on some maps', wrong > 0, wrong);
+  check('names for 90 towns, none twice', new Set(Array.from({ length: 90 }, (_, i) => LAND.townName(i))).size === 90);
+  // the explanations of the steps
+  for (const s of ['Red edges have negative weight. BNW computes exact shortest paths from source', 'each round below halves the worst negativity bound B.', 'Low-diameter decomposition: random ball-carving cuts the dashed edges, splitting the graph into colored strongly-connected clusters.', 'Potentials never change which paths are shortest.', 'so plain Dijkstra finishes the job. Nodes light up in settle order; green edges form the shortest-path tree. Node labels show true distances in original weights.', 'no potential function can make its edges non-negative — total weight around it is negative no matter what. BNW reports the concrete cycle instead of looping forever. Distances are undefined.'])
+    check('text: ' + s.slice(0, 40), html.includes(s));
+}
+
 // ---------- summary ----------
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

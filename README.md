@@ -26,7 +26,7 @@ Hinton's Forward-Forward algorithm training a byte, bigram or trigram next-token
 
 ### Negative-Weight Shortest Paths in Near-Linear Time
 
-A step-by-step visualisation of the Bernstein, Nanongkai and Wulff-Nilsen 2022 algorithm for single-source shortest paths with negative edge weights. Watch the low-diameter decomposition, the price functions and the recursion unfold on an SVG graph.
+Toll roads, some of which pay you, on a mountain land at dusk. The Bernstein, Nanongkai and Wulff-Nilsen 2022 algorithm sinks the ground until every road has the drop it asks for, then water from a spring finds the cheapest way to every town. Every step is the algorithm's real output: the counties of the low-diameter decomposition, the potentials as heights, Dijkstra as running water, and a red stair that never closes when there is a negative cycle. Tap a town for its route, change a toll, shape the land by hand, or compare with Dijkstra and Bellman–Ford. `V` shows the plain graph.
 
 ![shortest-path](shortest-path/screenshot1.jpg)
 
