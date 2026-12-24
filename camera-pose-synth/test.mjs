@@ -365,6 +365,12 @@ test('Simon says: listen, repeat, grow, and time out', () => {
   assert.ok(g.seq.every((x) => Math.abs(x) <= 7 && S.SCALES.major.includes(((x % 12) + 12) % 12)));
 });
 
+test('Simon says: a frame stamped just before the start click still has a note to play', () => {
+  const g = new S.SimonGame({ seed: 5 });
+  g.start(0);
+  assert.equal(g.update(-0.012, []).guide, g.seq[0]);
+});
+
 test('hard sync oscillator: locks to the master period, stays bounded', () => {
   const sr = 48000, osc = new S.SyncOsc(sr), out = new Float32Array(sr / 2);
   osc.render(out, 100, 100 * 2.37);  // master period = 480 samples
@@ -378,6 +384,130 @@ test('hard sync oscillator: locks to the master period, stays bounded', () => {
   near(b[240], 2 * (241 * 100 / sr % 1) - 1, 1e-6);
   // The worklet gets the class as source text.
   assert.ok(String(S.SyncOsc).startsWith('class SyncOsc'));
+});
+
+// ---- The stage ----
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+test('the figure keeps its proportions, stands on the floor and mirrors', () => {
+  for (const [aL, aR, body] of [[90, 90, {}], [20, 160, { lean: 12, crouch: 20 }], [180, 0, { twist: 25, tilt: 10 }]]) {
+    const p = S.buildPose({ lUpper: S.armDir(aL), lFore: S.armDir(aL + 40), rUpper: S.armDir(aR), rFore: S.armDir(aR) }, { body });
+    const { J, M } = S.figureRig(p.lm2, p.lm3);
+    for (const s of ['L', 'R']) {
+      near(dist(J['shoulder' + s], J['elbow' + s]), S.SIZE.upper, 1e-6); near(dist(J['elbow' + s], J['wrist' + s]), S.SIZE.fore, 1e-6);
+      near(dist(J['hip' + s], J['knee' + s]), S.SIZE.thigh, 1e-6); near(dist(J['knee' + s], J['ankle' + s]), S.SIZE.shin, 1e-6);
+    }
+    near(Math.min(J.ankleL[1], J.ankleR[1]), S.SIZE.ankle, 1e-6, 'lower foot on the floor');
+    assert.ok(M.every(Number.isFinite));
+    // Every bone is a rotation: axes of length one at right angles.
+    for (let b = 0; b < S.BONES_N; b++) {
+      const c = [0, 4, 8].map((k) => [...M.slice(b * 16 + k, b * 16 + k + 3)]);
+      c.forEach((v) => near(Math.hypot(...v), 1, 1e-4, 'bone ' + b));
+      near(c[0][0] * c[1][0] + c[0][1] * c[1][1] + c[0][2] * c[1][2], 0, 1e-4, 'bone ' + b);
+    }
+  }
+  const p = S.buildPose({ lUpper: S.armDir(150), lFore: S.armDir(150), rUpper: S.armDir(20), rFore: S.armDir(20) });
+  const m = S.figureRig(p.lm2, p.lm3, { mirror: true }).J, o = S.figureRig(p.lm2, p.lm3, { mirror: false }).J;
+  assert.ok(m.handL[0] < 0 && o.handL[0] > 0, 'mirrored: the left hand is on the left');
+  assert.ok(m.handL[1] > m.handR[1] + 0.5, 'the raised arm is the higher one');
+});
+
+test('dragging a hand: the arm angles bring the hand to the pointer', () => {
+  for (const [out, down] of [[0.8, 0.1], [0.4, -0.6], [0.6, 0.6], [0.9, -0.3]]) {
+    const { shoulder, elbow } = S.armToward(out, down), dir = (a) => [Math.sin(a * Math.PI / 180), Math.cos(a * Math.PI / 180)];
+    const u = dir(shoulder), f = dir(shoulder + 180 - elbow);
+    near(0.53 * u[0] + 0.47 * f[0], out, 1e-6, 'out'); near(0.53 * u[1] + 0.47 * f[1], down, 1e-6, 'down');
+  }
+  const far = S.armToward(5, 0); near(far.elbow, 180, 2, 'out of reach: a straight arm'); near(far.shoulder, 90, 1);
+  assert.equal(S.armToward(0.3, 0.7).shoulder, 0, 'the elbow does not go behind the body');
+});
+
+test('dances: angles in range, seamless loop, the notes of Ode to Joy', () => {
+  for (const [key, d] of Object.entries(S.DANCES)) {
+    const total = S.danceLength(d) * 60 / d.bpm;
+    for (let t = 0; t < total; t += 0.05) {
+      const a = S.dance(key, t);
+      for (const k of ['aL', 'aR', 'eL', 'eR']) assert.ok(a[k] >= 0 && a[k] <= 180, `${key} ${k} ${a[k]}`);
+      for (const k of ['clap', 'liftL', 'liftR', 'punchL', 'punchR']) assert.ok(a[k] >= 0 && a[k] <= 1, `${key} ${k} ${a[k]}`);
+      const p = S.buildPose(S.danceSpec(a), { body: a.body });
+      assert.ok(p.lm3.every((q) => Number.isFinite(q.x + q.y + q.z)));
+    }
+    near(S.dance(key, total + 0.4).aL, S.dance(key, 0.4).aL, 1e-6, key + ' loops');
+  }
+  // At the end of each step of the melody the right arm is on its note, at any range.
+  const d = S.DANCES.ode; let beat = 0;
+  for (const range of [12, 24]) for (const s of d.steps.slice(0, 8)) {
+    beat += s[4]; near(S.dance('ode', (beat - 0.02) * 60 / d.bpm, { range }).aR, 90 + 90 * s[1] / range, 0.6);
+    if (beat === 8) beat = 0;
+  }
+});
+
+test('drawn dancers trigger the same gestures as a person', () => {
+  // The drawn hand must pass the test that a real one does: open fingers long, bent fingers short.
+  for (const side of [1, -1]) {
+    const open = S.fingerReach(S.drawnHand([0, 0, 0, 0, 0], side));
+    for (let f = 0; f < 5; f++) {
+      const bent = S.fingerReach(S.drawnHand([0, 1, 2, 3, 4].map((k) => +(k === f)), side));
+      assert.ok(bent[f] < open[f] * 0.8, `finger ${f}: ${bent[f]} vs ${open[f]}`);
+      bent.forEach((r, k) => { if (k !== f) near(r, open[k], 1e-6, 'the others stay'); });
+    }
+  }
+});
+
+test('harmony and beats', () => {
+  assert.equal(S.harmonyOffset('octaveDown', 3), -9); assert.equal(S.harmonyOffset('fifth', 0), 7); assert.equal(S.harmonyOffset('off', 5), 5);
+  assert.equal(S.harmonyOffset('third', 0, [0, 4, 7]), 4); assert.equal(S.harmonyOffset('third', 0, [0, 3, 7]), 3);
+  // Cutting time into any pieces gives every hit once.
+  for (const key of Object.keys(S.BEATS)) {
+    const whole = S.beatHits(key, 0, 48), parts = [];
+    for (let a = 0; a < 48;) { const b = Math.min(48, a + 0.37); parts.push(...S.beatHits(key, a, b)); a = b; }
+    assert.deepEqual(parts, whole, key); assert.ok(whole.length > 0);
+    assert.ok(whole.every((h) => ['kick', 'clap', 'hat'].includes(h.drum)));
+  }
+  assert.equal(S.beatHits('four', 0, 16).filter((h) => h.drum === 'kick').length, 4);
+  assert.deepEqual(S.beatHits('off', 0, 16), []);
+});
+
+test('scales, instruments and voices are valid', () => {
+  for (const [key, s] of Object.entries(S.SCALES)) if (s) {
+    assert.equal(s[0], 0, key); assert.ok(s.every((v, i) => v < 12 && (!i || v > s[i - 1])), key);
+  }
+  const shapes = S.SHAPES.map((s) => s.key);
+  for (const p of S.PRESETS) for (const [id, v] of Object.entries(p.set || {})) {
+    assert.ok(html.includes(`id="${id}"`), `${p.name}: control ${id}`);
+    if (/^optVoice/.test(id)) assert.ok(shapes.includes(v), v);
+    if (id === 'optScale') assert.ok(v in S.SCALES, v);
+    if (id === 'optBeat') assert.ok(v in S.BEATS, v);
+    if (id === 'optHarmony') assert.ok(S.HARMONIES.some((h) => h.key === v), v);
+  }
+  for (const s of shapes) for (const d of [0.05, 0.5, 0.95]) {
+    const c = S.waveCoeffs(s, S.quantDuty(d), 220);
+    let e = 0; for (let k = 1; k < c.imag.length; k++) e += c.real[k] ** 2 + c.imag[k] ** 2;
+    assert.ok(Number.isFinite(e) && e > 1e-4, `${s} ${d}: ${e}`);
+  }
+});
+
+test('the fast transform finds the harmonics of known waves', () => {
+  const sq = S.fourier((x) => (x < 0.5 ? 1 : -1), 9);
+  for (let k = 1; k <= 9; k++) { near(sq.imag[k], k % 2 ? 4 / (Math.PI * k) : 0, 1e-3, 'square ' + k); near(sq.real[k], 0, 1e-3); }
+  const cos3 = S.fourier((x) => Math.cos(2 * Math.PI * 3 * x), 5); near(cos3.real[3], 1, 1e-6); near(cos3.imag[3], 0, 1e-6);
+});
+
+test('the silent picture of the sound shows the note that would sound', () => {
+  const sr = 48000, sketch = new S.Sketch(), spec = new S.Spectrum(4096), out = new Float32Array(4096 * 4);
+  const routing = { sawOut: 1, sqOut: 1, syncRatio: 1, fmToSaw: 0, fmToSq: 0, sawBase: 1, sawByQ: 0, sqBase: 1, sqByS: 0, sync: false };
+  const voice = (freq, level) => ({ shape: 'glass', duty: 0.05, freq, level, gate: level > 0 });
+  const state = (l, r) => ({ voices: { saw: voice(220, l), square: voice(1760, r) }, routing, volume: 0.6, cutoff: 9000, resonance: 0 });
+  const peakHz = (st) => { sketch.render(out, sr, st); const b = spec.analyse(out.subarray(out.length - 4096), sr); return S.bandHz(b.indexOf(Math.max(...b))); };
+  near(Math.log2(peakHz(state(0.8, 0)) / 220), 0, 0.09, 'left voice'); near(Math.log2(peakHz(state(0, 0.8)) / 1760), 0, 0.09, 'right voice');
+  for (let i = 0; i < 4; i++) sketch.render(out, sr, state(0, 0));
+  assert.ok(Math.max(...spec.analyse(out.subarray(out.length - 4096), sr)) < 0.05, 'silence is empty');
+});
+
+test('settings survive a link; a broken link is ignored', () => {
+  const o = { optVoiceL: 'voice', knob_cutoff: 0.3, look_set: 'organ', note: 'æøå ♪' };
+  const s = S.toLink(o); assert.ok(/^[\w-]+$/.test(s), 'only letters that are safe in an address'); assert.deepEqual(S.fromLink(s), o);
+  for (const bad of ['', '%%%', 'abc', S.toLink([1, 2]), S.toLink(5)]) assert.equal(S.fromLink(bad), null);
 });
 
 console.log(`${n} tests passed`);
