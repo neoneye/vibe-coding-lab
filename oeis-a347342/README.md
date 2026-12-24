@@ -5,6 +5,11 @@ OEIS: https://oeis.org/A347342
 Status: done (2026-12-08). The page is [`index.html`](index.html); `node test.mjs` recomputes its numbers
 (primes below 10^9, about 15 seconds; `--full` goes to 10^10). The rest of this file is the original brief.
 
+The page opens with the terms as a lit drum: one ring per modulus, one window per value, open where the value
+occurs (design note: `docs/superpowers/specs/2026-12-23-oeis-a347342-drum-of-light-design.md`). V shows the plain
+page. `test.mjs` also holds checksums of the text, tables and scripts, and compares every mark of the picture with
+the page's own functions; `--limit=1e7` is the quick run.
+
 ## Findings
 
 - A347342 is the primes read modulo `m(n) = floor(prime(n)/n)` = A038605(n), a modulus that grows like

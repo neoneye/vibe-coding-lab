@@ -248,4 +248,67 @@ for (const s of ['A062742', 'A102281', 'A072916', 'A038626', 'A038627', 'A004648
   ok(J([null, '', 'abc', '-5', '0', 'NaN', 'Infinity'].map(pick)) === J([null, null, null, null, null, null, null]), '?limit: garbage gives the default');
   ok(S.parseBound('1e6') === 1000000 && S.parseBound('10^6') === 1000000 && S.parseBound('1,000,000') === 1000000 && S.parseBound('2·10^8') === 200000000, 'parseBound');
   ok(J(opts) === J([...html.matchAll(/<select id="limit">(.*?)<\/select>/g)][0][1].match(/<option value="[^"]+"/g).map(o => o.slice(15, -1))), 'the options of the page'); }
+// ---------- the page's own words, charts and scripts, byte for byte. Change these sums only together with a deliberate change of the text or the arithmetic.
+const { createHash } = await import('node:crypto'), sha = s => createHash('sha256').update(s).digest('hex');
+eq(sha([...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(q => q[1]).sort((x, y) => y.length - x.length)[0]), '0ab6fc7eadfabad6f9575e96277559f674d1bd59c81a20738c0bed3486ff0c48', 'script of the sections');
+eq(sha(shared), 'f67950b888a4af0b03ba1366b687760740e230c87b11a83314a20a4a2ad0f137', 'counting and tables');
+eq(sha(html.slice(html.indexOf('<main>'), html.indexOf('</main>') + 7)), '4cf2797368164d5c7c2a40869a2fd0afbcbf2628f8b9f550fef157193fe0e757', 'words, tables and links');
+eq(sha(html.match(/<style>([\s\S]*?)<\/style>/)[1]), '88e0698ca9d0bded39b3277c4b0bc25fb6110bcf494000e5a837db8b6b19e8a9', 'style of the plain page');
+
+// ---------- the blocks of the picture: each parses and loads nothing from elsewhere
+const block = id => { const q = html.match(new RegExp(`<script id="${id}">([\\s\\S]*?)</script>`)); assert.ok(q, `block ${id}`); return q[1]; };
+for (const id of ['sq-early', 'sq-math', 'sq-core', 'sq-figures', 'sq-panel', 'sq-scene', 'sq-start']) { const code = block(id); new vm.Script(code, { filename: id }); ok(!/https?:\/\/|\bimport\b\s*\(|fetch\(/.test(code), `${id} loads nothing`); }
+ok(!/<script[^>]+src=/.test(html)); eq([...html.matchAll(/<div id="sq-stage"/g)].length, 1); ok(html.match(/<meta name="description" content="([^"]*)"/)[1].length <= 160, 'description');
+
+// ---------- every mark of the picture against the page's own functions
+{
+  const none = () => {}, gl = new Proxy({}, { get: (_, q) => /^[A-Z_0-9]+$/.test(q) ? 1 : none });
+  sandbox.window = sandbox; vm.runInContext(block('sq-math') + '\n;globalThis.Drum=Drum;globalThis.SQ={QUAD:"",clamp:(x,a,b)=>Math.max(a,Math.min(b,x)),ease:t=>t*t*(3-2*t)};', sandbox);
+  vm.runInContext(block('sq-scene'), sandbox);
+  const D = sandbox.Drum, TAU = 2 * Math.PI, near = (x, y, e, t) => { if (!(Math.abs(x - y) <= e)) assert.fail(`${t}: ${x} and ${y}`); };
+  const stage = { touch: none }, scene = o => { const d = new sandbox.SQ.DrumScene(); d.stage = stage; d.gl = gl; d.buf = [0, 1, 2]; d.dat = new Float32Array(27 * 27 * 4); d.col = new Float32Array(27 * 27 * 4); d.ribs = [{ n: 0 }, { n: 0 }]; d.sent = []; d.load = (b, v) => { d.sent.push(v); }; Object.assign(d.S, { face: -.155 }, o); d.S.count = d.S.N; d.build(); for (let i = 0; i < 40; i++) d.update(stage, 1); return d; };
+
+  // the terms: the collector for 200,000 of them, the definition for the million
+  const d = scene({ N: 1e6 }), T = d.T; eq(T.N, 1e6); eq(T.prime[1e6], 15485863, 'prime(10^6)');
+  for (let n = 1; n <= KEEP; n++) if (T.prime[n] !== C.prime[n] || T.mod[n] !== C.mod[n] || T.a[n] !== C.a[n]) assert.fail(`term ${n}`);
+  for (let n = 1; n <= 1e6; n++) { const p = T.prime[n], k = Math.floor(p / n); if (T.mod[n] !== k || T.a[n] !== p % k || T.a[n] >= k || (n > 4 && T.a[n] === 0)) assert.fail(`term ${n}`); }
+  OEIS.A347342.forEach((v, i) => eq(T.a[i + 1], v, 'listed term')); checks += 2;
+
+  // the rings begin at the first index of each modulus, and the counts are those of the collector and of the offline table
+  OEIS.A062742.forEach((v, i) => { if (i >= 2 && i < 26) eq(D.FIRST[i + 1], v, `ring ${i + 1}`); }); eq(D.FIRST[2], 5);
+  for (let k = 2; k <= 26; k++) { eq(D.topRing(D.FIRST[k]), k); if (k > 2) eq(D.topRing(D.FIRST[k] - 1), k - 1); ok(k * D.topSpeed(k) < 3, 'fewer than three windows a second pass one place'); }
+  const small = S.compute(D.terms(1e5).prime[1e5] + 1, 10), part = new D.Counts(T).to(1e5); eq(small.n, 1e5);
+  small.per.forEach(q => { if (q) { eq(part.sum[q.m], q.count, `terms in ring ${q.m}`); q.res.forEach((v, r) => eq(part.c[q.m * 27 + r], v, `ring ${q.m}, window ${r}`)); } });
+  part.to(300); let c300 = 0; for (let k = 1; k < 27; k++) c300 += part.sum[k]; eq(c300, 300, 'counting back');
+  const all = new D.Counts(T).to(OFFLINE.n); for (let k = 1; k <= 26; k++) { eq(all.sum[k], OFFLINE.rows[k].count); OFFLINE.rows[k].res.forEach((v, r) => eq(all.c[k * 27 + r], v, `table, ring ${k}, window ${r}`)); }
+
+  // a window is open exactly where its value occurs; grains stand in their own window and ring, whatever the shape of the drum
+  for (const o of [{}, { tilt: 1 }, { roll: 1 }, { roll: 1, cut: 1, inside: 'value' }, { tilt: .4, inside: 'spread' }, { twist: .03 }, { R: .7, H: 2.4, spin: 1 }]) {
+    const e = scene({ N: 1e5, ...o }), K = e.K(); eq(K, 12);
+    for (let k = 2; k <= K; k++) for (let r = 0; r < k; r++) { const seen = small.per[k].res[r] > (k === 2 && r === 0 ? 1 : 0); eq(e.dat[(k * 27 + r) * 4 + 1], seen ? 1 : 0, `window ${r} of ring ${k}`); }
+    let up = 0; for (let n = 5; n <= 1e5; n += n < 3000 ? 1 : 37) {
+      const k = T.mod[n], w = e.wide(k), t = e.theta(n) - e.now.twist * (k - 2); if (Math.round(t / w) !== T.a[n]) assert.fail(`term ${n} outside its window`);
+      const h = e.s(n), lo = e.now.e[k], hi = e.now.e[k + 1]; if (h < lo - 1e-9 || h > hi + .07 * (hi - lo)) assert.fail(`term ${n} outside its ring`); near(h * Math.log(1e5), Math.log(n), .07 * Math.log(D.FIRST[k + 1] / D.FIRST[k]), `height of term ${n}`); if (h > hi) up++;
+      const P = e.stand(n), eye = [P[0] * 1.5, P[1] + (o.tilt === 1 ? 3 : 0), e.geom().zc + (P[2] - e.geom().zc) * 1.5], q = P.map((v, i) => v - eye[i]);
+      if (h < hi && n % 7 === 0) { const got = e.windowAt(eye, q); if (!got || got[0] !== k || got[1] !== T.a[n]) assert.fail(`the pointer reads ${got} at term ${n}, not ${k},${T.a[n]}`); } }
+    ok(up < 60, 'only terms around a step of the modulus reach over the edge of their ring'); }
+
+  // the dial has the angles of the page's dial: clockwise from the top, value / modulus of a turn; ring 2 inside
+  const dial = scene({ N: 1e5, tilt: 1, inside: 'value' }), seenFromAbove = P => [P[0], P[2] - dial.geom().zc]; let was = 0;
+  for (let k = 2; k <= 12; k++) for (let v = 0; v < k; v++) { const [x, y] = seenFromAbove(dial.put(v / k, (dial.now.e[k] + dial.now.e[k + 1]) / 2)), r = Math.hypot(x, y), at = -Math.PI / 2 + TAU * v / k; near(x / r, Math.cos(at), 1e-9, 'dial'); near(y / r, Math.sin(at), 1e-9, 'dial'); if (!v) { ok(r > was); was = r; } checks++; }
+
+  // A350493: s² mod n of the page, at a(n)/n of a turn; seen from above anticlockwise from the right, as in section 07
+  const hel = scene({ N: 1e6, helix: true, tilt: 1 }), B = S.a350493(C.prime, KEEP); for (let n = 1; n <= KEEP; n++) { near(hel.theta(n), B[n] / n, 1e-7, `A350493(${n})`); const s = Math.floor(Math.sqrt(C.prime[n])); if (hel.two.kind[4 * n - 4] !== s % 4 || hel.two.kind[4 * n - 3] !== (n > 1 && s !== Math.floor(Math.sqrt(C.prime[n - 1])) ? 1 : 0)) assert.fail(`row of ${n}`); }
+  for (let n = 3; n <= 20000; n += 11) { const P = hel.stand(n), x = P[0], y = -(P[2] - hel.geom().zc), r = Math.hypot(x, y); near(x / r, Math.cos(TAU * B[n] / n), 1e-5, 'spiral'); near(y / r, Math.sin(TAU * B[n] / n), 1e-5, 'spiral'); } checks += 2;
+
+  // the ribbons are the counted steps of one ring, from window a(n) to window a(n+1), the more frequent the wider
+  const k = 9, M = small.per[k].trans, ring = scene({ N: 1e5, focus: k }); ring.trans = q => small.per[q].trans; ring.sent.length = 0; ring.chords(); const V = ring.sent[0], bands = []; for (let i = 0, seg; i < V.length; i += seg * 66) { const ang = Math.atan2(V[i], V[i + 2] - ring.geom().zc) / TAU * k; seg = 1; const from = Math.round(ang + .2 + k) % k; let j = i; while (seg < 30) { const nx = j + 66; if (nx >= V.length || Math.hypot(V[nx] - V[j + 3], V[nx + 1] - V[j + 4], V[nx + 2] - V[j + 5]) > 1e-6) break; j = nx; seg++; } const to = Math.round(Math.atan2(V[j + 3], V[j + 5] - ring.geom().zc) / TAU * k - .2 + k) % k; bands.push([from, to, V[i + 7]]); }
+  const steps = []; let mx = 0; for (let a1 = 0; a1 < k; a1++) for (let b1 = 0; b1 < k; b1++) if (M[a1 * k + b1]) { steps.push(`${a1}>${b1}`); mx = Math.max(mx, M[a1 * k + b1]); }
+  same(bands.map(q => `${q[0]}>${q[1]}`).sort(), steps.sort(), 'one ribbon for every step that happens'); for (const [f, t, w] of bands) near(w, .8 + 6.5 * M[f * k + t] / mx, 1e-4, 'width of a ribbon');
+
+  // following the count: the spark goes one window onward for each unit of the gap
+  const go = scene({ N: 1e5, inside: 'value' }); for (let n = 5; n < 4000; n++) if (T.mod[n] === T.mod[n + 1]) { const q = go.way(n), z = go.geom().zc; let turn = 0; for (let i = 1; i < q.length; i++) turn += D.wrap((Math.atan2(q[i][0], q[i][2] - z) - Math.atan2(q[i - 1][0], q[i - 1][2] - z)) / TAU); near(turn * T.mod[n], T.prime[n + 1] - T.prime[n], 1e-6, `way from ${n}`); }
+  checks += 3;
+  console.log('ok: every mark of the picture agrees with the functions of the page');
+}
 console.log(`ok: ${checks.toLocaleString('en-US')} checks, ${liveMax} stretches recounted here, offline table to modulus ${OFFLINE.complete}`);
