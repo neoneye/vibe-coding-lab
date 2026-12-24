@@ -68,7 +68,7 @@ Drag pulleys onto a beam or a hook, or start from a ready-made rig, and haul: in
 
 ### Audio Singularity
 
-Black holes, a bouncing ball, a spinning disk and the AI singularity are the same shape: something diverges at a finite time. This page makes that shape audible as chirps and event swarms, with plots to match and WAV export. Web Audio.
+Black holes, a bouncing ball, a spinning disk and the AI singularity are the same shape: something diverges at a finite time. Six lit scenes show it and six matching sounds let you hear it, on one clock that you can stop, scrub, run backwards or slow down like Zeno. Chirps, event swarms, a spectrogram of the whole run, WAV and picture export. `V` shows the plain page. WebGL 2 and Web Audio.
 
 ![audio-singularity](audio-singularity/screenshot1.jpg)
 
