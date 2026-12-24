@@ -2,6 +2,8 @@
 
 Date: 2026-09-17
 Directory: `acorn-arm1/`
+Correction, 2026-12-24: on the ARM1, FIQ has five registers of its own, R10 to R14 (25 in all).
+R8 and R9 joined them on later ARMs. The page follows this; the plan below still says R8 to R14.
 Series: Silicon Observatory No. 004, after `intel-4004/`, `mos-6510/` and
 `zilog-z80a/`.
 
