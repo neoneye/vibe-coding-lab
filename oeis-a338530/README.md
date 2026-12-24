@@ -26,6 +26,23 @@ Open [`index.html`](index.html). It sieves the primes in the browser (below 10^7
 - **Verdict:** after n = 104,072 the sequence carries no information beyond the primes. Section 07 of the page proposes
   formula and comment lines for the OEIS entry.
 
+## The picture
+
+The top of the page shows the main result as a landscape. A plateau of red rock is cut open along the number line. Every
+record prime gap is a canyon, as deep as the gap is long. A seam of gold lies in the rock at the depth of the offset
+`prime(n) − a(n)`. A canyon that reaches the seam sends it down by its prime, and that happens four times. The sparks
+above the plateau are the terms a(n), and each standing stone is a prime.
+
+Five views: the four steps, all record gaps below 2^64, the number line round any one of the 85 record gaps, the far
+place where Cramér's model expects the fifth step, and the sequence with an even start. Drag to look round, click a
+canyon, the gold, a stone or a spark for its numbers. `F` fills the window, `S` opens the settings, `V` switches to the
+plain page of charts. The picture needs WebGL 2, and without it the page opens as the plain page (`?nogl` and
+`?look=plain` show that).
+
+Depths of canyons and gold share one scale: logarithmic on the plateau, the numbers themselves in the close view. Far
+canyons would be thinner than a hair on a logarithmic axis and are drawn wider. How the canyons run on behind the cut
+face, the buttes, sky, dust and light are scenery.
+
 ## Test
 
 ```
@@ -36,6 +53,9 @@ node test.mjs --limit=1e9  # about a minute
 The test runs the page against a stub DOM and compares its tables and sentences with an independent sieve, the definition
 in BigInt, a brute-force search for A175079, Miller–Rabin checks of all 85 tabulated maximal gaps, and it asks every
 plot for a tooltip.
+
+It also checks that words, charts and arithmetic of the sections are unchanged (checksums), and that every canyon, every
+level of the gold, every stone and every spark stands where the numbers of the page put it.
 
 Not verified here: that the table of maximal gaps is complete below 2^64 (taken from the b-files of A005250 and A002386),
 the 39,279-digit gap cited from A135543, and Dusart's theorem.
