@@ -20,6 +20,39 @@ It has no dependencies and needs no network. Open `index.html` in a browser.
 Silicon Observatory No. 008, after `intel-4004/`, `mos-6510/`, `zilog-z80a/`,
 `acorn-arm1/`, `mit-scheme-79/`, `berkeley-risc1/` and `inmos-t414/`.
 
+## The picture
+
+The page opens as a lit 3D picture (WebGL 2): Objekt with its lid off, on its
+board in a turntable factory at dusk. Behind the board stands a model warehouse.
+One bay is one slot of the pager table, one crate the object whose number is in
+that slot. The label has the number, the class and the size, and the small lamp
+tells whether the object is new, changed or the same as on the disk.
+
+- A crate comes from the bench NEW when an object is made, and up from the CELLAR
+  when it is read from disk. An object that is squeezed out goes down the lift.
+  One that the collector drops goes into the skip.
+- With 16 slots there are 16 bays, and the crates begin to push each other out.
+  With 65,536 slots the shelves show the 256 slots round the last one used.
+- The power switch empties the shelves. The cellar keeps its crates.
+
+**The warehouse is a drawing of an idea.** There are no shelves in a computer.
+What stands on them is read from the emulator's own pager table. A bay
+changes at most every 1.4 seconds (1.8 with 16 bays) and only a few crates travel
+at a time, so that nothing large flickers. The others change in their bay, and the
+shelves can be a moment behind the table.
+
+- The buttons at the bottom choose a view. *Follow the light* (F) goes from one
+  use of an object to the next, *Labels* (L) names the parts, *Picture* (O) has
+  places, light, colours and ready-made settings. Drag to turn, scroll to come
+  closer.
+- The buttons at the top open the panels of the page. The drawn keys RUN, STEP,
+  BACK, RESET and POWER work.
+- `V` or *Plain page* shows the page without the picture; `?plain` opens it so.
+- Under *Picture > What is true here* the page says what comes from a source and
+  what is made up. The large parts of the board were placed after the photograph
+  in *BYTE*. No picture of the die, its size or the jobs of its 299 pins was
+  found: the inside of the chip, the small parts and the rooms are ours.
+
 ## Sources
 
 The page follows Dick Pountain, "Rekursiv: an object-oriented CPU",
@@ -91,3 +124,9 @@ and `test.mjs` runs its 26-test suite under Node. The suite covers:
 - Back;
 - each of the nine demos end to end, checking what its "what to watch" note
   claims.
+
+It then holds the emulator, its programs and the text of the panels to
+fingerprints, so that the picture cannot change them unnoticed, and checks the
+picture itself: the 299 pins, the views, places and ready-made settings, and the
+shapes. Every program runs with 16, 64, 256 and 65,536 slots while the shelves
+follow, and each crate is compared with the pager table.
