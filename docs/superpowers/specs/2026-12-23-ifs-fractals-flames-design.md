@@ -38,6 +38,14 @@ Save. Controls that do nothing in a look are hidden. Motions, the turntable incl
 switched off. Breed shows eight mutations around a parent. The address after `#s=` holds a
 whole picture; the last one is also kept in localStorage.
 
+## Mix two
+The crossfade of two systems and of two bends stands in the Gallery, under the buttons that find
+something, and again in System with the shuffle seed. A finished picture has transforms, a lens and
+symmetries of its own that would hide a mix, so the first choice starts a clean picture and keeps
+only colours and look. The system or bend just chosen always shows: a mix that stood at the other
+end goes to the middle. Most pairs crumble into dust half way. Six that keep their body are there as
+small pictures.
+
 ## Without WebGL2 or float targets
 Plain only, opening on the dragon, with the other tabs and buttons hidden.
 

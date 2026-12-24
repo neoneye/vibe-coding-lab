@@ -92,6 +92,9 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .thumbs button { padding: 0; overflow: hidden; background: #05060a; font-size: .72rem; line-height: 1.2; color: #d5d4e2; display: flex; flex-direction: column; }
 .thumbs canvas { width: 100%; aspect-ratio: 8 / 5; display: block; }
 .thumbs span { padding: 4px 4px 5px; width: 100%; }
+.thumbs.mixes { grid-template-columns: repeat(6, 1fr); gap: 5px; margin-top: 8px; }
+.thumbs.mixes canvas { aspect-ratio: 1; object-fit: cover; } .thumbs.mixes span { display: none; } .thumbs.mixes button.on { border-color: var(--accent); }
+.duo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin: 6px 0; font-size: .8rem; color: var(--muted); } .duo select { margin-top: 2px; }
 .swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; }
 .swatches button { height: 24px; padding: 0; border-radius: 5px; }
 .swatches button.on { box-shadow: 0 0 0 2px var(--accent); }
@@ -161,6 +164,12 @@ body.choosing #grid-bar { display: flex; }
       <button id="random-btn" title="Random presets, variants and seed (R)">Random</button>
       <button id="undo-btn" title="Back to the picture before (Z)">Undo</button>
     </div>
+    <h2 id="mix-head">Mix two</h2>
+    <div class="duo"><label>System A<select id="mix-preset0"></select></label><label>System B<select id="mix-preset1"></select></label></div>
+    <label class="slider" id="mix-systems">From A to B <span></span><input type="range" min="0" max="1" step="0.01"></label>
+    <div class="duo" id="mix-bends"><label>Bend A<select id="mix-variant0"></select></label><label>Bend B<select id="mix-variant1"></select></label></div>
+    <label class="slider" id="mix-variants">From bend A to bend B <span></span><input type="range" min="0" max="1" step="0.01"></label>
+    <div class="thumbs mixes" id="mixes"></div>
     <h2>Set it in motion</h2>
     <div class="buttons">
       <button id="animate-btn">Animate mix</button>
@@ -1755,6 +1764,22 @@ function packSettings(S) {
   }
   return o;
 }
+// "Mix two": the settings after one of the systems or bends is chosen. A finished picture has transforms, lenses and
+// symmetries of its own that would hide a mix, so mixing starts from a clean one and keeps only how it is drawn.
+const MIX_KEEPS = ["look", "material", "palette", "palShift", "palSpan", "color0", "color1", "color2", "colorbg", "backdrop", "water", "horizon", "ripple", "quality", "speed", "repeat",
+  "exposure", "gamma", "contrast", "brightness", "relief", "rough", "lightAngle", "lightHeight"];
+function mixPick(S, key, value) {
+  let o = { ...S, title: "", cx: 0, cy: 0, mag: 1 };
+  if (S.custom || S.title) {
+    o = cleanSettings({}); for (const k of MIX_KEEPS) o[k] = S[k];
+    if (!S.custom) for (const k of ["preset0", "preset1", "functionMix", "variant0", "variant1", "varianceMix"]) o[k] = S[k];
+  }
+  o[key] = value;
+  // whatever was just chosen has to show
+  const mix = key.startsWith("preset") ? "functionMix" : "varianceMix", second = key.endsWith("1");
+  if (second ? o[mix] < 0.05 : o[mix] > 0.95) o[mix] = 0.5;
+  return o;
+}
 function encodeLink(S) {
   return btoa(unescape(encodeURIComponent(JSON.stringify(packSettings(S))))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
@@ -2046,6 +2071,15 @@ const IfsTests = {
       check("escher: beta 0 changes nothing", Math.abs(es.x - 0.3) < 1e-9 && Math.abs(es.y - 0.4) < 1e-9);
       const mo = applyVariant({ fn: "mobius", params: { ar: 1, ai: 0, br: 0, bi: 0, cr: 0, ci: 0 } }, { x: 0.3, y: 0.4 }, null);
       check("mobius: identity", Math.abs(mo.x - 0.3) < 1e-12 && Math.abs(mo.y - 0.4) < 1e-12);
+    }
+
+    // --- Mix two ---
+    {
+      const show = cleanSettings({ custom: [[0.5, 0.5, 0, 0, 0, 0.5, 0, 0, 3], [0.5, 0.5, 0, 1, 0, 0.5, 0, 1, 4]], sym: 5, lens: 3, depth: 1, palette: "gold", look: "ink", title: "x" });
+      const a = mixPick(show, "preset1", 52), b = mixPick(cleanSettings({ preset0: 52, title: "Fern" }), "preset1", 127), c = mixPick(b, "preset0", 58), d = mixPick({ ...b, turn: 20 }, "variant1", 4);
+      check("mix two: a finished picture gives way, its colours stay", !a.custom && a.sym === 1 && a.lens === -1 && a.depth === 0 && a.palette === "gold" && a.look === "ink" && a.title === "");
+      check("mix two: the choice shows at once", a.functionMix === 0.5 && b.functionMix === 0.5 && b.preset0 === 52 && d.varianceMix === 0.5);
+      check("mix two: later choices keep the rest", c.preset1 === 127 && c.functionMix === 0.5 && d.turn === 20 && mixPick({ ...b, functionMix: 0.2 }, "preset1", 3).functionMix === 0.2 && mixPick({ ...b, functionMix: 1 }, "preset0", 3).functionMix === 0.5);
     }
 
     // --- Flames ---
@@ -2599,6 +2633,12 @@ const FAMOUS = [
 ];
 
 
+// Two systems half way, four of them with a second bend coming in. Most pairs crumble into dust between the two; these keep their body.
+const MIXES = [
+  ["wreath", "Ammonite wreath", [25, 171, 0.5], "sunset"], ["rooster", "Rooster", [13, 174, 0.5], "peacock"], ["wig", "Smoke and a wig", [158, 159, 0.5, 0, 9, 0.5], "carnival"],
+  ["storm", "Starfish in a storm", [175, 167, 0.5, 0, 11, 0.5], "sunset"], ["stirred", "Heptagon, stirred", [69, 133, 0.5, 0, 4, 0.5], "ember"], ["marble", "Dragon in a marble", [154, 127, 0.5, 11, 11, 0], "sunset"],
+].map(([id, t, [preset0, preset1, functionMix, variant0 = 0, variant1 = 0, varianceMix = 0], palette]) => ({ id, t, s: { preset0, preset1, functionMix, variant0, variant1, varianceMix, palette } }));
+
 const show0 = () => cleanSettings({ ...SHOWS[0].s, title: SHOWS[0].t });
 let fresh = false;
 let S = (() => {
@@ -2670,6 +2710,7 @@ for (const s of SLIDERS) {
   document.querySelector(`[data-sliders="${s.box}"]`).append(l);
   $(s.id).addEventListener("input", () => {
     if (s.key === "functionMix" && S.custom) S.custom = null;
+    if (s.key === "functionMix" || s.key === "varianceMix") S.title = "";
     S[s.key] = Number($(s.id).value);
     if (s.key === "yaw" || s.key === "pitch") snapCam();
     changed(LOOK_KEYS.has(s.key) ? "look" : ["palShift", "palSpan", "persp", "fog", "dof", "focus", "soft", "rotate", "yaw", "pitch", "zoom"].includes(s.key) ? "camera" : ["speed", "quality"].includes(s.key) ? "none" : "flame");
@@ -2681,6 +2722,14 @@ function fillSelect(id, items) {
 const cleanName = (n) => n.replace(/, http.*$/, "");
 for (const id of ["preset0", "preset1"]) fillSelect(id, PRESETS.map((p, i) => [i, `${i} ${cleanName(p.name)}`]));
 for (const id of ["variant0", "variant1"]) fillSelect(id, ALL_VARIANTS.map((v, i) => [i, v.label]));
+for (const id of ["preset0", "preset1"]) fillSelect("mix-" + id, [["", "choose…"], ...PRESETS.map((p, i) => [i, `${i} ${cleanName(p.name)}`])]);
+for (const id of ["variant0", "variant1"]) fillSelect("mix-" + id, ALL_VARIANTS.map((v, i) => [i, v.label]));
+for (const id of ["preset0", "preset1", "variant0", "variant1"]) {
+  $("mix-" + id).querySelector('option[value=""]')?.toggleAttribute("hidden", true);
+  $("mix-" + id).addEventListener("change", () => { if ($("mix-" + id).value !== "") go(mixPick(S, id, Number($("mix-" + id).value)), { keepMotion: true }); });
+}
+// the two sliders are the ones of the System tab a second time
+for (const [box, id] of [["mix-systems", "function-mix"], ["mix-variants", "variance-mix"]]) $(box).querySelector("input").addEventListener("input", (e) => { $(id).value = e.target.value; $(id).dispatchEvent(new Event("input")); });
 fillSelect("lens", [[-1, "none"], ...ALL_VARIANTS.map((v, i) => [i, v.label])]);
 fillSelect("material", [["gold", "Gold"], ["silver", "Silver"], ["lacquer", "Lacquer in its own colours"], ["jade", "Jade"], ["obsidian", "Obsidian with an oil film"]]);
 fillSelect("colorBy", [["maps", "the maps a point came through"], ["distance", "distance from the middle"], ["angle", "direction"], ["depth", "height"]]);
@@ -2859,6 +2908,12 @@ function sync() {
     setText(s.id + "-value", s.fmt === "°" ? Math.round(v) + "°" : v.toFixed(s.fmt));
   }
   for (const id of ["preset0", "preset1", "variant0", "variant1", "lens", "material", "colorBy", "backdrop"]) $(id).value = S[id];
+  for (const id of ["preset0", "preset1", "variant0", "variant1"]) $("mix-" + id).value = S.custom && id[0] === "p" ? "" : S[id];
+  for (const [box, key, a, b] of [["mix-systems", "functionMix", "preset0", "preset1"], ["mix-variants", "varianceMix", "variant0", "variant1"]]) {
+    const e = $(box), i = e.querySelector("input"); e.hidden = !!S.custom || S[a] === S[b]; e.querySelector("span").textContent = Math.round(S[key] * 100) + " %"; if (Number(i.value) !== S[key]) i.value = S[key];
+  }
+  $("mix-bends").hidden = !!S.custom;
+  for (const b of $("mixes").children) b.classList.toggle("on", !S.custom && ["preset0", "preset1", "variant0", "variant1"].every((k) => MIXES.find((x) => x.id === b.dataset.id).s[k] === S[k]));
   for (const id of ["color0", "color1", "color2", "colorbg"]) $(id).value = S[id];
   for (const id of ["mirror", "woven", "water"]) $(id).checked = S[id];
   for (const b of $("looks").children) { b.classList.toggle("on", b.dataset.look === S.look); b.setAttribute("aria-pressed", b.dataset.look === S.look); }
@@ -3029,7 +3084,7 @@ function syncMotion() {
 function toggleMotion(k) {
   motion[k] = !motion[k];
   if (motion[k]) {
-    if (k === "mix") { if (S.custom && S.variant0 === S.variant1) { S.custom = null; S.title = ""; } animT = Math.acos(1 - 2 * S.functionMix); }
+    if (k === "mix") { if (S.custom && S.variant0 === S.variant1) S.custom = null; S.title = ""; animT = Math.acos(1 - 2 * S.functionMix); }
     if (k === "table" && !isSolid()) { S.depth = 0.5; S.tilt = 35; D = derive(S); flameDirty = true; snapCam(); }
     if (k === "dive") { dive = { dir: 1, to: diveTarget() }; motion.table = false; }
     if (k === "tour") { tourT = 1e9; }
@@ -3307,10 +3362,10 @@ function readBack(w, h, draw) {
 }
 const thumbJobs = [];
 function gallery() {
-  for (const [id, list] of [["shows", SHOWS], ["famous", FAMOUS]]) for (const x of list) {
+  for (const [id, list] of [["mixes", MIXES], ["shows", SHOWS], ["famous", FAMOUS]]) for (const x of list) {
     const b = document.createElement("button"), c = document.createElement("canvas"), t = document.createElement("span");
-    c.width = 192; c.height = 120; t.textContent = x.t; b.title = x.say || x.t; b.dataset.id = x.id; b.append(c, t); $(id).append(b);
-    b.addEventListener("click", () => { const keep = id === "famous" && S.look !== "plain" ? {} : {}; go(cleanSettings({ ...x.s, ...keep, title: x.t }), { speed: S.speed }); });
+    c.width = 192; c.height = 120; t.textContent = x.t; b.title = x.say || x.t; if (id === "mixes") { const n = (k) => cleanName(PRESETS[x.s[k]].name); b.title = `${x.t}: ${n("preset0")} and ${n("preset1")}`; b.setAttribute("aria-label", b.title); } b.dataset.id = x.id; b.append(c, t); $(id).append(b);
+    b.addEventListener("click", () => { const keep = id === "famous" && S.look !== "plain" ? {} : {}; go(cleanSettings({ ...x.s, ...keep, title: id === "mixes" ? "" : x.t }), { speed: S.speed }); });
     thumbJobs.push([x, c]);
   }
   if (card) setTimeout(thumb, 900); else thumbJobs.forEach(([x, c]) => plainThumb(x, c));
@@ -3458,7 +3513,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) { la
 addEventListener("hashchange", () => { const h = location.hash.match(/^#s=(.+)$/), o = h && decodeLink(h[1]); if (o) go(cleanSettings(o), { takeLook: !!card, cut: true }); });
 
 window.__ifs = { get S() { return S; }, get D() { return D; }, get cur() { return cur; }, get still() { return still; }, get live() { return live; }, get card() { return card; }, get grid() { return grid; }, get pieces() { return pieces; }, get running() { return running; }, get k() { return [liveK, iters, dtAvg]; }, motion,
-  set(o, opts) { go(cleanSettings(o), { cut: true, takeLook: true, ...opts }); }, patch(o) { S = cleanSettings({ ...packSettings(S), ...o }); D = derive(S); snapCam(); flameDirty = paletteDirty = lookDirty = true; plainDirty = true; morph = null; sync(); wake(); }, tick, renderLarge, linkNow, savePng, openGrid, pickChild, SHOWS, FAMOUS, randomFlame, thumbJobs };
+  set(o, opts) { go(cleanSettings(o), { cut: true, takeLook: true, ...opts }); }, patch(o) { S = cleanSettings({ ...packSettings(S), ...o }); D = derive(S); snapCam(); flameDirty = paletteDirty = lookDirty = true; plainDirty = true; morph = null; sync(); wake(); }, tick, renderLarge, linkNow, savePng, openGrid, pickChild, SHOWS, FAMOUS, MIXES, randomFlame, thumbJobs };
 
 if (innerWidth <= 720) document.body.classList.add("no-panel");
 if (!card) toast("This browser cannot draw the bright version, so this is the plain picture");
