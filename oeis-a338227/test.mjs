@@ -719,3 +719,43 @@ const plain=h.replace(/<[^>]+>/g,'');
 for(const t of ['an index about 3 + 2√2 = 5.83 times larger','lowest at n ≈ √2·q²/π','The integer rounding lowers the evenness near the centre (0.69 at the 12-arms)','fall towards 2−1/4 = 0.8409 and, computed up to n = 109, never go below it','The golden ratio gives √(2/√5) = 0.9457 the same way','The companion page A344348 does the same with e in place of √2','There every value occurs, infinitely often'])assert.ok(plain.includes(t),t);
 assert.equal(trs.find(r=>r[0]==='12')[7],'0.688');}
 console.log('Passed: Pell step of the nearest neighbour and the evenness floor.');
+
+// The page's own words, charts and script, byte for byte. Change these sums only together with a deliberate change of the text or the arithmetic.
+{const {createHash}=await import('node:crypto');const sha=s=>createHash('sha256').update(s).digest('hex');
+const script=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]).sort((a,b)=>b.length-a.length)[0],main=html.slice(html.indexOf('<main>'),html.indexOf('</main>')+7),style=html.match(/<style>([\s\S]*?)<\/style>/)[1];
+assert.equal(sha(script),'16961c313b082ac9072b55ac3032bae8af024616e4faffaadd9e836a509916c1','script of the sections');
+assert.equal(sha(main),'de0373d0f21c16b8d2c83c4c82a0dd155f5033f9aea6d2fc3fd65749bf29a0f8','words, tables and links of the sections');
+assert.equal(sha(style),'9c75d21ebed99f5ede340d8ace48a6b375197fee1348652441c823d640859d32','style of the plain page');}
+console.log('Passed: text and arithmetic of the sections unchanged.');
+
+// The blocks of the lit page: each is a script of its own, parses, and loads nothing from elsewhere.
+const block=id=>{const m=html.match(new RegExp(`<script id="${id}">([\\s\\S]*?)</script>`));assert.ok(m,`block ${id}`);return m[1]};
+for(const id of ['sq-early','shared-code','sq-core','sq-figures','sq-panel','sq-scene','sq-start']){const code=block(id);new vm.Script(code,{filename:id});assert.doesNotMatch(code,/https?:\/\/|\bimport\b\s*\(|fetch\(/,id);}
+assert.doesNotMatch(html,/<script[^>]+src=/);assert.equal([...html.matchAll(/<div id="sq-stage"/g)].length,1);
+
+// Every lamp of the picture stands where the page's own charts put the same number.
+{const box=vm.createContext({});vm.runInContext(block('shared-code'),box);const L=box.Lamps,E=id=>elements.get(id),N=10000;
+assert.deepEqual(Array.from(L.SPIRALS,s=>s.id),['a338227','silver','sacks','arch','sun','gold','own']);
+for(let n=2;n<=200000;n+=n<5000?1:97){const a=L.a338227(n),b=evaluate(`(()=>{const d=exact(${n});return [d.x,d.m,d.a]})()`);assert.equal(`${a.x},${a.m},${a.a}`,`${b[0]},${b[1]},${b[2]}`);
+  const g=L.golden(n),q=evaluate(`(()=>{const d=goldenExact(${n});return [d.s,d.h,d.e]})()`);assert.equal(`${g.s},${g.h},${g.e}`,`${q[0]},${q[1]},${q[2]}`);}
+E('spiralN').value=String(N);E('spiralAll').checked=true;E('spiralGap').value='all';E('spiralColor').value='n';E('spiralCurve').value='none';
+const charts={a338227:['spiralXY(spiralPts[k-2],spiralMeta)','spiralMeta'],silver:['silverXY(k,silverMeta)','silverMeta'],sacks:['sacksXY(k,sacksMeta)','sacksMeta'],arch:['archXY(k,archMeta)','archMeta'],sun:['sunXY(k,sunMeta)','sunMeta'],gold:['goldXY(goldPts[k-1],goldMeta)','goldMeta']};
+for(const law of ['own','linear','sqrt']){E('spiralRadius').value=law;evaluate('drawSpirals()');
+  for(const s of L.SPIRALS){if(s.id==='own')continue;const f=L.field(s.id,N),power=law==='own'?s.own:law==='linear'?1:.5,[xy,meta]=charts[s.id],P=evaluate(`({cx:${meta}.cx,cy:${meta}.cy,R:${meta}.R})`),at=evaluate(`(()=>{const o=[];for(let k=2;k<=${N};k++)o.push(${xy});return o})()`);let worst=0;
+    for(let k=2;k<=N;k++){const r=L.radius(f.raw[k-1],f.raw[N-1],power),t=2*Math.PI*f.turn[k-1];worst=Math.max(worst,Math.hypot(r*Math.cos(t)-(at[k-2][0]-P.cx)/P.R,r*Math.sin(t)-(P.cy-at[k-2][1])/P.R));}
+    assert.ok(worst<2e-6,`${s.id}, radius ${law}: largest distance ${worst} of the radius`);}}
+E('spiralRadius').value='own';
+// primes, gaps, curves and remainders as on the page
+const p=L.sieve(N*3),q=evaluate(`sieve(${N*3})`);assert.ok(p.every((v,i)=>v===q[i]));
+for(const mode of ['gapPrev','gapNext','gapPrev2','gapNext2']){const a=L.gaps(p,N,mode),b=evaluate(`makeGaps(sieve(${N*3}),${N})`)[mode];assert.ok(a.every((v,i)=>v===b[i]),mode);}
+for(const id of ['euler','legendre','k17','squares','pronic','triangular','arm12','arm29','arm70','arm408']){E('spiralCurve').value=id;evaluate('armStart=24');assert.deepEqual(Array.from(L.curve(id,N,24)),Array.from(evaluate(`curveValues(${N})`)),id);}
+const f=L.field('a338227',N),mod8=L.classes(f,{colour:'mod8',test:'a',p,step:12,turn:0});assert.equal(mod8.filter(c=>c===12).length,0,'no prime output ≡ 5 (mod 8)');assert.ok([10,11,13].every(c=>mod8.includes(c)));
+const col=L.classes(f,{colour:'prime',test:'a',p,step:12,turn:0});assert.equal(col[0],0);assert.equal(col.filter(c=>c===2).length,evaluate(`(()=>{let c=0;for(let n=2;n<=${N};n++)if(prime(exact(n).a))c++;return c})()`));
+// the step to the nearest neighbour agrees with the table in section 01, for the linear radius
+for(const [from,to,step] of [[26,152,12],[155,900,29],[910,5290,70],[5310,30900,169],[31000,180000,408]])for(const n of [from,Math.round(Math.sqrt(from*to)),to])assert.equal(L.nearestStep(Math.SQRT2,n,1),step,`nearest at ${n}`);
+assert.equal(L.nearestStep(1/(2*Math.PI),10000,1),44);assert.equal(L.nearestStep(1/(2*Math.PI),300000,1),710);
+// a turn of one's own: exact for simple fractions, a million numbers, and the first number of A338227 has no place
+const own=L.field('own',7000,1/7);for(let k=1;k<=7000;k+=11)assert.ok(Math.abs(((own.turn[k-1]*7-k%7)%7+7.5)%7-.5)<1e-4);
+const big=L.field('a338227',1000000),last=evaluate('exact(1000000)');assert.equal(big.out[999999],last.a);assert.equal(big.raw[999999],last.m);assert.equal(big.raw[0],-1);
+assert.equal(JSON.stringify(L.factors(3719)),'[[3719,1]]');assert.equal(JSON.stringify(L.factors(360)),'[[2,3],[3,2],[5,1]]');}
+console.log('Passed: every lamp of the picture stands where the charts put its number.');
