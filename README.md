@@ -20,9 +20,9 @@ A browser laboratory that builds the zeta function from scratch in double precis
 
 ### Forward-Forward Readout Language Model
 
-Hinton's Forward-Forward algorithm training a byte, bigram or trigram next-token model in the browser. No backprop, no GPU. Train, pause, sample from the current weights, resume. Muon, Adam and SGD optimizers to compare.
+Hinton's Forward-Forward algorithm as a cabinet of glass lamps in a library at night. One row reads text and learns to glow, the other reads noise and learns to stay dark, and a typewriter prints what the model can write so far. Trains a byte, bigram or trigram model in the browser with no backprop and no GPU, with Muon, Adam and SGD to compare. Unscrew a lamp, feed it your own words, or give it random letters and watch it learn nothing.
 
-![forward-forward-readout](forward-forward-readout/screenshot1.png)
+![forward-forward-readout](forward-forward-readout/screenshot1.jpg)
 
 ### Negative-Weight Shortest Paths in Near-Linear Time
 
