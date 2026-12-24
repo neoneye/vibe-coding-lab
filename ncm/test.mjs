@@ -1,6 +1,8 @@
 // Loads ncm.wasm and runs its self-test and a short smoke run.
+// Then runs the page's shared code and compares it with the wasm.
 // Usage: node test.mjs   (after sh build.sh)
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -103,5 +105,60 @@ let code = 0;
 for (let i = 0; i < 20 && code === 0; i++) code = x.ncm_train(0, 2);
 check("divergence reported", code === 2, `code ${code}`);
 check("model still usable after divergence", x.ncm_eval(0, 1) === 0 && outF32().every(Number.isFinite));
+
+// ---------- the shipped weights: the same results for the same seeds ----------
+const sha = (b) => createHash("sha256").update(b).digest("hex").slice(0, 16);
+const ck = readFileSync(join(here, "pretrained.bin"));
+// If the Rust code or the weights are changed on purpose, these values have to be renewed.
+check("ncm.wasm is the known one", sha(readFileSync(join(here, "ncm.wasm"))) === "f87d65c0e729bd99", sha(readFileSync(join(here, "ncm.wasm"))));
+check("pretrained.bin is the known one", sha(ck) === "4ea98d631774b5b3", sha(ck));
+check("import the shipped weights", withBytes(ck, (p, n) => x.ncm_import(p, n)) === 0);
+for (const [seed, temperature, topK, want] of [[1, 0.7, 0, "32c9941a31fa9d5d"], [2, 1.0, 5, "79f19d6095d7c0ac"], [77, 0, 0, "1ce6bf79d5935c2d"]]) {
+  x.ncm_generate(seed, temperature, topK, 4);
+  check(`generate, seed ${seed}`, sha(out()) === want, sha(out()));
+}
+withBytes(new TextEncoder().encode("To be, or not to be, that is the question"), (p, n) => x.ncm_encode(p, n));
+check("encode a known line", sha(out()) === "de7508f672cf381e", sha(out()));
+complete(1, "To be or not to be", 80);
+check("continue a known prompt", sha(out()) === "0efbb0452514e547", sha(out()));
+
+// ---------- the page's shared code ----------
+const html = readFileSync(join(here, "index.html"), "utf8");
+const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
+const { NcmCore, NcmTests, RECORDED } = new Function(shared + "\nreturn { NcmCore, NcmTests, RECORDED };")();
+for (const r of NcmTests.run()) check(r.name, r.ok, r.detail);
+
+const engine = new NcmCore.Engine(ck.buffer.slice(ck.byteOffset, ck.byteOffset + ck.length)), M = engine.m;
+function windowAt(u, off) {
+  let at = off;
+  const codes = M.levels.map((n) => { const r = Array.from(u.slice(at, at + n)); at += n; return r; });
+  return { codes, texts: M.levels.map((_, k) => String.fromCodePoint(...u.slice(at + k * M.L, at + (k + 1) * M.L))) };
+}
+const size = M.total + M.K * M.L, same = (a, b) => JSON.stringify(a.codes) === JSON.stringify(b.codes) && JSON.stringify(a.texts) === JSON.stringify(b.texts);
+for (const [seed, temperature, topK] of [[1, 0.7, 0], [2, 1, 5], [3, 0, 0], [4, 1.6, 0], [99999, 0.7, 3]]) {
+  x.ncm_generate(seed, temperature, topK, 2);
+  const u = outU32(), g = engine.generate(seed, Math.fround(temperature), topK, 2);
+  check(`the page writes the same windows as the wasm, seed ${seed}`, same(windowAt(u, 0), g[0]) && same(windowAt(u, size), g[1]));
+}
+for (const text of ["To be, or not to be, that is the question", "I beheld the wretch: the miserable monster whom I had created. ", "\u00e9 1818 {}", ""]) {
+  withBytes(new TextEncoder().encode(text), (p, n) => x.ncm_encode(p, n));
+  const w = windowAt(outU32(), 0);
+  check(`the page decodes the same letters as the wasm: ${JSON.stringify(text.slice(0, 20))}`, same(w, engine.read(w.codes)));
+}
+{
+  const recorded = (r) => { const codes = NcmCore.unpackCodes(r.c, RECORDED.levels), t = Array.from(r.t); return { codes, texts: codes.map((_, k) => t.slice(k * M.L, (k + 1) * M.L).join("")) }; };
+  let i = 0;
+  for (const [seed, n] of RECORDED.seeds) { x.ncm_generate(seed, 0.7, 0, 4); const u = outU32(); for (let j = 0; j < n; j++) check(`recorded window ${i + 1} is what the wasm writes for seed ${seed}`, same(recorded(RECORDED.write[i++]), windowAt(u, j * size))); }
+  for (const r of RECORDED.read) { withBytes(new TextEncoder().encode(r.i), (p, n) => x.ncm_encode(p, n)); check(`recorded reading of ${JSON.stringify(r.i.slice(0, 16))}`, same(recorded(r), windowAt(outU32(), 0))); }
+}
+{
+  const g = engine.generate(1, Math.fround(0.7), 0, 1)[0], j = engine.judge(g.codes);
+  check("the chances of the generator add up to 1 everywhere", j.length === M.K && j.every((r, k) => r.length === M.levels[k] && r.every((d) => Math.abs(d.reduce((a, b) => a + b, 0) - 1) < 1e-4)));
+  const w = engine.rewrite(g.codes, 6, 5, 0.7, 0), d = NcmCore.changedPieces(g.codes, w.codes);
+  check("rewriting keeps the first six levels and changes the others", d.slice(0, 6).every((v) => v === 0) && d.slice(6).some((v) => v > 0), d.join());
+  check("and leaves the letters of the kept levels alone", w.texts.slice(0, 6).join() === g.texts.slice(0, 6).join());
+  check("rewriting repeats for a seed", JSON.stringify(engine.rewrite(g.codes, 6, 5, 0.7, 0)) === JSON.stringify(w));
+  check("keeping all levels gives the same window", same(engine.rewrite(g.codes, M.K, 5, 0.7, 0), g));
+}
 
 process.exit(failed ? 1 : 0);
