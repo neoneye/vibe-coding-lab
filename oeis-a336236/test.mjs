@@ -5,9 +5,11 @@
 // The shared-code block is loaded through vm and compared with an independent sieve and recount
 // (the lock modulo 3, the gap correlations and the identity behind them, the centre of the pen, differences of 1, …).
 // Then the error-correction logic is tried on random corruptions, the whole page runs against a stub DOM,
-// its generated text is read back, and every tooltip is asked.
+// its generated text is read back, and every tooltip is asked. Last, every place of the picture at the top
+// (block sq-math) is compared with the page's own functions, and the text and arithmetic with their checksums.
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
@@ -428,7 +430,7 @@ ok(!/[0-9a-z)] - [0-9a-z(]/.test(text.replace(/—/g, '')), 'a real minus sign i
 
 // ---------- the page itself, against a stub DOM
 (() => {
-  const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+  const scripts = [...html.matchAll(/<script(?! id="sq-)[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]);
   const g2d = new Proxy({}, { get: (t, k) => k === 'measureText' ? () => ({ width: 80 }) : typeof k === 'string' && ['font', 'fillStyle', 'strokeStyle', 'lineWidth', 'textAlign', 'globalAlpha', 'lineJoin'].includes(k) ? '' : () => {}, set: () => true });
   const sizes = { v1: [560, 560], v2: [560, 560], v3: [560, 560], v4: [560, 560], startMap: [420, 420], ratio: [420, 420], syncm: [1020, 340], strip: [1120, 236], lock3: [1152, 264] };
   const values = { limit: String(LIMIT.toExponential()).replace('+', ''), vN: '3000', vC: '4', ecStart: '1', ecPreset: 'one' }, els = {};
@@ -438,7 +440,7 @@ ok(!/[0-9a-z)] - [0-9a-z(]/.test(text.replace(/—/g, '')), 'a real minus sign i
     window: { devicePixelRatio: 2, addEventListener() {} }, location: { search: '?sync' } };
   vm.createContext(ctx);
   t0 = Date.now();
-  vm.runInContext(scripts.join('\n') + ';globalThis.PAGE={HOVER,EC,get C(){return C},drawViews,ecApply,drawStrip,drawLock};', ctx);
+  vm.runInContext(scripts.join('\n') + ';globalThis.PAGE={HOVER,EC,dev,get C(){return C},drawViews,ecApply,drawStrip,drawLock};', ctx);
   const PAGE = ctx.PAGE; eq(PAGE.C.n, C.n, 'the page sieved to the same bound');
   console.log(`page rendered against the stub DOM in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   const txt = id => strip(els[id].innerHTML || els[id].textContent).replace(/\s+/g, ' ').trim();
@@ -515,5 +517,45 @@ ok(!/[0-9a-z)] - [0-9a-z(]/.test(text.replace(/—/g, '')), 'a real minus sign i
     const tg = strip(PAGE.HOVER.gcov(62 + (2 - 0.3) / 12.4 * (900 - 18 - 62), 200).html.replace(/<br>/g, ' | ')); ok(tg.includes('gaps 2 apart both move the same coordinate') && tg.includes(`ρ(j) −${Math.abs(R.lag[2] / (R.bvar * 2000)).toFixed(4)}`) && tg.includes('in the ratio −2·ρ(2) = +0.0'), tg);
     const tg1 = strip(PAGE.HOVER.gcov(62 + (1 - 0.3) / 12.4 * (900 - 18 - 62), 200).html.replace(/<br>/g, ' | ')); ok(tg1.includes('gaps 1 apart') && tg1.includes('does not enter'), tg1); }
   const st = strip(PAGE.HOVER.strip(10 + 11.5 * (1100 / 24), 108).html.replace(/<br>/g, ' | ')); ok(st.includes('n = 12') && st.includes('received 23') && st.includes('the original term here was 18') && st.includes('23 + 11 ≠ 29 (off by +5)') && st.includes('decoder 18'), st);
+  picture(PAGE, els);
 })();
+
+// ---------- the page's own words, charts and arithmetic, byte for byte
+// Change these sums only together with a deliberate change of the text or the arithmetic.
+{ const sha = s => createHash('sha256').update(s).digest('hex'), own = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).sort((a, b) => b.length - a.length)[0];
+  eq(sha(own), '87cb622df8f9c6fe27b7fa59b2786f1aa8f1f528f4c81c234311cb9b4ac1c05d', 'script of the sections'); eq(sha(shared), '3f56fe251a44b098d7b60902619e7b46bf865fea0ab9bbdc376ac14492f6b232', 'shared code');
+  eq(sha(html.slice(html.indexOf('<main>'), html.indexOf('</main>') + 7)), '98a004be5392edeac8f2b72450131a1d37b35130c5c8bbbafba40056e118f7b4', 'words, tables and links of the sections');
+  eq(sha(html.match(/<style>([\s\S]*?)<\/style>/)[1]), '51cd1605dbb8dbb5417668ace0b2a52d6a5103c93428a9a9004a744c5893d52b', 'style of the plain page');
+  // the blocks of the lit page: each parses and loads nothing from elsewhere
+  for (const id of ['sq-early', 'sq-math', 'sq-core', 'sq-figures', 'sq-panel', 'sq-scene', 'sq-start']) { const code = block(id); new vm.Script(code, { filename: id }); ok(!/https?:\/\/|\bimport\b\s*\(|fetch\(/.test(code), id); }
+  ok(!/<script[^>]+src=/.test(html)); eq([...html.matchAll(/<div id="sq-stage"/g)].length, 1); }
+
+// ---------- the ropes on the quay: every place of the picture against the page's own functions
+function block(id) { const m = html.match(new RegExp(`<script id="${id}">([\\s\\S]*?)</script>`)); assert.ok(m, `block ${id}`); return m[1]; }
+function picture(PAGE, els) {
+  const box = vm.createContext({}); vm.runInContext(block('sq-math'), box); const Q = box.Strands, C = PAGE.C, all = Q.terms(1, KEEP);
+  // terms, primes and the pen, one by one; the deviation, and the height, which is the deviation of the term before
+  let bad = 0; for (let n = 1; n <= KEEP; n++) { if (all.a[n] !== C.a[n]) bad++; if (n > 2 && (Q.prime(all, n) !== C.p[n - 2] || Q.dev(all, n) !== PAGE.dev(n) || all.x[n - 2] !== C.x[n - 2] || all.y[n - 2] !== C.y[n - 2])) bad++;
+    if (n > 3 && (Q.next(all, n) !== C.a[n - 1] - C.p[n - 2] / 2 || Math.abs(Q.dev(all, n) + Q.dev(all, n - 2) - (C.p[n - 2] - (C.p[n - 4] || 0)) / 2) > 1e-9)) bad++; } eq(bad, 0, 'terms, deviations and pen of the picture');
+  // beads
+  const count = (T, w) => Q.lit(T, w).reduce((a, b) => a + b, 0), where = (T, w) => { const o = []; Q.lit(T, w).forEach((v, i) => { if (v) o.push(T.from + i); }); return o; };
+  same(where(all, 'tie'), R.ties.filter(n => n <= KEEP), 'a(n) = a(n+1)'); same(where(all, 'one'), R.ones.filter(n => n <= KEEP), 'a(n+1) differs by 1');
+  { const seen = new Map(); for (let n = 1; n <= NP + 2 && n <= 2 * KEEP; n++) seen.set(A[n], (seen.get(A[n]) || 0) + 1); let w = 0; for (const from of [1, 5000, 180001]) { const T = Q.terms(from, 20000), t = Q.lit(T, 'twice'), h = Q.lit(T, 'three'), p = Q.lit(T, 'prime'), up = Q.lit(T, 'above'); for (let n = T.from; n <= T.to; n++) { const i = n - T.from, v = C.a[n]; if (T.a[n] !== v || !!t[i] !== seen.get(v) > 1 || !!h[i] !== (v % 3 === 0) || !!p[i] !== isPrimeSlow(v) || n > 2 && !!up[i] !== PAGE.dev(n) > 0) w++; } } eq(w, 0, 'beads'); }
+  same(where(Q.terms(1, 50), 'prime'), [4, 6, 7, 10, 11, 14, 15, 18, 23, 31, 34, 35, 39, 46, 47, 50], 'the primes listed in section 05');
+  // the ropes: n runs evenly along the quay, the deviation keeps one scale, and the line of a rope passes its own terms
+  for (const [from, N, most] of [[1, 24, .3], [1, 120, .4], [1, 500, .6], [4100, 500, .6], [1, 3000, 1.6], [1, 30000, 2.7], [1, 200000, 2.7]]) {
+    const T = Q.terms(from, N), P = Q.plan(T), r = .075, ropes = Q.ropes(T, P, r); eq(ropes.length, 4); let worst = 0, far = 0; for (let n = from; n <= T.to; n++) far = Math.max(far, Math.abs(n < 3 ? 1 : PAGE.dev(n)));
+    ok(Math.abs(P.k * far - P.half) < 1e-9, 'the widest term reaches the edge of the band');
+    for (const c of ropes) { ok(c.first % 4 === c.q); let j = 0; for (let i = 1; i < c.count; i++) if (!(c.n[i] >= c.n[i - 1] - 1e-9)) assert.fail('a rope runs back'); for (let n = c.first; n <= T.to; n += 4) { while (j < c.count - 2 && c.n[j + 1] < n) j++; const x = P.x0 + (n - from) * P.dx, z = P.k * (n < 3 ? 1 : PAGE.dev(n)); let d = 9; for (let i = Math.max(0, j - 60); i < Math.min(c.count, j + 60); i++) d = Math.min(d, Math.hypot(c.x[i] - x, c.z[i] - z)); worst = Math.max(worst, d); } }
+    ok(worst < most * r, `terms ${from} to ${T.to}: a rope passes a term at ${(worst / r).toFixed(2)} of its radius`); }
+  // the pen's rope and the mosaic
+  { const T = Q.terms(1, 3000), W = Q.walk(T, .03, { size: 2.35, cx: 1.2, cz: .45 }), half = 2 / Math.max(...['x', 'y'].map(k => { let a = 1e9, b = -1e9; for (let m = 0; m <= 2998; m++) { a = Math.min(a, C[k][m]); b = Math.max(b, C[k][m]); } return b - a; })) * 2.35; let w = 0; for (let m = 1; m <= 2998; m++) w = Math.max(w, Math.abs(W.X(m) - W.X(0) - half * (C.x[m] - C.x[0])), Math.abs(W.Z(m) - W.Z(0) + half * (C.y[m] - C.y[0]))); ok(w < 2e-6, `pen off by ${w}`); }
+  { els.vN.value = '3000'; els.vC.value = '4'; PAGE.drawViews(); const side = 56, cw = 552 / side, up = Q.lit(Q.terms(1, 3000), 'above'); let w = 0; for (let n = 3; n <= 3000; n++) { const t = strip(PAGE.HOVER.v3(4 + ((n - 1) % side + .5) * cw, 4 + (Math.floor((n - 1) / side) + .5) * cw).html.replace(/<br>/g, '|')); if (!t.includes(big(n)) || !!up[n - 1] !== PAGE.dev(n) > 0) w++; } eq(w, 0, 'stones'); }
+  // section 06: the received terms and the failing checks of every example that changes values
+  for (const st of [1, 101, 1001]) for (const name in Q.DAMAGE) { els.ecStart.value = String(st); els.ecPreset.value = name; PAGE.ecApply(name); const T = Q.damage(Q.terms(st, 24), name); same(T.a.slice(st, st + 24), Array.from(PAGE.EC.r), `example ${name} at ${st}`); const line = strip(els.ecLine.innerHTML), f = []; for (let n = st + 2; n < st + 24; n++) if (Q.check(T, n)) f.push(n); ok(line.includes(f.length ? `${f.length} of 22 checks fail` : 'All 22 checks hold'), line); for (const n of f.slice(0, 8)) ok(line.includes(`at n = ${n} by`), `${name} ${n}: ${line}`); }
+  // far out: the last term of the picture
+  { const T = Q.terms(Q.MAX - 9, 10); for (let n = T.from; n <= T.to; n++) if (n <= NP) eq(T.a[n], A[n], `a(${n})`); }
+  console.log('every place of the picture agrees with the page');
+}
+function isPrimeSlow(v) { if (v < 2) return false; for (let d = 2; d * d <= v; d++) if (v % d === 0) return false; return true; }
 console.log(`all ${checks} checks passed`);

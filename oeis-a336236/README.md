@@ -3,6 +3,19 @@
 An investigation page for OEIS **A336236**: `a(n) = prime(n−2) − a(n−2)`, `a(1) = a(2) = 1`.
 Open `index.html`. Sibling of [`oeis-a340867`](../oeis-a340867/) (the alternating sum of all the primes).
 
+## The picture
+
+The four threads lie as four ropes on a quay at night. They start at one bollard; n runs along the quay, and the painted
+line is half the prime, so a rope lies to the side by `a(n) − prime(n−2)/2`. A rod between two terms two apart names the
+prime they sum to. Other views lift the ropes (the height is then `a(n−1) − prime(n−2)/2`, and all four turn round one
+line), show the terms themselves, the mosaic of above and below, the pen's walk as one long rope, and the 22 checks of
+a window with a wrong term. Up to a million terms. Drag to look round, click a rope for its term, `F` fills the window,
+`S` opens the settings, `V` switches to the plain page of charts. Without WebGL 2 the page opens as the plain page
+(`?nogl` and `?look=plain` show that).
+
+Places of the terms are exact. The ropes are smooth lines through them, too stiff to follow every turn where terms lie
+closer than the rope is thick. Quay, lamps, ship, town, water and weather are scenery.
+
 ## Findings
 
 Proved:
@@ -100,7 +113,8 @@ node test.mjs --limit=1e7  # faster
 The test loads the shared-code block of `index.html` through `vm`, recomputes every quoted number with an
 independent sieve and recount, checks the 64 listed OEIS terms and the b-file (n = 1 to 1000, embedded), tries the
 error-correction logic on 4000 random windows with nine kinds of corruption each, asserts static page text, and
-runs the page against a stub DOM to read its generated text and ask every tooltip.
+runs the page against a stub DOM to read its generated text and ask every tooltip. It also compares every
+place of the picture with the page's own functions, and the text and arithmetic with their checksums.
 
 URL parameters: `?limit=1e7` (bound; also `10000000` or `10^7`, and a bound that is not offered gives the nearest one), `?sync` (finish before the first paint), `?example=drop` (the prepared
 example of section 06).
