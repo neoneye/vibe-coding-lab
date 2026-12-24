@@ -14,6 +14,11 @@ growth change the animal too. It stands at a water hole, on a green plain, a
 salt pan, a pedestrian crossing or a supermarket till, and can be looked at
 through the eyes of a lion, hyena, zebra, person or horsefly.
 
+The *Pattern* group beside the animals holds every slider of the generator, one
+set at a time: stripes, waves, forks, flow, shadow, edges and colour, or the
+growth equations with play, step and restart. The herd follows, and a small
+picture shows the tile. *Save tile* writes it as a seamless PNG.
+
 | Group | What it changes |
 |---|---|
 | Herd | animals, room between them, pace, age, dust kicked up |
@@ -27,7 +32,7 @@ through the eyes of a lion, hyena, zebra, person or horsefly.
 Twelve moments and *Surprise me* set many of them at once. The embryo's age when
 the stripes are laid down sets their number: 28, 43 and 80 for weeks 3, 4 and 5.
 
-Keys: `1`-`9` views, `space` stops time, `R` surprise, `S` save picture,
+Keys: `1`-`9` views, `space` stops time, `R` surprise, `S` save picture, `T` save tile,
 `H` hide the controls, `V` switch between the animal and the plain generator.
 The page needs WebGL2 with half-float targets for the animal, and shows the plain
 generator without it (`?fallback` forces that).

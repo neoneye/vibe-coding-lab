@@ -24,6 +24,11 @@ are supposed to be for.
   preset's, so there is something to compare with.
 - **Plain generator:** stays as it is, below the animal and alone with `V`. Its
   links open unchanged; settings of the animal have the prefix `l.`.
+- **Pattern group beside the herd:** the generator's sliders a second time, one set per
+  button, tied to the ones below through `rows[key]`. Hair fineness, length, direction,
+  shading and sheen belong to the tile only, and the group says so.
+- **Moving a pattern slider shows it:** a barcode or plain coat goes back to stripes, and a
+  paused growth runs on.
 - **Humour stays in the props and captions:** the crossing, the till, the barcode.
 
 ## Limits
