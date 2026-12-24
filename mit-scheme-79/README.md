@@ -12,6 +12,33 @@ Open `index.html` in a browser. That is the whole thing.
 Silicon Observatory No. 005, after `intel-4004/`, `mos-6510/`, `zilog-z80a/`
 and `acorn-arm1/`.
 
+## The picture
+
+The page opens as a lit 3D scene: the laboratory on the night of 9 January 1980,
+when the chips came back. `V` or *Plain page* shows the page without it.
+
+- **The bead tray** is the memory. One cup is one pair: a large bead for the CAR,
+  a small one for the CDR, coloured by type. Cords go to the pairs they point at.
+  With more than 1,024 pairs a cup stands for several.
+- **The rack** holds what the registers EXP, VAL, ARGS, DISPLAY and STACK point
+  at, as strings: down is CDR, to the side is CAR. The last hook is for a pair
+  that you click.
+- **The night cleaner** is the garbage collector. He goes where DISPLAY, EXP and
+  NEWCELL point while the microcode marks, sweeps and relocates. *Next
+  collection* runs ahead to his next round; *Grey garbage* shows what nothing
+  points at any more. Above 4 kHz he makes one round in three seconds instead.
+- **The chip, die, board, host and keyboard** show each clock cycle: which
+  register drives the bus, which takes the word, which half of memory answers.
+  2, 20 and 200 Hz are there to watch single words.
+
+The real chip has no tray, no rack and nobody with a broom. The memo gives the
+size of the die, the registers, the two PLAs and the names of the 44 signals. The
+package, the order of its legs, the places of the blocks and the board are
+guesses. *Picture > What is true here* lists all of it.
+
+The picture reads the emulator and never changes it. Without WebGL 2 the page
+shows the plain view.
+
 ## What is the memo's
 
 Everything the chip does comes from *The SCHEME-79 Chip*, MIT AI Memo 559
@@ -67,3 +94,8 @@ and the same memory writes in the same order. The suite also covers:
 - the translator's output against the memo's Figure 2;
 - undo;
 - an end-to-end run of each demo, checking what its note claims.
+
+It then checks the picture without a browser: that the `shared-code` block is the
+one the picture was made for, byte for byte; how a list is hung up; that the pairs
+counted as reachable at the start of eight collections are exactly those the chip
+marks; that the tray shows every pair in use; and the facts table and its shapes.
