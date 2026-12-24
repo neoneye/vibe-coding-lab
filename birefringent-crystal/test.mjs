@@ -221,4 +221,97 @@ test('stack: oblique eye rays still conserve the light', () => {
   }
 });
 
+// ---- Solids with other numbers of faces
+const solid = (shape, extra) => BF.buildCrystal(Object.assign({ shape, length: 60, width: 48, thickness: 20, rotation: 10, x: 5, y: -3, tilt: 90, azimuth: 0 }, extra));
+
+test('hexagonal slab and cut stone are closed solids of the right height', () => {
+  for (const [shape, faces] of [['hex', 8], ['gem', 18]]) {
+    const cr = solid(shape);
+    assert.equal(cr.planes.length, faces, shape + ' faces');
+    for (const { N, D } of cr.planes) { near(len(N), 1, 1e-9, 'unit normal'); assert.ok(dot(N, [5, -3, 10]) < D - 1, 'the middle is inside'); }
+    near(BF.intersect(cr, [5, -3, 100], [0, 0, -1]).t, 80, 1e-9, 'top at 20 mm');
+    assert.equal(BF.intersect(cr, [5, 60, 10], [0, 0, -1]), null, 'a ray beside it misses');
+    for (let i = 0; i < 60; i++) { // from the middle, every direction meets a wall within reach
+      const a = i * 2.4, z = -0.98 + i * 0.033, r = Math.sqrt(1 - z * z);
+      const ex = BF.exitFace(cr, [5, -3, 10], [r * Math.cos(a), r * Math.sin(a), z]);
+      assert.ok(ex.face >= 0 && ex.t > 0 && ex.t < 35, 'wall within reach');
+    }
+  }
+});
+
+test('indices: every preset is sane, glass does not split, the index falls with wavelength', () => {
+  for (const [id, q] of Object.entries(BF.MATERIALS)) {
+    assert.ok(q.no >= 1 && q.no < 3.4 && q.ne >= 1 && q.ne < 3.4, id);
+    near(BF.indexAt(q.no, 0.02, 1, 589), q.no, 1e-12, 'the table value belongs to 589 nm');
+  }
+  assert.ok(BF.indexAt(1.658, 0.02, 1, 450) > BF.indexAt(1.658, 0.02, 1, 650));
+  near(BF.indexAt(1.6, 0.02, 1, 486) - BF.indexAt(1.6, 0.02, 1, 656), 0.02, 1e-12, 'spread between the F and C lines');
+});
+
+// ---- Beams
+test('beam: splits into two halves that land where the picture tracer says', () => {
+  const st = stackOf({ stack: false }), t = st.c1, top = add(add(t.O, mul(add(t.e1, t.e2), 0.5)), t.e3);
+  const ro = [top[0], top[1], 200], segs = BF.beams(st, ro, [0, 0, -1], C.no, C.ne);
+  const spots = segs.filter(s => s.spot);
+  assert.equal(spots.length, 2);
+  near(spots[0].w + spots[1].w, 1, 1e-9, 'all the light arrives');
+  const paths = BF.traceStack(st, ro, [0, 0, -1], C.no, C.ne);
+  for (const q of paths) assert.ok(spots.some(s => Math.hypot(s.b[0] - q.xy[0], s.b[1] - q.xy[1]) < 1e-6), 'same landing spot');
+  near(Math.hypot(spots[0].b[0] - spots[1].b[0], spots[0].b[1] - spots[1].b[1]), S1, 1e-6, 'one shift apart');
+});
+
+test('beam: a polarized beam moves from one path to the other as it turns', () => {
+  const st = stackOf({ stack: false }), t = st.c1, top = add(add(t.O, mul(add(t.e1, t.e2), 0.5)), t.e3), ro = [top[0], top[1], 200];
+  const e = BF.polarization([0, 0, -1], 0, t.axis);
+  assert.equal(BF.beams(st, ro, [0, 0, -1], C.no, C.ne, e).filter(s => s.spot).length, 1, 'along the o direction: one spot');
+  for (const turn of [20, 45, 70]) {
+    const c = Math.cos(turn * deg), s = Math.sin(turn * deg), pol = [c * e[0] - s * e[1], s * e[0] + c * e[1], 0];
+    const w = BF.beams(st, ro, [0, 0, -1], C.no, C.ne, pol).filter(q => q.spot).map(q => q.w);
+    near(w[0], c * c, 1e-6, 'cos squared at ' + turn); near(w[0] + w[1], 1, 1e-9, 'sum');
+  }
+});
+
+test('beam: through two parallel sides it comes out as two parallel beams', () => {
+  const st = BF.buildStack({ shape: 'box', length: 90, width: 50, thickness: 34, rotation: 0, x: 0, y: 0, tilt: 90, azimuth: 45, stack: false });
+  const d = norm([1, 0.1, -0.05]), out = BF.beams(st, [-150, -15, 25], d, C.no, C.ne).filter(s => s.where === 0 && s.a[0] > 40);
+  assert.equal(out.length, 2);
+  for (const s of out) near(dot(norm(sub(s.b, s.a)), d), 1, 1e-9, 'direction as before');
+  assert.ok(len(sub(out[0].a, out[1].a)) > 4, 'and they are apart');
+});
+
+// ---- Colours between filters
+test('colour: nothing passes crossed filters without a lag; crossed and parallel add up to white', () => {
+  for (const v of BF.retardColor(0)) near(v, 0, 1e-12, 'black');
+  for (const g of [100, 300, 550, 1200, 5000]) {
+    const a = BF.retardColor(g, 45, 90), b = BF.retardColor(g, 45, 0);
+    for (let i = 0; i < 3; i++) near(a[i] + b[i], 1, 1e-9, 'sum at ' + g);
+  }
+  for (const v of BF.retardColor(550, 0, 90)) near(v, 0, 1e-12, 'grain along a filter: dark');
+});
+
+test('colour: the order of the interference colours', () => {
+  const c = g => BF.retardColor(g);
+  const [r1, g1, b1] = c(300); assert.ok(r1 > b1 && g1 > b1, '300 nm is yellowish');
+  const [r2, g2, b2] = c(550); assert.ok(r2 > g2 && b2 > g2, 'one wave of green missing leaves purple');
+  const [r3, , b3] = c(650); assert.ok(b3 > r3, '650 nm is blue');
+  const far = c(80000); assert.ok(Math.max(...far) - Math.min(...far) < 0.03, 'a large lag gives white');
+  near(far[0], 0.5, 0.03, 'at half brightness');
+});
+
+test('lag of a slab: thickness times the difference in index, zero along the axis', () => {
+  near(BF.slabRetardation([0, 0, 0], 1, [1, 0, 0], C.no, C.ne), (C.no - C.ne) * 1e6, 1e-3, 'across the axis');
+  near(BF.slabRetardation([0, 0, 0], 1, [0, 0, 1], C.no, C.ne), 0, 1e-6, 'along the axis');
+  const g = s => BF.slabRetardation([s, 0, 0], 5, [0, 0, 1], C.no, C.ne);
+  assert.ok(g(0.2) > g(0.1) && g(0.1) > 0, 'grows away from the axis: rings');
+  near(g(0.2) / g(0.1), 4, 0.1, 'nearly with the square of the slant');
+});
+
+test('air gap in a crack: no gap no reflection, half a wave dark, quarter wave brightest, total past the critical angle', () => {
+  near(BF.airGap(0, 550, 1.658, 0), 0, 1e-12, 'closed');
+  near(BF.airGap(275, 550, 1.658, 0), 0, 1e-9, 'half a wave');
+  const r0 = (0.658 / 2.658) ** 2;
+  near(BF.airGap(137.5, 550, 1.658, 0), 4 * r0 / (1 + r0) ** 2, 1e-9, 'quarter wave: textbook peak');
+  assert.ok(BF.airGap(2000, 550, 1.658, 0.7) > 0.99, 'total reflection');
+});
+
 console.log(`\n${n} tests passed`);
