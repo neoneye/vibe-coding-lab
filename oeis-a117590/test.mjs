@@ -253,4 +253,81 @@ quoted('c = 1.41142268846…'); quoted('1.41142268846460705752...');
   for (const x of [1n, 9n, 10n ** 30n, 3n ** 500n]) { const d = x.toString(), head = d.slice(0, 15); ok(Math.abs(S.log10Big(x) - (d.length - 1 + Math.log10(Number(head) / 10 ** (head.length - 1)))) < 1e-9); }
   ok(0.5803 < 0.75);
 }
+// --- The page's own words, charts and scripts, byte for byte. Change these sums only together with a deliberate change of the text or the arithmetic.
+{
+  const { createHash } = await import('node:crypto'), sha = s => createHash('sha256').update(s).digest('hex');
+  const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).sort((a, b) => b.length - a.length)[0];
+  const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>') + 7), style = html.match(/<style>([\s\S]*?)<\/style>/)[1];
+  eq(sha(script), '5be45da45cfb698907119c6082f419c9ac040c630ca810d1aa9c96eabc02b9f1', 'script of the sections');
+  eq(sha(main), '896aeb4d931a858bc902551d92bfd714a2bdbdddcd59419680f11efbbacce706', 'words, tables and links of the sections');
+  eq(sha(style), 'e430c7208e7310935bd3183a32425b16b257afabde808f689babdf4498d8a342', 'style of the plain page');
+  eq(sha(shared), 'f7625d52cc8d934218071e7578c3dc528647c7e8e5f6767a213e8dd1211327e7', 'arithmetic of the page');
+}
+
+// --- The blocks of the picture: each is a script of its own, parses, and loads nothing from elsewhere.
+const block = id => { const m = [...html.matchAll(new RegExp(`<script id="${id}">([\\s\\S]*?)</script>`, 'g'))]; eq(m.length, 1, `one block ${id}`); return m[0][1]; };
+for (const id of ['sq-early', 'sq-math', 'sq-core', 'sq-figures', 'sq-panel', 'sq-scene', 'sq-start']) { const code = block(id); new vm.Script(code, { filename: id }); assert.doesNotMatch(code, /https?:\/\/|\bimport\b\s*\(|fetch\(/, id); checks++; }
+assert.doesNotMatch(html, /<script[^>]+src=/); eq(html.split('<div id="sq-stage"').length, 2);
+
+// --- Every string, bead, thread and rod of the picture against whole numbers computed here from the definitions.
+{
+  const box = vm.createContext({ console }); vm.runInContext(shared + block('sq-math') + ';globalThis.F=Fifths;', box); const F = box.F;
+  const near = (a, b, m, e = 1e-12) => ok(Math.abs(a - b) <= e, `${m}: ${a} and ${b}`), quot = (p, q) => { const s = p < 0n ? -1 : 1; p = p < 0n ? -p : p; return s * Number((p << 80n) / q) / 2 ** 80; };
+  // The seven sequences, from their definitions.
+  const own = { listed: [], named: [], floor: [], near: [], ceilit: [], floorit: [], neg: [] }; let up = 1n, down = 2n, alt = -2n;
+  for (let n = 1; n <= 400; n++) {
+    const p = pow(3n, n - 1), q = pow(2n, n - 1); own.listed.push(ceilQ(2n * p, q)); own.named.push(ceilQ(p, q)); own.floor.push(p / q); own.near.push((2n * p + q) / (2n * q)); own.ceilit.push(up); own.floorit.push(down); own.neg.push(alt < 0n ? -alt : alt);
+    up = (3n * up + 1n) / 2n; down = 3n * down / 2n; alt = floorNeg(alt);
+  }
+  assert.deepEqual(F.SEQS.map(s => s.id).join(), Object.keys(own).join());
+  // Harp: the string is the term, the bead sits at the exact value, the piece between them is the rounding.
+  for (const s of F.SEQS) { const l = F.harp(s.id, 24); eq(l.length, 24);
+    l.forEach((o, i) => { const v = own[s.id][i], p = pow(3n, i), q = pow(2n, i); eq(String(o.a), String(v), `${s.id}(${i + 1})`); eq(o.v, Number(v)); eq(o.odd, Number(v & 1n)); near(o.x + o.err, o.v, 'bead and rounding make the string', 1e-9);
+      if (s.kind < 4) near(o.x, quot((s.kind === 1 ? 2n : 1n) * p, q), `exact value of ${s.id}(${i + 1})`, 1e-9 * o.v); });
+    if (s.kind === 1) assert.deepEqual(l.map(o => o.a).join(), listed.slice(0, 24).join()); if (s.kind === 6) assert.deepEqual(l.map(o => o.v).join(), S.A333588_LISTED.slice(0, 24).map(v => Math.abs(Number(v))).join()); }
+  eq(F.harp('listed', 8).map(o => o.v).join(), '2,3,5,7,11,16,23,35');
+  // "Alike for six strings", "the first five are primes".
+  eq(own.listed.findIndex((v, i) => v !== own.neg[i]), 6); eq([2, 3, 5, 7, 11].join(), own.listed.slice(0, 5).join()); eq(Number(own.listed[5]), 16);
+  // Zither: heights and whole numbers of the four fractional parts and the eight errors.
+  const N = 3000; for (const [id, xi] of [['f1', 1n], ['f2', 2n]]) { const s = F.series(id, N); let p = xi; for (let n = 1; n <= N; n++) { p *= 3n; const m = 1n << BigInt(n), g = p >> BigInt(n), r = p & (m - 1n); if (n % 7 === 0 || n < 200) { near(s.v[n], Number((r << 60n) >> BigInt(n)) / 2 ** 60, `${id} at ${n}`); eq(s.odd[n], Number(g & 1n), `whole number of ${id} at ${n}`); } } }
+  for (const [id, kind] of [['fc', 'c'], ['fK', 'K']]) { const s = F.series(id, N), r = S.fracIter(kind, N); for (let n = 1; n <= N; n++) { eq(s.v[n], r.f[n]); eq(s.odd[n], r.g[n]); } }
+  for (let k = 0; k < 8; k++) { const s = F.series('e' + k, N), e = S.errSeries(k, N); for (let n = 1; n <= N; n++) { near(s.lo + s.v[n] * (s.hi - s.lo), e[n], `error ${k} at ${n}`); ok(s.v[n] >= 0 && s.v[n] <= 1, `error ${k} at ${n} within its range`); }
+    const o = own[(F.SEQS.find(q => q.kind === (k === 7 ? 6 : k))).id]; for (let n = 1; n <= 400; n++) eq(s.odd[n], Number(o[n - 1] & 1n), `parity of error ${k} at ${n}`); }
+  // Sorted: every place once, lengths never fall.
+  for (const id of ['f1', 'fK', 'e3']) { const s = F.series(id, 1000), r = F.ranks(s.v, 1000), at = []; for (let n = 1; n <= 1000; n++) at[r[n]] = s.v[n]; eq(new Set(Array.from(r).slice(1)).size, 1000); for (let i = 2; i <= 1000; i++) ok(at[i] >= at[i - 1]); }
+  // Threads: heights at both rails, and the crossings, where the straight lines really meet.
+  const crossings = { f1: [4, 12, 34], f2: [4, 12, 34], fc: [4, 12, 30], fK: [2, 4, 8], e0: [4, 12, 34], e1: [4, 12, 34], e2: [4, 12, 34], e3: [5, 13, 35], e4: [2, 4, 8], e5: [2, 4, 8], e6: [3, 7, 15], e7: [2, 4, 8] };
+  for (const [id, want] of Object.entries(crossings)) for (const lag of [1, 2, 3]) for (const flip of [true, false]) { const s = F.series(id, 2003), r = F.threads(id, 2000, lag, flip); eq(r.list.length, 2000); eq(r.knots.length, want[lag - 1], `${id}, ${lag} on: crossings`); eq(r.knots.reduce((a, k) => a + k.count, 0), 2000); near(r.at, 1 / (1 + 1.5 ** lag), 'place of the crossings');
+    for (const o of r.list) { eq(o.a, s.v[o.n]); eq(o.b, flip ? 1 - s.v[o.n + lag] : s.v[o.n + lag]); if (flip) { const y = o.a + (o.b - o.a) * r.at; ok(r.knots.some(k => Math.abs(k.y - y) < 1e-7), `thread ${o.n} of ${id} goes through a crossing`); } } }
+  // Four constants: every term over (3/2)^n, and the four heights.
+  const lim = { listed: 4 / 3, named: 2 / 3, floor: 2 / 3, near: 2 / 3, ceilit: 1.0815136685898448, floorit: null, neg: null };
+  for (const s of F.SEQS) { const v = F.settle(s.id, 60); for (let n = 1; n <= 60; n++) near(v[n], quot(own[s.id][n - 1] * pow(2n, n), pow(3n, n)), `${s.id}(${n}) over (3/2)^n`); near(v[60], F.limit(s.id), `${s.id} settles`, 1e-9); if (lim[s.id]) near(F.limit(s.id), lim[s.id], `constant of ${s.id}`, 1e-15); }
+  near(F.limit('neg'), quot(own.neg[399] * pow(2n, 400), pow(3n, 400)), 'constant c', 1e-14); eq(F.limit('neg').toFixed(4), '1.4114'); eq(F.limit('ceilit').toFixed(4), '1.0815'); eq(new Set(F.SEQS.map(s => F.limit(s.id).toFixed(6))).size, 4, 'four constants');
+  // Mahler: the length of a string is the number of steps before 3 (mod 4).
+  for (const [from, n] of [[1, 150], [88501, 60], [801, 60], [2701, 60], [4951, 60], [37401, 60], [51861, 60], [59301, 60], [101, 60]]) for (const o of F.lives(from, n)) { let g = BigInt(o.g), k = 0; while (g % 4n !== 3n) { g = (3n * g + 1n) / 2n; k++; } eq(o.life, k, `start ${o.g}`); }
+  for (const [g, l] of [[149, 27], [838, 33], [2725, 38], [4969, 41], [37421, 43], [51877, 47], [59341, 49], [88528, 56]]) { eq(F.lives(g, 1)[0].life, l); ok(block('sq-start').includes(`${g.toLocaleString('en-US')} lasts ${l}`), `the menu says ${g} lasts ${l}`); }
+  // Waring: length of string k, height of the rod, and no string reaches it.
+  const w = F.waring(400); let p = 1n; for (const o of w) { p *= 3n; const b = BigInt(o.k), m = 1n << b, r = p & (m - 1n), q = p >> b, lg = (x, y) => { let e = 0; while (x < y) { x *= 10n; e++; } return Math.log10(quot(x, y)) - e; }; near(o.d, -lg(m - r, m), `1 − frac((3/2)^${o.k})`, 1e-9); near(o.rod, -lg(q, m), `threshold at ${o.k}`, 1e-9); if (o.k > 1) ok(o.d < o.rod, `string ${o.k} stays above the rod`); else eq(q, m - r); }
+  // Sound: half as long again is a fifth lower, only whole octaves are added, and a sample has the pitch it should have and never clips.
+  near(F.cents(1.5), 701.955, 'a fifth', 1e-3); for (let l = 2; l < 40000; l *= 1.37) { const t = F.pitch(l, 2, 1320); ok(t.f >= 65 && t.f <= 2100); near(t.f / 2 ** t.oct, 2640 / l, `pitch of ${l}`, 1e-9); }
+  for (const f of [82.5, 220, 880, 1320]) for (const bright of [.3, .9]) { const rate = 48000, y = F.pluck(f, 1.5, rate, bright); eq(y.length, 72000); let top = 0, bad = 0; for (const v of y) { top = Math.max(top, Math.abs(v)); if (!Number.isFinite(v)) bad++; } eq(bad, 0); ok(top <= .9001 && top > .3, `peak ${top}`); ok(Math.abs(y[0]) < 1e-3 && Math.abs(y[y.length - 1]) < 1e-3, 'no click at the ends');
+    const power = g => { let a = 0, b = 0; for (let i = 24000; i < 60000; i++) { a += y[i] * Math.cos(2 * Math.PI * g * i / rate); b += y[i] * Math.sin(2 * Math.PI * g * i / rate); } return a * a + b * b; }; ok(power(f) > 20 * power(f * 1.03) && power(f) > 20 * power(f * .97), `sample sounds at ${f} Hz`); }
+
+  // What the scene really draws: its own builder, without a graphics card. Heights are read back from the marks and must be the numbers above.
+  const page = vm.createContext({ console, matchMedia: () => ({ matches: false }), addEventListener() {}, document: { addEventListener() {} } }); page.window = page;
+  vm.runInContext(shared + block('sq-math') + block('sq-core') + block('sq-scene') + ';globalThis.B=window.SQ.Bench;', page);
+  const bench = new page.B(); for (const k of ['fill', 'words', 'live', 'mesh']) bench[k] = () => null;
+  const draw = o => { Object.assign(bench.S, { beside: 'none', log: false, sort: false, lag: 1, flip: true, set: 'all', from: 1, tall: false }, o); bench.build(false); return bench.marks.map((m, i) => { const [k, b] = bench.out.ring[i]; return { m, s: bench.out.str[k], b: bench.out.bead[b] }; }); };
+  for (const tall of [false, true]) for (const s of F.SEQS) for (const n of [4, 8, 14, 24]) { const d = draw({ view: 'harp', seq: s.id, n, tall }), top = Math.max(...F.harp(s.id, n).map(o => Math.max(o.v, o.x))), one = 1.34 / top; eq(d.length, n);
+    d.forEach(({ m, s: q, b }, i) => { near(b[1] / one, m.x, 'bead of the harp at the exact value', 1e-9 * top); near(q[5] / one, Math.min(m.v, m.x), 'string of the harp', 1e-9 * top); near(q[0], q[4], 'upright', 1e-12); if (i > 1) near(q[0] - d[i - 1].s[0], d[1].s[0] - d[0].s[0], 'equal steps', 1e-9); });
+    const pieces = bench.out.str.filter(q => q[11] === 1); eq(pieces.length, d.filter(({ m }) => Math.abs(m.err) * one > 1e-9).length); for (const q of pieces) near(q[5] / one, d[q[7]].m.v, 'the piece ends at the whole number', 1e-9 * top);
+    const plates = bench.out.text.filter(t => t.v < 0).map(t => t.txt).join(); eq(plates, own[s.id].slice(0, n).map(v => v.toLocaleString('en-US')).join(), 'numbers on the plates'); if (bench.notes.step) near(bench.grid[0], one * bench.notes.step, 'ruler', 1e-12); }
+  for (const id of ['f1', 'f2', 'fc', 'fK', 'e1', 'e3', 'e6']) for (const sort of [false, true]) { const s = F.series(id, 1000), r = F.ranks(s.v, 1000), d = draw({ view: 'zither', series: id, n: 1000, sort }); let last = -1;
+    d.forEach(({ m, b, s: q }) => { near((b[1] - .012) / 1.238, s.v[m.n], `bead ${m.n} of ${id}`, 1e-9); eq(q[5], b[1]); near((b[0] + 1.06) / 2.15 * 1000 + .5, sort ? r[m.n] : m.n, 'place in the row', 1e-6); last = m.n; }); eq(last, 1000); }
+  for (const lag of [1, 2, 3, 4]) for (const flip of [true, false]) { const s = F.series('f1', 404), d = draw({ view: 'threads', series: 'f1', n: 400, lag, flip }), h = v => (v - .015) / 1.235; for (const { m, s: q } of d) { near(h(q[1]), s.v[m.n], 'thread, left', 1e-9); near(h(q[5]), flip ? 1 - s.v[m.n + lag] : s.v[m.n + lag], 'thread, right', 1e-9); } }
+  { const d = draw({ view: 'settle', n: 30 }); eq(d.length, 210); for (const { m, b } of d) near(b[1] / 1.25 * 1.18 + .40, quot(own[m.id][m.n - 1] * pow(2n, m.n), pow(3n, m.n)), `${m.id}(${m.n}) on the board`, 1e-9); }
+  { const d = draw({ view: 'mahler', n: 150 }); for (const { m, b } of d) near((b[1] - .028) / 1.15 * 27, S.mahlerLife(m.g), `start ${m.g} on the board`, 1e-9); }
+  { const d = draw({ view: 'waring', n: 60 }), a = d[0], z = d[9], per = (a.b[1] - z.b[1]) / (z.m.d - a.m.d); for (const { m, b } of d) near(a.b[1] - b[1], (m.d - a.m.d) * per, `string ${m.k} below the beam`, 1e-9); }
+}
+console.log('picture: every string, bead, thread, crossing, constant, start and threshold agrees; words and arithmetic of the sections unchanged');
 console.log(`ok: ${checks} checks`);
