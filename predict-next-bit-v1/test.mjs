@@ -515,3 +515,129 @@ assert.match(elements.checksumStats.textContent, /Latest 0\./);
 assert.match(elements.bitTable.innerHTML, /retries\/byte/);
 assert.match(elements.bitTable.innerHTML, /random · \d+ model-requested/);
 console.log("Passed byte encodings, training, sampling, retries, first report, chart metrics, shuffled positions and all 64 transition and count subsets.");
+
+// ---- The training and sampling behind the picture give fixed numbers for a fixed seed ----
+{
+const seeded = s => () => { s = s + 0x6d2b79f5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const novel = readFileSync(new URL("./train/frankenstein.txt", import.meta.url));
+const corpus = Uint8Array.from(novel.subarray(20000, 60000));
+const alphabet = [...new Set(corpus)].sort((a,b) => a-b);
+// Weights summed after 12 updates of 32 bytes, and 24 sampled bytes.
+const golden = {
+  none:{weights:[1185.063, 311.922], theta:0.181037, text:"mvMhms_eDO dlG7bme·2aodo"},
+  parity:{weights:[1153.099, 332.282], theta:0.207122, text:"g·31hROP·DFiVHFa;tqDJ7· "},
+  count:{weights:[1197.053, 317.002], theta:0.162183, text:"1dhlelwbogPgd3jrDguwuers"},
+  boundary:{weights:[1124.462, 343.095], theta:0.153626, text:"·9RSAx·tYx·cki·r2APr7aE3"},
+  tree:{weights:[1190.2, 316.503], theta:0.139771, text:"uEENitEtPnpezhEHUzskuABf"},
+  square:{weights:[1174.755, 334.665], theta:0.122363, text:"·9TUAy·qax·dkf·n.?Ln3aF1"},
+  triangle:{weights:[1159.794, 312.742], theta:0.199077, text:"dzAbjtNV9M·IiE-SgV·1RiMm"},
+  extras:{weights:[1246.418, 338.177], theta:0.179693, text:"rnEzd3M··Nm3k·TvN;cfqedm"},
+  retry:{weights:[1197.806, 313.144], theta:0.145033, text:"e·y!7gqsDfTTme·WvEMIu.bb"}
+};
+const variants = {
+  none:["none","onehot",[],[],false,"muon"], parity:["parity","scalar",[],[],false,"adam"],
+  count:["count","onehot",[],[],false,"muon"], boundary:["boundary","onehot",[],[],false,"sgd"],
+  tree:["tree","onehot",[],[],false,"muon"], square:["square","scalar",[2],[],false,"muon"],
+  triangle:["triangle","scalar",[],[],false,"muon"], extras:["triangle","onehot",[1,3],["min","max"],false,"adam"],
+  retry:["tree","scalar",[1],["max"],true,"muon"]
+};
+function trained(context, name){
+  const [checksum, position, transitions, bounds, retry, opt] = variants[name];
+  context.random12 = seeded(12);
+  Object.assign(context, {corpus, spec:{checksum, position, transitions, bounds, retry, opt}, alphabetList:alphabet});
+  vm.runInContext(`Math.random = random12;
+    seqBytes = corpus; ctxBytes = alphabetList.slice(); ctxCum = ctxBytes.map((_,i) => i+1); seenBytes = new Set(ctxBytes); hp = {...hp, opt:spec.opt, lr:0.01, batch:32};
+    P.seed = "To be "; P.temp = 0.6;
+    net = buildNet(2, 24, 24, 6, spec.checksum, spec.position, spec.transitions, spec.bounds, spec.retry);
+    net.alpha = 0.3; net.theta = calibrateTheta();
+    for (let u=0; u<12; u++){ const c = newCursor(); while (c.i < c.len-1) advanceByte(c, random12); for (const _ of finishChunk(c)) {} }`, context);
+  return {weights:vm.runInContext("net.layers.map(l => l.W.reduce((s,w,i) => s+Math.abs(w)*(1+i%7), 0))", context).map(x => +x.toFixed(3)),
+    theta:+vm.runInContext("net.theta", context).toFixed(6), text:vm.runInContext("sampleSequence(24)", context)};
+}
+const near = (a, b, tolerance, note) => assert(Math.abs(a-b) <= tolerance*Math.max(1, Math.abs(b)), `${note}: ${a} instead of ${b}`);
+
+const part = id => html.split(`<script id="${id}">`)[1].split("</script>")[0];
+model.atob = atob;
+vm.runInContext(part("shared-code"), model);
+const js = code => vm.runInContext(code, model);
+const same = (a, b, note) => { assert.equal(a.length, b.length, note); for (let i=0; i<a.length; i++) assert.equal(a[i], b[i], note); };
+js(`function guided(cur, memory, hold){ const seen = [], g = guidedStep(cur, memory, hold); let r;
+  while (!(r = g.next()).done) seen.push(r.value); return {st:r.value, seen}; }
+  function written(len){ // sampleSequence, but through the functions that light the letters
+    const c = Array.from(P.seed, x => x.charCodeAt(0)), cand = ctxBytes; let state = new Float32Array(net.R*net.layers.length), out = "";
+    for (const b of c.slice(0,-1)) state = guided(b, state).st.next;
+    let cur = c.at(-1);
+    for (let n=0; n<len; n++){ const st = guided(cur, state).st;
+      cur = drawLetter(letterOdds(st, cur, P.temp, cand), cand, Math.random()); out += renderByte(cur); state = st.next; }
+    return out; }`);
+let modelRetries = 0;
+for (const name of Object.keys(variants)) {
+  const got = trained(model, name), want = golden[name];
+  assert.equal(got.text, want.text, name);
+  near(got.theta, want.theta, 1e-5, name);
+  got.weights.forEach((w,l) => near(w, want.weights[l], 1e-5, name));
+
+  // Pass by pass gives exactly what the model's own step gives, with every retry.
+  js("mem = new Float32Array(net.R*net.layers.length)");
+  for (const cur of [84, 104, 101, 32, 109, 10]) {
+    model.curByte = cur;
+    const own = js("step(curByte, mem)"), {st, seen} = js("guided(curByte, mem)");
+    same(st.scores, own.scores, name); same(st.next, own.next, name); same(st.counts, own.counts, name);
+    assert.equal(st.retries, own.retries); assert.equal(st.count, own.count);
+    if (own.decoded) same(st.decoded, own.decoded, name);
+    assert.equal(seen.length, js("net.predictionCount")*(own.retries+1) +
+      (variants[name][4] ? Math.min(own.retries+1, js("MAX_RETRIES")) : 0)); // the last attempt is not asked again
+    modelRetries += own.retries;
+    // Holding every tube at the model's own values changes nothing that can be seen.
+    const steady = js("guided(curByte, mem, guided(curByte, mem).seen.filter(x => !x.retry && !x.attempt).map(x => x.value))").st;
+    if (!own.retries) steady.scores.forEach((s,p) => near(s, own.scores[p], 1e-3, name+" held"));
+    model.next = own.next; js("mem = next");
+  }
+  // The lit letters are drawn exactly as the Generate button draws them.
+  js("Math.random = random12"); model.random12 = seeded(99); js("Math.random = random12");
+  const own = js("sampleSequence(40)"); model.random12 = seeded(99); js("Math.random = random12");
+  assert.equal(js("written(40)"), own, name);
+
+  // Unscrewed lamps are dark, change the guess, and are whole again afterwards, also after an error.
+  const before = js("net.layers.map(l => [l.W.slice(), l.b.slice()])");
+  const dark = js("withBroken(net, new Set([0, 3, 4096+5, 4096+4000]), () => guided(101, mem).seen[0].acts.map(x => Array.from(x.a)))");
+  assert.equal(dark[0][0], 0); assert.equal(dark[0][3], 0); assert.equal(dark[1][5], 0);
+  assert.throws(() => js("withBroken(net, new Set([1]), () => { throw new Error('stop'); })"));
+  js("net.layers").forEach((l,k) => { same(l.W, before[k][0], name); same(l.b, before[k][1], name); });
+}
+assert(modelRetries > 0, "no retry was exercised");
+
+// A value held by hand reaches the later passes. In the count modes they see it as an input.
+trained(model, "square");
+js("mem = new Float32Array(net.R*net.layers.length)");
+const free = js("guided(101, mem)"), forced = js("guided(101, mem, {0:1})");
+assert.equal(forced.st.counts[0], 1); assert(forced.seen[0].held && !forced.seen[1].held);
+assert.notEqual(forced.st.scores[3], free.st.scores[3]);
+js("own = net; other = {bits:1}; inside = null; withNet(other, () => { inside = net; })");
+assert(js("inside === other && net === own"));
+
+// The ready-made models: they unpack, survive packing, and reach their stated share of letters.
+vm.runInContext(part("weights-and-book").replace(/^\s*const /gm, "var "), model);
+const names = js("Object.keys(DEMOS)"); assert.deepEqual(Array.from(names), ["none","parity","count","tree","square","triangle"]);
+const heldOut = novel.subarray(Math.floor(novel.length*0.9), Math.floor(novel.length*0.9)+4000);
+for (const name of names) {
+  model.name = name; model.heldOut = heldOut;
+  js("d = DEMOS[name]; obj = unpackWeights(d, bytesFrom64(d.data)); net = netFrom(obj); again = unpackWeights(d, packWeights(obj))");
+  js("obj.layers").forEach((l,k) => { const m = js("again.layers")[k]; l.W.forEach((w,i) => assert(Math.abs(w-m.W[i]) <= 1e-6*Math.max(1,Math.abs(w)))); });
+  const right = js(`(() => { let m = new Float32Array(net.R*net.layers.length), hit = 0; const cand = obj.alphabet;
+    for (let i=0; i+1<heldOut.length; i++){ const st = step(heldOut[i], m); m = st.next; const o = letterOdds(st, heldOut[i], 1, cand);
+      let b = 0; for (let k=1; k<cand.length; k++) if (o.weight[k] > o.weight[b]) b = k; hit += cand[b]===heldOut[i+1]; } return hit/(heldOut.length-1); })()`);
+  const stated = js("d.byte");
+  assert(Math.abs(right-stated) < .035, `${name}: ${right} of letters right, stated ${stated}`);
+}
+
+// Settings of the picture survive being written as text; nonsense is ignored.
+const start = js("stageDefaults()"); assert.equal(js("stageToText(stageDefaults())"), "");
+const text = js("stageToText(stageFromText('room=dawn&rain=0.25&candles=99&lamp=nothing&lens=abc&task=write&%=%'))");
+assert.equal(text, "task=write&room=dawn&rain=0.25&candles=12");
+assert.equal(js(`stageToText(stageFromText(${JSON.stringify(text)}))`), text); assert.equal(start.room, "storm");
+for (const n of [1, 4, 63, 64, 100, 1024]) { model.n = n; const g = js("lampGrid(n, 3, 3)"); assert(g.cols*g.rows >= n && g.cell*g.cols <= 3+1e-9 && g.cell*g.rows <= 3+1e-9); }
+assert.equal(js("lampLevel(0, 1, 64)"), 0); assert(js("lampLevel(1, 1, 64) > lampLevel(.1, 1, 64) && lampLevel(1e9, 1, 64) === 1"));
+console.log("Passed fixed-seed training in nine set-ups, the pass-by-pass show, lit letters, unscrewed lamps, held tubes, ready-made models and picture settings.");
+}
