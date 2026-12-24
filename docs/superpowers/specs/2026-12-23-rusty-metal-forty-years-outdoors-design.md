@@ -44,4 +44,6 @@ texture tile with its 89 settings, maps and export.
 - A mesh with inward normals still shades correctly when normals are flipped to the eye,
   but its loose flakes and sky visibility end up inside.
 - The ground groove must stay above the slab under the sheet, whatever the pattern size.
+- A baked map lies upside down to the pass that reads it. Draw runs and rust in two flat
+  colours to see that every run hangs from rust; the finished picture hides the fault.
 - Rain and wind keep the page drawing; everything else rests.
