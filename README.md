@@ -32,7 +32,7 @@ A step-by-step visualisation of the Bernstein, Nanongkai and Wulff-Nilsen 2022 a
 
 ### Torus Shooter
 
-Amiga-demo-style two-player shooter on a torus. Shots stick, bounce or carve holes clean through the surface. Split-screen with an exterior view and a first-person interior view of the same signed-distance field. Hand-written WebGL ray marching with CSG, no engine.
+Amiga-demo-style shooter for two on a tumbling ring: one fires, the other one lives there. Red shots stick, green ones bounce, blue ones melt glowing holes clean through. Split screen with the shooter's view and the walker's own view of the same signed-distance field, in copper bars, chrome, a lava lake or a thunderstorm. Nine surfaces from a plain ring to knots, a Möbius band and a Klein figure eight; the computer can play either side. `V` shows the plain picture. Hand-written WebGL ray marching with CSG, no engine.
 
 ![torus-shooter](torus-shooter/screenshot1.jpg)
 
