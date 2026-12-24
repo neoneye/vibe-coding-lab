@@ -304,5 +304,88 @@ test('mask clean-up works on tall crops', () => {
   assert.equal(k.reduce((s, x) => s + x, 0), 25);
 });
 
+// ---------------- Stand-ins, live carving, checks ----------------
+const meshesOf = (id, step = 1.6) => H.standinParts(id).map((p) => H.partMesh({ ...p, step: undefined }, step));
+const extent3 = (ms) => { const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (const m of ms) for (let i = 0; i < m.positions.length; i++) { lo[i % 3] = Math.min(lo[i % 3], m.positions[i]); hi[i % 3] = Math.max(hi[i % 3], m.positions[i]); } return { lo, hi }; };
+
+test('stand-ins: closed solids that fit the crop, crown at the top, foot at their height, same on both sides', () => {
+  for (const [id, d] of Object.entries(H.STANDINS)) {
+    const ms = meshesOf(id, 2), { lo, hi } = extent3(ms);
+    ms.forEach((m, k) => { assert.ok(m.indices.length > 60, `${id} part ${k} has a surface`); assert.ok(H.meshVolume(m.positions, m.indices) > 0, `${id} part ${k} faces outward`); });
+    near(lo[1], 0, 2.6, id + ' crown'); near(hi[1], d.height, id === 'ball' ? 8 : 1.5, id + ' foot'); near(lo[0] + hi[0], 0, 0.5, id + ' is centred');
+    const s = d.mode === 'body' ? 1 : 1, r = Math.max(...[lo[0], hi[0]].map(Math.abs), Math.hypot(0, hi[2]), -lo[2]);
+    assert.ok(r * s < 78, `${id} stays inside the crop while it turns: ${r.toFixed(1)}`);
+    // No part's box cuts the part off: the distance on the box is positive.
+    for (const [k, p] of H.standinParts(id).entries()) for (let a = 0; a < 3; a++) for (const e of [p.lo, p.hi]) for (let u = 0; u <= 1; u += 0.1) for (let v = 0; v <= 1; v += 0.1) {
+      const q = [0, 0, 0], b = (a + 1) % 3, c = (a + 2) % 3; q[a] = e[a]; q[b] = p.lo[b] + u * (p.hi[b] - p.lo[b]); q[c] = p.lo[c] + v * (p.hi[c] - p.lo[c]);
+      assert.ok(p.f(...q) > 0, `${id} part ${k} is cut by its box at ${q.map((x) => x.toFixed(1))}`);
+    }
+  }
+});
+
+test('phrenology head: proportions of a head (nose foremost, eyes half way down, ears behind the middle)', () => {
+  const f = (x, y, z) => H.standinDistance('phreno', x, y, z), front = (x, y) => { let z = 70; for (let k = 0; k < 400 && f(x, y, z) > 0.05; k++) z -= Math.max(0.05, 0.6 * f(x, y, z)); return z; };
+  const nose = front(0, 69), brow = front(0, 44), lips = front(0, 80), chin = front(0, 95), eye = front(13.8, 52);
+  assert.ok(nose > lips + 4 && nose > brow + 6 && nose > chin + 6, `nose ${nose} lips ${lips} chin ${chin} brow ${brow}`);
+  assert.ok(eye < brow - 2, 'eyes lie behind the brow'); assert.ok(f(0, 51, -44) < 6 && f(0, 40, -46) > -1, 'back of the head');
+  assert.ok(f(35, 61, -9) < 1.5 && f(-35, 61, -9) < 1.5 && f(40, 80, -9) > 6, 'ears on both sides');
+});
+
+test('silhouettes of a mesh equal the ray-cast ones of the same ellipsoids', () => {
+  const W = 160, th = 35, a = H.renderSynthetic(th, W, W, { cx: 80, top: 0 }).mask, b = H.rasterMask(meshesOf('ball', 1), th, W, W, { cx: 80, top: 2 });
+  let diff = 0, n = 0; for (let i = 0; i < a.length; i++) { diff += a[i] !== b[i]; n += a[i]; }
+  assert.ok(diff / n < 0.012, `differ in ${diff} of ${n} pixels`);
+});
+
+const scanOf = (id, count = 120, opt = {}) => { const ms = meshesOf(id, 1.6), W = 160, Hc = H.STANDINS[id].mode === 'body' ? 224 : 160, views = []; for (let k = 0; k < count; k++) { const theta = 720 * k / count; const mask = H.rasterMask(ms, theta, W, Hc, { cx: 80 + 5 * Math.sin(k), top: 4 }); views.push({ theta, mask, rgba: new Uint8ClampedArray(W * Hc * 4).fill(200) }); } return H.reconstruct(views, { W, H: Hc, N: 80, mode: H.STANDINS[id].mode, ...opt }); };
+test('a scanned stand-in matches the true shape, except in the hollows', () => {
+  const head = scanOf('phreno'), c = H.compareWithTruth(head.positions, (x, y, z) => H.standinDistance('phreno', x, y, z));
+  console.log(`    phrenology head: ${c.mean.toFixed(2)} px off on average, worst ${c.worst.toFixed(1)}`);
+  assert.ok(c.mean < 1.1, 'mean ' + c.mean); assert.equal(c.err.length, head.positions.length / 3);
+  const skull = scanOf('skull'), s = H.compareWithTruth(skull.positions, (x, y, z) => H.standinDistance('skull', x, y, z));
+  assert.ok(s.worst > 8, 'the eye sockets fill in: ' + s.worst.toFixed(1)); assert.ok(s.mean < 3);
+});
+
+test('comparison finds the offset between scan and truth', () => {
+  const m = meshesOf('phreno', 2)[0], p = m.positions.map((v, i) => v - [2, -1.5, 3][i % 3]);
+  const c = H.compareWithTruth(p, (x, y, z) => H.standinDistance('phreno', x, y, z));
+  c.offset.forEach((v, k) => near(v, [2, -1.5, 3][k], 0.12, 'axis ' + k));
+});
+
+test('live carving: the block only loses voxels, keeps the shape and takes the photo colours', () => {
+  const W = 160, ms = meshesOf('phreno', 1.6), L = new H.LiveCarve({ NY: 40, W, H: W, bottom: 152 }), start = L.count; let last = start;
+  const red = () => [255, 0, 0];
+  for (let k = 0; k < 90; k++) { const theta = k * 4, mask = H.rasterMask(ms, theta, W, W, { cx: 80, top: 4 }), r = H.silhouetteRef(mask, W, W); L.add({ mask, theta, cx: r.cx, top: r.top, sample: red }); assert.ok(L.count <= last); assert.equal(L.removed.length, last - L.count); last = L.count; }
+  assert.ok(L.count < start * 0.3 && L.count > start * 0.05, `${L.count} of ${start} left`);
+  let inside = 0, kept = 0; const { nx, ny, nz } = L.dims;
+  for (let i = 0; i < nx * ny * nz; i++) { const [x, y, z] = L.at(i); if (y < 140 && H.standinDistance('phreno', x, y + 1, z - 5) < -4) { inside++; kept += L.state[i]; } }
+  assert.ok(kept / inside > 0.97, `core of the head kept: ${kept} of ${inside}`);
+  let lit = 0; for (let a = 0; a < L.surfaceCount; a++) { const i = L.surface[a]; if (L.lit[i]) { lit++; assert.ok(L.color[3 * i] > 0.9 && L.color[3 * i + 1] < 0.1); } }
+  assert.ok(lit > L.surfaceCount * 0.6, 'most of the surface was photographed');
+});
+
+test('votes, smoothing and the seen map', () => {
+  assert.equal(H.votesAllowed(300, 3), 9); assert.equal(H.votesAllowed(16, 3), 0); assert.equal(H.votesAllowed(300, 0), 0); assert.equal(H.votesAllowed(61, 1), 1);
+  const a = H.reconstruct(synViews(90), { W: S, H: S, N: 32, smoothing: 0 }), b = H.reconstruct(synViews(90), { W: S, H: S, N: 32 });
+  const rough = (r) => { let s = 0; for (let i = 0; i < r.indices.length; i += 3) { const n = [0, 1, 2].map((k) => r.indices[i + k] * 3); s += 1 - (r.normals[n[0]] * r.normals[n[1]] + r.normals[n[0] + 1] * r.normals[n[1] + 1] + r.normals[n[0] + 2] * r.normals[n[1] + 2]); } return s / (r.indices.length / 3); };
+  assert.ok(rough(a) > 1.5 * rough(b), 'less smoothing leaves steps');
+  const seen = H.seenShare(b); assert.ok(seen.every((v) => v >= 0 && v <= 1));
+  let top = 0, side = 0, nt = 0, ns = 0; for (let i = 0; i < seen.length; i++) { if (b.normals[3 * i + 1] < -0.95) { top += seen[i]; nt++; } else if (Math.abs(b.normals[3 * i + 1]) < 0.3) { side += seen[i]; ns++; } }
+  assert.ok(nt && side / ns > 0.6 && top / nt < 0.1, 'the crown is not seen, the sides are');
+});
+
+test('STL: right size, unit normals, same volume', () => {
+  const m = meshesOf('phreno', 3)[0], b = H.toSTL(m, 2), dv = new DataView(b.buffer), n = dv.getUint32(80, true); let vol = 0;
+  assert.equal(n, m.indices.length / 3); assert.equal(b.length, 84 + 50 * n);
+  for (let i = 0; i < n; i++) { const f = Array.from({ length: 12 }, (_, k) => dv.getFloat32(84 + 50 * i + 4 * k, true)), [, , , a, c, d, e, g, h, p, q, r] = f; near(Math.hypot(f[0], f[1], f[2]), 1, 1e-3); vol += (a * (g * r - h * q) - c * (e * r - h * p) + d * (e * q - g * p)) / 6; }
+  near(vol / (8 * H.meshVolume(m.positions, m.indices)), 1, 1e-3);
+});
+
+test('the page asks for the camera only on a click and keeps nothing but settings', () => {
+  const page = html.slice(html.indexOf('<script type="module">'));
+  assert.equal(page.split('getUserMedia').length, 2, 'one place asks for the camera'); assert.match(page, /\$\('btnCamera'\)\.onclick = startCamera/); assert.equal(page.split('startCamera').length, 3, 'defined and wired to the button, nothing else');
+  assert.equal(page.split('localStorage.setItem').length, 2); assert.match(page, /localStorage\.setItem\(STORE, JSON\.stringify\(S\)\)/); assert.doesNotMatch(page, /\bfetch\(|XMLHttpRequest|sendBeacon|WebSocket|indexedDB/);
+});
+
 if (process.env.ZIP_OUT) (await import('node:fs')).writeFileSync(process.env.ZIP_OUT, globalThis.__zipSample);
 console.log(`${n} tests passed`);
