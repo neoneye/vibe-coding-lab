@@ -4,6 +4,21 @@ An investigation page for OEIS **A123015**: a binary tree in which a node grows 
 children, one per step; a(n) is the sum of the labels. Open `index.html`. A sister of
 [`oeis-a112088`](../oeis-a112088/).
 
+## The picture
+
+At the top the tree stands as a red coral on the sea floor: one knob per node, one twig per parent and child. A new
+node is gold with open arms, a node with label 2 orange, a full-grown one red; only the red ones branch. In front
+stand the corals of steps 0 to 8 with their label sums 1, 2, 3, 4, 6, 8, 10, 13, 17.
+
+- **Views**: the reef, the first steps, one coral (up to step 40, 4,671 nodes), taken apart (the corals of steps n−3
+  and n−4 and one loose node, which is the recurrence), four rules side by side.
+- **Controls**: scene, step, colour, shape, label limit, children, and *Grow it*, *Take apart*, *From above*, *Save
+  picture*, *Copy link*, *Full window*, *Settings*. Point at a knob for its facts, click it for a card.
+- **What is exact**: in the dome and the first sea fan the distance from the root is the step of birth, in the second
+  sea fan the level. Directions of the branches, bends, water, light, sand, weed and fish are scenery.
+- **Plain page**: `V` or the button gives the page of charts alone, and `?look=plain` opens it. It also opens by
+  itself without WebGL 2.
+
 ## Findings
 
 - **The rule is about ages** (proved from the Ruby program in the entry). A node born at step b has label 1, 2, 3
@@ -40,6 +55,10 @@ It loads the shared-code block of `index.html`, recomputes every number quoted o
 code (its own port of the Ruby program, its own fixed-point arithmetic), checks the 51 listed terms and the
 nine drawings of the entry, and runs the rendering script against a stub DOM to check the text lines, the
 tables and a tooltip on every canvas.
+
+For the picture it compares every knob with the page's own trees and tree drawing (step of birth, level, label,
+children, place), checks that every piece of a coral taken apart is the whole coral of an earlier step, and holds the
+words, style and scripts of the sections to checksums.
 
 ## The brief
 

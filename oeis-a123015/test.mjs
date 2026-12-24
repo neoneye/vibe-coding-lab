@@ -11,7 +11,7 @@ const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
 vm.runInContext(shared + '\n;globalThis.S={parseBound,pickLimit,OEIS,OEIS_OFFSET,R_OEIS,S_OEIS,DRAWINGS,VARIANTS,DIGITS,growTree,labelAt,kidsAt,treeStats,treeString,model,literalReading,levelCounts,levelStats,polyRoots,charPoly,rootsOf,quarticRoots,residualClosed,fixedConstants,fixedStr,fixedNum,compute,roundingFailures,agreeWith};', sandbox);
 const S = sandbox.S, { OEIS } = S;
-const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+const scripts = [...html.matchAll(/<script(?! id="sq-)[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]); // the blocks of the picture (sq-…) need a graphics card
 const text = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 let checks = 0;
 const ok = (c, m) => { assert.ok(c, m); checks++; };
@@ -326,4 +326,45 @@ console.log(`nearest-integer formula: holds at ${NMAX + 1 - FAILS.length} of the
   ok(J([null, '', 'abc', '-5', '0', 'NaN', 'Infinity'].map(pick)) === J([null, null, null, null, null, null, null]), '?limit: garbage gives the default');
   ok(S.parseBound('1e6') === 1000000 && S.parseBound('10^6') === 1000000 && S.parseBound('1,000,000') === 1000000 && S.parseBound('2·10^8') === 200000000, 'parseBound');
   ok(J(opts) === J([...html.matchAll(/<select id="limit">(.*?)<\/select>/g)][0][1].match(/<option value="[^"]+"/g).map(o => o.slice(15, -1))), 'the options of the page'); }
+
+// ---------- the page's own words, style and arithmetic, byte for byte. Change these sums only together with a deliberate change of the text.
+{ const { createHash } = await import('node:crypto'), sha = s => createHash('sha256').update(s).digest('hex');
+  const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).sort((a, b) => b.length - a.length)[0], main = html.slice(html.indexOf('<main>'), html.indexOf('</main>') + 7), style = html.match(/<style>([\s\S]*?)<\/style>/)[1];
+  eq(sha(shared), '7a8f73303875159804012ba06dea845fa44272b51179bee4802063982327be3a', 'arithmetic of the sections'); eq(sha(script), 'ce69e4e734d601b8e9b6ea7f2dc85ae26578bd66e7f83343294caee1bcaf59b5', 'charts of the sections'); eq(sha(main), '7173d37fd4bd7f2f40281ae487eb52fdc96247817f033b970df676d363830f90', 'words, tables and links of the sections'); eq(sha(style), '3aaa4d3eb7f4978b73b9c3dc873b653e8edbfd4e5d0278ccaf1fa3f3f36c3bab', 'style of the plain page'); }
+// ---------- the blocks of the picture: each parses, and loads nothing from elsewhere
+const block = id => { const m = html.match(new RegExp(`<script id="${id}">([\\s\\S]*?)</script>`)); assert.ok(m, `block ${id}`); return m[1]; };
+for (const id of ['sq-early', 'sq-math', 'sq-core', 'sq-figures', 'sq-panel', 'sq-scene', 'sq-start']) { const code = block(id); new vm.Script(code, { filename: id }); ok(!/https?:\/\/|\bimport\b\s*\(|fetch\(/.test(code), `${id} loads nothing`); }
+ok(!/<script[^>]+src=/.test(html) && html.split('<div id="sq-stage"').length === 2, 'one page, one picture');
+// ---------- every knob of the coral against the page's own trees, labels, counts and drawing
+{ const { createContext, runInContext } = vm, R = renderPage(300), box = createContext({}); runInContext(block('sq-math'), box); const Q = box.Coral, o = { spread: 29, twist: 97, crook: .55 }, PAGE = runInContextLayout();
+  // the page's layoutTree, taken out of its own script
+  function runInContextLayout() { const src = html.match(/function layoutTree\(tree,s,rows\)\{[\s\S]*?\n\}/)[0], c = createContext({}); runInContext(src + ';globalThis.f=layoutTree', c); return c.f; }
+  ok(R.PAGE.C.a[24] === 475n, 'the opening picture shows 475');
+  let knobs = 0, worst = 0;
+  for (const [L, K, top] of [[3, 2, 40], [1, 2, 14], [2, 2, 22], [4, 2, 40], [5, 2, 40], [1, 3, 11], [2, 3, 17], [3, 3, 24], [3, 1, 40]]) {
+    const tree = S.growTree(top, L, K), M = S.model(L, K, top);
+    for (let s = 0; s <= top; s += s < 12 ? 1 : 7) {
+      const st = S.treeStats(tree, s), n = Q.alive(tree, s); ok(n === st.nodes && BigInt(n) === M.N[s] && BigInt(st.sum) === M.S[s], `rule ${L}, ${K}, step ${s}: ${n} knobs`);
+      const kids = new Int32Array(n); for (let i = 1; i < n; i++) kids[tree.nodes[i].parent]++; const byLabel = { l1: 0, l2: 0, mid: 0, full: 0 }, byKids = [0, 0, 0, 0];
+      for (let i = 0; i < n; i++) { const v = tree.nodes[i]; assert.equal(kids[i], v.kids.filter(c => tree.nodes[c].born <= s).length); byLabel[Q.classOf(tree, s, v, 'label', kids[i])]++; byKids[+Q.classOf(tree, s, v, 'kids', kids[i])[1]]++; assert.equal(Q.waits(tree, i).reduce((a, b) => a + b, 0), v.born, 'the waits add up to the step of birth'); assert.equal(Q.waits(tree, i).length, v.depth); }
+      ok(byLabel.full === st.lab[L] && (L < 2 || byLabel.l1 === st.lab[1]) && (L < 3 || byLabel.l2 === st.lab[2]) && (L < 4 || byLabel.mid === st.lab.slice(3, L).reduce((a, b) => a + b, 0)), 'colours by label'); ok(byKids.every((c, k) => c === (st.kids[k] || 0)), 'colours by number of children');
+      for (const shape of Object.keys(Q.SHAPES)) {
+        const P = Q.place(tree, s, { ...o, shape }); knobs += n; assert.equal(P.n, n); const lay = PAGE(tree, s, shape === 'fan' ? 'born' : 'level'), root = lay.pos.get(0);
+        for (let i = 0; i < n; i++) { const v = tree.nodes[i], [x, y, z] = P.pos.slice(3 * i, 3 * i + 3), r = Math.hypot(x, y, z); assert.ok([x, y, z].every(Number.isFinite));
+          if (shape === 'dome') worst = Math.max(worst, Math.abs(r - v.born));
+          else if (shape === 'stag') { if (v.parent >= 0) { const p = 3 * v.parent; worst = Math.max(worst, Math.abs(Math.hypot(x - P.pos[p], y - P.pos[p + 1], z - P.pos[p + 2]) - (L + v.rank) * .93 ** v.depth)); } }
+          else { const [sx, row] = lay.pos.get(i), span = Math.min(Math.PI, 29 * Math.PI / 180 * 6.2), a = Math.PI / 2 - (sx - root[0]) / Math.max(lay.slots, 4) * span, far = shape === 'fan' ? row : 3 * row; worst = Math.max(worst, Math.hypot(x - far * Math.cos(a), y - far * Math.sin(a), z)); } }
+      }
+    }
+  }
+  ok(worst < 2e-6, `largest distance ${worst}`);
+  // taken apart: every piece is, knob for knob, the coral of an earlier step, and the sums are the recurrence
+  const T = S.growTree(40), M = S.model(3, 2, 40);
+  for (const s of [0, 2, 3, 4, 9, 22, 25, 31]) for (const cuts of [1, 2, 3]) { const P = Q.place(T, s, { ...o, shape: 'dome' }, cuts), want = []; for (let j = 0; j <= cuts; j++) for (let k = 0; k < [1, cuts, cuts * (cuts - 1) / 2, 1][j]; k++) if (s - 3 * cuts - j >= 0) want.push(s - 3 * cuts - j);
+    same([...P.pieces.map(p => p.step)].sort((a, b) => b - a), want.sort((a, b) => b - a), `cut ${cuts} at step ${s}`); let loose = 0n; for (let i = 0; i < P.n; i++) if (P.piece[i] < 0) loose += BigInt(Math.min(s - T.nodes[i].born + 1, 3)); eq(P.pieces.reduce((x, p) => x + M.S[p.step], loose), M.S[s], 'the pieces and the loose nodes make up the sum');
+    P.pieces.forEach((p, k) => { const W = Q.place(T, p.step, { ...o, shape: 'dome' }), twin = new Map([[p.root, 0]]); let count = 0; for (let i = p.root; i < P.n; i++) if (P.piece[i] === k) { count++; if (i !== p.root) { const v = T.nodes[i], q = twin.get(v.parent); twin.set(i, T.nodes[q].kids[v.rank]); } const j = twin.get(i); for (let m = 0; m < 3; m++) assert.ok(Math.abs(P.pos[3 * i + m] - W.pos[3 * j + m]) < 1e-9, 'a piece is a whole earlier coral'); } eq(count, W.n); }); 
+    const seat = Q.seats(T, s, P); eq(seat.at.length, P.pieces.length); eq(seat.loose.length, Array.from(P.piece).filter(k => k < 0).length); }
+  { const P = Q.place(T, 22, { ...o, shape: 'dome' }, 1); same(P.pieces.map(p => p.step), [19, 18]); eq(M.S[22], M.S[19] + M.S[18] + 3n); }
+  eq(BigInt(Q.subtree(T, 24, 1).reduce((a, b) => a + b, 0)), M.N[21], 'what grew from the first child'); eq(BigInt(Q.subtree(T, 24, 2).reduce((a, b) => a + b, 0)), M.N[20], 'what grew from the second child'); eq(Q.path(T, 24, 100).reduce((a, b) => a + b, 0), T.nodes[100].depth + 1);
+  console.log(`${big(knobs)} knobs of the coral stand where the page's trees and drawing put them, largest distance ${worst.toExponential(1)} steps`); }
 console.log(`all ${checks} checks passed`);
