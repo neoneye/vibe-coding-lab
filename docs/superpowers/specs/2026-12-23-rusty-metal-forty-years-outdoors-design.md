@@ -11,6 +11,8 @@ texture tile with its 89 settings, maps and export.
 - 30 world settings: time, decay, weather, light, lens. The tile's rust settings act too.
 - Bench tools: grinder with sparks, magnet, water, salt, one salt drop, new sheet.
 - A chart of metal lost for steel, weathering steel, zinc and stainless.
+- A Texture box beside every place: presets, seed, tile, five maps, 1x1 / 2x2, export.
+- Marks and plates on the objects; the bench sheet carries the whole recipe.
 - `V` shows the plain tile. The same white plastic chair stands in most places and
   never ages; the page says that it is flattered.
 
@@ -26,6 +28,11 @@ texture tile with its 89 settings, maps and export.
 - Settings with no visible effect in a place are hidden there (`hide`, `dead`), decided
   by a sweep that compares pictures at both ends of each slider.
 
+- Age and years are the same clock, so a preset has a year and a year has a tile.
+- Marks, scratches and seam runs are baked in the frame of a panel on each object, only
+  when one is on. A place without them draws exactly what it draws otherwise.
+- The bench lamp follows the tile's light, and is not drawn when it blocks the view.
+
 ## Sourced, simplified, guessed
 - Sourced: ISO 9223 first-year classes, exponents 0.49 and 0.73, magnetite and magnets,
   Evans' drop, staining under weathering steel, tea staining, exposure racks.
@@ -36,4 +43,5 @@ texture tile with its 89 settings, maps and export.
 - An index buffer bound while another vertex array is active replaces that array's own.
 - A mesh with inward normals still shades correctly when normals are flipped to the eye,
   but its loose flakes and sky visibility end up inside.
+- The ground groove must stay above the slab under the sheet, whatever the pattern size.
 - Rain and wind keep the page drawing; everything else rests.
