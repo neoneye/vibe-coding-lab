@@ -97,6 +97,11 @@ body.noside:not(.plain) main{grid-template-columns:minmax(0,1fr)}body.noside:not
 #stone-name{display:flex;justify-content:space-between;gap:10px;align-items:baseline;margin:2px 2px 9px}#stone-name b{font:600 17px Georgia,serif;color:var(--gold);white-space:nowrap}#stone-name span{font-size:12px;color:var(--muted);text-align:right}
 .aside-h{font:11px var(--mono);text-transform:uppercase;letter-spacing:2px;color:var(--gold);margin:16px 2px 9px}
 #room-note{min-height:0;font-size:12px;color:var(--muted);margin:0 2px 10px}
+/* the tile with its maps, light and export, while a place is showing */
+.tile-box{display:grid;grid-template-columns:168px minmax(0,1fr);gap:12px;align-items:start;margin-bottom:12px}
+#tile-big{padding:0;width:168px;height:168px;overflow:hidden;border-radius:6px;background:#050506}#tile-big canvas{width:100%;height:100%;display:block}
+.tile-side{display:flex;flex-direction:column;gap:8px;min-width:0}.tile-side .seg{gap:5px}.tile-side .seg button{padding:5px 8px}#tile-note{font-size:12px;color:var(--muted);margin:0 2px 12px}#tile-note:empty{display:none}#tile-export .panel-body{padding:0;gap:7px!important}#tile-export button{padding:6px 9px;font-size:12px}
+body:not(.plain) #export-panel,#tile-light:not([data-map=lit]):not([data-map=normal]),#tile-light .row.wide,#tile-light[data-map=normal] .row:not([data-k=relief]){display:none}
 body.noroom .room-only,body.noroom #to-room{display:none!important}
 input[type=range]{min-width:0}
 @media(max-width:1180px){.layout{grid-template-columns:minmax(0,1fr)}.facts{grid-template-columns:1fr 1fr}.sticky{position:static}.stage{max-height:none}}
@@ -137,17 +142,17 @@ body:not(.plain) .facts,body:not(.plain) main>.panel,body:not(.plain) footer{mar
 <div class="layout">
 <div class="sticky">
 <section class="panel" style="margin-bottom:0"><div class="stage" id="stage"><canvas id="view" aria-label="The generated marble"></canvas>
-<div class="hud"><span class="seg" role="group" aria-label="Map" id="views"></span><span class="seg" role="group" aria-label="Tiling"><button id="tile1" class="on" title="One tile">1 × 1</button><button id="tile2" title="Four copies, to check that the edges join">2 × 2</button></span></div>
+<div class="hud" id="hud"><span class="seg" role="group" aria-label="Map" id="views"></span><span class="seg" role="group" aria-label="Tiling" id="tilings"><button id="tile1" class="on" title="One tile">1 × 1</button><button id="tile2" title="Four copies, to check that the edges join">2 × 2</button></span></div>
 <div id="err"></div>
 </div></section>
 </div>
 <aside>
 <div id="bar-slot"></div>
-<div class="room-only"><div class="aside-h">Stone</div><div id="stone-name"><b></b><span></span></div><div id="stones" role="group" aria-label="Stone"></div><p id="room-note"></p><div class="aside-h">Place</div><div id="room-groups"></div><div class="aside-h">The stone itself</div></div>
+<div class="room-only"><div class="aside-h">Stone</div><div id="stone-name"><b></b><span></span></div><div id="stones" role="group" aria-label="Stone"></div><p id="room-note"></p><div class="aside-h">The flat tile and its maps</div><div class="tile-box"><button id="tile-big" title="The tile this stone comes from. Click to open it large (V)" aria-label="Open the tile large"><canvas width="336" height="336"></canvas></button><div class="tile-side"><div id="tile-maps" style="display:contents"></div><div id="tile-export"></div></div></div><p id="tile-note" aria-live="polite"></p><div id="tile-light"></div><div class="aside-h">Place</div><div id="room-groups"></div><div class="aside-h">The stone itself</div></div>
 <div id="groups"></div>
-<section class="panel"><div class="panel-head"><h2>Export the tile</h2><small>saves the map that is showing</small></div><div class="panel-body" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+<section class="panel" id="export-panel"><div class="panel-head"><h2>Export the tile</h2><small>saves the map that is showing</small></div><div class="panel-body" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
 <label class="tool-label" for="exp-size">Size <select id="exp-size"><option>1024</option><option selected>2048</option><option>4096</option></select></label>
-<button id="save-png">Save PNG</button><button id="share" title="Copy a link that reopens this slab">Copy link</button>
+<button id="save-png" title="Save the map that is showing, as one tile at this size">Save PNG</button><button id="share" title="Copy a link that reopens this slab">Copy link</button>
 </div></section>
 </aside>
 </div>
@@ -963,6 +968,7 @@ in vec2 vUv; out vec4 o;
 uniform sampler2D uCol, uHgt;
 uniform int uRes, uMode;
 uniform float uTile;
+uniform vec2 uStretch; // the small height map only: middle height and contrast; a contrast of 0 shows the true heights
 uniform float u_lightAz, u_lightEl, u_relief, u_ambient, u_ao, u_spec, u_reflect, u_exposure, u_contrast, u_saturation;
 // p is in image coordinates (y down); the surface pass stored image row 0 at the top of its buffer
 ivec2 W(ivec2 p){ return ivec2(((p.x%uRes)+uRes)%uRes,uRes-1-((p.y%uRes)+uRes)%uRes); }
@@ -974,6 +980,7 @@ void main(){
   float dx = (H(p+ivec2(1,0))-H(p-ivec2(1,0)))*0.5*k, dy = (H(p+ivec2(0,1))-H(p-ivec2(0,1)))*0.5*k;
   vec3 n = normalize(vec3(-dx*60.*u_relief,-dy*60.*u_relief,1.));
   if(uMode==1){ o = vec4(a.rgb,1.); return; }
+  if(uMode==2 && uStretch.y>0.) h = clamp((h-uStretch.x)*uStretch.y+0.5,0.,1.);
   if(uMode==2){ o = vec4(vec3(h),1.); return; }
   if(uMode==3){ o = vec4(n.x*0.5+0.5,-n.y*0.5+0.5,n.z*0.5+0.5,1.); return; }
   if(uMode==4){ o = vec4(vec3(hg.b),1.); return; }
@@ -1005,6 +1012,11 @@ void main(){
   c = mix(vec3(l),c,u_saturation);
   o = vec4(clamp(c,0.,1.),1.);
 }`;
+// Middle and contrast that make a list of heights (0 to 1) fill the greys; [0, 0] when they already do.
+function heightContrast(hs) {
+  const a = Float64Array.from(hs).sort(), lo = a[Math.floor(a.length * 0.005)], hi = a[Math.ceil(a.length * 0.995) - 1], gain = Math.min(200, 0.9 / Math.max(hi - lo, 1e-6));
+  return gain > 1.2 ? [(lo + hi) / 2, gain] : [0, 0];
+}
 function surfaceSource() { return FRAG_SURFACE.replace('__UNIFORMS__', uniformDecls()); }
 // The same rock read in three dimensions. `point` is GLSL that defines solidPoint(): it returns
 // the place in the tile and sets the depth pz.
@@ -1476,6 +1488,8 @@ const MarbleTests = {
     for (const k of LIGHT_KEYS) ok(lused.has(k) && PARAM_BY_KEY[k], 'light shader reads ' + k);
     for (const k of lused) ok(LIGHT_KEYS.includes(k), 'light shader reads only light parameters: ' + k);
     ok(VIEW_MODES.join() === PARAM_BY_KEY.view.opts.map(q => q[0]).join(), 'view modes match the select');
+    // contrast of the small height map
+    { const [m, g] = heightContrast(Array.from({ length: 1000 }, (_, i) => 0.5 + 0.02 * i / 999)); ok(Math.abs(m - 0.51) < 1e-3 && g > 40 && g < 50 && (0.52 - m) * g + 0.5 <= 1, 'flat heights are stretched'); ok(heightContrast([...Array(500).fill(0), ...Array(500).fill(1)])[1] === 0, 'full heights are left alone'); ok(heightContrast(Array(100).fill(0.5))[1] === 200, 'one height gives a finite contrast'); }
     // flow frame
     for (const [x, y] of FLOW_DIRS) ok(x * x + y * y === 1, 'seamless flow direction is a unit axis ' + x + ',' + y);
     ok(Math.abs(veinAngle(1, 0)) === 90 && Math.abs(veinAngle(0, 1)) < 1e-9, 'across (1,0) is upright veins, (0,1) level veins');
@@ -1650,6 +1664,7 @@ const MarbleTests = {
   // while a slider moves, draw at half size; the full size follows once it rests
   let fast = false, fastTimer = 0;
   function previewSize() { const s = (window.devicePixelRatio || 1) >= 1.5 ? 1536 : 1024; return fast ? s / 2 : s; }
+  let stretch = [0, 0];
   function render(size) {
     gl.bindVertexArray(vao);
     if (needSurface || size !== fboSize) {
@@ -1670,7 +1685,7 @@ const MarbleTests = {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, size, size);
     gl.useProgram(progLight.p);
     for (const k of LIGHT_KEYS) gl.uniform1f(progLight.u['u_' + k], P[k]);
-    gl.uniform1i(progLight.u.uRes, size); gl.uniform1i(progLight.u.uMode, VIEW_MODES.indexOf(P.view)); gl.uniform1f(progLight.u.uTile, tile);
+    gl.uniform1i(progLight.u.uRes, size); gl.uniform1i(progLight.u.uMode, VIEW_MODES.indexOf(P.view)); gl.uniform1f(progLight.u.uTile, tile); gl.uniform2f(progLight.u.uStretch, stretch[0], stretch[1]);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texCol); gl.uniform1i(progLight.u.uCol, 0);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texHgt); gl.uniform1i(progLight.u.uHgt, 1);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -1682,7 +1697,8 @@ const MarbleTests = {
     $('s-vn').textContent = Math.round(n * f.sum * 10) / 10; $('s-ang').textContent = Math.round(f.angle) + '°';
     $('s-par').textContent = PARAMS.length; $('s-res').textContent = fboSize;
   }
-  function schedule() { keep(); if (!plain) { if (hooks.stone && needSurface) hooks.stone(); thumbSoon(); return; } if (!queued) { queued = true; requestAnimationFrame(flush); } }
+  // onlyTile: the map, its light or the 2 x 2 view changed; the stone in the place is still the same
+  function schedule(onlyTile) { keep(); if (!plain && onlyTile) { thumbSoon(true); return; } if (!plain) { if (hooks.stone && needSurface) hooks.stone(); thumbSoon(); return; } if (!queued) { queued = true; requestAnimationFrame(flush); } }
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); fail('The graphics context was lost. Reload the page.'); });
 
   // ---------- controls
@@ -1690,8 +1706,9 @@ const MarbleTests = {
     if (!LIGHT_KEYS.includes(k) && k !== 'view') {
       needSurface = true; fast = true; clearTimeout(fastTimer);
       fastTimer = setTimeout(() => { fast = false; needSurface = true; schedule(); }, 250);
+      schedule(); return;
     }
-    schedule();
+    schedule(true);
   }
   const inputs = {};
   function fmtVal(d, v) { if (d.t === 'i') return String(v); const s = d.step < 0.001 ? 4 : d.step < 0.01 ? 3 : d.step < 0.1 ? 2 : d.step < 1 ? 1 : 0; return (+v).toFixed(s); }
@@ -1699,6 +1716,7 @@ const MarbleTests = {
     const d = PARAM_BY_KEY[k], el = inputs[k]; if (!el) return;
     if (d.t === 'b') el.checked = P[k]; else el.value = P[k];
     if (el._out) el._out.textContent = fmtVal(d, P[k]);
+    if (k === 'view') $('tile-light').dataset.map = P.view;
     if (k === 'view') for (const b of $('views').children) b.classList.toggle('on', b.dataset.v === P.view);
   }
   function setParam(k, v) { const o = {}; o[k] = v; const Q = sanitise(Object.assign({}, P, o)); if (Q[k] === P[k]) { syncInput(k); return; } P[k] = Q[k]; syncInput(k); mark(k); }
@@ -1724,7 +1742,7 @@ const MarbleTests = {
           inp.addEventListener('change', () => setParam(d.k, inp.checked));
           lab.append(inp, document.createTextNode(d.l)); body.appendChild(lab); inputs[d.k] = inp; continue;
         }
-        const row = document.createElement('div'); row.className = 'row' + (d.t === 's' ? ' wide' : '');
+        const row = document.createElement('div'); row.className = 'row' + (d.t === 's' ? ' wide' : ''); row.dataset.k = d.k;
         const lab = document.createElement('label'); lab.textContent = d.l; lab.title = d.tip; lab.htmlFor = 'p-' + d.k; row.appendChild(lab);
         if (d.t === 's') {
           const sel = document.createElement('select'); sel.id = 'p-' + d.k;
@@ -1752,7 +1770,28 @@ const MarbleTests = {
     const keepP = P, t = tile, s = cv.width; P = Object.assign({}, Q, { view: 'lit' }); tile = 1; needSurface = true; render(s); const x = cv.getContext('2d'); x.drawImage(canvas, 0, 0, s, s); P = keepP; tile = t; needSurface = true;
   }
   let thumbTimer = 0;
-  function thumbSoon() { clearTimeout(thumbTimer); thumbTimer = setTimeout(() => { if (!plain) drawInto($('tile-thumb').firstElementChild, P); }, 160); }
+  // the two small tiles beside a place show the chosen map: one drawing at twice the size, scaled down
+  // a polished stone is so flat that its height map is one grey, so the small one gets more contrast, and says how much
+  function heightStretch(size) {
+    const px = new Uint8Array(size * size * 4), hs = []; gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.readBuffer(gl.COLOR_ATTACHMENT1); gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, px); gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    for (let i = 0; i < px.length; i += 28) hs.push((px[i] * 256 + px[i + 1]) / 65535);
+    return heightContrast(hs);
+  }
+  function drawTiles() {
+    const big = $('tile-big').firstElementChild, size = big.width * 2; let note = ''; needSurface = true; render(size);
+    if (P.view === 'height') { stretch = heightStretch(size); if (stretch[1]) { render(size); note = `${stretch[1] > 4 ? 'Polished stone is nearly flat, so this' : 'This'} small map has ${stretch[1] < 10 ? stretch[1].toFixed(1) : Math.round(stretch[1])} times the contrast. The saved file keeps the true heights.`; } stretch = [0, 0]; }
+    needSurface = true; $('tile-note').textContent = note;
+    for (const c of [big, $('tile-thumb').firstElementChild]) { const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(canvas, 0, 0, c.width, c.height); }
+  }
+  let thumbQuick = false;
+  function thumbSoon(quick) { if (quick && thumbTimer && thumbQuick) return; clearTimeout(thumbTimer); thumbQuick = !!quick; thumbTimer = setTimeout(() => { thumbTimer = 0; if (!plain) drawTiles(); }, quick ? 30 : 160); }
+  // map buttons, export and the tile's light stand beside the small tile in a place, and beside the large one otherwise
+  function dock() {
+    const bar = document.querySelector('.toolbar'), light = $('group-light'), out = $('exp-size').closest('.panel-body');
+    if (plain) { document.querySelector('.layout').before(bar); $('hud').append($('views'), $('tilings')); $('export-panel').append(out); $('groups').append(light); light.open = true; }
+    else { $('bar-slot').append(bar); $('tile-maps').append($('views'), $('tilings')); $('tile-export').append(out); $('tile-light').append(light); light.open = false; }
+    light.querySelector('.t').textContent = plain ? 'Light and grade' : 'Light on the tile';
+  }
   function buildStones() {
     const root = $('stones'), list = [];
     for (const p of PRESETS) { const b = document.createElement('button'), c = document.createElement('canvas'); c.width = c.height = 128; b.append(c); b.title = p.name + ': ' + p.note; b.setAttribute('aria-label', p.name); b.dataset.name = p.name; b.addEventListener('click', () => loadPreset(p.name)); root.append(b); list.push([c, p]); }
@@ -1771,12 +1810,12 @@ const MarbleTests = {
   function setRoom(k, v) { const o = {}; o[k] = v; const Q = cleanRoom(Object.assign({}, R, o)); if (Q[k] === R[k]) return; R = Q; syncRoom(); if (hooks.room) hooks.room(k); keep(); }
   function goPlace(id, keepStone) {
     const suited = presetName === PLACE_STONE[R.place]; R = placeRoom(id); // a stone the visitor chose comes along; otherwise each place shows its own
-    if (!keepStone && suited && !changedStone()) { presetName = PLACE_STONE[id]; P = Object.assign(presetParams(presetName), { seed: P.seed }); syncAll(); thumbSoon(); }
+    if (!keepStone && suited && !changedStone()) { presetName = PLACE_STONE[id]; P = Object.assign(presetParams(presetName), { seed: P.seed, view: P.view }); syncAll(); thumbSoon(); }
     syncRoom(); if (hooks.room) hooks.room('place'); keep();
   }
   function changedStone() { const b = presetParams(presetName); return PARAMS.some(d => d.k !== 'view' && P[d.k] !== b[d.k]); }
   function setPlain(p) {
-    plain = p; document.body.classList.toggle('plain', p); const bar = document.querySelector('.toolbar'); if (p) document.querySelector('.layout').before(bar); else $('bar-slot').append(bar);
+    plain = p; document.body.classList.toggle('plain', p); dock();
     if (hooks.plain) hooks.plain(p); if (p) { needSurface = true; syncAll(); schedule(); } else thumbSoon(); keep(); window.scrollTo(0, 0);
   }
   function buildRoomUI() {
@@ -1796,12 +1835,12 @@ const MarbleTests = {
       $('room-groups').append(det);
     }
     $('surprise').addEventListener('click', () => {
-      const pick = a => a[Math.floor(Math.random() * a.length)], id = pick(PLACES.filter(p => p.id !== R.place)).id, Q = placeRoom(id); presetName = pick(PRESETS).name; P = Object.assign(presetParams(presetName), { seed: 1 + Math.floor(Math.random() * 99999) });
+      const pick = a => a[Math.floor(Math.random() * a.length)], id = pick(PLACES.filter(p => p.id !== R.place)).id, Q = placeRoom(id); presetName = pick(PRESETS).name; P = Object.assign(presetParams(presetName), { seed: 1 + Math.floor(Math.random() * 99999), view: P.view });
       Q.hour = id === 'quarry' ? rnd(7, 17.2) : rnd(6.8, 17.4); Q.sunTurn = rnd(-25, 25); Q.stone2 = pick(PRESETS).name; Q.stone3 = pick(PRESETS).name; Q.inlay = pick(INLAYS)[0]; Q.wall = pick(WALLS)[0]; Q.size = rnd(0.6, 1.6); Q.haze = rnd(0.1, 0.7); Q.wet = Math.random() < 0.3 ? rnd(0.3, 0.9) : 0; Q.pigeons = Math.floor(rnd(0, 4)); Q.cutTurn = rnd(-60, 60); Q.cutTilt = rnd(-35, 35); Q.cutPos = rnd(-0.4, 0.4);
       R = cleanRoom(Q); syncAll(); syncRoom(); if (hooks.room) hooks.room('place'); if (hooks.stone) hooks.stone(); thumbSoon(); keep();
     });
     const side = () => { const h = document.body.classList.toggle('noside'); $('room-side').firstChild.textContent = h ? 'Show' : 'Hide'; };
-    $('room-side').addEventListener('click', side); $('tile-thumb').addEventListener('click', () => setPlain(true)); $('to-room').addEventListener('click', () => setPlain(false));
+    $('room-side').addEventListener('click', side); $('tile-thumb').addEventListener('click', () => setPlain(true)); $('tile-big').addEventListener('click', () => setPlain(true)); $('to-room').addEventListener('click', () => setPlain(false));
     window.addEventListener('keydown', e => { if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'range' && e.target.type !== 'checkbox') return; if (e.key === 'v' || e.key === 'V') { if (!document.body.classList.contains('noroom')) setPlain(!plain); } if ((e.key === 'h' || e.key === 'H') && !plain) side(); });
   }
 
@@ -1826,8 +1865,8 @@ const MarbleTests = {
     Q.seed = 1 + Math.floor(Math.random() * 99999);
     P = sanitise(Q); P.view = view; needSurface = true; syncAll(); schedule();
   });
-  $('tile1').addEventListener('click', () => { tile = 1; syncAll(); schedule(); });
-  $('tile2').addEventListener('click', () => { tile = 2; syncAll(); schedule(); });
+  $('tile1').addEventListener('click', () => { tile = 1; syncAll(); schedule(true); });
+  $('tile2').addEventListener('click', () => { tile = 2; syncAll(); schedule(true); });
 
   // ---------- export: the map that is showing, one clean tile at the chosen size
   function exportImage(size) {
@@ -1850,7 +1889,7 @@ const MarbleTests = {
   window.addEventListener('hashchange', () => { const was = plain; if (!location.hash.slice(1)) return; readHash(); syncRoom(); if (plain !== was) { const p = plain; plain = was; setPlain(p); } if (!plain && hooks.room) hooks.room('place'); needSurface = true; syncAll(); schedule(); });
 
   buildUI(); buildRoomUI(); buildStones(); syncAll(); syncRoom();
-  document.body.classList.toggle('plain', plain); if (!plain) { $('bar-slot').append(document.querySelector('.toolbar')); thumbSoon(); } else flush();
+  document.body.classList.toggle('plain', plain); if (!plain) { dock(); thumbSoon(); } else flush();
   // ?still shows the first frame as an image, for screenshot tools that cannot capture a WebGL canvas
   if (query.has('still')) { const im = new Image(); im.src = canvas.toDataURL('image/png'); im.style.cssText = 'position:absolute;inset:0;width:100%;height:100%'; $('stage').insertBefore(im, $('stage').children[1]); }
   window.__marble = { get P() { return P; }, set: setParam, flush, loadPreset, exportImage, gl, get room() { return R; }, setRoom, goPlace, setPlain, get plain() { return plain; }, get presetName() { return presetName; }, hooks, download, shareHash };

@@ -3,8 +3,8 @@
 A standalone page that generates stone, with a slider for every feature, and
 shows it in seven places: a sphere in a hall with an inlaid floor, a block under
 a saw, a bathroom, a kitchen worktop, a bar with onyx lit from behind, a quarry
-and a broken hand specimen. `V` switches between the places and the flat tile,
-where the maps and the export are. Open `index.html` in a browser; nothing is
+and a broken hand specimen. The flat tile the stone comes from stands beside
+every place with its maps and the export, and `V` opens it large. Open `index.html` in a browser; nothing is
 loaded from the network. It needs WebGL2, and the places also need float or
 half-float render targets. Without those the page shows the tile only.
 
@@ -64,6 +64,13 @@ tiled walls and book-matched slabs are cut from the flat tile.
 - The picture is ray cast. While something moves, one sharp frame without random
   numbers is drawn, at a lower resolution if needed. At rest 96 frames are
   averaged for soft reflections and lens blur, and then drawing stops.
+
+Beside a place, under the stones, is a small tile. It shows the chosen map (lit,
+colour, height, normal, vein mask), one tile or 2x2, with the size and "Save PNG" next
+to it. The height map of polished stone is almost one grey, so the small one is drawn
+with more contrast and says how much; the file keeps the true heights. "Light on the
+tile" is there only for maps it changes: all of it for the lit tile, the relief for the
+normal map. None of these touch the stone in the place.
 
 ## Controls
 

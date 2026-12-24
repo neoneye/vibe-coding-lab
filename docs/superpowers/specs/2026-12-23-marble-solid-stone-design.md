@@ -11,6 +11,9 @@ A tile generator shows a surface. The point of the places is that marble is a so
 - Quarry: benches, drill marks, water stains and a wire saw.
 - Hand specimen: one sawn face, the rest broken, with crystals that flash in a low lamp.
 
+## The tile beside a place
+The generator is also a tool for making textures, so its output must be at hand while a place is showing. Under the stones stands a small tile with the choice of map, 2 x 2, size, Save PNG and Copy link. They are the same buttons as in the large tile view and move between the two. The corner picture shows the same map. The tile's light has no part in a place, so its sliders stand under the small tile and only for the maps they change. Choosing a map or a light does not work out the stone again. The small height map is stretched to fill the greys and names its factor, because polished stone is flat to within a level or two.
+
 ## One rock
 The tile's shader is compiled again with a third coordinate. Its layer at depth zero uses the same random numbers as the tile, so the front of a block is the tile. Cells that lie just behind the front can still be the nearest ones there; that is the remaining difference and the page says so. The tile's own output is unchanged for the presets without bands, chips, fossils or gold, to within one level in a few pixels.
 
