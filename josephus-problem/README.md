@@ -6,8 +6,20 @@ file with no dependencies and works from a `file://` address.
 
 ## What is on the page
 
-- **The circle.** n from 1 to 300, k from 1 to 999. Step, Back, Run/Pause, Reset, a speed slider and a slider over
-  the removals. Run counts one person at a time; nothing moves until a button is pressed. Removed people carry
+- **The stage.** The circle as people with hats, a counter who points, and an exit for everybody who is counted
+  out: a trapdoor with a form in triplicate, a hook, a cannon, a polite swan, a sofa that eats people, a promotion,
+  a call on hold, balloons, a claw, a slide, a fence. Eight scenes (an office, a lifeboat of accountants, a dinner,
+  a game show, garden gnomes, robots, penguins, sheep), six kinds of light, five seats for the camera. Those who
+  can count worry and edge towards the safe place; somebody argues about zero; the minutes keep a line for everyone
+  who left, and the last one gets a certificate. The order, the steps, the laps and the safe places are the page's
+  simulation. The people, their lines and the exits are invented.
+- **The mathematics on the stage.** The gaps can stay open, or close after every lap (k = 2 halves the circle) or
+  after every removal, or close with “one” moved to the top, which is the renumbering of section 03. The digits of n
+  in binary walk (section 02), and J(n, k)/n for n up to 56 and k up to 33 is a landscape to click on. With the
+  stage n goes up to 3,000, in a spiral or a bowl.
+- **The circle.** The plain circle, small beside the controls, and large after the button *Plain circle* or the key
+  `V`. n from 1 to 300 (3,000 with the stage), k from 1 to 999. Step, Back, Run/Pause, Reset, a speed slider and a slider over
+  the removals. Run counts one person at a time; the count moves only when a button is pressed (the stage opens with a two-second wave, not with reduced motion). Removed people carry
   the step at which they went; the count is drawn with a pointer and the numbers called; an option marks the
   safe places (the last m to remain). Presets: Josephus (41, every 3rd), 16 and 19 people with k = 2,
   10 people with k = 3, the ship puzzle (15 + 15, every 9th), the *Jinkōki* stepchildren (15 + 15, every 10th),
@@ -42,7 +54,20 @@ file with no dependencies and works from a `file://` address.
 
 URL parameters: `?n=41&k=3&step=20` opens the circle at a given moment, `&count=2` inside a count,
 `&safe=2` marks the last two, `?preset=ship` (ids: `josephus`, `pow2`, `pow2plus`, `ten`, `ship`,
-`stepchildren`, `large`). `screenshot1.jpg` is `?n=41&k=3&step=20&safe=2` at 1400 × 800.
+`stepchildren`, `large`).
+
+The stage: `set` (`office`, `lifeboat`, `dinner`, `show`, `gnomes`, `robots`, `floe`, `sheep`), `exit`, `light`,
+`view`, `form`, `close`, `act` (`march`, `land`), `hats`, `face`, `zoom`, `seed` and the sliders by name, for example
+`?set=floe&n=20&k=4&close=each`. *Copy link* writes them. `look=plain` opens the plain circle. The page remembers the
+settings of the stage in the browser. `screenshot1.jpg` is `?n=41&k=3&exit=swan` during step 7.
+
+## How the stage is drawn
+
+WebGL 2 without a library. The figures are signed distances joined softly and turned into meshes when the page opens,
+in a second thread where the browser allows it; until the fine ones are ready coarse ones stand in. One lamp with a
+soft shadow, a mirrored floor, haze lit through the shadow map, focus and glow. The picture is drawn only while
+something moves, with fewer pixels when the frames take too long. Without WebGL 2 or float render targets the page
+shows the plain circle and hides the controls of the stage.
 
 ## Test
 
@@ -50,14 +75,17 @@ URL parameters: `?n=41&k=3&step=20` opens the circle at a given moment, `&count=
 node test.mjs
 ```
 
-About 12 seconds, no dependencies. It simulates the circle count by count (a separate implementation from the
+About half a minute, no dependencies. It simulates the circle count by count (a separate implementation from the
 page's) and compares with it: the page's simulation, the recurrences, the closed form and the binary rotation
 for k = 2, the lap rule, the Odlyzko–Wilf iteration, the backward rule for every step, the numbering table.
 With exact integers it checks Theorem 1 (−(k − 2) < D(m) − K·(k/(k − 1))^m ≤ 0), D(m) = floor(K(3)·(3/2)^m) for
 m < 200, the digits of K(3) and K(4) against the OEIS, the restarts, the single-cycle criterion, the
 construction of a k for every place (n ≤ 44), the conventions, the presets, the ship seating and its mnemonic,
 the *Jinkōki* story with the change of direction, every listed OEIS term, and the numbers quoted in the text.
-Then it runs the page's script against a stub DOM: presses Step, Back, Run, Pause, Reset, moves the slider,
+For the stage it checks
+the seating against the simulation (the circle that closes up, the renumbering of section 03, the halving for k = 2),
+the binary march, the cast, the exits, the lines, the settings and links, and that the meshes are closed.
+Then it runs the page's script against a stub DOM, without the stage: presses Step, Back, Run, Pause, Reset, moves the slider,
 picks every preset, tries extreme n and k, and asks every canvas for tooltips at 900 and 343 pixels.
 
 ## Sources

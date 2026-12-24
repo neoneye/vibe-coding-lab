@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
-const names = 'OEIS,K3_OEIS,K4_OEIS,SHIP_SAFE,SHIP_RHYME,PRESETS,simulate,countPath,fullPath,survivor,survivorTable,j2closed,rotl,j2rec,survivorFast,elimChain,eliminated,elimRec,numbering,cycles,dSeq,owSurvivor,constK,owErrors,roundingDigits,restarts,mirror,firstOutIsOne,lcmRange,largestPrimeUpTo,kForPosition,leastK,runs,stepchildren';
+const names = 'OEIS,K3_OEIS,K4_OEIS,SHIP_SAFE,SHIP_RHYME,PRESETS,simulate,countPath,fullPath,survivor,survivorTable,j2closed,rotl,j2rec,survivorFast,elimChain,eliminated,elimRec,numbering,cycles,dSeq,owSurvivor,constK,owErrors,roundingDigits,restarts,mirror,firstOutIsOne,lcmRange,largestPrimeUpTo,kForPosition,leastK,runs,stepchildren,rng,hash01,bag,formation,autoFormation,seating,march,HATS,EXITS,SETS,ROLES,castMember,exitFor,SAY,numWord,makeVoice,STAGE_DEFAULTS,STAGE_RANGES,STAGE_CHOICES,readSettings,writeSettings,SHOWS,MODELS,shapeOf';
 const sandbox = vm.createContext({ console });
 vm.runInContext(shared + `\n;globalThis.S={${names}};`, sandbox);
 const S = sandbox.S, { OEIS } = S;
@@ -199,6 +199,42 @@ same(OEIS.A007495, OEIS.A007495.map((_, i) => J(i + 1, i + 1)));
 { const T = S.survivorTable(4000, 4), r = []; for (let n = 5; n <= 4000; n++) if (T[n] <= 3) r.push(n); same(OEIS.A005427, r.slice(0, 24)); same(OEIS.A005427, S.restarts(4, 31).slice(7)); }
 { const r = [2]; for (let i = 1; i < 24; i++) r.push(Math.round(4 * r[i - 1] / 3)); same(OEIS.A390254, r); same(OEIS.A390254, S.dSeq(4, 24).map(x => Number(x) + 1)); }
 
+// ---------------------------------------------------------------- the stage: everything of it that needs no browser
+{
+  const a = S.rng(7), b = S.rng(7), many = Array.from({ length: 5000 }, a); same(many.slice(0, 9), Array.from({ length: 9 }, b)); ok(many.every(x => x >= 0 && x < 1)); ok(Math.abs(many.reduce((p, q) => p + q) / 5000 - .5) < .02);
+  // a bag empties before anything comes back, and never repeats a line directly
+  const items = [...'abcdefg'], draw = S.bag(items, S.rng(3)), got = Array.from({ length: 700 }, draw); for (let i = 0; i < 700; i += 7) eq(new Set(got.slice(i, i + 7)).size, 7); ok(got.every((x, i) => !got.slice(Math.max(0, i - 2), i).includes(x)), 'nothing comes back at once');
+}
+for (const kind of ['circle', 'spiral', 'bowl']) for (const m of [1, 2, 5, 41, 72, 300, 1500]) {   // room for everybody, seat 0 at the top, clockwise
+  const f = S.formation(m, kind), s = f.seats; eq(s.length, m); ok(s.every(q => [q.x, q.y, q.z].every(Number.isFinite) && Math.hypot(q.x, q.z) <= f.R + 1e-9)); ok(Math.abs(s[0].x) < 1e-9 && s[0].z < 0);
+  let least = 9; for (let i = 0; i < Math.min(m, 400); i++) for (let j = 0; j < i; j++) least = Math.min(least, Math.hypot(s[i].x - s[j].x, s[i].z - s[j].z)); ok(least > .8, `${kind} of ${m}: ${least} apart`);
+  if (m > 4) ok(s[1].x > 0, 'clockwise from above');
+}
+for (const [n, k] of [[41, 3], [32, 2], [10, 3], [13, 5], [7, 9]]) { const sim = S.simulate(n, k), o = brute(n, k);
+  for (let s = 0; s < n; s++) { const alive = Array.from({ length: n }, (_, i) => i + 1).filter(p => !o.slice(0, s).includes(p));
+    same(S.seating(sim, s, 'gaps').people, Array.from({ length: n }, (_, i) => i + 1)); same([...S.seating(sim, s, 'each').people].sort((p, q) => p - q), alive);
+    if (s < n - 1) { const turned = S.seating(sim, s, 'turn').people; same([...turned].sort((p, q) => p - q), alive); eq(turned[0], sim.start[s], '“one” stands at the top'); eq(turned.indexOf(o[n - 1]) + 1, J(n - s, k), 'section 03: the last one has the number J of the smaller circle'); } } }
+// one lap with k = 2 halves the circle, and the march gives the safe place
+{ const sim = S.simulate(32, 2); for (let l = 0, s = 0, m = 32; m > 1; l++, m /= 2) { eq(S.seating(sim, s, 'lap').people.length, m); s += m / 2; } }
+for (let n = 1; n <= 300; n++) { const m = S.march(n); eq(parseInt(m.from, 2), n); eq(parseInt(m.to, 2), J(n, 2)); }
+// the cast: the same seed gives the same people; everybody has a name and a job; every exit exists
+for (const set of S.SETS) { ok(set.exits.length >= 3); for (const e of set.exits) ok(S.EXITS.some(q => q[0] === e), e); ok(S.MODELS[set.cast], set.cast); ok(S.SAY.open[set.id] && S.ROLES[set.id].length >= 10);
+  const names = new Set(); for (let p = 1; p <= 60; p++) { const c = S.castMember(7, set.id, p); eq(JSON.stringify(c), JSON.stringify(S.castMember(7, set.id, p))); ok(c.name && c.role && c.hat >= -1 && c.hat < S.HATS.length); names.add(c.name + c.role); } ok(names.size >= (set.id === 'floe' ? 12 : 40), `${set.id}: ${names.size} different people`);
+  let prev = ''; const seen = new Set(); for (let s = 1; s <= 200; s++) { const e = S.exitFor(7, set, s, 'mixed'); ok(set.exits.includes(e)); seen.add(e); prev = e; } eq(seen.size, set.exits.length, 'every exit of the scene is used'); eq(S.exitFor(7, set, 5, 'swan'), 'swan'); }
+// the lines: every field is filled in, nothing is said twice in one list, and nothing comes back soon
+{ const lists = [...Object.values(S.SAY.go), ...Object.values(S.SAY.last), S.SAY.zero, S.SAY.wise, S.SAY.poke, S.SAY.obit, S.SAY.win], all = lists.flat(); eq(new Set(all).size, all.length); ok(all.length > 150);
+  for (const [e] of S.EXITS) ok(S.SAY.go[e] && S.SAY.go[e].length >= 3, e);
+  for (const set of S.SETS) { const v = S.makeVoice(7, set.id), c = { n: 'Mx Moth', k: 3, left: 5, p: 12, J: 31 }, last = []; for (let i = 0; i < 60; i++) { for (const line of [v.go(S.EXITS[i % 11][0], c), v.last(c), v.zero(c), v.wise(c), v.poke(c), v.obit(c), v.win(c)]) ok(line.length > 2 && !/[{}]|undefined/.test(line), line); last.push(v.last(c)); } eq(new Set(last.slice(0, 10)).size, 10); ok(last.every((x, i) => !i || x !== last[i - 1])); } }
+// settings: what is written is read back; nonsense is refused; the programmes hold known names only
+{ const plain = o => JSON.stringify(o), D = S.STAGE_DEFAULTS; eq(S.writeSettings(D).length, 0, 'the defaults need no address');
+  for (const key in D) { const v = S.STAGE_CHOICES[key] ? S.STAGE_CHOICES[key].at(-1) : typeof D[key] === 'boolean' ? !D[key] : S.STAGE_RANGES[key][1], o = { ...D, [key]: v }, w = new Map(S.writeSettings(o)); eq(plain(S.readSettings(k => w.get(k))), plain(o), key); }
+  eq(plain(S.readSettings(() => 'nonsense')), plain(D)); eq(S.readSettings(k => k === 'zoom' ? '9999' : null).zoom, S.STAGE_RANGES.zoom[1]);
+  eq(new Set(S.SHOWS.map(s => s.id)).size, S.SHOWS.length); for (const s of S.SHOWS) { ok(s.n >= 1 && s.n <= 3000 && s.k >= 1); for (const key in s.o) ok(S.STAGE_CHOICES[key] ? S.STAGE_CHOICES[key].includes(s.o[key]) : key in D, `${s.id}: ${key}`); } }
+// the shapes: closed surfaces with outward normals, no empty model
+for (const key of ['clerk', 'robot', 'penguin', 'sheep', 'gnome', 'cannon', 'hook', 'plinth', 'sash:clerk', ...S.HATS]) { const m = S.shapeOf(key, key === 'hook' ? .05 : .06), n = m.pos.length / 3, edges = new Set(); ok(m.idx.length > 300, `${key} is empty`); ok([...m.pos, ...m.nor].every(Number.isFinite));
+  let vol = 0; for (let i = 0; i < m.idx.length; i += 3) { const [a, b, c] = m.idx.subarray(i, i + 3); for (const [p, q] of [[a, b], [b, c], [c, a]]) edges.add(p * n + q); const P = q => [m.pos[3 * q], m.pos[3 * q + 1], m.pos[3 * q + 2]], [A, B, C] = [P(a), P(b), P(c)]; vol += (A[0] * (B[1] * C[2] - B[2] * C[1]) + A[1] * (B[2] * C[0] - B[0] * C[2]) + A[2] * (B[0] * C[1] - B[1] * C[0])) / 6; }
+  let open = 0; for (const e of edges) if (!edges.has((e % n) * n + Math.floor(e / n))) open++; eq(open, 0, `${key} has a hole`); ok(vol > 0, `${key} is inside out`); }
+
 // ---------------------------------------------------------------- head
 { const d = html.match(/<meta name="description" content="([^"]*)"/)[1]; ok(d.length > 60 && d.length <= 160, `description has ${d.length} characters`); ok(/<title>[^<]{10,}<\/title>/.test(html)); ok(!/\d-\d|[^a-z<!-]-[0-9]/.test(text.replace(/[a-zA-Z]-[a-zA-Z0-9]/g, '')), 'a real minus sign in the text'); }
 ok(html.includes('href="../oeis-a112088/"') && html.includes('href="../oeis-a117590/"'));
@@ -207,7 +243,8 @@ console.log(`mathematics: ${checks} checks in ${((Date.now() - t0) / 1000).toFix
 // ---------------------------------------------------------------- the whole page against a stub DOM
 const g2d = new Proxy({}, { get: (t, k) => ['font', 'fillStyle', 'strokeStyle', 'lineWidth', 'textAlign', 'textBaseline', 'globalAlpha'].includes(k) ? '' : () => {} });
 const canvasIds = [...html.matchAll(/<canvas id="([^"]+)"/g)].map(m => m[1]);
-same(canvasIds, ['circle', 'lap', 'saw', 'renum', 'rounds', 'perm', 'ow', 'ratio', 'heat', 'polar', 'choose']);
+same(canvasIds, ['stage', 'circle', 'lap', 'saw', 'renum', 'rounds', 'perm', 'ow', 'ratio', 'heat', 'polar', 'choose']);
+canvasIds.shift();                    // the stage needs WebGL 2; without it the page falls back to the plain circle, which is what runs here
 // the values the controls start with, read from the markup
 const defaults = {};
 for (const m of html.matchAll(/<input\b[^>]*>/g)) { const id = /id="([^"]+)"/.exec(m[0]), v = /value="([^"]*)"/.exec(m[0]); if (id) defaults[id[1]] = v ? v[1] : ''; }
