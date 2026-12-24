@@ -56,6 +56,8 @@ vec3 pointLights(vec2 p, float z, vec3 n, float wrap) {
 }
 `;
 
+    var HUE = SE.fireHueGlsl; // from firegl.js
+
     // ------------------------------------------------------------- noise textures, made once
 
     // Tiling: r fbm, g distance to the nearest cell point, b distance to the cell border, a another fbm.
@@ -120,12 +122,24 @@ float hash2(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 
 
     // First pass: relief (r), kind (g), used for the normals of the second.
     var GROUND = NOISE + COLUMNS + `
-uniform int uKind;            // 0 earth, 1 sandstone, 2 ice, 3 basalt, 4 fungus, 5 flesh, 6 cake
+uniform int uKind;            // 0 earth, 1 sandstone, 2 ice, 3 basalt, 4 fungus, 5 flesh, 6 cake, 7 geode, 8 circuit board
 uniform vec3 uSoilA, uSoilB, uRockA, uRockB, uVein, uStone;
 uniform vec2 uSeed;
 uniform sampler2D uRelic, uRelicH;
 struct Mat { float h; vec3 c; float gloss; float glow; };
 float band(float s, out float id) { id = floor(s); return fract(s); }
+
+// Copper tracks on a grid: x how much track, y a hole with a ring, z which one it is.
+vec3 tracks(vec2 q, float cell, float seed, float width) {
+  vec2 i = floor(q / cell), f = fract(q / cell) - 0.5; float n = 0.0, d = 9.0;
+  vec4 on = vec4(hash2(i + seed), hash2(i + vec2(-1.0, 0.0) + seed), hash2(i + seed + 41.0), hash2(i + vec2(0.0, -1.0) + seed + 41.0));
+  if (on.x > 0.44) { d = min(d, length(vec2(f.x - clamp(f.x, 0.0, 0.5), f.y))); n++; }
+  if (on.y > 0.44) { d = min(d, length(vec2(f.x - clamp(f.x, -0.5, 0.0), f.y))); n++; }
+  if (on.z > 0.52) { d = min(d, length(vec2(f.x, f.y - clamp(f.y, 0.0, 0.5)))); n++; }
+  if (on.w > 0.52) { d = min(d, length(vec2(f.x, f.y - clamp(f.y, -0.5, 0.0)))); n++; }
+  float e = 0.5 / cell, via = n == 1.0 || n > 3.0 ? length(f) : 9.0;
+  return vec3(smoothstep(width + e, width - e, d), smoothstep(0.30 + e, 0.30 - e, via) - 2.0 * smoothstep(0.13 + e, 0.13 - e, via), hash2(floor(i / 5.0) + seed));
+}
 
 Mat soil(vec2 p, float d, float t) {
   Mat m; vec2 q = p + uSeed;
@@ -146,6 +160,36 @@ Mat soil(vec2 p, float d, float t) {
     m.c = mix(uSoilA, uSoilB, clamp(t * 0.8 + (mid - 0.5) * 0.7, 0.0, 1.0));
     m.c = mix(m.c, uVein, ice * 0.75);
     m.gloss = 0.3 + 0.6 * ice;
+    return m;
+  }
+  if (uKind == 7) {                                 // agate: thin bands that follow one another
+    float w = d + big * 74.0 + (mid - 0.5) * 34.0 + (fine - 0.5) * 3.0, id, s = band(w / 6.5, id), id2, s2 = band(w / 2.1, id2);
+    float tone_ = hash(id) * 0.7 + 0.3 * hash(id2 + 40.0);
+    m.h = 0.5 + 0.10 * tone_ + 0.06 * fine + 0.08 * smoothstep(0.0, 0.2, s);
+    m.c = mix(uSoilA, uSoilB, tone_);
+    if (hash(id + 7.0) > 0.80) m.c = mix(m.c, vec3(0.62, 0.52, 0.66), 0.8);
+    if (hash(id + 3.0) > 0.88) m.c = mix(m.c, vec3(0.42, 0.14, 0.10), 0.7);
+    m.c *= 0.75 + 0.4 * mid; m.gloss = 0.75;
+    return m;
+  }
+  if (uKind == 8) {                                 // solder mask, copper under it, parts on it
+    vec3 tr = tracks(q, 11.0, 0.0, 0.13), wide = tracks(q + 5.0, 46.0, 9.0, 0.055); wide.y = 0.0;
+    float copper = max(tr.x, wide.x), hole = max(tr.y, wide.y);
+    m.h = 0.45 + 0.05 * fine + 0.16 * copper + 0.22 * hole;
+    m.c = mix(uSoilA, uSoilB, 0.35 + 0.35 * mid + 0.55 * copper); m.gloss = 0.7;
+    m.c = mix(m.c, uVein * 0.85, clamp(hole, 0.0, 1.0)); if (hole < -0.3) { m.c = vec3(0.004); m.h = 0.1; }
+    vec2 ci = floor(q / vec2(118.0, 74.0)), cf = q - (ci + 0.5) * vec2(118.0, 74.0); float ch = hash2(ci + 3.0);
+    vec2 half_ = vec2(15.0 + 22.0 * hash2(ci + 5.0), 8.0 + 9.0 * hash2(ci + 8.0)); cf += (vec2(hash2(ci + 11.0), hash2(ci + 12.0)) - 0.5) * 24.0;
+    if (ch > 0.45) {
+      vec2 a = abs(cf) - half_; float pin_ = step(abs(fract(cf.x / 4.0) - 0.5), 0.24) * step(abs(cf.x), half_.x - 2.0) * step(a.y, 3.6) * step(0.0, a.y);
+      if (pin_ > 0.0) { m.c = vec3(0.55, 0.56, 0.58); m.h = 0.8; m.gloss = 0.9; }
+      if (max(a.x, a.y) < 0.0) {
+        m.h = 1.25 - 0.4 * smoothstep(-1.6, 0.0, max(a.x, a.y)); m.c = vec3(0.016, 0.016, 0.019) * (0.8 + 0.5 * fine); m.gloss = 0.35;
+        float row = floor(cf.y / 3.2), ink = step(0.42, hash2(vec2(floor(cf.x / 1.7), row) + ci)) * step(abs(fract(cf.y / 3.2) - 0.5), 0.27) * step(abs(row), 1.0) * step(abs(cf.x), half_.x * 0.62);
+        m.c = mix(m.c, vec3(0.32), ink * 0.8);
+        if (length(cf + half_ - vec2(3.6)) < 1.5) m.h -= 0.3;
+      }
+    }
     return m;
   }
   if (uKind == 5) {                                 // skin, then fat in lobes
@@ -207,6 +251,25 @@ Mat rock(vec2 p, float d) {
     m.c = mix(uRockA, uRockB, fib) * (0.55 + 0.6 * smoothstep(0.0, 0.3, b));
     m.c = mix(m.c, vec3(0.75, 0.55, 0.42), smoothstep(0.05, 0.0, b) * 0.7);
     m.gloss = 0.85;
+    return m;
+  }
+  if (uKind == 7) {                                 // amethyst: points packed side by side
+    vec2 g = q + (vec2(mid, big) - 0.5) * 60.0; vec4 c1 = n2(g / 250.0), c2 = n2(g / 112.0 + 0.4);
+    float a1 = c1.b, a2 = c2.b, big_ = smoothstep(0.35, 0.62, n2(q / 610.0 + 0.1).a);
+    float roof = mix(a2 * 0.9, a1 * 1.7, big_);
+    m.h = 0.05 + 1.15 * roof + 0.05 * grit;
+    m.c = mix(uRockA * 0.45, uRockB, clamp(roof * 1.5 - 0.05 + (fine - 0.5) * 0.3, 0.0, 1.0));
+    m.c = mix(m.c, vec3(0.82, 0.62, 1.0), smoothstep(0.55, 1.1, roof) * 0.75);
+    m.gloss = 1.0; m.glow = 0.16 * smoothstep(0.4, 1.0, roof) * smoothstep(0.35, 0.7, mid);
+    return m;
+  }
+  if (uKind == 8) {                                 // the layers of the board, with light running in them
+    float id, s = band((p.y + 3.0 * sin(p.x * 0.01)) / 21.0, id);
+    vec3 tr = tracks(q, 17.0, id * 0.0 + 21.0, 0.07);
+    float plane = smoothstep(0.86, 0.90, s), weave = 0.5 + 0.25 * sin(p.x * 1.4) * sin(p.y * 1.4);
+    m.h = 0.35 + 0.2 * weave + 0.3 * plane + 0.3 * tr.x; m.c = mix(uRockA, uRockB, 0.3 * weave + 0.4 * mid);
+    m.c = mix(m.c, uVein * 0.8, plane * 0.85); m.gloss = 0.4 + 0.5 * plane;
+    float live = step(0.52, tr.z); m.c = mix(m.c, uVein * 0.6, tr.x * 0.8); m.glow = tr.x * live * 0.75 + max(tr.y, 0.0) * live * 0.6;
     return m;
   }
   if (uKind == 6) {                                 // chocolate, with nuts
@@ -371,7 +434,7 @@ vec3 skyBase(vec2 p) {
   float h = clamp(1.0 - p.y / 470.0, 0.0, 1.0);
   vec3 c = mix(uHor, uMid, smoothstep(0.0, 0.42, h)); c = mix(c, uZen, smoothstep(0.25, 1.0, h));
   float d = length((p - uSun.xy) * vec2(0.8, 1.25));
-  c += uSunCol * (0.32 * exp(-d / 95.0) + 0.16 * exp(-d / 300.0));
+  c += uSunCol * (0.32 * exp(-d / 95.0) + 0.16 * exp(-d / 300.0)) * (uSkyKind == 7 ? 0.05 : uSkyKind == 8 ? 0.006 : uSkyKind == 9 ? 0.3 : 1.0);
   if (uSun2.z > 0.0) { float d2 = length(p - uSun2.xy); c += uSun2Col * (0.25 * exp(-d2 / 60.0) + 0.1 * exp(-d2 / 220.0)); }
   return c;
 }
@@ -407,7 +470,7 @@ void main() {
       float s = dens(q + L * 0.12, 0.0) * 0.12 + dens(q + L * 0.32, 0.0) * 0.22 + dens(q + L * 0.75, 0.0) * 0.42;
       float h = (q.y - 1.0) / 1.1;
       float lit = exp(-s * 3.2) + 0.25 * exp(-s * 0.7);
-      vec3 c = uSunCol * lit * ph * (1.0 - exp(-d * 3.0) * 0.6) + uCloudAmb * (0.35 + 0.9 * h) + uHor * 0.16 * (1.0 - h);
+      vec3 c = uSunCol * lit * ph * (1.0 - exp(-d * 3.0) * 0.6) + uCloudAmb * (0.35 + 0.9 * h) + uHor * (uSkyKind == 7 ? 0.03 : 0.16) * (1.0 - h);
       c *= 1.0 - uDark * 0.78;
       vec2 f = q.xz / q.z * 560.0 + vec2(480.0, 0.0);
       c += vec3(0.6, 0.7, 1.2) * uFlash.z * exp(-abs(f.x - uFlash.x) / 130.0) * (0.4 + d);
@@ -425,8 +488,8 @@ void main() {
     // ------------------------------------------------------------- everything that does not move: sky, mountains, ground
 
     var scene = FRAG + CAMERA + COLUMNS + NOISE + SKY + LIGHTING + `
-uniform sampler2D uClouds, uFar, uG0, uG1;
-uniform vec3 uSunDir, uAmb, uHaze, uTopA, uTopB, uMagmaA, uMagmaB; uniform float uHazeK, uAurora, uSand, uWet, uSnowy, uGlowK, uFlashSky;
+uniform sampler2D uClouds, uFar, uFarWas, uG0, uG1;
+uniform vec3 uSunDir, uAmb, uHaze, uTopA, uTopB, uMagmaA, uMagmaB; uniform float uFarMix, uFog, uWind, uHazeK, uAurora, uSand, uWet, uSnowy, uGlowK, uFlashSky;
 uniform int uKind;
 
 vec3 stars(vec2 p) {
@@ -477,9 +540,38 @@ vec3 sky(vec2 p) {
     if (front || d > r) c = mix(c, vec3(0.85, 0.75, 0.95) * 0.7, ring * 0.75);
   }
   if (uAurora > 0.0) c += aurora(p) * uAurora * smoothstep(400.0, 300.0, p.y);
-  if (uStars > 0.5 && uSkyKind == 3) {                   // the moon has seas
+  if (uSkyKind == 7) {                                   // the moon before the sun: threads of corona, and one bead of sun left
+    vec2 q = p - uSun.xy; float d = length(q), a = atan(q.y, q.x), r = uSun.z, out_ = max(d - r, 0.0);
+    float th = 0.55 + 0.9 * n2(vec2(a * 0.159 * 3.0, out_ / 900.0 + 0.1)).r * n2(vec2(a * 0.159 * 7.0, 0.3 + out_ / 1500.0)).a * 2.0;
+    float poles = 0.75 + 0.55 * pow(abs(cos(a + 0.35)), 2.0);
+    c += vec3(0.86, 0.93, 1.15) * (2.6 * exp(-out_ / 7.0) + 0.95 * th * exp(-out_ / (34.0 * poles * th)) + 0.07 * exp(-out_ / 130.0)) * smoothstep(r - 1.0, r + 0.6, d);
+    c += vec3(2.6, 0.5, 0.4) * smoothstep(3.5, 0.0, abs(out_ - 1.0)) * smoothstep(0.72, 0.8, n2(vec2(a * 0.6, 0.77)).r) * step(r, d);
+    c = mix(vec3(0.004, 0.004, 0.008), c, smoothstep(r - 0.9, r + 0.9, d));
+    vec2 b = q - vec2(0.62, -0.785) * (r - 0.6); float bd = length(b);
+    c += vec3(9.0, 8.4, 7.6) * exp(-bd * bd / 7.0) + vec3(0.9, 0.85, 0.9) * exp(-bd / 11.0) + vec3(0.5, 0.5, 0.6) * exp(-abs(b.y + b.x * 0.4) * 1.2) * exp(-abs(b.x) / 26.0);
+    vec4 e7 = texture(uClouds, vec2(p.x, FRAME.y - p.y) / FRAME);
+    return c * (1.0 - e7.a * 0.6) + e7.rgb * 0.6;
+  }
+  if (uSkyKind == 8) {                                   // home, seen from where there is no air
+    vec2 q = p - vec2(480.0 + (480.0 - uSun.x) * 0.66, 176.0); float r = 78.0, d = length(q);
+    if (d < r + 22.0) {
+      vec3 n = vec3(q.x / r, -q.y / r, sqrt(max(0.0, 1.0 - d * d / (r * r)))), l = normalize(vec3((uSun.x - 480.0) / 480.0, 0.42, 0.62));
+      float day = clamp(dot(n, l) * 1.15, 0.0, 1.0); vec2 m = vec2(n.x + 0.25 * n.x * n.x * n.x, n.y) * 0.30 + vec2(uTime * 0.0006 + 0.17, 0.31); m += (n2(m * 2.7).ra - 0.5) * 0.10 + (n2(m * 7.0 + 0.3).ar - 0.5) * 0.035;
+      float dry = smoothstep(0.50, 0.55, n2(m).r + 0.12 * (n2(m * 4.0).a - 0.5)), wool = smoothstep(0.50, 0.76, n2(m * vec2(1.1, 2.1) + vec2(uTime * 0.0004, 0.6)).a * 0.75 + 0.35 * n2(m * 5.0 + 0.2).r);
+      vec3 g = mix(vec3(0.010, 0.055, 0.21), mix(vec3(0.07, 0.15, 0.035), vec3(0.42, 0.29, 0.13), smoothstep(0.35, 0.65, n2(m * 2.2 + 0.5).a)), dry);
+      g = mix(g, vec3(0.92), smoothstep(0.80, 0.90, abs(n.y) + 0.06 * n2(m * 6.0).r)); g = mix(g, vec3(0.92, 0.95, 1.0), wool);
+      float rim = pow(1.0 - n.z, 3.0); vec3 body = g * day * 2.0 + vec3(0.10, 0.32, 1.0) * rim * (0.05 + 1.3 * day) + vec3(1.0, 0.62, 0.2) * step(0.80, n2(m * 9.0).r) * dry * (1.0 - smoothstep(0.0, 0.12, day)) * 0.5;
+      body += vec3(1.0, 0.95, 0.85) * (1.0 - dry) * (1.0 - wool) * pow(max(dot(n, normalize(l + vec3(0.0, 0.0, 1.0))), 0.0), 40.0) * 0.9;
+      c = mix(c, body, smoothstep(r + 0.7, r - 0.7, d));
+      c += vec3(0.10, 0.34, 1.0) * exp(-max(d - r, 0.0) / 3.2) * step(r - 0.7, d) * (0.12 + 0.9 * clamp(dot(normalize(vec3(q.x, -q.y, 0.2)), l) + 0.25, 0.0, 1.0));
+    }
+    c += disc(p, uSun.xy, uSun.z, uSunCol * 3.0);
+    vec4 e8 = texture(uClouds, vec2(p.x, FRAME.y - p.y) / FRAME);
+    return c * (1.0 - e8.a) + e8.rgb;
+  }
+  if (uSkyKind == 9 || uSkyKind == 3) {                  // the moon has seas
     float d = length(p - uSun.xy);
-    if (d < uSun.z + 1.0) { float m = n2((p - uSun.xy) / 95.0 + 0.4).r; c = mix(c, vec3(0.9, 0.95, 1.05) * (0.45 + 1.1 * m), smoothstep(uSun.z + 0.6, uSun.z - 0.6, d)); }
+    if (d < uSun.z + 1.0) { float m = n2((p - uSun.xy) / 95.0 + 0.4).r; c = mix(c, (uSkyKind == 9 ? mix(vec3(1.5, 0.22, 0.07), vec3(1.7, 0.75, 0.42), clamp(0.5 - (p.y - uSun.y + (p.x - uSun.x) * 0.5) / uSun.z * 0.6, 0.0, 1.0)) : vec3(0.9, 0.95, 1.05)) * (0.45 + 1.1 * m), smoothstep(uSun.z + 0.6, uSun.z - 0.6, d)); }
   } else c += disc(p, uSun.xy, uSun.z, uSunCol * 7.0);
   if (uSun2.z > 0.0) c += disc(p, uSun2.xy, uSun2.z, uSun2Col * 6.0);
   vec4 cl = texture(uClouds, vec2(p.x, FRAME.y - p.y) / FRAME);
@@ -499,7 +591,7 @@ void main() {
     vec2 q = 480.0 + (p - 480.0) * mix(1.0, 1.0 / uCam.z, 0.25); q.y = 300.0 + (p.y - 300.0);
     col = sky(p);
     vec2 fq = vec2(0.5 + (p.x - 480.0 + (480.0 - uCam.x) * 0.12) / 1000.0, 1.0 - (p.y - 8.0) / 600.0);
-    vec4 f = texture(uFar, clamp(fq, 0.0, 1.0));
+    vec4 f = texture(uFar, clamp(fq, 0.0, 1.0)); if (uFarMix < 1.0) f = mix(texture(uFarWas, clamp(fq, 0.0, 1.0)), f, uFarMix);
     vec3 far = f.rgb / max(f.a, 0.001);
     // flashes light the haze in front of them
     far += pointLights(p, -90.0, vec3(0.0, 0.0, 1.0), 0.6) * 0.055 * (0.4 + far);
@@ -562,12 +654,12 @@ void main() {
     vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
     vec3 c = alb * light;
     c += (uSunCol * fade) * pow(max(dot(n, H), 0.0), 8.0 + 60.0 * gloss) * gloss * 0.55;
-    vec3 gcol = uKind == 4 ? vec3(0.1, 0.95, 0.75) : uKind == 2 ? vec3(0.15, 0.45, 0.9) : uMagmaA * 1.6;
-    if (up < 48.0 && uKind == 4) gcol = mix(uMagmaA * 1.6, gcol, smoothstep(20.0, 48.0, up));
+    vec3 gcol = uKind == 4 ? vec3(0.1, 0.95, 0.75) : uKind == 7 ? vec3(0.50, 0.16, 1.1) : uKind == 8 ? mix(vec3(0.05, 0.75, 1.2), vec3(1.3, 0.55, 0.08), step(0.6, hash(floor(p.y / 85.0)))) * (0.35 + 1.5 * pow(0.5 + 0.5 * sin((p.x + p.y * 0.7) * 0.035 - uTime * 3.0), 6.0)) : uKind == 2 ? vec3(0.15, 0.45, 0.9) : uMagmaA * 1.6;
+    if (up < 48.0 && (uKind == 4 || uKind == 7 || uKind == 8)) gcol = mix(uMagmaA * 1.6, gcol, smoothstep(20.0, 48.0, up));
     c += gcol * glow * (0.75 + 0.25 * sin(uTime * 1.3 + p.x * 0.05 + p.y * 0.03)) * uGlowK;
     // still hot from the last explosion
     float hc = n2(p / 46.0).b, hot = heat * exp(-max(d, 0.0) / (3.0 + 9.0 * heat));
-    c += vec3(2.6, 0.62, 0.08) * hot * hot * (0.25 + 1.6 * smoothstep(0.3, 0.0, hc)) * uGlowK;
+    c += vec3(2.6, 0.62, 0.08) * (hot * hot * (0.25 + 1.6 * smoothstep(0.3, 0.0, hc)) + 0.75 * heat * smoothstep(0.16, 0.0, hc) * exp(-max(d, 0.0) / 26.0)) * uGlowK;
     if (up < 3.0) {
       // magma: plates of crust drifting apart
       vec2 q = p + vec2(uTime * 1.6 + 7.0 * sin(p.y * 0.05 + uTime * 0.2), sin(p.x * 0.03 + uTime * 0.3) * 3.0);
@@ -577,11 +669,20 @@ void main() {
       float seam = smoothstep(0.22, 0.0, m.b + (m2.r - 0.5) * 0.30);
       float hotm = clamp(seam * (0.45 + 0.75 * plate) + smoothstep(0.45, 0.85, plate) * 0.75 + deep * 0.35 * m2.a - 0.12 + 0.55 * exp(up / 3.0), 0.0, 1.4);
       vec3 mc = mix(uMagmaB * 0.05 + 0.006, uMagmaA * 1.4, smoothstep(0.12, 0.85, hotm));
-      mc = mix(mc, vec3(4.2, 2.6, 0.9) * (uKind == 6 ? vec3(1.0, 0.25, 0.5) : uKind == 5 ? vec3(0.8, 0.12, 0.12) : vec3(1.0)), smoothstep(0.85, 1.5, hotm));
+      mc = mix(mc, vec3(4.2, 2.6, 0.9) * (uKind == 6 ? vec3(1.0, 0.25, 0.5) : uKind == 5 ? vec3(0.8, 0.12, 0.12) : uKind == 7 ? vec3(0.55, 0.62, 4.2) : uKind == 8 ? vec3(0.35, 1.2, 4.6) : vec3(1.0)), smoothstep(0.85, 1.5, hotm));
       if (d < 0.0) mc *= 0.6;
       c = mix(c, mc * mix(0.6, 1.0, uGlowK), smoothstep(3.0, -1.0, up + (m2.r - 0.5) * 7.0));
     }
     col = mix(col, c, cover);
+  }
+  // fog lies in the hollows, and lights up when something burns in it
+  if (uFog > 0.0) {
+    vec2 q = p + vec2(uTime * (5.0 + uWind), 0.0);
+    float n = n2(vec2(q.x / 830.0, p.y / 330.0 + uTime * 0.003)).r * 0.6 + n2(vec2(q.x / 310.0 + uTime * 0.004, p.y / 170.0)).a * 0.4;
+    float low = d < 0.0 ? exp(d / 44.0) : 0.45 * exp(-d / 5.0), deep = smoothstep(300.0, 520.0, p.y) * (d < 0.0 ? 1.0 : exp(-d / 5.0));
+    float k = uFog * clamp(low * 0.75 + deep * 0.65, 0.0, 1.0) * smoothstep(0.20, 0.62, n + 0.16 * low);
+    vec3 fc = uHaze * 0.55 + uAmb * 0.95 + uSunCol * 0.10 + pointLights(p, -30.0, vec3(0.0, 0.0, 1.0), 1.0) * 0.30 + vec3(0.5, 0.6, 1.0) * uFlashSky * 0.3;
+    col = mix(col, fc, clamp(k * 0.92, 0.0, 0.9));
   }
   // driven sand
   if (uSand > 0.0) {
@@ -679,10 +780,11 @@ void main() {
   vL = uAmb * 0.95 + vec3(0.5, 0.6, 1.0) * uFlashSky + (kind == 1.0 || kind == 5.0 ? pointLights(aPos.xy, 0.0, vec3(0.0, 0.0, 1.0), 1.5) : vec3(0.0));
   gl_Position = vec4(toScreen(vP) * 2.0 - 1.0, 0.0, 1.0);
 }`;
-    // kinds: 0 soft disc, 1 smoke, 2 clod or rock, 3 streak, 4 flame, 5 flake, 6 smooth ball, 7 shell with a nose, 8 ring
-    var bit = HEAD + NOISE + LIGHTING + `
+    // kinds: 0 soft disc, 1 smoke, 2 clod or rock, 3 streak, 4 flame, 5 flake, 6 smooth ball, 7 shell with a nose, 8 ring,
+    // 9 soap bubble, 10 sheet of music. The seed of a shell is its make: 0 slim, 1 fat and striped, 2 olive with a white band, 3 a cone of warheads
+    var bit = HEAD + NOISE + HUE + LIGHTING + `
 in vec2 vQ; in vec4 vC; in vec3 vL; flat in vec4 vS; in vec2 vA; in vec2 vP; out vec4 o;
-uniform vec3 uSunDir, uSunCol; uniform float uTime;
+uniform vec3 uSunDir, uSunCol; uniform float uTime, uHue;
 vec3 turnBack(vec3 n) { return vec3(vA.x * n.x + vA.y * n.y, -(vA.y * n.x - vA.x * n.y), n.z); }
 void main() {
   float r = length(vQ), kind = vS.y;
@@ -695,7 +797,7 @@ void main() {
     vec2 g = vec2(n2(vQ * 0.21 + vec2(vS.z * 7.3 + 0.03, vS.z * 3.1)).r - t.r, n2(vQ * 0.21 + vec2(vS.z * 7.3, vS.z * 3.1 + 0.03)).r - t.r) * 7.0;
     vec3 n = normalize(turnBack(vec3(vQ * 0.9 - g, 0.6)));
     float d = max(0.0, dot(n, normalize(uSunDir)) * 0.6 + 0.4);
-    vec3 c = vC.rgb * (uSunCol * d * 0.75 + vL * (0.7 + 0.3 * n.y)) + vec3(2.6, 0.75, 0.14) * vS.w * smoothstep(0.35, 0.9, e) * (0.4 + t.a);
+    vec3 c = vC.rgb * (uSunCol * d * 0.75 + vL * (0.7 + 0.3 * n.y)) + fireHue(vec3(2.6, 0.75, 0.14), uHue) * vS.w * smoothstep(0.35, 0.9, e) * (0.4 + t.a);
     o = vec4(c * a, a); return;
   }
   if (kind == 2.0 || kind == 6.0) {
@@ -730,20 +832,38 @@ void main() {
     float f = shape - abs(x) * 0.9 + (nf - 0.5) * 0.7 * (0.3 + y);
     float a = smoothstep(0.0, 0.3, f) * vC.a;
     vec3 c = mix(vec3(1.6, 0.18, 0.02), vec3(3.0, 1.25, 0.18), smoothstep(0.05, 0.45, f)); c = mix(c, vec3(3.6, 2.8, 1.2), smoothstep(0.4, 0.85, f));
-    o = vec4(c * vC.rgb * a * vS.w, a * 0.35); return;
+    o = vec4(fireHue(c, uHue) * vC.rgb * a * vS.w, a * 0.35); return;
   }
   if (kind == 5.0) { float a = smoothstep(1.0, 0.2, r) * vC.a; o = vec4(vC.rgb * (vL + uSunCol * 0.5) * a + vC.rgb * vS.w * a, a); return; }
   if (kind == 7.0) {
     float x = vQ.x, w = vS.x;
-    float half_ = x > 0.2 ? sqrt(max(0.0, 1.0 - pow((x - 0.2) / 0.8, 2.0))) * 0.8 : x < -0.72 ? 1.0 : 0.8;
+    float make = vS.z, half_ = x > 0.2 ? sqrt(max(0.0, 1.0 - pow((x - 0.2) / 0.8, 2.0))) * 0.8 : x < -0.72 ? 1.0 : 0.8;
+    if (make == 1.0 || make == 2.0) half_ = x > -0.55 ? sqrt(max(0.0, 1.0 - pow((x - 0.18) / 0.82, 2.0))) : x < -0.80 ? 0.98 : 0.40;
+    if (make == 3.0) half_ = x > 0.1 ? 0.92 * (1.0 - (x - 0.1) / 0.95) + 0.06 : 0.92;
     float y = vQ.y / max(half_, 0.01);
     float a = smoothstep(1.0, 0.8, abs(y)) * step(abs(x), 0.99);
     if (a < 0.01) discard;
     vec3 n = normalize(turnBack(vec3(x > 0.2 ? (x - 0.2) * 0.9 : 0.0, y * 0.95, sqrt(max(0.05, 1.0 - y * y)))));
     vec3 alb = x > 0.35 ? vec3(0.55, 0.07, 0.04) : x < -0.7 ? vec3(0.10) : vC.rgb; if (abs(x + 0.35) < 0.07) alb = vec3(0.75, 0.6, 0.12);
+    if (make == 1.0) { alb = x < -0.55 ? vec3(0.09) : vC.rgb; if (x > 0.02 && x < 0.30) alb = fract(x * 7.0 + y * 0.8) > 0.5 ? vec3(0.02) : vec3(0.95, 0.62, 0.03); }
+    if (make == 2.0) { alb = x < -0.55 ? vec3(0.10) : vC.rgb; if (abs(x - 0.05) < 0.10) alb = vec3(0.75); if (x > 0.72) alb = vec3(0.60, 0.05, 0.03); }
+    if (make == 3.0) { alb = x > 0.1 ? vec3(0.62, 0.63, 0.66) : vC.rgb; if (x > 0.1 && abs(fract(y * 1.5 + 0.5) - 0.5) < 0.07) alb = vec3(0.03); }
     vec3 L = normalize(uSunDir);
     vec3 c = alb * (uSunCol * max(dot(n, L), 0.0) * 1.3 + vL + pointLights(vP, 0.0, n, 0.2)) + uSunCol * pow(max(dot(n, normalize(L + vec3(0.0, 0.0, 1.0))), 0.0), 30.0);
     o = vec4(c * a, a); return;
+  }
+  if (kind == 9.0) {                                       // thin film: the colours follow its thickness
+    if (r > 1.0) discard;
+    float film = 2.2 + vS.z * 3.0 + vQ.y * 1.6 + n2(vQ * 0.2 + vS.z + uTime * 0.05).r * 2.5, rim = pow(r, 5.0);
+    vec3 c = (0.5 + 0.5 * cos(6.283 * (film / vec3(1.0, 0.82, 0.68)))) * (vL + uSunCol * 0.35 + pointLights(vP, 0.0, vec3(vQ, 0.5), 0.5) * 0.5);
+    float gl = exp(-dot(vQ - vec2(-0.4, 0.45), vQ - vec2(-0.4, 0.45)) * 40.0) + 0.5 * exp(-dot(vQ - vec2(0.38, -0.46), vQ - vec2(0.38, -0.46)) * 60.0);
+    o = vec4((c * (0.22 + 1.9 * rim) + (uSunCol + vL) * gl * 1.8) * vC.a * smoothstep(1.0, 0.93, r), 0.10 * vC.a); return;
+  }
+  if (kind == 10.0) {                                      // a page, with five lines twice and some notes
+    vec2 q = vQ * vec2(1.0, 1.0); float st = abs(fract(q.y * 1.05 + 0.02) - 0.5), ln = smoothstep(0.30, 0.18, abs(fract((q.y * 1.05 + 0.02) * 9.0) - 0.5)) * step(st, 0.29) * step(abs(q.x), 0.85);
+    vec2 g = vec2(q.x * 6.0, q.y * 9.0); float nt = step(0.55, hash2(floor(g) + vS.z * 90.0)) * smoothstep(0.42, 0.25, length((fract(g) - 0.5) * vec2(1.0, 1.0))) * step(st, 0.33) * step(abs(q.x), 0.8);
+    vec3 alb = mix(vec3(0.86, 0.82, 0.70), vec3(0.02), clamp(ln * 0.45 + nt, 0.0, 1.0));
+    o = vec4(alb * (vL * 1.1 + uSunCol * (0.35 + 0.35 * vC.r) + pointLights(vP, 0.0, vec3(0.0, 0.0, 1.0), 0.8)) * vC.a, vC.a); return;
   }
   float w = vS.w > 0.0 ? 0.08 : 0.2; float a = exp(-pow((r - 0.85) / w, 2.0)) * vC.a; o = vec4(vC.rgb * a * max(vS.w, 1.0), 0.0);
 }`;
@@ -752,7 +872,7 @@ void main() {
 
     var volumeVS = HEAD + CAMERA + `
 layout(location = 0) in vec4 aBox;   // x, y (ground), radius, age
-layout(location = 1) in vec4 aKind;  // kind, seed, wind, heat
+layout(location = 1) in vec4 aKind;  // kind, seed, wind, heat (0..1) + 2 x the colour of the fire
 out vec2 vQ; flat out vec4 vB; flat out vec4 vK;
 void main() {
   vec2 c = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
@@ -761,7 +881,7 @@ void main() {
   vQ = mid + c * half_; vB = aBox; vK = aKind;
   gl_Position = vec4(toScreen(aBox.xy + vec2(vQ.x, -vQ.y) * aBox.z) * 2.0 - 1.0, 0.0, 1.0);
 }`;
-    var volume = HEAD + NOISE + COLUMNS + `
+    var volume = HEAD + NOISE + HUE + COLUMNS + `
 in vec2 vQ; flat in vec4 vB; flat in vec4 vK; out vec4 o;
 uniform sampler3D uN3; uniform vec3 uSunDir, uSunCol, uAmb, uDirt; uniform float uFrame, uFlashSky, uGlowK;
 vec3 black(float t) { // the colour of heat, 0..1.6
@@ -828,7 +948,7 @@ vec3 field(vec3 p, float t, float kind, float seed, float wind, float fine) {
   return vec3(max(d * 7.0, thrown * 5.0), heat, thrown > d ? 1.0 : 0.0);
 }
 void main() {
-  float t = vB.w, kind = vK.x, seed = vK.y, wind = vK.z;
+  float t = vB.w, kind = vK.x, seed = vK.y, wind = vK.z, hue = floor(vK.w / 2.0), hotter = vK.w - 2.0 * hue;
   float big = kind > 0.5 && kind < 1.5 ? 1.0 : 0.0;
   // it stands in front of the hole it made, and does not show through the ground
   vec2 w = vB.xy + vec2(vQ.x, -vQ.y) * vB.z;
@@ -847,8 +967,8 @@ void main() {
     vec3 soot = mix(vec3(0.055, 0.045, 0.042), vec3(0.24, 0.215, 0.205), big > 0.5 ? 1.0 - exp(-t * 0.35) : 1.0 - exp(-t * 0.9));
     vec3 smoke = mix(soot, uDirt * 0.85, f.z);
     vec3 c = smoke * (uSunCol * 1.7 * exp(-sh * 1.7) + uAmb * (0.65 + 0.6 * clamp(p.y * 0.6, 0.0, 1.0)) * (0.35 + 0.65 * exp(-sh * 0.8)) + vec3(0.5, 0.6, 1.0) * uFlashSky);
-    c += smoke * vec3(3.2, 0.9, 0.16) * (big > 0.5 ? 1.2 * exp(-t * 0.45) * exp(-max(p.y, 0.0) * 0.8) : 1.8 * exp(-t * 2.6));
-    c += black(f.y * vK.w) * (0.35 + 0.65 * uGlowK);
+    c += smoke * fireHue(vec3(3.2, 0.9, 0.16), hue) * (big > 0.5 ? 1.2 * exp(-t * 0.45) * exp(-max(p.y, 0.0) * 0.8) : 1.8 * exp(-t * 2.6));
+    c += fireHue(black(f.y * hotter), hue) * (0.35 + 0.65 * uGlowK);
     float a = 1.0 - exp(-f.x * dt * 3.2);
     col += T * a * c; T *= 1.0 - a;
     if (T < 0.02) break;
@@ -939,6 +1059,7 @@ void main() {
 }`;
     var last = FRAG + CAMERA + NOISE + `
 uniform sampler2D uSrc, uBloom, uRays; uniform vec4 uHeat[4]; // x, y, radius, strength
+uniform int uFilm;
 uniform float uTime, uBloomK, uRaysK, uFrame, uFlash, uSlow, uGrade; uniform vec3 uTint; uniform vec4 uShockC; // x, y, radius, strength of the last ring
 vec3 tone(vec3 c) {
   float l = max(c.r, max(c.g, c.b));
@@ -947,8 +1068,61 @@ vec3 tone(vec3 c) {
   vec3 k = c / max(l, 1e-4); float m = l * (2.51 * l + 0.03) / (l * (2.43 * l + 0.59) + 0.14);
   return clamp(mix(r, k * m, 0.55 * smoothstep(6.0, 1.0, l)), 0.0, 1.0);
 }
+float light_(vec2 uv) { vec3 c = tone(texture(uSrc, uv).rgb); return pow(dot(c, vec3(0.3, 0.6, 0.1)), 0.4545); }
+// how much ink the edges take
+float edge(vec2 uv, float w) {
+  vec2 e = w / FRAME; float a = light_(uv + vec2(-e.x, -e.y)), b = light_(uv + vec2(e.x, -e.y)), c = light_(uv + vec2(-e.x, e.y)), d = light_(uv + vec2(e.x, e.y));
+  return length(vec2(b + d - a - c, c + d - a - b));
+}
+vec3 film(vec3 c, vec2 uv) { // c as it would be shown
+  vec2 q = uv * FRAME; float l = dot(c, vec3(0.3, 0.6, 0.1));
+  if (uFilm == 1) {                                        // a print that has been through many projectors
+    float f = floor(uTime * 16.0), g = hash2(gl_FragCoord.xy * 0.5 + f * 7.0) - 0.5;
+    l = smoothstep(0.02, 0.92, l * (0.94 + 0.12 * hash(f)) + g * 0.13);
+    for (int i = 0; i < 4; i++) { float x = hash(floor(uTime * (0.7 + 0.5 * float(i))) + float(i) * 9.0) * 960.0; l += (hash(f + float(i)) > 0.45 ? 0.30 : -0.22) * smoothstep(0.9, 0.2, abs(q.x - x - 2.0 * sin(q.y * 0.01 + float(i)))); }
+    vec2 s = floor(q / 60.0); float h = hash2(s + f * 3.1); if (h > 0.975) { vec2 z = fract(q / 60.0) - 0.3 - 0.4 * vec2(hash2(s + f), hash2(s - f)); l += (h > 0.988 ? 0.8 : -0.6) * smoothstep(0.07, 0.03, length(z) + 0.06 * n2(q / 90.0 + h).r); }
+    vec2 v = abs(uv - 0.5) * 2.0; float frame = smoothstep(1.02, 0.86, length(pow(v, vec2(5.0))));
+    return vec3(1.0, 0.955, 0.86) * clamp(l, 0.0, 1.0) * frame;
+  }
+  if (uFilm == 2) {                                        // few colours, dots and ink
+    float m = max(c.r, max(c.g, c.b)), s = floor(m * 5.0 + 0.55) / 5.0; vec3 k = c * (s / max(m, 0.02));
+    k = clamp(mix(vec3(dot(k, vec3(0.33))), k, 1.45), 0.0, 1.0);
+    vec2 r = mat2(0.866, 0.5, -0.5, 0.866) * q / 4.2; float d = length(fract(r) - 0.5), dark = 1.0 - l;
+    k *= mix(1.0, 0.62, smoothstep(0.06, -0.06, d - 0.62 * smoothstep(0.25, 0.95, dark)));
+    return mix(k, vec3(0.03, 0.02, 0.05), smoothstep(0.22, 0.42, edge(uv, 0.95)) * 0.95);
+  }
+  if (uFilm == 3) {                                        // cut in wood; whatever burns is printed in red
+    float wob = n2(q / 1100.0).r * 70.0 + n2(q / 330.0 + 0.3).r * 9.0, y = fract((q.y + q.x * 0.16 + wob) / 3.6);
+    float line = smoothstep(-0.10, 0.10, abs(y - 0.5) * 2.0 - (1.0 - smoothstep(0.10, 0.72, l)) * 1.15 + 0.08);
+    line = min(line, 1.0 - smoothstep(0.24, 0.40, edge(uv, 1.1)) * 0.9);
+    vec3 raw = texture(uSrc, uv).rgb; float hot = smoothstep(1.1, 2.0, max(raw.r, raw.b)) * smoothstep(0.15, 0.45, 1.0 - min(raw.b, raw.r) / max(raw.r, raw.b)); vec3 paper = vec3(0.93, 0.87, 0.73) * (0.93 + 0.12 * n2(q / 45.0).r);
+    paper = mix(paper, vec3(0.88, 0.30, 0.13), hot * 0.9);
+    return mix(vec3(0.09, 0.07, 0.07), paper, line);
+  }
+  if (uFilm == 4) {                                        // an amplifier with a green screen
+    float s = 1.0 - exp(-pow(max(l, 0.0), 1.15) * 2.9), g = hash2(gl_FragCoord.xy * 0.7 + fract(uTime * 13.0) * 311.0);
+    s = s * 0.92 + (g - 0.5) * 0.16 + 0.03; s *= 0.90 + 0.10 * sin(q.y * 3.1416);
+    float r = length((uv - 0.5) * vec2(1.6, 1.0)); return clamp(vec3(0.16, 1.0, 0.30) * s + vec3(0.6, 0.5, 0.6) * smoothstep(0.80, 1.02, s), 0.0, 1.0) * smoothstep(1.02, 0.62, r);
+  }
+  if (uFilm == 5) {                                        // brightness as if it were heat
+    float t = clamp(pow(l, 1.7) * 0.92 + 0.35 * max(c.r - c.b - 0.25, 0.0), 0.0, 1.0);
+    vec3 k = mix(vec3(0.01, 0.0, 0.10), vec3(0.36, 0.0, 0.52), smoothstep(0.0, 0.28, t)); k = mix(k, vec3(0.88, 0.14, 0.28), smoothstep(0.24, 0.50, t));
+    k = mix(k, vec3(1.0, 0.60, 0.05), smoothstep(0.46, 0.74, t)); return mix(k, vec3(1.0, 0.98, 0.78), smoothstep(0.72, 1.0, t));
+  }
+  if (uFilm == 6) {                                        // a tape recorded over too often
+    float roll = fract(uTime * 0.11), bandy = smoothstep(0.045, 0.0, abs(uv.y - roll)); vec2 e = vec2(2.6, 0.0) / FRAME;
+    vec3 a = pow(tone(texture(uSrc, uv + e).rgb), vec3(0.4545)), b = pow(tone(texture(uSrc, uv - e * 1.6).rgb), vec3(0.4545));
+    float la = dot(a, vec3(0.3, 0.6, 0.1)), lb = dot(b, vec3(0.3, 0.6, 0.1)); vec3 k = vec3(l) + vec3(a.r - la, (c.g - l) * 0.8, b.b - lb) * 1.05;
+    k *= 0.90 + 0.10 * sin(q.y * 5.2); k += (hash2(vec2(floor(q.x / 2.0), floor(q.y)) + fract(uTime) * 77.0) - 0.5) * (0.07 + 0.55 * bandy);
+    if (uv.y < 0.018) k = vec3(hash2(vec2(floor(q.x / 5.0 + uTime * 90.0), floor(q.y))));
+    return clamp(k * vec3(1.04, 0.99, 1.05) + 0.025, 0.0, 1.0);
+  }
+  return c;
+}
 void main() {
   vec2 p = toWorld(vUv), uv = vUv;
+  if (uFilm == 1) uv += (vec2(hash(floor(uTime * 16.0)), hash(floor(uTime * 16.0) + 50.0)) - 0.5) * vec2(0.0012, 0.0024);
+  if (uFilm == 6) uv.x += (0.0011 * sin(uv.y * 210.0 + uTime * 9.0) * hash(floor(uTime * 30.0)) + 0.012 * smoothstep(0.045, 0.0, abs(uv.y - fract(uTime * 0.11))) * (hash(floor(uv.y * 300.0) + floor(uTime * 30.0)) - 0.5));
   vec2 off = vec2(0.0);
   for (int i = 0; i < 4; i++) {
     if (uHeat[i].w <= 0.0) continue;
@@ -970,6 +1144,7 @@ void main() {
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = mix(vec3(l), c, 1.10 - 0.3 * uSlow);
   c = pow(max(c, 0.0), vec3(1.0 / 2.2));
+  if (uFilm > 0) c = film(c, uv);
   c += (hash2(gl_FragCoord.xy + fract(uTime) * 91.0) - 0.5) * 0.018;
   o = vec4(c, 1.0);
 }`;

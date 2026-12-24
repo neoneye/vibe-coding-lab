@@ -66,8 +66,12 @@ window.SE = window.SE || {};
         return setMuted(!muted);
     }
 
+    // The battle behind the title makes no noise.
+    var hushed = false;
+    function hush(on) { hushed = !!on; }
+
     function ready() {
-        return ctx && ctx.state === 'running' && !muted;
+        return ctx && ctx.state === 'running' && !muted && !hushed;
     }
 
     // Shared noise buffer (1s of white noise), created once.
@@ -284,6 +288,7 @@ window.SE = window.SE || {};
     }
 
     SE.audio = {
+        hush: hush,
         unlock: unlock,
         toggleMute: toggleMute,
         setMuted: setMuted,

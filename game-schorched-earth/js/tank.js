@@ -4,6 +4,9 @@ window.SE = window.SE || {};
 (function (SE) {
     'use strict';
 
+    // the letters over the painted picture
+    SE.LETTERS = function (px) { return '600 ' + px + 'px "Avenir Next Condensed", "DIN Condensed", "Roboto Condensed", "Arial Narrow", sans-serif'; };
+
     var BODY_W = 26;
     var BODY_H = 12;
 
@@ -155,15 +158,15 @@ window.SE = window.SE || {};
         var x = this.x, y = this.y;
         y -= this.weapon().old ? 14 : 0;
         if (large) {
-            y -= 20;
+            y -= 20 + 15 * (SE.look.tankSize - 1.2); // the eyes and the turret grow with it
             ctx.lineJoin = 'round';
             ctx.lineWidth = 3;
             ctx.strokeStyle = 'rgba(0, 0, 0, 0.65)';
-            ctx.font = '11px monospace';
+            ctx.font = SE.LETTERS(13);
             ctx.textAlign = 'center';
             ctx.strokeText(this.name, x, y - 26);
         }
-        ctx.font = '11px monospace';
+        ctx.font = large ? SE.LETTERS(13) : '11px monospace';
         ctx.textAlign = 'center';
         ctx.fillStyle = isActive ? '#ffee66' : '#e8e8e8';
         ctx.fillText(this.name, x, y - 26);

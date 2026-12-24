@@ -239,9 +239,31 @@ window.SE = window.SE || {};
         previewTimer = setTimeout(function () { if (state !== 'playing' && state !== 'roundEnd') menuGround(true); }, 140);
     }
 
-    // A war far too close, behind the title: nobody is in it.
+    function calm() { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+
+    // Behind the title four tanks fight it out, under the chosen rules and by
+    // the same code as a battle, but without a word or a sound.
+    function demo() { return !!(match && match.demo); }
+    function startDemo() {
+        if (!painted() || calm()) { menuGround(); return; }
+        match = { demo: true, slots: ['iran', 'usa', 'ukraine', 'russia'].map(function (id, i) {
+            return { control: 'ai', country: countryById(id), name: 'Tank ' + (i + 1), difficulty: i % 2 ? 'hard' : 'normal', slotIdx: i };
+        }), totalRounds: 1, round: 0, fallen: [], scores: [0, 0, 0, 0] };
+        SE.audio.hush(true);
+        layRound();
+        beginTurn();
+    }
+    function endDemo() {
+        if (!demo()) return;
+        match = null;
+        game = null;
+        SE.audio.hush(false);
+        resetEffects();
+    }
+
+    // A war far too close, behind the last table: nobody is in it.
     function menuWar(dt) {
-        if (!painted() || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+        if (!painted() || calm()) return;
         menuT -= dt;
         if (menuT > 0) return;
         menuT = 2.2 + Math.random() * 4;
@@ -253,9 +275,8 @@ window.SE = window.SE || {};
 
     var LAND = ['land', 'relief', 'rough', 'loose', 'sea', 'seaLevel', 'seed'];
     var PLAY = ['gravity', 'air', 'windMax', 'windMode', 'walls', 'blast', 'hp', 'fuel', 'arsenal', 'stock', 'temper', 'pace'];
-    var LOOK = Object.keys(SE.rules.LOOKS);
     var PLAIN_TOO = ['paint', 'shake', 'words'];       // what the plain picture also knows
-    var BAKED = ['ground', 'relics', 'scenery', 'haze', 'sky', 'weather', 'sunSide'];
+    var BAKED = ['ground', 'relics', 'scenery', 'haze', 'sky', 'weather', 'sunSide', 'wrecks'];
 
     function setRules(patch) {
         rules = SE.rules.clean(SE.rules.RULES, Object.assign({}, rules, patch));
@@ -268,11 +289,11 @@ window.SE = window.SE || {};
         SE.look = SE.rules.clean(SE.rules.LOOKS, Object.assign({}, SE.look, patch));
         keep();
         refreshControls();
-        if (was !== painted()) { ['spectacleCanvas', 'fireCanvas'].forEach(function (id) { var c = document.getElementById(id); if (c) c.style.display = 'none'; }); }
+        if (was !== painted()) { ['spectacleCanvas', 'fireCanvas'].forEach(function (id) { var c = document.getElementById(id); if (c) c.style.display = 'none'; }); if (replay) endReplay(); if (state === 'title') { endDemo(); startDemo(); } }
         if (!Object.keys(patch).some(function (k) { return BAKED.indexOf(k) >= 0; })) return;
         if (state === 'playing' || state === 'roundEnd') {
             clearTimeout(previewTimer);
-            previewTimer = setTimeout(function () { if (game) SE.paint.ground({ hm: game.hm, tanks: game.tanks, seed: game.seed }); }, 140);
+            previewTimer = setTimeout(function () { if (game && !replay) SE.paint.ground({ hm: game.hm, tanks: game.tanks, seed: game.seed, fallen: match.fallen }); }, 140);
         } else previewSoon();
     }
 
@@ -319,6 +340,44 @@ window.SE = window.SE || {};
             controls.push({ key: key, look: look, row: row, input: input, out: out, spec: s });
         });
     }
+    // The look has many controls, so they come in pages.
+    function buildLook(host) {
+        var nav = document.createElement('div');
+        nav.className = 'lookpages';
+        host.appendChild(nav);
+        SE.rules.LOOK_PAGES.forEach(function (p, i) {
+            var b = document.createElement('button'), box = document.createElement('div');
+            b.textContent = p.name;
+            b.dataset.page = i;
+            b.addEventListener('click', function () { this.blur(); showLookPage(i); });
+            nav.appendChild(b);
+            box.className = 'controls lookpage';
+            box.dataset.page = i;
+            host.appendChild(box);
+            buildControls(box, p.keys, true);
+        });
+    }
+    function showLookPage(i) {
+        document.querySelectorAll('.lookpages button').forEach(function (b) { b.classList.toggle('picked', b.dataset.page === String(i)); });
+        document.querySelectorAll('.lookpage').forEach(function (b) { b.classList.toggle('hidden', b.dataset.page !== String(i)); });
+    }
+    // The picture as it is, without the bars and buttons over it.
+    function savePicture() {
+        render();
+        var c = document.createElement('canvas'), g = c.getContext('2d');
+        c.width = canvas.width;
+        c.height = canvas.height;
+        var layers = painted() ? ['paintCanvas', 'canvas'] : ['canvas', 'spectacleCanvas', 'fireCanvas'];
+        layers.forEach(function (id) { var l = document.getElementById(id); if (l && l.style.display !== 'none' && l.width) g.drawImage(l, 0, 0, c.width, c.height); });
+        c.toBlob(function (blob) {
+            var a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = 'scorched-earth.png';
+            a.click();
+            setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+        });
+    }
+
     function refreshControls() {
         controls.forEach(function (c) {
             var v = (c.look ? SE.look : rules)[c.key];
@@ -326,7 +385,8 @@ window.SE = window.SE || {};
             if (c.spec.num) c.out.textContent = c.spec.show(v);
             // what would do nothing is not offered
             var idle = (c.look && !painted() && PLAIN_TOO.indexOf(c.key) < 0) || (c.key === 'paint' && !SE.paint.ok) ||
-                (c.key === 'seaLevel' && rules.sea === 'none') || (c.key === 'windMode' && rules.windMax === 0);
+                (c.key === 'seaLevel' && rules.sea === 'none') || (c.key === 'windMode' && rules.windMax === 0) || (c.key === 'sunSide' && SE.look.day !== 'still') ||
+                (c.key === 'closeness' && SE.look.killcam === 'off' && SE.look.camera === 'whole' && SE.look.replayCam === 'whole');
             c.row.classList.toggle('idle', idle);
             c.input.disabled = idle;
         });
@@ -338,8 +398,10 @@ window.SE = window.SE || {};
     }
     // Everything at once; the picture's sharpness and plainness stay as they are.
     function goToWar(r, l) {
+        var scene = {};
+        SE.rules.SCENE.forEach(function (k) { scene[k] = SE.rules.LOOKS[k].def; });
         rules = SE.rules.clean(SE.rules.RULES, r);
-        SE.look = SE.rules.clean(SE.rules.LOOKS, Object.assign({}, SE.look, { clouds: SE.rules.LOOKS.clouds.def, haze: SE.rules.LOOKS.haze.def, sunSide: SE.rules.LOOKS.sunSide.def }, l));
+        SE.look = SE.rules.clean(SE.rules.LOOKS, Object.assign({}, SE.look, scene, l));
         keep();
         refreshControls();
         menuGround();
@@ -364,8 +426,11 @@ window.SE = window.SE || {};
     function bindRules() {
         buildControls(document.getElementById('landControls'), LAND, false);
         buildControls(document.getElementById('playControls'), PLAY, false);
-        buildControls(document.getElementById('lookControls'), LOOK, true);
-        buildControls(document.getElementById('lookPanelControls'), LOOK, true);
+        buildLook(document.getElementById('lookControls'));
+        buildLook(document.getElementById('lookPanelControls'));
+        showLookPage(0);
+        document.getElementById('btnPicture').addEventListener('click', function () { this.blur(); savePicture(); });
+        document.getElementById('btnLookDice').addEventListener('click', function () { this.blur(); setLook(SE.rules.surprise(Math.random).look); });
         var wars = document.getElementById('wars');
         SE.rules.WARS.forEach(function (w) {
             var b = document.createElement('button');
@@ -411,7 +476,9 @@ window.SE = window.SE || {};
     }
 
     var bannerTimer = null;
-    function banner(msg, ms) {
+    // always: also over the battle behind the title
+    function banner(msg, ms, always) {
+        if ((demo() || replay) && !always) return;
         var el = document.getElementById('banner');
         el.textContent = msg;
         el.classList.remove('hidden');
@@ -432,25 +499,45 @@ window.SE = window.SE || {};
             slots: cfg.slots,
             totalRounds: cfg.rounds,
             round: 0,
+            fallen: [], // who was destroyed where, in the rounds before
             scores: cfg.slots.map(function () { return 0; })
         };
+        SE.audio.hush(false);
         startRound();
     }
 
     function startRound() {
         if (autoAdvanceTimer) { clearTimeout(autoAdvanceTimer); autoAdvanceTimer = null; }
+        layRound();
+        state = 'playing';
+        showHud();
+        banner('Round ' + match.round + ' of ' + match.totalRounds, 1600);
+        beginTurn();
+    }
+
+    // The land and the tanks of the next round.
+    function layRound() {
+        if (match.round && game) game.tanks.forEach(function (t) { if (!t.alive) match.fallen.push({ name: t.name, country: t.country, x: t.x, round: match.round }); });
         match.round++;
+        tape = null;
         SE.rules.set(rules);
         var n = match.slots.length;
         // a seed gives the same land again; without one it is drawn
         var seed = SE.env.seed ? SE.env.seed * 100 + match.round : 1 + Math.floor(Math.random() * 1e6);
-        var rng = SE.mulberry32(seed);
-        var land = makeLand(rng, match.slots.map(function (slot, i) {
+        var rng, land;
+        // behind the title a land is drawn again until the tanks stand clear of the letters above and below them
+        for (var go = 0; go < (demo() && !SE.env.seed ? 12 : 1); go++) {
+            if (go) seed = 1 + Math.floor(Math.random() * 1e6);
+            rng = SE.mulberry32(seed);
+            land = lay();
+            if (land.places.every(function (x) { return land.hm[x] > 290 && land.hm[x] < 500; })) break;
+        }
+        function lay() { return makeLand(rng, match.slots.map(function (slot, i) {
             var margin = 90;
             var x = margin + (W - 2 * margin) * (n === 1 ? 0.5 : i / (n - 1));
             x += (rng() * 2 - 1) * 25;
             return Math.min(W - 40, Math.max(40, Math.round(x)));
-        }));
+        })); }
         var hm = land.hm, strata = hm.strata;
         var tanks = match.slots.map(function (slot, i) {
             var x = land.places[i];
@@ -496,11 +583,7 @@ window.SE = window.SE || {};
         };
         resetEffects();
         camera.x = W / 2; camera.y = H / 2; camera.zoom = 1; camera.slow = 1; camera.hold = 0;
-        SE.paint.ground({ hm: hm, tanks: tanks, seed: seed });
-        state = 'playing';
-        showHud();
-        banner('Round ' + match.round + ' of ' + match.totalRounds, 1600);
-        beginTurn();
+        SE.paint.ground({ hm: hm, tanks: tanks, seed: seed, fallen: match.fallen, first: match.demo });
     }
 
     // The ground of a round by the rules in force, dry where the tanks go.
@@ -570,6 +653,8 @@ window.SE = window.SE || {};
             var idx = (game.turnPtr + k) % n;
             if (game.tanks[idx].alive) { game.turnPtr = idx; break; }
         }
+        SE.paint.turn();
+        if (tape) tape.fresh = false;
         game.wind = SE.rules.nextWind(game.wind, Math.random);
         game.gust = { base: game.wind, target: game.wind, timer: 1 + Math.random() * 1.5 };
         game.shotExplosions = [];
@@ -653,12 +738,13 @@ window.SE = window.SE || {};
         var tank = currentTank();
         var weapon = tank.weapon();
         if (!(tank.ammo[weapon.id] > 0)) return;
+        if (!replay && painted() && !demo()) record();
         foresee(tank, weapon);
         tank.ammo[weapon.id]--;
         tank.movesInRow = 0;
         tank.thawed = false;
         tank.kick = 1;
-        SE.sim.launch(tank, weapon, Math.floor(Math.random() * 4294967296)).forEach(function (p) {
+        SE.sim.launch(tank, weapon, luck()).forEach(function (p) {
             game.projectiles.push(p);
         });
         if (weapon.old) SE.audio.playLaunch(weapon.old);
@@ -669,10 +755,87 @@ window.SE = window.SE || {};
         game.phase = 'fire';
     }
 
-    // A flash for either picture.
-    function boom(x, y, r, dur, kind) {
+    // ---- the tape: how the field stood before the last shot, and the luck it
+    // had, so that it can be shown again. Nothing a replay does reaches the game.
+
+    var tape = null;   // {game, paint, luck, fresh}
+    var replay = null; // {game, paint: as it really stands, luck, words, then, t, near}
+
+    function luck() {
+        if (replay) return replay.luck.length ? replay.luck.shift() : 1;
+        var n = Math.floor(Math.random() * 4294967296);
+        if (tape && tape.fresh) tape.luck.push(n);
+        return n;
+    }
+    function copyOf(g) {
+        var hm = Float64Array.from(g.hm);
+        hm.sea = g.hm.sea;
+        hm.strata = { mid: Float64Array.from(g.hm.strata.mid), deep: Float64Array.from(g.hm.strata.deep) };
+        return Object.assign({}, g, {
+            hm: hm, strata: hm.strata, scorch: g.scorch.slice(), frost: g.frost.slice(),
+            stuck: g.stuck.map(function (s) { return Object.assign({}, s); }),
+            tanks: g.tanks.map(function (t) { return Object.assign(Object.create(SE.Tank.prototype), t, { ammo: Object.assign({}, t.ammo) }); }),
+            projectiles: [], fires: [], hazards: [], words: [], explosions: [], floats: [], shotExplosions: [], currentTarget: null, move: null, drive: null, gust: null
+        });
+    }
+    function record() {
+        tape = { game: copyOf(game), paint: SE.paint.save(game.tanks), luck: [], fresh: true };
+    }
+    function canReplay() {
+        return !!(tape && !replay && painted() && game && !game.drive && (state === 'roundEnd' || (state === 'playing' && (game.phase === 'aim' || game.phase === 'aiThink'))));
+    }
+    // then: what to do when it is over
+    function startReplay(then) {
+        if (autoAdvanceTimer) { clearTimeout(autoAdvanceTimer); autoAdvanceTimer = null; }
+        closePicker();
+        document.getElementById('lookPanel').classList.add('hidden');
+        document.getElementById('banner').style.opacity = 0;
+        var real = game, was = tape.game;
+        // who came off worst is who it is about
+        var worst = 0, victim = -1;
+        was.tanks.forEach(function (t, i) { var lost = t.hp - real.tanks[i].hp + (t.alive && !real.tanks[i].alive ? 1000 : 0); if (lost > worst) { worst = lost; victim = i; } });
+        replay = { game: real, state: state, paint: SE.paint.save(real.tanks), luck: tape.luck.slice(), words: real.tanks.map(function (t) { return t.words; }), victim: victim, then: then, t: 0, near: 0 };
+        game = copyOf(was);
+        game.phase = 'fire';
+        camera.x = W / 2; camera.y = H / 2; camera.zoom = 1; camera.hold = 0; camera.lens = null;
+        SE.fx.reset();
+        SE.paint.load(tape.paint, game.hm, game.tanks);
+        state = 'playing';
+        showHud();
+        document.body.classList.add('replaying');
+        fire();
+    }
+    function endReplay() {
+        var r = replay;
+        if (!r) return;
+        replay = null;
+        game = r.game;
+        state = r.state;
+        SE.fx.reset();
+        SE.paint.load(r.paint, game.hm, game.tanks);
+        camera.hold = 0; camera.lens = null;
+        document.body.classList.remove('replaying');
+        if (r.then) r.then();
+    }
+    function watchAgain() {
+        if (!canReplay()) return;
+        var table = state === 'roundEnd';
+        startReplay(table ? function () { showScreen('roundEnd'); if (allAi()) autoAdvanceTimer = setTimeout(startRound, 4000); } : null);
+    }
+    // The end of a turn; first the shot again, if that is wanted.
+    function afterPost() {
+        if (replay) { endReplay(); return; }
+        if (demo()) { if (livingTanks().length > 1) beginTurn(); else startDemo(); return; }
+        var go = function () { if (!checkRoundEnd()) beginTurn(); }, how = SE.look.replay;
+        var killed = tape && tape.fresh && tape.game.tanks.some(function (t, i) { return t.alive && !game.tanks[i].alive; });
+        if (killed && painted() && !calm() && (how === 'kills' || (how === 'final' && livingTanks().length < 2))) startReplay(go);
+        else go();
+    }
+
+    // A flash for either picture. id: the weapon, when it has a look of its own
+    function boom(x, y, r, dur, kind, id) {
         game.explosions.push({ x: x, y: y, maxR: r, t: 0, dur: dur, dirt: kind === 'dirt' });
-        SE.paint.blast(x, y, r, kind);
+        SE.paint.blast(x, y, r, kind, id);
     }
 
     function painted() { return SE.look.paint === 'painted' && SE.paint.ok; }
@@ -690,9 +853,9 @@ window.SE = window.SE || {};
             SE.fx.dust(x, y, 22, 130);
             SE.fx.shake(7);
             SE.spectacle.ring(x, y, 10, 0.6);
-            SE.paint.blast(x, y, radius, 'stone');
+            SE.paint.blast(x, y, radius, 'stone', weapon.id);
         } else if (weapon.type !== 'fire' || !(painted() || SE.fireGl.ok)) {
-            boom(x, y, Math.max(14, radius), radius > 90 ? 0.9 : 0.45, weapon.type === 'dirt' ? 'dirt' : 'fire');
+            boom(x, y, Math.max(14, radius), radius > 90 ? 0.9 : 0.45, weapon.type === 'dirt' ? 'dirt' : 'fire', shell.isWarhead ? null : weapon.id);
             if (radius > 50 && weapon.type !== 'dirt') SE.fx.shake(Math.min(16, radius * 0.11));
         }
         if (weapon.type === 'keg') {
@@ -709,7 +872,7 @@ window.SE = window.SE || {};
             var near = lasting ? 140 : radius + 30;
             if (t !== shooter && Math.abs(t.x - x) < near) t.threatX = x;
         });
-        var out = SE.sim.impact(x, y, weapon, shell, world(), Math.floor(Math.random() * 4294967296));
+        var out = SE.sim.impact(x, y, weapon, shell, world(), luck());
         if (out.fire) {
             game.fires.push(out.fire);
             ignite(x, y, weapon.volume ? 0.6 : 1);
@@ -741,7 +904,7 @@ window.SE = window.SE || {};
             if (by !== tank && game.phase === 'fire') tank.grudge = by; // the spiteful remember
             SE.paint.event('hit', { tank: tank, dmg: dmg });
         }
-        var y = tank.y - (painted() ? 64 : 30); // clear of the name
+        var y = tank.y - (painted() ? 64 + 15 * (SE.look.tankSize - 1.2) : 30); // clear of the name
         game.floats.forEach(function (f) {
             if (f.t < 0.7 && Math.abs(f.x - tank.x) < 70 && Math.abs(f.y - y) < 14) y = f.y - 15;
         });
@@ -976,7 +1139,7 @@ window.SE = window.SE || {};
     // ---- last words
 
     function speak(tank) {
-        var text = SE.words.last(tank.lastWhy, tank.byItself), lines = [''];
+        var text = (replay && replay.words[game.tanks.indexOf(tank)]) || SE.words.last(tank.lastWhy, tank.byItself), lines = [''];
         text.split(' ').forEach(function (w) {
             if ((lines[lines.length - 1] + ' ' + w).length > 27) lines.push(w);
             else lines[lines.length - 1] = (lines[lines.length - 1] + ' ' + w).trim();
@@ -994,14 +1157,58 @@ window.SE = window.SE || {};
     function foresee(tank, weapon) {
         game.doomed = [];
         var how = SE.look.killcam;
-        if (how === 'off' || !painted() || weapon.type === 'hazard' || weapon.type === 'dirt') return;
+        if (how === 'off' || !painted() || demo() || replay || weapon.type === 'hazard' || weapon.type === 'dirt') return;
         var lost = SE.sim.trial(game.tanks, game.turnPtr, tank.angle, tank.power, weapon, game.wind, game.hm, W, H);
         game.doomed = game.tanks.filter(function (t, i) { return t.alive && (how === 'always' ? lost[i] > 4 : lost[i] >= t.hp); });
     }
 
+    // What the camera follows: the shell that is furthest on its way, or what it left behind.
+    function subject() {
+        var best = null;
+        game.projectiles.forEach(function (p) { if (!(p.wait > 0) && (!best || p.y > best.y)) best = p; });
+        if (best) {
+            var near = null, d0 = 170;
+            game.tanks.forEach(function (t) { var d = Math.hypot(t.x - best.x, t.y - best.y); if (t.alive && t !== best.shooter && d < d0) { d0 = d; near = t; } });
+            // looks ahead, and leans to whoever it is about to meet
+            var v = Math.hypot(best.vx, best.vy) || 1, ahead = Math.min(60, v * 0.16), x = best.x + best.vx / v * ahead, y = best.y + best.vy / v * ahead;
+            if (near) { var k = 0.6 * (1 - d0 / 170); x += (near.x - x) * k; y += (near.y - 14 - y) * k; }
+            return { x: x, y: y, d: d0 };
+        }
+        var h = game.hazards[0];
+        if (h && isFinite(h.x)) return { x: h.x, y: game.hm[Math.max(0, Math.min(W - 1, Math.round(h.x)))] - 60, d: 170 };
+        return null;
+    }
+    function directReplay(dt) {
+        var r = replay, how = SE.look.replayCam, s = subject(), t = game.tanks[r.victim], to = null, zoom = SE.look.closeness;
+        r.t += dt;
+        if (r.t > 18) { endReplay(); return 1; }
+        if (s && s.d < 150) r.near = 1.3;
+        else if (game.explosions.length) r.near = Math.max(r.near, 0.9);
+        else r.near = Math.max(0, r.near - dt);
+        if (how === 'shell') { if (s) camera.lens = s; to = camera.lens; }
+        else if (how === 'victim') to = t ? { x: t.x + (s ? (s.x - t.x) * 0.12 : 0), y: t.y - 34 } : s || camera.lens;
+        if (!to) zoom = 1;
+        else if (how === 'shell' && s && s.d >= 170) zoom = 1 + (zoom - 1) * 0.55; // further off while there is only sky about it
+        aimCamera(to, zoom, dt, how === 'shell' ? 7 : 3.5);
+        var slow = r.near > 0 ? SE.look.replaySpeed : 1;
+        camera.slow += (slow - camera.slow) * Math.min(1, dt * 12);
+        return camera.slow > 0.99 ? 1 : camera.slow;
+    }
+    function aimCamera(to, zoom, dt, quick) {
+        var k = Math.min(1, dt * (to ? quick : 3.4));
+        camera.zoom += ((to ? zoom : 1) - camera.zoom) * k;
+        if (camera.zoom < 1.004 && !to) camera.zoom = 1;
+        camera.x += ((to ? to.x : W / 2) - camera.x) * k;
+        camera.y += ((to ? to.y : H / 2) - camera.y) * k;
+        var hw = W / 2 / camera.zoom, hh = H / 2 / camera.zoom;
+        camera.x = Math.min(W - hw, Math.max(hw, camera.x));
+        camera.y = Math.min(H - hh, Math.max(hh, camera.y));
+    }
+
     // Moves the camera, in real time; returns how fast the game runs.
     function direct(dt) {
-        var to = null, slow = 1;
+        if (replay) return directReplay(dt);
+        var to = null, slow = 1, zoom = SE.look.closeness, quick = 6;
         if (state === 'playing' && game && game.phase === 'fire' && game.doomed && game.doomed.length) {
             game.projectiles.forEach(function (p) {
                 if (p.wait > 0) return;
@@ -1017,15 +1224,13 @@ window.SE = window.SE || {};
             to = camera.at;
             slow = 0.34;
         }
+        if (!to && SE.look.camera === 'follow' && state === 'playing' && game) {
+            var s = game.phase === 'fire' ? subject() : null;
+            if (s) { camera.lens = s; camera.rest = 0.9; } else camera.rest = Math.max(0, (camera.rest || 0) - dt);
+            if (camera.rest > 0 && camera.lens) { to = camera.lens; zoom = 1 + (zoom - 1) * 0.7; quick = 4.5; }
+        }
         if (state !== 'playing' || !painted()) { to = null; slow = 1; camera.hold = 0; }
-        var zoom = to ? 2 : 1, k = Math.min(1, dt * (to ? 6 : 3.4));
-        camera.zoom += (zoom - camera.zoom) * k;
-        if (camera.zoom < 1.004 && !to) camera.zoom = 1;
-        camera.x += ((to ? to.x : W / 2) - camera.x) * k;
-        camera.y += ((to ? to.y : H / 2) - camera.y) * k;
-        var hw = W / 2 / camera.zoom, hh = H / 2 / camera.zoom;
-        camera.x = Math.min(W - hw, Math.max(hw, camera.x));
-        camera.y = Math.min(H - hh, Math.max(hh, camera.y));
+        aimCamera(to, zoom, dt, quick);
         camera.slow += (slow - camera.slow) * Math.min(1, dt * 12);
         return camera.slow > 0.99 ? 1 : camera.slow;
     }
@@ -1086,6 +1291,7 @@ window.SE = window.SE || {};
         document.getElementById('roundEndTitle').textContent = msg;
         fillTable('scoreTable');
         showScreen('roundEnd');
+        document.getElementById('btnAgain').classList.toggle('hidden', !canReplay());
         if (allAi()) {
             autoAdvanceTimer = setTimeout(startRound, 4000);
         }
@@ -1113,11 +1319,13 @@ window.SE = window.SE || {};
 
     function quitToTitle() {
         if (autoAdvanceTimer) { clearTimeout(autoAdvanceTimer); autoAdvanceTimer = null; }
+        if (replay) { replay.then = null; endReplay(); }
         state = 'title';
         resetEffects();
         game = null;
         match = null;
-        menuGround();
+        tape = null;
+        startDemo();
         showScreen('title');
     }
 
@@ -1129,6 +1337,13 @@ window.SE = window.SE || {};
     }
 
     function onKeyDown(e) {
+        if (replay && !/^[mpfMPF]$|^(Shift|Control|Alt|Meta)$/.test(e.key)) { // these still do what they always do
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            endReplay();
+            return;
+        }
+        if ((e.key === 'r' || e.key === 'R') && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) { watchAgain(); return; }
         if (state !== 'playing') return;
         if (e.key === 'Escape') {
             if (pickerOpen()) { closePicker(); e.stopImmediatePropagation(); return; }
@@ -1252,7 +1467,7 @@ window.SE = window.SE || {};
     function toggleSound() {
         var off = SE.audio.toggleMute();
         saveSettings({ soundOff: off });
-        banner(off ? 'Sound off' : 'Sound on', 900);
+        banner(off ? 'Sound off' : 'Sound on', 900, true);
     }
 
     // ---- touch: the pads beside the stage (a phone has no keyboard)
@@ -1362,7 +1577,12 @@ window.SE = window.SE || {};
     }
 
     function bindUi() {
+        document.getElementById('btnNow').addEventListener('click', function () { endDemo(); startMatch(); if (state === 'title') { state = 'setup'; menuGround(); showScreen('setup'); banner('Need at least 2 tanks', 1800); } });
+        document.getElementById('btnAgain').addEventListener('click', watchAgain);
+        document.getElementById('btnReplay').addEventListener('click', function () { this.blur(); watchAgain(); });
         document.getElementById('btnToSetup').addEventListener('click', function () {
+            endDemo();
+            menuGround();
             state = 'setup';
             showScreen('setup');
         });
@@ -1399,6 +1619,7 @@ window.SE = window.SE || {};
         };
         canvas.addEventListener('pointerdown', function (e) {
             if (e.button !== 0) return;
+            if (replay) { endReplay(); return; }
             closePicker();
             if (dragAim(e)) {
                 e.preventDefault();
@@ -1455,7 +1676,7 @@ window.SE = window.SE || {};
             if (e.target && e.target.tagName === 'INPUT') return;
             if (e.key === 'm' || e.key === 'M') toggleSound();
             if (e.repeat) return;
-            if (e.key === 'p' || e.key === 'P') { setLook({ paint: SE.look.paint === 'painted' ? 'plain' : 'painted' }); banner(painted() ? 'Painted picture' : 'Plain picture', 900); }
+            if (e.key === 'p' || e.key === 'P') { setLook({ paint: SE.look.paint === 'painted' ? 'plain' : 'painted' }); banner(painted() ? 'Painted picture' : 'Plain picture', 900, true); }
             if (e.key === 'l' || e.key === 'L') toggleLookPanel();
             // F toggles fullscreen on every screen; Escape (or the browser's
             // native handling) leaves. fitToViewport refits on resize.
@@ -1474,14 +1695,14 @@ window.SE = window.SE || {};
     function update(dt) {
         if (!painted()) updateClouds(dt);
         SE.paint.update(dt, game && state !== 'matchEnd' ? game : null, game && state !== 'matchEnd' ? game.wind : MENU_WIND * 2);
-        if (state === 'title' || state === 'matchEnd') menuWar(dt);
+        if (state === 'matchEnd') menuWar(dt);
         // also behind the score table, so a last fire burns out
         if (game) {
             if (!painted()) SE.fireGl.update(dt, game.hm, game.fires, game.wind, H);
             SE.spectacle.update(dt);
             SE.fx.update(dt, game);
         }
-        if (state !== 'playing' || !game) return;
+        if ((state !== 'playing' && !demo()) || !game) return;
         processAimKeys(dt);
         if (game.phase === 'aim' || game.phase === 'aiThink') gustWind(dt);
 
@@ -1513,7 +1734,8 @@ window.SE = window.SE || {};
         } else if (game.phase === 'post') {
             game.postTimer -= dt;
             if (game.postTimer <= 0) {
-                if (!checkRoundEnd()) beginTurn();
+                afterPost();
+                if (!game) return;
             }
         }
 
@@ -1826,6 +2048,15 @@ window.SE = window.SE || {};
     function drawWindsock() {
         if (!game) return;
         var el = document.getElementById('hudWind');
+        if (painted()) { // a needle that leans, on a scale to the strongest wind of these rules
+            var part = Math.max(-1, Math.min(1, game.wind / Math.max(0.5, SE.env.windMax))), now = Math.round(game.wind);
+            if (!el.querySelector('.gauge')) el.innerHTML = 'Wind <i class="gauge"><b></b></i> <u></u>';
+            var b = el.querySelector('b'), u = el.querySelector('u'), num = (now < 0 ? '\u25C0 ' : now > 0 ? '' : '') + Math.abs(now) + (now > 0 ? ' \u25B6' : '');
+            b.style.left = (part < 0 ? 50 + part * 50 : 50) + '%';
+            b.style.width = Math.abs(part) * 50 + '%';
+            if (u.textContent !== num) u.textContent = num;
+            return;
+        }
         // arrows and number both from the shown (rounded) wind, so a gusting
         // wind does not flicker between two arrow counts at one number
         var w = Math.round(game.wind);
@@ -1861,6 +2092,7 @@ window.SE = window.SE || {};
         document.getElementById('btnMove').textContent = moving ? 'CANCEL' : 'MOVE';
         document.getElementById('btnMove').disabled = !aiming;
         document.getElementById('hudWeapon').classList.toggle('usable', aiming && !moving);
+        document.getElementById('btnReplay').disabled = !canReplay();
         if (touchUi) {
             document.getElementById('tWeaponName').textContent =
                 weapon.name + (ammo === Infinity ? '' : ' ×' + ammo);
@@ -1887,20 +2119,20 @@ window.SE = window.SE || {};
     // The round, or the ground behind the menus, in the painted picture; the
     // game's own canvas then only carries names, numbers and the aim.
     function renderPainted() {
-        var inRound = state === 'playing' || state === 'roundEnd', shake = SE.fx.shakeOffset(), k = SE.look.shake;
+        var inRound = state === 'playing' || state === 'roundEnd' || demo(), shake = SE.fx.shakeOffset(), k = SE.look.shake;
         var cam = { x: camera.x - shake.x * k, y: camera.y - shake.y * k, zoom: camera.zoom };
         SE.paint.render({ game: inRound ? game : null, cam: cam, px: renderScale, slow: 1 - camera.slow });
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, canvas.width, canvas.height);
-        if (!inRound) return;
+        if (!inRound || demo()) return;
         var z = renderScale * camera.zoom;
         ctx.setTransform(z, 0, 0, z, (W / 2 - cam.x * camera.zoom) * renderScale, (H / 2 - cam.y * camera.zoom) * renderScale);
         var active = currentTank(), aiming = state === 'playing' && (game.phase === 'aim' || game.phase === 'aiThink');
         game.tanks.forEach(function (t) { if (t.alive) t.drawLabel(ctx, aiming && t === active, true); });
-        if (aiming && !game.move) drawAimLine(active, 24);
+        if (aiming && !game.move) drawAimLine(active, 26.8 * SE.look.tankSize - 8);
         if (state === 'playing' && game.move) drawMove();
         game.floats.forEach(drawFloat);
-        game.words.forEach(drawWords);
+        if (state === 'playing') game.words.forEach(drawWords); // the round table quotes them
         updateHud();
     }
 
@@ -2113,9 +2345,12 @@ window.SE = window.SE || {};
         ctx.font = 'bold 13px monospace';
         ctx.textAlign = 'center';
         if (painted()) {
+            // the worse, the larger
+            ctx.font = SE.LETTERS(Math.round(16 + Math.min(16, (parseInt(f.text.slice(1), 10) || 0) / 5)));
+            ctx.fillStyle = '#ffd0a8';
             ctx.lineJoin = 'round';
-            ctx.lineWidth = 3;
-            ctx.strokeStyle = 'rgba(30, 0, 0, 0.75)';
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = 'rgba(60, 4, 0, 0.85)';
             ctx.strokeText(f.text, f.x, f.y - f.t * 22);
         }
         ctx.fillText(f.text, f.x, f.y - f.t * 22);
@@ -2178,10 +2413,10 @@ window.SE = window.SE || {};
     function frame(ts) {
         requestAnimationFrame(frame);
         // the menus are fine with half the frames
-        if (state !== 'playing' && ts - lastTs < 30) return;
+        if (state !== 'playing' && !demo() && ts - lastTs < 30) return;
         var ms = ts - lastTs, dt = Math.min(0.05, ms / 1000) || 0.016;
         lastTs = ts;
-        if (state === 'playing' && painted()) SE.paint.pace(ms, renderScale);
+        if ((state === 'playing' || demo()) && painted()) SE.paint.pace(ms, renderScale);
         update(dt * direct(dt));
         render();
     }
@@ -2194,7 +2429,7 @@ window.SE = window.SE || {};
         loadRules();
         SE.paint.lost = function () { game && SE.fx.reset(); refreshControls(); };
         SE.paint.init(canvas);
-        menuGround();
+        startDemo();
         fitToViewport();
         window.addEventListener('resize', fitToViewport);
         window.addEventListener('orientationchange', function () { setTimeout(fitToViewport, 250); });
@@ -2215,7 +2450,8 @@ window.SE = window.SE || {};
         // step(s) and draw() move the page without its own clock
         step: function (dt) { update(dt * direct(dt)); }, draw: render, screen: function () { return state; }, start: startMatch, camera: camera, fire: fire,
         explode: function (x, y, id) { var w = SE.WEAPONS.filter(function (v) { return v.id === id; })[0]; game.phase = 'fire'; resolveExplosion(x, y, w, { shooter: currentTank(), vx: 1 }); },
-        rules: function () { return rules; }, setRules: setRules, setLook: setLook, menu: menuGround
+        rules: function () { return rules; }, setRules: setRules, setLook: setLook, menu: menuGround,
+        replay: watchAgain, tape: function () { return { tape: tape, now: replay }; }, demo: demo, picture: savePicture
     };
 
     if (typeof document !== 'undefined') {

@@ -13,7 +13,6 @@ window.SE = window.SE || {};
     'use strict';
 
     var W = 960, H = 600, G = SE.paintGlsl, M = SE.paintModels, T3 = M.math;
-    var BIG = 1.22;            // tanks are drawn this much larger than the rules think
     var VIEW = 40;             // half width of a tile, in the units of the models
     var TILE = 384, COLS = 5, ROWS = 3;
     var FAR = [1500, 900];
@@ -27,6 +26,7 @@ window.SE = window.SE || {};
     var cols = new Float32Array(W * 3 * 4);
     var tanks = new Map();     // tank -> what only the picture remembers of it
     var bits = [], volumes = [], flashes = [], heats = [], rays = [], blows = [], splashes = [], pianos = [];
+    var paths = [];            // where shots have been, for the ribbons behind them
     var shock = null, flash = 0, drift = 0, wind = 0, storm = { next: 3, t: 9, x: 480, path: null };
     var calm = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -36,6 +36,15 @@ window.SE = window.SE || {};
     function smooth(a, b, v) { var t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
     function pin(i) { var n = Math.sin(i * 127.1 + 11.7) * 43758.5453; return n - Math.floor(n); }
     function times(c, k) { return [c[0] * k, c[1] * k, c[2] * k]; }
+    function big() { return SE.look.tankSize; } // tanks are drawn this much larger than the rules think
+    // The metal in the fire, as in the shaders (firegl.js). 5: every blast draws its own.
+    var FIRES = ['natural', 'copper', 'blue', 'violet', 'white', 'mixed'];
+    function metal() { var k = FIRES.indexOf(SE.look.fire); return k === 5 ? 0 : k; }
+    function hue(c, k) {
+        if (!k) return c;
+        var r = c[0], g = c[1], b = c[2];
+        return k === 1 ? [b * 1.3 + g * 0.16, r, g * 0.42 + b * 0.3] : k === 2 ? [g * 0.2 + b * 0.5, g * 0.85 + r * 0.06, r * 1.25] : k === 3 ? [r * 0.72, g * 0.22 + b * 0.5, r * 1.05] : [r * 0.82, r * 0.87, r * 0.95];
+    }
     function at(x) { var hm = S.hm; return hm[clamp(Math.round(x), 0, W - 1)]; }
     function slopeAt(x, r) { return (at(x + r) - at(x - r)) / (2 * r); }
 
@@ -307,11 +316,18 @@ window.SE = window.SE || {};
             var trio = th.TRIOS[Math.floor(rng() * th.TRIOS.length)];
             sky = trio[0]; weather = trio[1]; kind = trio[2];
         }
-        S = { hm: r.hm, seed: r.seed || 1, sky: th.SKIES[sky], weather: th.WEATHERS[weather], land: th.GROUNDS[kind], names: { sky: sky, weather: weather, ground: kind },
+        // what came later is only dealt when the seed is dealt too, so that an old link shows its old picture
+        var also = SE.mulberry32((r.seed || 1) * 13 + 5);
+        if (SE.look.sky === 'random' && SE.look.weather === 'random' && SE.look.ground === 'random' && !SE.env.seed && also() < 0.42) {
+            var more = th.MORE[Math.floor(also() * th.MORE.length)];
+            sky = more[0]; weather = more[1]; kind = more[2];
+        }
+        if (r.first && SE.look.sky === 'random' && SE.look.weather === 'random' && SE.look.ground === 'random') { more = th.FIRST[(r.seed || 1) % th.FIRST.length]; sky = more[0]; weather = more[1]; kind = more[2]; }
+        S = { hm: r.hm, seed: r.seed || 1, char: new Float32Array(W), flame: new Float32Array(W), go: new Float32Array(W), hour: th.START[sky], hourTo: th.START[sky], frogs: [], crows: [], old: [], sky: th.SKIES[sky], weather: th.WEATHERS[weather], land: th.GROUNDS[kind], names: { sky: sky, weather: weather, ground: kind },
             start: Float64Array.from(r.hm), grass: new Float32Array(W).fill(1), heat: new Float32Array(W), scenery: [] };
         tanks.clear();
-        bits = []; volumes = []; flashes = []; heats = []; rays = []; blows = []; splashes = []; pianos = [];
-        shock = null; flash = 0; storm = { next: rand(1.5, 4), t: 9, x: 480, path: null };
+        clean();
+        storm = { next: rand(1.5, 4), t: 9, x: 480, path: null };
         light();
         fillColumns(null);
         // what is in the ground
@@ -326,7 +342,7 @@ window.SE = window.SE || {};
             RT.g1 = target(W * k, H * k, true);
             gl.bindFramebuffer(gl.FRAMEBUFFER, RT.g0.fbo);
             gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, RT.g1.tex, 0);
-            RT.far = target(FAR[0], FAR[1]);
+            RT.far = target(FAR[0], FAR[1]); RT.farWas = target(FAR[0], FAR[1]); RT.farNext = target(FAR[0], FAR[1]);
         }
         blend(false);
         Object.assign(U, { uKind: L.id, uSoilA: L.soil[0], uSoilB: L.soil[1], uRockA: L.rock[0], uRockB: L.rock[1], uVein: L.vein, uStone: L.stone, uSeed: [rng() * 900, rng() * 900],
@@ -339,6 +355,7 @@ window.SE = window.SE || {};
         mountains(rng);
         scenery(r, rng);
         blades(rng);
+        crows();
         fire.reset();
         S.fresh = 6; // frames in which the clouds have no memory
     }
@@ -348,35 +365,61 @@ window.SE = window.SE || {};
         S.farSeed = rng() * 40;
         TX.city = sheet(TX.city, SE.paintProps.town(rng));
         into(RT.far);
+        gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
-        use('mountains', { uRockA: L.far[0], uRockB: L.far[1], uCap: L.cap, uCapLine: L.capLine, uTall: L.tall, uSeedM: S.farSeed, uHazeK: 0.012 + 0.05 * SE.look.haze, uCity: TX.city, uCityOn: L.town });
-        gl.bindVertexArray(vao);
         // in strips, so that a slow card does not choke on it
+        for (var i = 0; i < 10; i++) { farStrip(RT.far, farLook(), i, 10); gl.flush(); }
+        S.farAt = sunNow(); S.farJob = null; S.farMix = 1;
+    }
+    function farLook() {
+        var L = S.land;
+        return { uRockA: L.far[0], uRockB: L.far[1], uCap: L.cap, uCapLine: L.capLine, uTall: L.tall, uSeedM: S.farSeed, uHazeK: (S.sky.id === 8 ? 0.002 : 0.012) + (S.sky.id === 8 ? 0.01 : 0.05) * SE.look.haze, uCity: TX.city, uCityOn: L.town,
+            uSunDir: U.uSunDir, uSunCol: U.uSunCol, uAmb: U.uAmb, uHaze: U.uHaze };
+    }
+    function farStrip(to, look, i, n) {
+        into(to);
+        use('mountains', look);
+        gl.bindVertexArray(vao);
         gl.enable(gl.SCISSOR_TEST);
-        for (var i = 0; i < 10; i++) {
-            gl.scissor(0, Math.floor(FAR[1] * i / 10), FAR[0], Math.ceil(FAR[1] / 10) + 1);
-            gl.drawArrays(gl.TRIANGLES, 0, 3);
-            gl.flush();
-        }
+        gl.scissor(0, Math.floor(FAR[1] * i / n), FAR[0], Math.ceil(FAR[1] / n) + 1);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
         gl.disable(gl.SCISSOR_TEST);
+    }
+    function sunNow() { return U.uSunDir.concat(U.uSunCol, U.uHaze); }
+    // When the hour changes the mountains are lit again, a strip a frame, and the new light fades in.
+    function farAgain(dt) {
+        if (S.farMix < 1) { S.farMix = Math.min(1, S.farMix + dt / 1.6); return; }
+        if (S.farJob) {
+            farStrip(RT.farNext, S.farJob.look, S.farJob.i++, 36);
+            if (S.farJob.i < 36) return;
+            var was = RT.farWas;
+            RT.farWas = RT.far; RT.far = RT.farNext; RT.farNext = was;
+            U.uFar = RT.far;
+            S.farAt = S.farJob.at; S.farJob = null; S.farMix = 0;
+            return;
+        }
+        var d = 0, now = sunNow();
+        now.forEach(function (v, i) { d += Math.abs(v - S.farAt[i]) * (i < 3 ? 1 : 0.7); });
+        if (d > 0.12) { into(RT.farNext); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); S.farJob = { look: farLook(), at: now, i: 0 }; }
     }
 
     // What the sky, the weather and the sliders make of the light.
     function light() {
-        var k = S.sky, w = S.weather, L = SE.look, dim = w.dim === undefined ? 1 : w.dim;
-        var x = 70 + 820 * L.sunSide;
+        var k = SE.look.day === 'still' ? S.sky : SE.paintThemes.skyAt(S.hour), w = S.weather, L = SE.look, dim = w.dim === undefined ? 1 : w.dim;
+        var x = k.across === undefined ? 70 + 820 * L.sunSide : -40 + 1040 * k.across;
         var v = [(x - 480) / 520, clamp((470 - k.y) / 380, 0.16, 1.1), 0.42], len = Math.hypot(v[0], v[1], v[2]);
         Object.assign(U, {
             uZen: times(k.zen, mix(1, dim, 0.6)), uMid: times(k.mid, mix(1, dim, 0.7)), uHor: times(k.hor, mix(1, dim, 0.65)), uSunCol: times(k.sun, dim), uSun: [x, k.y, k.size, v[1]],
             uSunDir: [v[0] / len, v[1] / len, v[2] / len], uStars: k.stars, uSkyKind: k.id, uAmb: times(k.amb, mix(1, dim, 0.3)), uHaze: times(k.haze, mix(1, dim, 0.4)), uCloudAmb: k.cloud,
             uSun2: k.sun2 ? [960 - x * 0.8, k.sun2.y, k.sun2.size, 1] : [0, 0, 0, 0], uSun2Col: k.sun2 ? k.sun2.col : [0, 0, 0],
-            uCover: L.clouds > 0 ? clamp(0.18 + 0.75 * L.clouds + w.cover, 0.05, 1) : (w.drops || w.flakes ? 0.5 : 0), uDark: w.dark, uHazeK: L.haze * 1.6, uAurora: w.aurora || 0, uSand: w.sand || 0,
+            uCover: L.clouds > 0 ? clamp(0.18 + 0.75 * L.clouds + w.cover, 0.05, 1) : (w.drops || w.flakes ? 0.5 : 0), uDark: w.dark, uHazeK: L.haze * (k.id === 8 ? 0.25 : 1.6), uFog: (w.fog || 0) * (0.55 + 0.45 * Math.min(1, L.haze * 1.6)), uHue: metal(), uFilm: Math.max(0, ['none', 'newsreel', 'comic', 'woodcut', 'night', 'heat', 'tape'].indexOf(L.film)), uAurora: w.aurora || 0, uSand: w.sand || 0,
             uWet: w.wet || 0, uSnowy: w.snowy || S.land.snowy || 0, uGlowK: L.glow, uAmbSea: k.amb, uDirt: S.land.dirt
         });
     }
 
     function scenery(r, rng) {
-        var set = SE.paintProps.standing(S.names.ground, rng, 4), n = Math.round(SE.look.scenery * 30), i, tries = 0;
+        var fallen = (SE.look.wrecks && r.fallen || []).slice(-6);
+        var set = SE.paintProps.standing(S.names.ground, rng, 4, fallen), sheepCell = set.sheep, n = Math.round(SE.look.scenery * 30), i, tries = 0;
         var near = mix(1.15, 0.42, SE.look.scenery); // how much room each one gets
         TX.props = sheet(TX.props, set.ink.c.canvas, true);
         TX.propsH = sheet(TX.propsH, set.ink.h.canvas, true);
@@ -385,9 +428,23 @@ window.SE = window.SE || {};
         function free(x, w) {
             return x > 14 && x < W - 14 && Math.abs(slopeAt(x, 7)) < 0.95 && !(S.hm.sea && at(x) > S.hm.sea.y - 4) && !taken.some(function (t) { return Math.abs(t.x - x) < (t.w + w) / 2; });
         }
+        fallen.forEach(function (f, j) {
+            var cell = set.cells[set.graves + j], best = null;
+            for (var d = 0; d < 260 && best === null; d += 6) [1, -1].forEach(function (s) { if (best === null && free(f.x + s * d, 26)) best = f.x + s * d; });
+            if (best === null) return;
+            taken.push({ x: best, w: 26 });
+            S.scenery.push({ c: set.graves + j, x: best, y: at(best), s: 1, flip: false, turn: (pin(j + f.x) - 0.5) * 0.22, burnt: 0, wait: 0 });
+            // and what is left of the tank, next to it
+            var wx = null;
+            for (d = 30; d < 200 && wx === null; d += 7) [1, -1].forEach(function (s) { if (wx === null && free(best + s * d, 46)) wx = best + s * d; });
+            if (wx === null || S.old.length > 3) return;
+            taken.push({ x: wx, w: 50 });
+            S.old.push({ x: wx, country: f.country, dir: pin(wx) < 0.5 ? 1 : -1, a: pin(wx + 3), y: at(wx) });
+        });
+        S.sheepCell = sheepCell; S.frogCell = set.frog;
         var sheep = SE.look.scenery > 0 ? 1 + Math.round(SE.look.scenery * 3) : 0;
         for (i = 0; i < n + sheep && tries < 900; tries++) {
-            var c = i < n ? Math.floor(rng() * (set.cells.length - 1)) : set.cells.length - 1, cell = set.cells[c], x = rng() * W, s = 0.8 + 0.35 * rng(), flip = rng() < 0.5, lean = rng();
+            var c = i < n ? Math.floor(rng() * sheepCell) : sheepCell, cell = set.cells[c], x = rng() * W, s = 0.8 + 0.35 * rng(), flip = rng() < 0.5, lean = rng();
             if (!free(x, cell.w * s * near)) continue;
             taken.push({ x: x, w: cell.w * s * near });
             S.scenery.push({ c: c, x: x, y: at(x), s: s, flip: flip && !/sign|board|graves/.test(cell.name), turn: (lean - 0.5) * 0.12, burnt: 0, sheep: i >= n, plant: /oak|pine|dead|burnt|shroom|tendril|eye|lolly/.test(cell.name), wait: rng() * 9 });
@@ -413,7 +470,7 @@ window.SE = window.SE || {};
             if (Math.abs(hm[x] - S.start[x]) > 2.5) S.grass[x] = 0;
             cols[o] = hm[x];
             cols[o + 1] = (hm[Math.min(W - 1, x + 3)] - hm[Math.max(0, x - 3)]) / 6;
-            cols[o + 2] = game ? game.scorch[x] : 0;
+            cols[o + 2] = Math.max(S.char[x], game ? game.scorch[x] : 0);
             cols[o + 3] = S.grass[x];
         }
         for (x = 0; x < W; x++, o += 4) { cols[o] = st.mid[x]; cols[o + 1] = st.deep[x]; cols[o + 2] = game ? game.frost[x] : 0; cols[o + 3] = S.start[x]; }
@@ -433,14 +490,15 @@ window.SE = window.SE || {};
     }
 
     // Something went off at x, y. kind: 'fire' (default), 'dirt', 'stone', 'small'
-    function blast(x, y, r, kind) {
+    // id: the weapon, for what only that one throws about.
+    function blast(x, y, r, kind, id) {
         if (!api.ok || !S) return;
         var big = kind !== 'dirt' && kind !== 'stone' && r >= 68, dirt = kind === 'dirt' || kind === 'stone';
-        var gy = x >= 0 && x < W ? at(x) : y, much = SE.look.debris, i, a, v;
+        var gy = x >= 0 && x < W ? at(x) : y, much = SE.look.debris, i, a, v, mh = SE.look.fire === 'mixed' ? Math.floor(Math.random() * 5) : metal();
         volumes.push({ x: x, y: Math.min(y, gy) + (big ? r * 0.2 : dirt ? 4 : r * 0.12), r: big ? r * 0.94 : Math.max(16, r) * (dirt ? 1.35 : 1.5), t: 0, kind: big ? 1 : dirt ? 2 : 0,
-            seed: Math.random(), speed: big ? 0.95 : clamp(Math.sqrt(46 / Math.max(14, r)), 0.75, 1.5), life: big ? 9 : 2.7 });
+            hue: mh, seed: Math.random(), speed: big ? 0.95 : clamp(Math.sqrt(46 / Math.max(14, r)), 0.75, 1.5), life: big ? 9 : 2.7 });
         if (volumes.length > G.VOLUMES) volumes.shift();
-        if (!dirt) flashes.push({ x: x, y: y - r * 0.4, z: 40 + r * 0.5, reach: 90 + r * (big ? 8 : 6), col: [3.6, 1.7, 0.62], k: big ? 3.2 : 1.7, t: 0, life: big ? 4.5 : 0.75, rise: big ? r * 0.5 : 0 });
+        if (!dirt) flashes.push({ x: x, y: y - r * 0.4, z: 40 + r * 0.5, reach: 90 + r * (big ? 8 : 6), col: hue([3.6, 1.7, 0.62], mh), k: big ? 3.2 : 1.7, t: 0, life: big ? 4.5 : 0.75, rise: big ? r * 0.5 : 0 });
         heats.push({ x: x, y: y - r * 0.6, r: r * 2.1, k: dirt ? 0 : 1, t: 0, life: big ? 6 : 1.8 });
         blows.push({ x: x, y: y, r: 0, speed: 380 + r * 3, reach: 40 + r * 4, push: clamp(r / 34, 0.4, 2.4), t: 0 });
         if (r > 28) shock = { x: x, y: y, t: 0, k: clamp(r / 60, 0.4, 1.5) };
@@ -462,12 +520,14 @@ window.SE = window.SE || {};
         for (i = 0; i < (dirt ? 0 : Math.round(r * 1.1 * much)); i++) {
             a = rand(-Math.PI, 0);
             v = (120 + r * 4.5) * Math.random();
-            bit({ k: 'ember', x: x, y: y - 4, vx: Math.cos(a) * v, vy: Math.sin(a) * v, size: rand(0.6, 1.5), life: rand(0.5, big ? 4.5 : 1.9), col: [3.2, rand(0.8, 1.5), 0.22] });
+            bit({ k: 'ember', x: x, y: y - 4, vx: Math.cos(a) * v, vy: Math.sin(a) * v, size: rand(0.6, 1.5), life: rand(0.5, big ? 4.5 : 1.9), col: hue([3.2, rand(0.8, 1.5), 0.22], mh) });
         }
         for (i = 0; i < Math.round((dirt ? 9 : 5) * much * clamp(r / 40, 0.5, 2.5)); i++) {
             bit({ k: 'smoke', x: x + rand(-0.7, 0.7) * r, y: gy - rand(0, 8), vx: rand(-1, 1) * r * 1.4, vy: -rand(4, 26), size: rand(0.18, 0.36) * r + 4, life: rand(1.6, 4.5), col: dirt ? times(L.dirt, 1.1) : mixed([0.10, 0.09, 0.085], L.dirt, 0.4), va: rand(-0.4, 0.4), dense: 0.5 });
         }
         if (S.hm.sea && gy > S.hm.sea.y) splash(x, r);
+        if (id) flavour(id, x, y, r, gy, much, mh);
+        startle(x, y, r);
         // what stood there
         S.scenery.forEach(function (q) {
             var dx = q.x - x, d = Math.hypot(dx, q.y - 8 - y);
@@ -489,7 +549,191 @@ window.SE = window.SE || {};
             }
         });
         for (i = Math.max(0, Math.floor(x - r * 1.35)); i <= Math.min(W - 1, x + r * 1.35); i++) if (!dirt) S.grass[i] *= smooth(r * 0.9, r * 1.35, Math.abs(i - x));
+        if (!dirt) { kindle(x - r * 1.4 - 2); kindle(x + r * 1.4 + 2); }
     }
+    // What only this weapon throws about.
+    function flavour(id, x, y, r, gy, much, mh) {
+        var i, a, v, n;
+        function ring(n, speed, size, col, life) { // sparks all round, like a firework
+            for (i = 0; i < n * much; i++) { a = i / n * 6.283 + rand(-0.06, 0.06); v = speed * rand(0.82, 1.05); bit({ k: 'ember', x: x, y: y - 5, vx: Math.cos(a) * v, vy: Math.sin(a) * v, size: size, life: life * rand(0.7, 1.2), col: hue(col, mh) }); }
+        }
+        if (id === 'babyMissile') ring(26, 250, 0.8, [3.4, 2.6, 1.3], 0.5);
+        else if (id === 'mirv') { ring(34, 330, 1.1, [3.2, 1.9, 0.5], 0.9); ring(18, 190, 1.4, [3.2, 0.7, 0.2], 1.3); }
+        else if (id === 'roller') for (i = 0; i < 70 * much; i++) { a = Math.random() < 0.5 ? 1 : -1; bit({ k: 'ember', x: x, y: gy - 3, vx: a * rand(80, 460), vy: -rand(5, 90), size: rand(0.8, 1.4), life: rand(0.4, 1.2), col: hue([3.3, 1.5, 0.4], mh) }); }
+        else if (id === 'mole') { // earth straight up, out of the shaft
+            for (i = 0; i < 130 * much; i++) bit({ k: 'clod', x: x + rand(-7, 7), y: gy - rand(0, 6), vx: rand(-46, 46), vy: -rand(140, 470), size: rand(0.9, 2.6), life: rand(4, 8), col: times(S.land.dirt, rand(0.5, 1.3)), a: rand(0, 6), va: rand(-12, 12), tail: Math.random() < 0.22 });
+        } else if (id === 'duck') {
+            for (i = 0; i < 46 * Math.max(0.4, much); i++) { a = rand(-3.1, 0); v = rand(20, 170); bit({ k: 'bubble', x: x, y: y - 8, vx: Math.cos(a) * v, vy: Math.sin(a) * v, size: rand(2, 8.5), life: rand(2.5, 6.5) }); }
+            for (i = 0; i < 40 * much; i++) bit({ k: 'clod', x: x, y: y - 6, vx: rand(-230, 230), vy: -rand(60, 330), size: rand(1, 2.4), life: rand(4, 8), col: i % 7 ? [1.0, 0.62, 0.015] : [0.95, 0.22, 0.01], a: rand(0, 6), va: rand(-18, 18) });
+        } else if (id === 'kangaroo') for (i = 0; i < 9; i++) bit({ k: 'smoke', x: x + (i - 4) * 6, y: gy - 1, vx: (i - 4) * 26, vy: -5, size: 6, life: 1.4, col: times(S.land.dirt, 1.3), dense: 0.6 });
+        else if (id === 'powderKeg') {
+            for (i = 0; i < 24 * much; i++) bit({ k: 'clod', x: x, y: y - 5, vx: rand(-260, 260), vy: -rand(80, 380), size: rand(1.8, 3.4), long: true, life: rand(5, 9), col: i % 5 ? [0.30, 0.15, 0.06] : [0.08, 0.08, 0.09], a: rand(0, 6), va: rand(-16, 16), hot: rand(-0.3, 0.6) });
+            for (i = 0; i < 26 * much; i++) bit({ k: 'smoke', x: x + rand(-20, 20), y: y - rand(0, 20), vx: rand(-70, 70), vy: -rand(12, 60), size: rand(9, 18), life: rand(3, 6.5), col: [0.05, 0.048, 0.05], va: rand(-0.4, 0.4), dense: 0.6 });
+        } else if (id === 'bigNuke' || id === 'tsar') { // the ring of cloud a great pressure wave leaves, then ash for a while
+            S.fallout = { x: x, r: r * 2.6, t: 0, life: id === 'tsar' ? 16 : 10 };
+            S.ring = { x: x, y: y - r * 0.9, t: 0, r: r };
+        }
+    }
+
+    // ---- fire in the grass: it runs before the wind and eats what grows there. It hurts nobody.
+    function tinder() {
+        var w = S.weather;
+        return SE.paintThemes.BURNS[S.names.ground] * (w.wet ? 0.2 : 1) * (w.snowy ? 0.2 : 1);
+    }
+    function kindle(x, budget) {
+        x = Math.round(x);
+        if (x < 0 || x >= W || !(SE.look.wildfire > 0) || tinder() < 0.05 || S.grass[x] < 0.3 || S.flame[x] > 0 || (S.hm.sea && at(x) > S.hm.sea.y)) return;
+        S.flame[x] = 0.2;
+        S.go[x] = budget || 8 + 250 * SE.look.wildfire * SE.look.wildfire * tinder();
+    }
+    function wildfire(dt, game, much) {
+        var x, f, t = tinder(), any = false;
+        if (game) game.fires.forEach(function (fr) { for (x = fr.lo; x <= fr.hi; x += 7) if (fr.fuel[x] > SE.fire.LIT) { kindle(fr.lo - 3); kindle(fr.hi + 3); break; } });
+        for (x = 0; x < W; x++) {
+            f = S.flame[x];
+            if (f <= 0) continue;
+            any = true;
+            S.grass[x] = Math.max(0, S.grass[x] - dt * 0.38);
+            S.char[x] = Math.min(1, S.char[x] + dt * 0.7);
+            S.flame[x] = S.grass[x] > 0.06 ? Math.min(1, f + dt * 2.6) : Math.max(0, f - dt * 0.8);
+            if (S.go[x] > 1) for (var s = -1; s <= 1; s += 2) {
+                var n = x + s;
+                if (n < 0 || n >= W || S.flame[n] > 0 || S.grass[n] < 0.3 || Math.random() > dt * 24 * t * clamp(1 + s * wind * 0.09, 0.12, 2.2)) continue;
+                if (S.hm.sea && at(n) > S.hm.sea.y) continue;
+                S.flame[n] = 0.12;
+                S.go[n] = S.go[x] - 1;
+            }
+            if (Math.random() < dt * 0.34 * much * f) bit({ k: 'smoke', x: x, y: at(x) - 9, vx: wind * 2, vy: -rand(16, 34), size: rand(3, 7), life: rand(1.6, 3.4), col: [0.11, 0.10, 0.095], va: rand(-0.5, 0.5), dense: 0.36 });
+            if (Math.random() < dt * 0.45 * much * f) bit({ k: 'ember', x: x, y: at(x) - 6, vx: rand(-15, 15) + wind * 3, vy: -rand(40, 110), size: 0.7, life: rand(0.5, 1.6), col: hue([3.2, 1.1, 0.2], metal()) });
+        }
+        S.burning = any;
+        if (any) S.scenery.forEach(function (q) { if (q.plant && !(q.flames > 0) && q.burnt < 0.6 && S.flame[clamp(Math.round(q.x), 0, W - 1)] > 0.7) { q.flames = rand(3, 6); } });
+        var o = S.fallout;
+        if (o) { o.t += dt; if (o.t > o.life) S.fallout = null; else if (o.t > 1.5 && Math.random() < dt * 34 * much) bit({ k: 'ash', x: o.x + rand(-1, 1) * o.r, y: rand(20, 170), vy: rand(22, 40), size: rand(0.8, 1.9), life: 12, col: [0.42, 0.40, 0.39] }); }
+        if (S.ring) { S.ring.t += dt; if (S.ring.t > 1.5) S.ring = null; }
+    }
+
+    // ---- frogs. Nobody has explained them.
+    function frogs(dt) {
+        var want = S.weather.frogs || 0, g = 420 * Math.max(0.12, SE.env.gravity), i;
+        while (S.frogs.length < want) S.frogs.push({ x: rand(10, W - 10), y: -rand(10, 900), vx: 0, vy: 0, a: rand(0, 6), va: rand(-7, 7), flip: Math.random() < 0.5, s: rand(0.75, 1.25), air: true, wait: 0, age: 0 });
+        S.frogs.length = Math.min(S.frogs.length, want);
+        for (i = 0; i < S.frogs.length; i++) {
+            var f = S.frogs[i];
+            if (f.air) {
+                f.vy = Math.min(230, f.vy + g * dt * (f.hop ? 1 : 0.6));
+                f.x += (f.vx + (f.hop ? 0 : wind * 3)) * dt; f.y += f.vy * dt; f.a += f.hop ? 0 : f.va * dt;
+                if (f.x < 4 || f.x > W - 4) { f.x = clamp(f.x, 4, W - 4); f.vx = -f.vx; f.flip = !f.flip; }
+                if (f.vy > 0 && f.y >= at(f.x)) {
+                    var sea = S.hm.sea;
+                    if (sea && at(f.x) > sea.y + 2) splash(f.x, 5);
+                    f.y = at(f.x);
+                    if (!f.hop && f.vy > 150) { f.vy = -90; f.hop = true; f.vx = rand(-25, 25); f.va = 0; f.a = rand(-0.4, 0.4); } else { f.air = false; f.hop = false; f.a = 0; f.wait = rand(0.5, 3); f.vx = 0; }
+                }
+            } else {
+                f.y = at(f.x); f.wait -= dt; f.age += dt;
+                if (f.wait < 0) { f.air = f.hop = true; f.a = 0; if (Math.random() < 0.25) f.flip = !f.flip; f.vx = (f.flip ? -1 : 1) * rand(24, 52); f.vy = -rand(90, 150) * Math.sqrt(Math.max(0.3, SE.env.gravity)); }
+                if (f.age > 14 && Math.random() < dt * 0.3) Object.assign(f, { x: rand(10, W - 10), y: -rand(20, 300), vx: 0, vy: 0, va: rand(-7, 7), air: true, hop: false, age: 0 });
+            }
+        }
+    }
+
+    // ---- crows: they sit on what is left, and leave when it bangs
+    function crows() {
+        var n = Math.round(14 * SE.look.crows);
+        S.crows = [];
+        for (var i = 0; i < n; i++) S.crows.push({ x: rand(0, W), y: rand(110, 260), vx: rand(-40, 40), vy: 0, ph: rand(0, 6), s: rand(0.85, 1.2), up: rand(1, 7), perch: null, to: null, wait: 0 });
+    }
+    function roost() { // somewhere to sit: a wreck before anything else
+        var list = [];
+        tanks.forEach(function (m) { if (m.dead && m.burn < 6) list.push([m.x, 15, null]); });
+        S.old.forEach(function (o) { list.push([o.x, 11, null]); });
+        if (!list.length || Math.random() < 0.45) S.scenery.forEach(function (q) { if (!q.sheep && !(q.flames > 0)) list.push([q.x, S.cells[q.c].h * q.s - (q.plant ? 7 : 3), q]); });
+        return list.length ? list[Math.floor(Math.random() * list.length)] : null;
+    }
+    function startle(x, y, r) {
+        S.crows.forEach(function (c) {
+            if (Math.hypot(c.x - x, c.y - y) > 130 + r * 5) return;
+            c.perch = null; c.to = null; c.up = rand(3.5, 9);
+            c.vx = (c.x > x ? 1 : -1) * rand(70, 150); c.vy = -rand(50, 120);
+        });
+        S.frogs.forEach(function (f) { if (Math.hypot(f.x - x, f.y - y) < r * 1.8 + 12) { f.air = true; f.hop = false; f.vx = (f.x > x ? 1 : -1) * rand(40, 160); f.vy = -rand(170, 330); f.va = rand(-12, 12); f.y -= 2; } });
+    }
+    function fly(dt) {
+        if (S.crows.length !== Math.round(14 * SE.look.crows)) crows();
+        S.crows.forEach(function (c, i) {
+            if (c.perch) {
+                c.wait -= dt;
+                var q = c.perch[2];
+                c.y = at(c.x) - c.perch[1];
+                if (c.wait < 0 || (q && (q.gone || q.flames > 0 || q.shove))) { c.perch = null; c.up = rand(2, 6); c.vy = -40; c.vx = rand(-60, 60); }
+                return;
+            }
+            c.up -= dt;
+            if (c.up < 0 && !c.to) { var to = roost(); if (to) c.to = [to[0] + rand(-6, 6), to[1], to[2]]; else c.up = 3; }
+            var tx, ty;
+            if (c.to) { tx = c.to[0]; ty = at(tx) - c.to[1]; if (Math.abs(tx - c.x) < 5 && Math.abs(ty - c.y) < 6) { c.perch = c.to; c.x = tx; c.to = null; c.wait = rand(5, 22); return; } if (Math.abs(tx - c.x) > 60) ty -= 40; }
+            else { var a = time * 0.5 + i * 0.9; tx = 480 + 330 * Math.sin(time * 0.07 + 1) + 90 * Math.cos(a); ty = 175 + 45 * Math.sin(a * 1.3); }
+            var dx = tx - c.x, dy = ty - c.y, l = Math.hypot(dx, dy) || 1, v = c.to ? Math.min(85, 22 + l * 1.4) : 75;
+            c.vx += (dx / l * v - c.vx) * dt * (c.to ? 3 : 1.1) + wind * dt * 2; c.vy += (dy / l * v - c.vy) * dt * (c.to ? 3 : 1.1);
+            c.x += c.vx * dt; c.y = Math.min(c.y + c.vy * dt, at(c.x) - 5);
+            c.ph += dt * (c.vy < 8 ? 15 : 6);
+        });
+    }
+    function drawCrows(list) {
+        var K = [0.010, 0.010, 0.014];
+        S.crows.forEach(function (c) {
+            var s = c.s, x = c.x, y = c.y, d;
+            if (c.perch) {
+                d = Math.sin(c.ph + c.x) > 0 ? 1 : -1; var peck = Math.max(0, Math.sin(time * 1.1 + c.ph * 5) - 0.86) * 14;
+                stroke(list, x - d * 4.6 * s, y + 0.4 * s, x + d * 1.8 * s, y - 2.8 * s, 3.1 * s, K, 1);
+                stroke(list, x + d * 2.4 * s, y - 4.3 * s + peck, x + d * 2.7 * s, y - 4.2 * s + peck, 2.6 * s, K, 1);
+                stroke(list, x + d * 3.6 * s, y - 4.2 * s + peck, x + d * 5.6 * s, y - 3.7 * s + peck, 0.8 * s, [0.03, 0.028, 0.026], 1);
+                stroke(list, x - 0.4 * s, y - 0.6, x - 0.6 * s, y + 2, 0.6, K, 1);
+                return;
+            }
+            d = c.vx >= 0 ? 1 : -1;
+            var f = Math.sin(c.ph), w = 8.2 * s, up = f * 5.6 * s, el = f * 2.2 * s;
+            stroke(list, x - d * 4.8 * s, y, x + d * 3.6 * s, y - 0.3, 3.1 * s, K, 1); stroke(list, x + d * 3.4 * s, y - 0.5, x + d * 5.4 * s, y - 0.2, 1.3 * s, K, 1);
+            stroke(list, x - 0.5, y, x - d * 1.6 * s - w * 0.5, y - el - 1.2, 3.1 * s, K, 1); stroke(list, x - d * 1.6 * s - w * 0.5, y - el - 1.2, x - d * 3 * s - w * 0.85, y - up, 2.1 * s, K, 1);
+            stroke(list, x + 0.5, y, x - d * 0.6 * s + w * 0.45, y - el - 1.4, 3.1 * s, K, 1); stroke(list, x - d * 0.6 * s + w * 0.45, y - el - 1.4, x - d * 2.2 * s + w * 0.8, y - up - 0.6, 2.1 * s, K, 1);
+        });
+    }
+
+    // ---- where a shot has been
+    function trace(p) {
+        var how = SE.look.trails;
+        if (how !== 'light' && how !== 'rainbow' && how !== 'chalk') return;
+        if (p.path === undefined) {
+            if (paths.length > 26) { p.path = null; return; }
+            p.path = { pts: [], t: 0, end: false, shot: p, hue: Math.random() };
+            paths.push(p.path);
+        }
+        if (!p.path) return;
+        var l = p.path.pts, last = l[l.length - 1];
+        if (last && Math.hypot(last[0] - p.x, last[1] - p.y) < 7) return;
+        if (l.length < 420) l.push([p.x, p.y - 5 * Math.exp(-(p.t || 0) * 9)]);
+    }
+    var BOW = [[2.2, 0.10, 0.06], [2.4, 0.85, 0.05], [2.1, 1.8, 0.08], [0.12, 1.7, 0.22], [0.08, 0.55, 2.5], [0.95, 0.18, 2.1]];
+    function drawPaths(list, game) {
+        var how = SE.look.trails;
+        paths.forEach(function (p) {
+            if (!p.end && (!game || game.projectiles.indexOf(p.shot) < 0)) p.end = true;
+            var n = p.pts.length, k = p.end && how !== 'chalk' ? clamp(1 - p.t / 2.6, 0, 1) : 1, i, j;
+            for (i = 1; i < n; i++) {
+                var a = p.pts[i - 1], b = p.pts[i];
+                if (Math.abs(a[0] - b[0]) > 90) continue; // it left on one side and came back on the other
+                if (how === 'chalk') { if (i % 2) stroke(list, a[0], a[1], b[0], b[1], 1.5, [1.1, 1.05, 0.9], 0.75); continue; }
+                var u = 0.25 + 0.75 * i / n, l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / l, ny = (b[0] - a[0]) / l;
+                if (how === 'light') {
+                    var c = hue([2.6, 1.2, 0.35], metal());
+                    stroke(list, a[0], a[1], b[0], b[1], 1.5 + 1.4 * u, [mix(c[0], 3, 0.5), mix(c[1], 3, 0.5), mix(c[2], 3, 0.5)], 1, u * k * 0.9);
+                    stroke(list, a[0], a[1], b[0], b[1], 9 * u, c, 0.55, u * k * 0.4 * U.uGlowK);
+                } else for (j = 0; j < 6; j++) { var o = (j - 2.5) * 1.9 * (ny > 0 ? 1 : -1) * -1; stroke(list, a[0] + nx * o, a[1] + ny * o, b[0] + nx * o, b[1] + ny * o, 2.5, BOW[j], 0.9, 0.42 * u * k); }
+            }
+        });
+    }
+
     function mixed(a, b, k) { return [mix(a[0], b[0], k), mix(a[1], b[1], k), mix(a[2], b[2], k)]; }
 
     function splash(x, r) {
@@ -509,8 +753,9 @@ window.SE = window.SE || {};
         var i;
         if (what === 'shot') {
             var m = o.tank.muzzle(), a = o.tank.angle * Math.PI / 180, cx = Math.cos(a), cy = -Math.sin(a), mem = tanks.get(o.tank);
-            var px = m.x + cx * 17, py = m.y - 5 + cy * 17, old = o.tank.weapon().old;
+            var far = 26.8 * big() - 15.5, px = m.x + cx * far, py = m.y - 5 + cy * far, old = o.tank.weapon().old;
             if (mem) mem.recoil = 1;
+            paths = [];
             if (old && old !== 'cannon') return;
             flashes.push({ x: px, y: py, z: 30, reach: 190, col: [3.4, 1.9, 0.8], k: 1.3, t: 0, life: 0.16 });
             volumes.push({ x: px + cx * 7, y: py + cy * 7 + 7, r: 10, t: 0.03, kind: 0, seed: Math.random(), speed: 2.2, life: 1.1 });
@@ -519,6 +764,7 @@ window.SE = window.SE || {};
         } else if (what === 'crash') { // the piano comes apart, in key
             for (i = 0; i < 88; i++) bit({ k: 'clod', x: o.x + rand(-20, 20), y: o.y - rand(2, 18), vx: rand(-210, 210), vy: -rand(80, 380), size: rand(1.1, 2.4), long: true, life: rand(4, 9), col: i % 3 ? [0.80, 0.78, 0.70] : [0.012, 0.012, 0.014], a: rand(0, 6), va: rand(-18, 18) });
             for (i = 0; i < 26; i++) bit({ k: 'clod', x: o.x + rand(-20, 20), y: o.y - rand(2, 18), vx: rand(-260, 260), vy: -rand(60, 300), size: rand(2, 4.6), long: Math.random() < 0.6, life: rand(4, 9), col: [0.016, 0.013, 0.012], a: rand(0, 6), va: rand(-12, 12) });
+            for (i = 0; i < 17; i++) bit({ k: 'page', x: o.x + rand(-14, 14), y: o.y - 14, vx: rand(-160, 160), vy: -rand(150, 420), size: rand(3.6, 5), life: rand(6, 11), a: rand(-0.6, 0.6), va: rand(-1.4, 1.4) });
             for (i = 0; i < 12; i++) bit({ k: 'smoke', x: o.x + rand(-20, 20), y: o.y, vx: rand(-90, 90), vy: -rand(6, 40), size: rand(7, 15), life: rand(1, 2.4), col: times(S.land.dirt, 1.1), va: rand(-0.5, 0.5), dense: 0.5 });
         } else if (what === 'swap') {
             [o.a, o.b].forEach(function (t) {
@@ -530,6 +776,35 @@ window.SE = window.SE || {};
         } else if (what === 'hit') { // sparks off the armour
             for (i = 0; i < clamp(o.dmg * 0.7, 5, 30); i++) bit({ k: 'ember', x: o.tank.x + rand(-12, 12), y: o.tank.y - rand(0, 14), vx: rand(-150, 150), vy: -rand(20, 220), size: 0.8, life: rand(0.2, 0.7), col: [3.4, 2.1, 0.8] });
         } else if (what === 'splash') splash(o.x, o.r);
+    }
+
+    function clean() {
+        bits = []; volumes = []; flashes = []; heats = []; rays = []; blows = []; splashes = []; pianos = []; paths = [];
+        shock = null; flash = 0;
+    }
+    // A new turn: three hours later, if that is wanted.
+    function turn() { if (S && SE.look.day === 'turns') S.hourTo += 0.125; }
+
+    // The picture's own memory of the battlefield, to show a shot again and then go on.
+    // list: the tanks of the round, by whose places in it the memory is kept.
+    function save(list) {
+        if (!api.ok || !S) return null;
+        var copy = function (q) { var o = Object.assign({}, q); ['fly', 'pop'].forEach(function (k) { if (o[k]) o[k] = Object.assign({}, o[k]); }); return o; };
+        return { grass: S.grass.slice(), heat: S.heat.slice(), char: S.char.slice(), flame: S.flame.slice(), go: S.go.slice(), scenery: S.scenery.map(copy), frogs: S.frogs.map(copy), crows: S.crows.map(copy),
+            hour: S.hour, hourTo: S.hourTo, paths: paths, tanks: list.map(function (t) { var m = tanks.get(t); return m && copy(m); }) };
+    }
+    function load(o, hm, list) {
+        if (!api.ok || !S || !o) return;
+        var again = function (q) { return Object.assign({}, q); };
+        clean();
+        S.hm = hm;
+        ['grass', 'heat', 'char', 'flame', 'go'].forEach(function (k) { S[k] = o[k].slice(); });
+        S.scenery = o.scenery.map(again); S.frogs = o.frogs.map(again); S.crows = o.crows.map(again);
+        S.hour = o.hour; S.hourTo = o.hourTo; S.ring = S.fallout = null;
+        paths = o.paths.filter(function (p) { return p.end; });
+        tanks.clear();
+        list.forEach(function (t, i) { if (o.tanks[i]) tanks.set(t, again(o.tanks[i])); });
+        fire.reset();
     }
 
     // ------------------------------------------------------------- time
@@ -549,13 +824,19 @@ window.SE = window.SE || {};
         wind += (blowing - wind) * Math.min(1, dt * 1.6);
         drift += (wind * 0.012 + 0.012) * dt;
         var much = SE.look.debris, sea = S.hm.sea, i;
+        if (SE.look.day === 'runs') S.hour = S.hourTo = S.hour + dt / 240;
+        else S.hour += (S.hourTo - S.hour) * Math.min(1, dt * 0.7);
+        wildfire(dt, game, much);
+        frogs(dt);
+        fly(dt);
+        paths = paths.filter(function (p) { if (p.end) p.t += dt; return SE.look.trails === 'chalk' || p.t < 2.6; });
         [volumes, flashes, heats, rays, splashes].forEach(function (list) {
             for (var j = list.length - 1; j >= 0; j--) { var v = list[j]; v.t += dt * (v.speed || 1); if (v.t > (v.life || 3)) list.splice(j, 1); }
         });
         blows = blows.filter(function (b) { b.t += dt; b.r += b.speed * dt; return b.r < b.reach; });
         if (shock) { shock.t += dt; if (shock.t > 0.8) shock = null; }
         flash = Math.max(0, flash - dt * (flash > 0.3 ? 3.2 : 1.4));
-        for (i = 0; i < W; i++) S.heat[i] = Math.max(0, S.heat[i] - dt * (0.05 + 0.16 * S.heat[i]));
+        for (i = 0; i < W; i++) S.heat[i] = Math.max(0, S.heat[i] - dt * (0.05 + 0.16 * S.heat[i]) / Math.max(0.04, SE.look.cinders));
         lightning(dt);
         if (game) { fire.update(dt, S.hm, game.fires, wind, H); game.tanks.forEach(function (t) { tankTime(t, dt, much); }); shots(game, dt, much); }
         S.scenery = S.scenery.filter(function (q) { return standing(q, dt); });
@@ -564,6 +845,17 @@ window.SE = window.SE || {};
             p.t += dt;
             if (p.t > p.life) return false;
             if (p.rest) { p.y = at(p.x) - p.size * 0.3; return p.x > -30 && p.x < W + 30; }
+            if (p.k === 'bubble') {
+                p.vx += (wind * 3 + 14 * Math.sin(p.t * 1.7 + p.seed * 9) - p.vx) * dt * 1.4; p.vy += (-20 - p.vy) * dt * 1.4;
+                p.x += p.vx * dt; p.y += p.vy * dt;
+                return p.y < at(p.x) - p.size && p.y > -20;
+            }
+            if (p.k === 'ash') { p.x += (wind * 2 + 9 * Math.sin(p.t * 1.6 + p.seed * 20)) * dt; p.y += p.vy * dt; return p.y < at(p.x); }
+            if (p.k === 'page') {
+                p.vx += (wind * 2.5 + 34 * Math.sin(p.t * 2.3 + p.seed * 20) - p.vx) * dt * 2.2; p.vy += (34 - p.vy) * dt * 1.8;
+                p.x += p.vx * dt; p.y = Math.min(p.y + p.vy * dt, at(p.x) - 1); p.a += p.va * dt * (p.y < at(p.x) - 2 ? 1 : 0);
+                return p.x > -20 && p.x < W + 20;
+            }
             if (p.k === 'smoke') {
                 var drag = Math.exp(-dt * 1.7);
                 p.vx = (p.vx - wind * 3) * drag + wind * 3;
@@ -671,12 +963,13 @@ window.SE = window.SE || {};
             var w = p.weapon, id = w.id, back = Math.hypot(p.vx, p.vy) || 1, tx = p.x - p.vx / back * 6, ty = p.y - p.vy / back * 6;
             if (S.hm.sea && p.y > S.hm.sea.y && !p.wet) { p.wet = true; splash(p.x, 7); }
             if (w.type === 'rail') return;
-            var smoky = !w.old && ['missile', 'mirv', 'roller', 'hazard', 'dirt', 'hopper'].indexOf(w.type) >= 0 && !p.rolling && !p.drilling;
+            trace(p);
+            var smoky = SE.look.trails !== 'none' && !w.old && ['missile', 'mirv', 'roller', 'hazard', 'dirt', 'hopper'].indexOf(w.type) >= 0 && !p.rolling && !p.drilling;
             if (smoky) {
                 p.puff = (p.puff || 0) + dt * 60 * Math.max(0.3, much);
                 for (; p.puff > 1; p.puff--) bit({ k: 'smoke', x: tx + rand(-1, 1), y: ty + rand(-1, 1), vx: rand(-4, 4), vy: rand(-4, 4), size: rand(1.4, 2.6) * (id === 'tsar' ? 2.4 : 1), life: rand(0.7, 1.7), col: [0.50, 0.49, 0.50], dense: 0.34 });
             }
-            if (id === 'fireBomb' || id === 'greekFire' || id === 'powderKeg') for (var i = 0; i < 2; i++) if (Math.random() < dt * 50) bit({ k: 'ember', x: p.x, y: p.y - 4, vx: rand(-30, 30), vy: rand(-60, 10), size: rand(0.7, 1.3), life: rand(0.2, 0.7), col: [3.4, 1.3, 0.25] });
+            if (id === 'fireBomb' || id === 'greekFire' || id === 'powderKeg') for (var i = 0; i < 2; i++) if (Math.random() < dt * 50) bit({ k: 'ember', x: p.x, y: p.y - 4, vx: rand(-30, 30), vy: rand(-60, 10), size: rand(0.7, 1.3), life: rand(0.2, 0.7), col: hue([3.4, 1.3, 0.25], metal()) });
         });
         game.hazards.forEach(function (h) {
             if (h.kind === 'meteors') h.rocks.forEach(function (r) {
@@ -726,6 +1019,9 @@ window.SE = window.SE || {};
                 var s = p.size, k = (1 - f) * (0.6 + 0.4 * Math.sin(p.t * 40 + p.seed * 30));
                 stroke(front, p.x, p.y, p.x - p.vx * 0.022, p.y - p.vy * 0.022, s * 1.6, p.col, 1, k * 1.3 * U.uGlowK + 0.05);
             } else if (p.k === 'drop') stroke(front, p.x, p.y, p.x - p.vx * 0.02, p.y - p.vy * 0.02, p.size, p.col, 0.8 * (1 - f), p.glow || 0);
+            else if (p.k === 'ash') q(front, p.x, p.y, p.size, 0, p.size * (0.4 + 0.6 * Math.abs(Math.sin(p.t * 2 + p.seed * 9))), 5, 0, 0, p.col, 0.8 * Math.min(1, p.t * 2));
+            else if (p.k === 'bubble') q(front, p.x, p.y, p.size, 0, p.size, 9, p.seed, 0, [1, 1, 1], Math.min(1, p.t * 6) * (f > 0.96 ? 0 : 1));
+            else if (p.k === 'page') { var pc = Math.cos(p.a) * p.size, ps = Math.sin(p.a) * p.size; q(front, p.x, p.y, pc, ps, p.size * 1.3 * Math.max(0.16, Math.abs(Math.cos(p.t * 3.1 + p.seed * 6))), 10, p.seed, 0, [0.5 + 0.5 * Math.sin(p.t * 3.1), 0, 0], 1 - smooth(0.85, 1, f)); }
             else clod(front, p.x, p.y, p.size * (p.rest ? smooth(1, 0.75, f) : 1), p.col, p.a, p.seed, Math.max(0, p.hot) * Math.exp(-p.t * 0.9) * U.uGlowK, p.long);
         });
         SE.fx.parts().forEach(function (p) {
@@ -771,6 +1067,14 @@ window.SE = window.SE || {};
             if (y > at(x)) continue;
             stroke(front, x, y, x - dir * (12 + 22 * v), y - 1, 0.7, [0.95, 0.62, 0.32], 0.35);
         }
+        for (i = 0, n = w.petals || 0; i < n; i++) {
+            u = pin(i + 0.41); v = pin(i + 0.83); near = i % 5 === 0;
+            y = ((v + time * (near ? 0.055 : 0.036) * (0.6 + 0.8 * u)) % 1) * 640 - 20;
+            x = (((u * 1.7 + time * (0.012 + wind * 0.0045) * (0.6 + v) + 0.022 * Math.sin(time * (0.8 + u) + i)) % 1) + 1) % 1 * W;
+            if (y > at(x)) continue;
+            var ph = time * (1.5 + 2 * u) + i, sz = (near ? 3.1 : 1.9) * (0.8 + 0.4 * v), tn = 0.6 * Math.sin(ph * 0.7) + i;
+            q(near ? front : back, x, y, Math.cos(tn) * sz, Math.sin(tn) * sz, sz * (0.22 + 0.42 * Math.abs(Math.cos(ph))), 5, 0, 0.05, [0.98, 0.52 + 0.2 * v, 0.62 + 0.18 * v], 0.95);
+        }
         if (storm.path && storm.t < 0.5) {
             var a = (1 - storm.t / 0.5) * (0.6 + 0.4 * Math.sin(storm.t * 80));
             line(back, storm.path, 2.0, [1.6, 1.9, 3.2], a * 2.6);
@@ -794,7 +1098,7 @@ window.SE = window.SE || {};
         game.stuck.forEach(function (s) { arrow(back, s.x + Math.cos(s.a) * 3, s.y + Math.sin(s.a) * 3, s.a, s.kind === 'bolt' ? 24 : 13, s.kind === 'bolt' ? 1.8 : 1); });
         game.projectiles.forEach(function (p) {
             if (p.wait > 0) return;
-            var id = p.weapon.id, v = Math.hypot(p.vx, p.vy) || 1, cx = p.vx / v, cy = p.vy / v, a = Math.atan2(p.vy, p.vx);
+            var fin = 0, id = p.weapon.id, v = Math.hypot(p.vx, p.vy) || 1, cx = p.vx / v, cy = p.vy / v, a = Math.atan2(p.vy, p.vx);
             var y = p.y - 5 * Math.exp(-p.t * 9); // barrels are drawn a little higher than shots start
             if (p.drilling) {
                 p.trail.forEach(function (t, i) { if (t.under && i % 2) q(back, t.x, t.y, 6, 0, 6, 2, i * 0.37 % 1, 0, times(S.land.dirt, 0.16), 1); });
@@ -815,7 +1119,14 @@ window.SE = window.SE || {};
             else {
                 var big = id === 'tsar' ? 2.6 : id === 'bigNuke' ? 1.7 : p.isWarhead ? 0.75 : id === 'babyMissile' ? 0.8 : p.weapon.type === 'hazard' ? 1 : 1.15;
                 var tint = id === 'tsar' ? [0.14, 0.20, 0.10] : id === 'bigNuke' ? [0.60, 0.42, 0.04] : p.weapon.type === 'hazard' ? HAZE[p.weapon.hazard] || [0.4, 0.4, 0.45] : [0.42, 0.44, 0.47];
-                q(front, p.x, y, cx * 8 * big, cy * 8 * big, 2.7 * big, 7, 0, 0, tint, 1);
+                var make = id === 'bigNuke' ? 1 : id === 'tsar' ? 2 : id === 'mirv' && !p.isWarhead ? 3 : 0, fat = make === 1 || make === 2 ? 4.0 : make === 3 ? 3.3 : 2.7;
+                if (id === 'tsar' && p.vy > 0) { // the real one had a parachute too, to give the aeroplane time to leave
+                    var up = 30 * smooth(0, 120, p.vy), tx = p.x - cx * 20, ty = y - cy * 20, hx = tx - cx * up, hy = ty - cy * up;
+                    for (fin = -2; fin <= 2; fin++) stroke(front, tx, ty, hx - cy * fin * 7 * up / 30, hy + cx * fin * 7 * up / 30, 0.5, [0.5, 0.48, 0.42], 0.8);
+                    q(front, hx - cx * 4, hy - cy * 4, -cy * 17 * up / 30, cx * 17 * up / 30, 9 * up / 30 + 0.1, 6, 0, 0, [0.80, 0.76, 0.66], 1);
+                }
+                if (make === 1 || make === 2 || id !== 'babyMissile') for (fin = -1; fin <= 1; fin += 2) stroke(front, p.x - cx * 5.4 * big, y - cy * 5.4 * big, p.x - cx * 8.6 * big - cy * fin * fat * 1.5 * big, y - cy * 8.6 * big + cx * fin * fat * 1.5 * big, 1.3 * big, make ? [0.10, 0.10, 0.11] : [0.30, 0.05, 0.03], 1);
+                q(front, p.x, y, cx * 8 * big, cy * 8 * big, fat * big, 7, make, 0, tint, 1);
                 q(front, p.x - cx * 8 * big, y - cy * 8 * big, -cx * 8 * big, -cy * 8 * big, 2.6 * big, 4, (p.t * 3) % 1, 1.5, [1, 1, 1], 1);
                 if (p.weapon.type === 'hazard') glow(front, p.x, y, 17, tint, 1.6);
             }
@@ -932,12 +1243,12 @@ window.SE = window.SE || {};
         game.tanks.forEach(function (t) {
             var m = memory(t), y = m.y + 6, x = t.alive ? t.x : m.x, i;
             if (t.alive || !m.gone) {
-                if (!t.air) q(back, x, y - 0.5, 25 * Math.cos(m.tilt), -25 * Math.sin(m.tilt), 5, 5, 0, 0, [0, 0, 0], 0.62);
-                var s = { turret: m.turret, dir: m.dir, roll: m.roll, tilt: m.tilt - (t.tilt || 0), recoil: Math.pow(m.recoil, 2), dead: !t.alive };
+                if (!t.air) q(back, x, y - 0.5, 20.5 * big() * Math.cos(m.tilt), -20.5 * big() * Math.sin(m.tilt), 5, 5, 0, 0, [0, 0, 0], 0.62);
+                var s = { turret: m.turret, dir: m.dir, roll: m.roll, tilt: m.tilt - (t.tilt || 0), recoil: Math.pow(m.recoil, 2), dead: !t.alive, eyes: t.alive && SE.look.faces !== 'none' ? mood(t, m, game) : null, teeth: SE.look.faces === 'teeth' };
                 var parts = t.alive && t.weapon().old ? M.machine(t, s) : M.tank(t, s), hurt = 1 - t.hp / t.maxHp;
-                list.push({ parts: parts, x: x, y: y - 6 * BIG, big: BIG, wear: [t.alive ? hurt * 0.75 : 1, 0.55, t.frozen > 0 ? 1 : 0, 0] });
+                list.push({ parts: parts, x: x, y: y - 6 * big(), big: big(), wear: [t.alive ? hurt * 0.75 : 1, 0.55, t.frozen > 0 ? 1 : 0, 0] });
             }
-            if (!t.alive && m.pop) list.push({ parts: M.loose(t.country, m.pop.a), x: m.pop.x, y: m.pop.y - 2, big: BIG, wear: [0.9, 0.4, 0, 0] });
+            if (!t.alive && m.pop) list.push({ parts: M.loose(t.country, m.pop.a), x: m.pop.x, y: m.pop.y - 2, big: big(), wear: [0.9, 0.4, 0, 0] });
             if (!t.alive && m.burn > 0) for (i = 0; i < 6; i++) {
                 var k = Math.min(1, m.burn / 5) * (0.7 + 0.3 * Math.sin(time * (7 + i) + i * 2));
                 q(front, x - 14 + i * 5.6, y - 5, (wind * 0.3), -(9 + 7 * pin(i)) * k, 4.6, 4, i * 0.17 + 0.05, 1.1, [1, 1, 1], 1);
@@ -945,6 +1256,33 @@ window.SE = window.SE || {};
             if (t.frozen > 0) for (i = 0; i < 9; i++) stroke(front, x - 20 + i * 5, y - 1, x - 20 + i * 5 + (pin(i) - 0.5) * 6, y - 8 - 12 * pin(i + 0.5), 2.6, [0.75, 0.92, 1.1], 0.75);
         });
         return list;
+    }
+
+    // Where a commander looks, how wide the eyes are, and how pleased they are.
+    // look: on the picture, x right, y down; open 0..1.4; brow -1 worried .. 1 angry
+    function mood(t, m, game) {
+        var active = game.tanks[game.turnPtr], near = null, best = 1e9, i;
+        game.projectiles.forEach(function (p) { if (p.wait > 0) return; var d = Math.hypot(p.x - t.x, p.y - t.y); if (d < best) { best = d; near = p; } });
+        game.hazards.forEach(function (h) { var hx = h.x, hy = h.y === undefined ? at(clamp(h.x, 0, W - 1)) - 60 : h.y, d = Math.hypot(hx - t.x, hy - t.y); if (isFinite(d) && d < best) { best = d; near = { x: hx, y: hy, vx: 0 }; } });
+        var to = null, open = 0.92, brow = 0, small = 0, hurt = clamp(1 - t.hp / t.maxHp, 0, 1);
+        if (near) {
+            to = [near.x - t.x, near.y - t.y + 8];
+            var fear = near.shooter === t && best > 60 ? 0 : smooth(330, 90, best);
+            open = 1 + 0.36 * fear; small = fear; brow = -fear;
+        } else if (t === active && (game.phase === 'aim' || game.phase === 'aiThink')) {
+            var a = t.angle * Math.PI / 180;
+            to = [Math.cos(a), -Math.sin(a)]; open = 0.66; brow = 0.9;
+        } else if (active && active !== t) to = [active.x - t.x, active.y - t.y];
+        if (!to) to = [t.angle <= 90 ? 1 : -1, 0.1];
+        if (m.recoil > 0.3) { open = 0.12; brow = 0.6; }
+        open -= 0.34 * hurt * (1 - small);
+        if (t.frozen > 0) { open = 0.3; brow = -0.8; to = [Math.sin(time * 31), 0.4]; }
+        m.blink = (m.blink === undefined ? rand(1, 5) : m.blink) - (time - (m.sawT || time)); m.sawT = time;
+        if (m.blink < 0) { if (m.blink < -0.13) m.blink = rand(1.4, 6); else if (small < 0.5) open = 0.02; }
+        var l = Math.hypot(to[0], to[1]) || 1, e = m.eyes = m.eyes || { x: to[0] / l, y: to[1] / l, open: open, brow: brow, small: small };
+        i = 0.24;
+        e.x += (to[0] / l - e.x) * i; e.y += (to[1] / l - e.y) * i; e.open += (open - e.open) * 0.45; e.brow += (brow - e.brow) * i; e.small += (small - e.small) * i;
+        return e;
     }
 
     // ------------------------------------------------------------- light from what burns
@@ -971,6 +1309,12 @@ window.SE = window.SE || {};
             game.projectiles.slice(0, 5).forEach(function (p) { if (p.wait > 0 || p.drilling) return; if (p.weapon.type === 'fire') list.push([p.x, p.y, 30, 150, 2.2, 0.9, 0.2]); else if (!p.weapon.old && p.weapon.type !== 'duck') list.push([p.x, p.y, 26, 90, 1.1, 0.6, 0.25]); });
             game.tanks.forEach(function (t) { var m = tanks.get(t); if (m && m.dead && m.burn > 0) { var k = Math.min(1, m.burn / 5) * (0.8 + 0.2 * Math.sin(time * 13)) * U.uGlowK; list.push([m.x, m.y - 14, 26, 130, 1.9 * k, 0.75 * k, 0.16 * k]); } });
         }
+        if (S.burning) for (var b = 0; b < 6; b++) { // the burning grass, in six stretches
+            var fs = 0, fx = 0;
+            for (i = b * 160; i < b * 160 + 160; i += 4) { fs += S.flame[i]; fx += S.flame[i] * i; }
+            if (fs > 0.6) { var fk = Math.min(1, fs / 9) * (0.85 + 0.15 * Math.sin(time * 17 + b * 2)) * U.uGlowK; list.push([fx / fs, at(fx / fs) - 13, 26, 170, 2.5 * fk, 0.95 * fk, 0.2 * fk]); }
+        }
+        if (metal()) list.forEach(function (l, j) { if (j < flashes.length) return; var c = hue([l[4], l[5], l[6]], l[4] > l[6] * 3 ? metal() : 0); l[4] = c[0]; l[5] = c[1]; l[6] = c[2]; });
         S.scenery.forEach(function (p) { if (p.flames > 0 && list.length < G.LIGHTS) list.push([p.x, p.y - 20, 20, 100, 1.3, 0.5, 0.1]); });
         list.sort(function (a, b) { return b[3] * (b[4] + b[5]) - a[3] * (a[4] + a[5]); });
         var n = Math.min(G.LIGHTS, list.length), pos = new Float32Array(G.LIGHTS * 4), col = new Float32Array(G.LIGHTS * 3);
@@ -993,6 +1337,10 @@ window.SE = window.SE || {};
         Object.assign(U, { uTime: time, uFrame: frameNo % 1024, uCam: [cam.x, cam.y, cam.zoom, canvas.width / W], uWind: wind, uFlashSky: calm ? 0 : Math.max(sky, near) * 0.8, uDrift: [drift, time * 0.0035] });
         lights(game);
         blend(false);
+        fire.hue = metal();
+        farAgain(Math.min(0.05, Math.max(0, time - (S.seenAt || time)))); S.seenAt = time;
+        Object.assign(U, { uFar: RT.far, uFarWas: RT.farWas, uFarMix: S.farMix });
+        blend(false);
 
         // the sky's clouds, kept from frame to frame
         var old = RT.cloudOld;
@@ -1002,14 +1350,31 @@ window.SE = window.SE || {};
 
         // things
         var back = [], front = [], over = [], models = game ? tankModels(game, back, front) : [];
+        // wrecks of earlier rounds, as long as there is room on the sheet
+        var olds = SE.look.wrecks ? S.old.slice(0, Math.max(0, COLS * ROWS - models.length - 5)).map(function (o) {
+            var f = at(o.x);
+            o.y = o.y < f - 1 ? Math.min(f, o.y + 3) : f;
+            q(back, o.x, o.y + 1, 26, 0, 5, 5, 0, 0, [0, 0, 0], 0.55);
+            return { parts: M.wreck(o), x: o.x, y: o.y - 6 * big() + 3, big: big(), wear: [0.86, 1, S.weather.snowy || S.land.snowy ? 0.5 : 0, 0] };
+        }) : [];
+        models = olds.concat(models);
+        drawPaths(back, game);
         drawBits(back, front);
         drawWeather(back, front, cam);
+        drawCrows(front);
+        if (S.burning) for (i = 2; i < W; i += 5) if (S.flame[i] > 0.1) q(front, i + 2 * pin(i), at(i) - 0.5, wind * 0.35 + 2 * (pin(i + 0.5) - 0.5), -(5.5 + 10 * pin(i * 1.7)) * (0.35 + 0.65 * S.flame[i]), 4.4, 4, pin(i + 0.2), 1.05, [1, 1, 1], 1);
+        if (S.ring && !calm) { var rg = S.ring, rr = rg.r * (1 + 3.4 * Math.sqrt(rg.t)), ra = 0.5 * Math.pow(1 - rg.t / 1.5, 2); for (i = 0; i < 40; i++) { var ru = i / 40 * 6.283; q(back, rg.x + Math.cos(ru) * rr, rg.y + Math.sin(ru) * rr * 0.20, 15 + rr * 0.09, 0, 11 + rr * 0.03, 1, pin(i), 0, [0.85, 0.86, 0.9], ra); } }
         if (game) drawShots(game, back, front, over, models);
         var sprites = [];
         S.scenery.forEach(function (p) {
             var c = S.cells[p.c];
             sprites.push(p.x, p.y + 1.4 - (p.bob || 0), c.w * p.s, c.h * p.s, c.uv[0], c.uv[1], c.uv[2], c.uv[3], p.turn, p.flip ? 1 : 0, p.burnt, p.plant && !p.shove ? 0.6 : 0);
             if (p.flames > 0) for (var j = 0; j < 4; j++) q(front, p.x + (pin(j + p.c) - 0.5) * c.w * 0.5, p.y - c.h * p.s * (0.2 + 0.2 * j), wind * 0.4, -13 * Math.min(1, p.flames), 5, 4, j * 0.23, 1, [1, 1, 1], 1);
+        });
+        S.frogs.forEach(function (f) {
+            if (f.y < -20) return;
+            var c = S.cells[S.frogCell + (f.air ? 1 : 0)];
+            sprites.push(f.x, f.y + 1.2, c.w * f.s, c.h * f.s, c.uv[0], c.uv[1], c.uv[2], c.uv[3], f.a, f.flip ? 1 : 0, 0, 0);
         });
         drawModels(models);
         fill(BUF.scenery, sprites); fill(BUF.back, back); fill(BUF.front, front); fill(BUF.over, over);
@@ -1028,7 +1393,7 @@ window.SE = window.SE || {};
         // explosions, at half the size
         if (volumes.length) {
             var vol = [];
-            volumes.forEach(function (v) { vol.push(v.x, v.y, v.r, v.t, v.kind, v.seed, wind, U.uGlowK > 0 ? 1 : 0.6); });
+            volumes.forEach(function (v) { vol.push(v.x, v.y, v.r, v.t, v.kind, v.seed, wind, (U.uGlowK > 0 ? 1 : 0.6) + 2 * v.hue); });
             fill(BUF.volume, vol);
             into(RT.half);
             gl.clearColor(0, 0, 0, 0);
@@ -1065,7 +1430,7 @@ window.SE = window.SE || {};
         var haze = new Float32Array(16);
         heats.slice(-3).forEach(function (h, j) { haze.set([h.x, h.y, h.r, h.k * (1 - h.t / h.life) * Math.min(1, h.t * 3)], j * 4); });
         if (game && game.fires.length) { var f = game.fires[0]; haze.set([(f.lo + f.hi) / 2, at((f.lo + f.hi) / 2) - 30, (f.hi - f.lo) / 2 + 40, 1], 12); } else if (sea && sea.kind === 'lava') haze.set([480, sea.y - 10, 420, 0.7], 12);
-        full('last', null, { uSrc: now, uBloom: RT.up[0], uRays: RT.ray, uHeat: haze, uBloomK: 0.085 * U.uGlowK, uRaysK: 0.42 * SE.look.haze * U.uGlowK, uFlash: flash * 1.5, uSlow: o.slow || 0, uGrade: 1, uTint: [1, 1, 1],
+        full('last', null, { uSrc: now, uBloom: RT.up[0], uRays: RT.ray, uHeat: haze, uBloomK: 0.085 * (S.sky.bloom || 1) * U.uGlowK, uRaysK: (S.sky.rays || 0.42) * SE.look.haze * U.uGlowK, uFlash: flash * 1.5, uSlow: o.slow || 0, uGrade: 1, uTint: [1, 1, 1],
             uShockC: shock ? [shock.x, shock.y, 12 + shock.t * 420, shock.k * (1 - shock.t / 0.8)] : [0, 0, 0, 0] });
     }
 
@@ -1078,6 +1443,7 @@ window.SE = window.SE || {};
     }
 
     var api = {
+        turn: turn, save: save, load: load,
         ok: false, init: init, ground: ground, update: update, render: render, blast: blast, event: event, pace: pace, light: function () { if (S) S.fresh = 4; },
         show: function (on) { if (canvas) canvas.style.display = on && api.ok ? 'block' : 'none'; },
         ignite: function (x, y, k) { if (api.ok) fire.ignite(x, y, W, H, k); },

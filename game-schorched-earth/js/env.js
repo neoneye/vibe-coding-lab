@@ -37,17 +37,35 @@ window.SE = window.SE || {};
 
     var LOOKS = {
         paint:     { name: 'Picture', def: 'painted', pick: [['painted', 'Painted'], ['plain', 'Plain']] },
-        sky:       { name: 'Sky', def: 'random', pick: [['dusk', 'Burning dusk'], ['noon', 'Noon'], ['dawn', 'Dawn'], ['night', 'Night'], ['doom', 'Doomsday'], ['toxic', 'Toxic'], ['alien', 'Two suns'], ['random', 'Random each round']] },
-        weather:   { name: 'Weather', def: 'random', pick: [['clear', 'Clear'], ['rain', 'Rain'], ['thunder', 'Thunderstorm'], ['snow', 'Snow'], ['sand', 'Sandstorm'], ['ash', 'Ash and embers'], ['aurora', 'Aurora'], ['random', 'Random each round']] },
-        ground:    { name: 'Ground', def: 'random', pick: [['grass', 'Grassland'], ['desert', 'Desert'], ['arctic', 'Arctic'], ['ash', 'Volcanic ash'], ['alien', 'Fungus world'], ['flesh', 'It is alive'], ['cake', 'Layer cake'], ['random', 'Random each round']] },
+        sky:       { name: 'Sky', def: 'random', pick: [['dusk', 'Burning dusk'], ['noon', 'Noon'], ['dawn', 'Dawn'], ['night', 'Night'], ['doom', 'Doomsday'], ['toxic', 'Toxic'], ['alien', 'Two suns'],
+                     ['eclipse', 'Total eclipse'], ['earthrise', 'No air, Earth overhead'], ['bloodmoon', 'Blood moon'], ['random', 'Random each round']] },
+        weather:   { name: 'Weather', def: 'random', pick: [['clear', 'Clear'], ['rain', 'Rain'], ['thunder', 'Thunderstorm'], ['snow', 'Snow'], ['sand', 'Sandstorm'], ['ash', 'Ash and embers'], ['aurora', 'Aurora'],
+                     ['fog', 'Ground fog'], ['petals', 'Blossom'], ['frogs', 'Frogs'], ['random', 'Random each round']] },
+        ground:    { name: 'Ground', def: 'random', pick: [['grass', 'Grassland'], ['desert', 'Desert'], ['arctic', 'Arctic'], ['ash', 'Volcanic ash'], ['alien', 'Fungus world'], ['flesh', 'It is alive'], ['cake', 'Layer cake'],
+                     ['geode', 'Inside a geode'], ['circuit', 'Circuit board'], ['random', 'Random each round']] },
+        day:       { name: 'Time of day', def: 'still', pick: [['still', 'Stands still'], ['turns', 'Three hours a turn'], ['runs', 'A day in four minutes']] },
         clouds:    { name: 'Clouds', def: 0.55, num: [0, 1, 0.05], show: percent },
         haze:      { name: 'Haze', def: 0.4, num: [0, 1, 0.05], show: percent },
         sunSide:   { name: 'Sun, from left to right', def: 0.74, num: [0, 1, 0.02], show: percent },
         relics:    { name: 'Things buried in the ground', def: 0.6, num: [0, 1, 0.1], show: percent },
         scenery:   { name: 'Trees, ruins and sheep', def: 0.6, num: [0, 1, 0.1], show: percent },
+        crows:     { name: 'Crows', def: 0.5, num: [0, 1, 0.1], show: percent },
+        wrecks:    { name: 'Wrecks and graves stay', def: true, bool: true },
+        faces:     { name: 'Tanks with eyes', def: 'eyes', pick: [['eyes', 'Eyes'], ['teeth', 'Eyes and teeth'], ['none', 'None']] },
+        tankSize:  { name: 'Tanks drawn larger', def: 1.35, num: [1, 2, 0.05], show: times },
+        wildfire:  { name: 'Grass fires', def: 0.5, num: [0, 1, 0.05], show: percent },
+        cinders:   { name: 'Craters glow for', def: 1.5, num: [0, 6, 0.25], show: times },
+        fire:      { name: 'Colour of fire', def: 'natural', pick: [['natural', 'As fire is'], ['copper', 'Green (copper)'], ['blue', 'Blue (copper chloride)'], ['violet', 'Violet (potassium)'], ['white', 'White (magnesium)'], ['mixed', 'Each blast its own']] },
+        trails:    { name: 'Behind a shot', def: 'smoke', pick: [['smoke', 'Smoke'], ['light', 'A ribbon of light'], ['rainbow', 'A rainbow'], ['chalk', 'Its path, until the next one'], ['none', 'Nothing']] },
         debris:    { name: 'Flying dirt and smoke', def: 1, num: [0, 2, 0.1], show: times },
         glow:      { name: 'Glow', def: 1, num: [0, 2, 0.1], show: times },
         shake:     { name: 'Shaking', def: 1, num: [0, 2, 0.1], show: times },
+        film:      { name: 'Film', def: 'none', pick: [['none', 'None'], ['newsreel', 'Newsreel'], ['comic', 'Comic'], ['woodcut', 'Woodcut'], ['night', 'Night vision'], ['heat', 'Heat camera'], ['tape', 'Worn video tape']] },
+        camera:    { name: 'Camera', def: 'whole', pick: [['whole', 'Shows the whole field'], ['follow', 'Goes with the shot']] },
+        closeness: { name: 'How close it comes', def: 2, num: [1.2, 3.5, 0.1], show: times },
+        replay:    { name: 'Replay by itself', def: 'final', pick: [['off', 'Never (R does it)'], ['final', 'The last shot of a round'], ['kills', 'Every shot that kills']] },
+        replayCam: { name: 'Replay seen', def: 'shell', pick: [['shell', 'From beside the shell'], ['victim', 'From beside the target'], ['whole', 'From afar']] },
+        replaySpeed: { name: 'Speed near the hit', def: 0.5, num: [0.1, 1, 0.05], show: times },
         killcam:   { name: 'Slow motion', def: 'kills', pick: [['off', 'Never'], ['kills', 'When it kills'], ['always', 'Every hit']] },
         words:     { name: 'Last words', def: true, bool: true },
         detail:    { name: 'Sharpness', def: 'auto', pick: [['auto', 'Automatic'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']] }
@@ -93,7 +111,23 @@ window.SE = window.SE || {};
         { id: 'floor',    name: 'The floor is lava', rules: { land: 'towers', sea: 'lava', seaLevel: 25, fuel: 200 }, look: { sky: 'doom', weather: 'clear', ground: 'ash' } },
         { id: 'antiques', name: 'Antiques', rules: { arsenal: 'old', land: 'mesas', windMode: 'steady', gravity: 0.8 }, look: { sky: 'dawn', weather: 'clear', ground: 'grass' } },
         { id: 'jupiter',  name: 'Heavy weather', rules: { gravity: 2, air: 2.2, windMax: 26, windMode: 'swing' }, look: { sky: 'toxic', weather: 'thunder', ground: 'alien' } },
-        { id: 'body',     name: 'Inside the patient', rules: { land: 'canyon', sea: 'acid', seaLevel: 30, rough: 0.4, loose: 0.25 }, look: { sky: 'toxic', weather: 'clear', ground: 'flesh' } }
+        { id: 'body',     name: 'Inside the patient', rules: { land: 'canyon', sea: 'acid', seaLevel: 30, rough: 0.4, loose: 0.25 }, look: { sky: 'toxic', weather: 'clear', ground: 'flesh' } },
+        { id: 'eclipse',  name: 'Total eclipse', rules: { land: 'peaks', relief: 1.2, temper: 'mixed' }, look: { sky: 'eclipse', weather: 'fog', ground: 'grass', clouds: 0.1 } },
+        { id: 'geode',    name: 'Inside a geode', rules: { land: 'bowl', walls: 'bounce', arsenal: 'modern', gravity: 0.7 }, look: { sky: 'night', weather: 'fog', ground: 'geode', fire: 'blue', trails: 'light' } },
+        { id: 'board',    name: 'Short circuit', rules: { land: 'towers', rough: 0, arsenal: 'odd', windMax: 4 }, look: { sky: 'earthrise', weather: 'clear', ground: 'circuit', fire: 'copper', clouds: 0 } },
+        { id: 'plague',   name: 'Plague of frogs', rules: { land: 'islands', sea: 'water', seaLevel: 30, stock: 'many' }, look: { sky: 'bloodmoon', weather: 'frogs', ground: 'grass' } },
+        { id: 'newsreel', name: 'Newsreel', rules: { arsenal: 'old', windMode: 'steady' }, look: { sky: 'dawn', weather: 'ash', ground: 'grass', film: 'newsreel' } },
+        { id: 'patrol',   name: 'Night patrol', rules: { land: 'hills', arsenal: 'modern', temper: 'cautious' }, look: { sky: 'night', weather: 'clear', ground: 'desert', film: 'night' } },
+        { id: 'longday',  name: 'The longest day', rules: { land: 'mesas', hp: 200 }, look: { sky: 'dawn', weather: 'clear', ground: 'desert', day: 'runs', clouds: 0.7 } }
+    ];
+    // What a war brings back to its default when it does not name it.
+    var SCENE = ['clouds', 'haze', 'sunSide', 'day', 'fire', 'trails', 'film'];
+    // The look in four pages.
+    var LOOK_PAGES = [
+        { name: 'Place', keys: ['paint', 'sky', 'weather', 'ground', 'day', 'clouds', 'haze', 'sunSide', 'relics', 'scenery'] },
+        { name: 'Tanks', keys: ['faces', 'tankSize', 'crows', 'wrecks', 'words'] },
+        { name: 'Fire', keys: ['fire', 'trails', 'wildfire', 'cinders', 'debris', 'glow', 'shake'] },
+        { name: 'Camera', keys: ['film', 'camera', 'closeness', 'killcam', 'replay', 'replayCam', 'replaySpeed', 'detail'] }
     ];
 
     // Everything drawn by lot, but a battle that can still be played.
@@ -125,6 +159,12 @@ window.SE = window.SE || {};
         l.clouds = rng();
         l.haze = 0.15 + rng() * 0.6;
         l.sunSide = rng();
+        l.day = some(0.25, 'runs', 'still');
+        l.fire = some(0.35, val(LOOKS.fire), 'natural');
+        l.trails = some(0.4, val(LOOKS.trails), 'smoke');
+        l.film = some(0.2, val(LOOKS.film), 'none');
+        l.wildfire = Math.round(rng() * 20) / 20;
+        l.faces = some(0.3, 'teeth', 'eyes');
         return { rules: clean(RULES, r), look: l };
     }
 
@@ -204,7 +244,7 @@ window.SE = window.SE || {};
     }
 
     SE.rules = {
-        RULES: RULES, LOOKS: LOOKS, WARS: WARS, AI_STYLE: AI_STYLE,
+        RULES: RULES, LOOKS: LOOKS, WARS: WARS, SCENE: SCENE, LOOK_PAGES: LOOK_PAGES, AI_STYLE: AI_STYLE,
         defaults: defaults, clean: clean, surprise: surprise, toQuery: toQuery, fromQuery: fromQuery,
         styleOf: styleOf, ammunition: ammunition, nextWind: nextWind, gustRange: gustRange,
         set: function (rules) { SE.env = clean(RULES, rules); }

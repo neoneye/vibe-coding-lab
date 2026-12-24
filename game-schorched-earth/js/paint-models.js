@@ -115,6 +115,9 @@ window.SE = window.SE || {};
     var MAKE = {
         box: function () { return extrude(rect(-0.5, -0.5, 0.5, 0.5), 1, 0.09); },
         ball: function () { return lathe(ballProfile(14), 22, true); },
+        lid2: function () { var p = [], i; for (i = 0; i <= 8; i++) { var a = Math.PI / 2 * i / 8; p.push([Math.sin(a), Math.max(0.001, Math.cos(a))]); } p.push([0.98, 0.001]); return lathe([[0, 0.9]].concat(p), 20, true); },
+        tooth: function () { return extrude([[-0.5, 0.5], [0, -0.5], [0.5, 0.5]], 0.5, 0.06); },
+        gum: function () { return extrude([[-8, 1.6], [-7.2, -1.2], [2, -2.2], [7.4, -1], [8.6, 2.2], [2, 1.2]], 0.8, 0.2); },
         rod: function () { return lathe([[-0.5, 0.01], [-0.5, 0.92], [-0.46, 1], [0.46, 1], [0.5, 0.92], [0.5, 0.01]], 14, false); },
         track: function () { return extrude(trackShape(), 7, 0.7); },
         roadwheel: function () { return lathe([[-0.8, 0.01], [-0.8, 2.6], [0.5, 2.6], [0.8, 2.2], [0.8, 1.5], [0.3, 1.3], [0.9, 0.8], [0.9, 0.01]], 16, false); },
@@ -182,6 +185,12 @@ window.SE = window.SE || {};
         hull.add('box', chain(move(17.6, 2.6, 6), size(1.4, 1.8, 2.4)), [1, 0.85, 0.5], [0, 0, 0.3, 1.3]);
         hull.add('rod', chain(move(-15, 6, -5), size(7, 1.6, 1.6)), C.iron, [0, 0.6, 0.5, 0]); // exhaust
         if (s.dead) return hull.parts;
+        if (s.teeth) { // along the skirt, on the side one sees
+            var tz = 13.0;
+            hull.add('gum', move(9.6, 1.4, tz), [0.16, 0.008, 0.010], [0, 0, 0.35, 0]);
+            for (i = 0; i < 7; i++) hull.add('tooth', chain(move(3.4 + i * 2.2, 2.2 + 0.12 * Math.abs(i - 3) * (i > 3 ? 1.6 : 0.4), tz + 0.5), size(2.1, 2.5, 1)), [0.86, 0.84, 0.74], [0, 0, 0.3, 0]);
+            for (i = 0; i < 6; i++) hull.add('tooth', chain(move(4.6 + i * 2.1, -0.2 + 0.10 * i * (i > 3 ? 1 : 0), tz + 0.4), turnZ(Math.PI), size(1.7, 1.8, 1)), [0.80, 0.78, 0.68], [0, 0, 0.3, 0]);
+        }
         var turn = new Kit(mul(view, turnY(-Math.PI * s.turret)));
         turret(turn, bands, t, s);
         return hull.parts.concat(turn.parts);
@@ -193,6 +202,32 @@ window.SE = window.SE || {};
         k.add('rod', chain(move(-3, 11.2, 2.5), turnZ(Math.PI / 2), size(1.4, 2.9, 2.9)), C.gun, [0, 0.4, 0.5, 0]);
         k.add('rod', chain(move(-7.5, 17, -4), turnZ(Math.PI / 2 + 0.08), size(13, 0.24, 0.24)), C.dark, [0, 0.5, 0.5, 0]);
         k.add('barrel', chain(move(0, 7, 0), turnZ(up), move(3 - (s ? s.recoil : 0) * 5, 0, 0)), C.gun, [0, 0.65, 0.42, 0]);
+        if (s && s.eyes) eyes(k, bands, s);
+    }
+    // Two eyes on the side one sees. e: {x, y} where they look on the picture, open, brow, small
+    function eyes(k, bands, s) {
+        var e = s.eyes, far = s.turret > 0.5 ? -1 : 1, paint = bands.list[0], r = 4.3, tremble = e.small > 0.6 ? Math.sin(e.x * 90) * 0.1 : 0;
+        [-2.8, 5.7].forEach(function (x, i) {
+            var base = chain(move(x, 12.6 + tremble, far * 5.6), turnY(far < 0 ? Math.PI : 0)), rr = r * (i ? 1 : 0.94);
+            k.add('ball', chain(base, size(rr, rr, rr)), [0.90, 0.89, 0.84], [0, 0, 0.14, 0.04]);
+            // the look is on the picture; from here the picture is upright, whichever way the turret points
+            var lx = e.x * 0.60, ly = -e.y * 0.52 - 0.05, lz = Math.sqrt(Math.max(0.1, 1 - lx * lx - ly * ly)), p = 0.66 - 0.24 * e.small;
+            k.add('ball', chain(base, move(lx * rr * 0.72, ly * rr * 0.72, lz * rr * 0.72), size(rr * p, rr * p, rr * 0.42)), C.black, [0, 0, 0.08, 0]);
+            k.add('ball', chain(base, move(lx * rr * 0.8 + rr * 0.22, ly * rr * 0.8 + rr * 0.26, rr * 1.06), size(rr * 0.13, rr * 0.13, rr * 0.08)), C.white, [0, 0, 0.1, 0.4]);
+            var shut = 1.5 - 2.15 * Math.max(0, Math.min(1.3, e.open)), tilt = e.brow * 0.34 * (i ? 1 : -1);
+            // brows meet in the middle when it is cross
+            k.add('lid2', chain(base, turnZ(tilt), turnX(shut), turnZ(Math.PI / 2), size(rr * 1.13, rr * 1.13, rr * 1.13)), paint, [0, 0.1, 0.4, 0]);
+            k.add('lid2', chain(base, turnX(-Math.PI + 0.10 + 0.45 * Math.min(1, e.open)), turnZ(Math.PI / 2), size(rr * 1.1, rr * 1.1, rr * 1.1)), times(paint, 0.55), [0, 0.1, 0.5, 0]);
+        });
+    }
+    function times(c, k) { return [c[0] * k, c[1] * k, c[2] * k]; }
+
+    // What a tank of an earlier round has become: the hull, and its turret beside it. o: {country, dir, a}
+    function wreck(o) {
+        var s = { dir: o.dir, roll: 0, tilt: 0.10 * (o.a - 0.5) * 2, recoil: 0, dead: true, turret: 0 };
+        var k = new Kit(chain(move(o.dir * 13, 4 + 3 * o.a, 7), turnZ(o.dir * (2.5 + 0.7 * o.a)), turnX(PITCH), turnY(-0.5), move(0, -7, 0)));
+        turret(k, bandsOf(o.country), null, null);
+        return tank({ country: o.country }, s).concat(k.parts);
     }
     // the turret of a wreck, on its own way
     function loose(country, a) {
@@ -330,7 +365,7 @@ window.SE = window.SE || {};
     };
 
     SE.paintModels = {
-        MAKE: MAKE, tank: tank, machine: machine, loose: loose, things: THINGS, linear: linear,
+        MAKE: MAKE, tank: tank, machine: machine, loose: loose, wreck: wreck, things: THINGS, linear: linear,
         math: { mul: mul, move: move, size: size, turnX: turnX, turnY: turnY, turnZ: turnZ, chain: chain }
     };
 })(window.SE);

@@ -256,6 +256,27 @@ window.SE = window.SE || {};
         lolly: [24, 42, function (k) { k.tube(0, 1, 0, -24, 1.8, 1.8, '#f2ece2'); k.ball(0, -30, 9.6, 9.6, '#e8486a', 0.9); for (var i = 0; i < 60; i++) { var a = i * 0.3, r = i * 0.15; k.ball(Math.cos(a) * r, -30 + Math.sin(a) * r, 0.5 + r * 0.09, 0.5 + r * 0.09, '#fbe9ee', 1); } }],
         cane: [20, 36, function (k) { var px = 3, py = 1; for (var i = 1; i <= 26; i++) { var u = i / 26, x = 3, y = 1 - 26 * Math.min(1, u / 0.6); if (u > 0.6) { var a = (u - 0.6) / 0.4 * Math.PI * 1.1; x = 3 - 6 + 6 * Math.cos(a); y = -25 - 6 * Math.sin(a); } k.tube(px, py, x, y, 4, 4, (i >> 1) % 2 ? '#d32a34' : '#f6f0ea', 0.9); px = x; py = y; } }],
         ginger: [44, 40, function (k) { k.box(-15, -20, 30, 21, '#9a5a28', 0.7).poly([[-20, -19], [0, -38], [20, -19]], '#7a4219', 0.85).box(-4, -12, 8, 13, '#5a2d10', 0.4).box(-12.6, -15, 6, 6, '#ffcf6a', 0.4, 0.7).box(6.6, -15, 6, 6, '#ffcf6a', 0.4, 0.7); for (var i = 0; i <= 14; i++) { var u = i / 14; k.ball(-20 + 40 * u, -19 - 19 * (1 - Math.abs(2 * u - 1)) + 0.6, 1.9, 1.7, '#fbf4ee', 1); } [[-8, -27, '#e0444e'], [0, -31, '#4aa84e'], [8, -27, '#e8b838']].forEach(function (c) { k.ball(c[0], c[1], 1.9, 1.9, c[2], 1); }); }],
+        amethyst: [40, 34, function (k, rng) {
+            for (var i = 0; i < 11; i++) {
+                var u = i / 10 - 0.5, h = 12 + 19 * (1 - Math.abs(u) * 1.7) * (0.65 + 0.5 * rng()), w = 2.6 + 2.4 * rng(), c = ['#4a1f86', '#6a34b0', '#8a55cf', '#5b2a9c'][i % 4];
+                k.at(u * 25, 1.5, u * 1.25 + (rng() - 0.5) * 0.2, 1, function (q) {
+                    q.poly([[-w, 0], [-w, -h + w * 1.5], [-w * 0.2, -h], [-w * 0.1, 0]], shade(c, 0.7), 0.35, 0.05).poly([[-w * 0.1, 0], [-w * 0.2, -h], [w, -h + w * 1.8], [w, 0]], shade(c, 1.45), 0.95, 0.16).poly([[-w * 0.2, -h], [w, -h + w * 1.8], [w * 0.2, -h + w * 2.3]], '#d9bcff', 1, 0.25); });
+            }
+        }],
+        capacitor: [18, 34, function (k) { k.tube(0, 1, 0, -25, 13, 13, '#1b2a55', 0.95).box(-6.5, -25, 3, 26, '#aeb6c4', 0.85).ball(0, -25, 6.5, 2.2, '#c9ced6', 1).box(-3.6, -25.4, 7.2, 0.7, '#5a5f68', 0.5).box(-0.35, -27.2, 0.7, 4, '#5a5f68', 0.5).words('470', 1.6, -12, 4.4, '#d6dcea'); }],
+        led: [12, 26, function (k) { k.tube(-2, 1, -2, -10, 0.9, 0.9, '#b9bec6').tube(2, 1, 2, -10, 0.9, 0.9, '#b9bec6').box(-4.6, -11.4, 9.2, 2, '#c0281c', 0.9, 0.3).path(function (g) { g.moveTo(-3.8, -11); g.lineTo(-3.8, -17); g.arc(0, -17, 3.8, Math.PI, 0); g.lineTo(3.8, -11); }, '#e23a28', 0.95, 0.9); }],
+        coil: [28, 22, function (k) { k.ball(0, -8, 11, 9, '#2a2c30', 0.7); for (var i = -5; i <= 5; i++) k.tube(i * 1.9, 0, i * 1.5, -16.5 + Math.abs(i) * 0.7, 1.7, 1.7, i % 2 ? '#c8752e' : '#e0924a', 0.95); }],
+        heatsink: [40, 26, function (k) { k.box(-17, -5, 34, 6, '#9ba1aa', 0.7); for (var i = 0; i < 9; i++) k.box(-17 + i * 4, -23, 2, 19, i % 2 ? '#b8bec7' : '#8b919a', 0.95); }],
+        chip: [46, 18, function (k) { for (var i = 0; i < 9; i++) k.poly([[-19 + i * 4.6, -4], [-17 + i * 4.6, -4], [-17.4 + i * 4.6, 2], [-18.6 + i * 4.6, 2]], '#c3c8d0', 0.9); k.box(-21, -13, 42, 9.6, '#15161a', 0.85).box(-21, -13, 42, 1, '#33353c', 1).words('DO NOT BEND', 0, -6.6, 4.8, '#8d929c'); }],
+        aerial: [22, 50, function (k) { k.tube(0, 1, 0, -44, 1.6, 0.8, '#aab0b8'); for (var i = 0; i < 5; i++) k.tube(-8 + i, -20 - i * 5, 8 - i, -20 - i * 5, 0.9, 0.9, '#aab0b8'); k.ball(0, -45, 1.5, 1.5, '#ff4a30', 1, 1); }],
+        frog: [15, 11, function (k) {
+            k.ball(-3.4, -2.2, 4, 2.6, '#3f7a2c', 0.75).ball(0, -4, 5.6, 3.7, '#5a9c38', 0.9).ball(3.2, -5.2, 3.5, 2.8, '#6bb043', 1).ball(2.6, -2.4, 3.4, 1.8, '#d8d79a', 0.95).tube(3.2, -2, 4.4, 0.4, 1.3, 1, '#4a8a30').tube(-4.6, -1, -1.4, 0.6, 1.6, 1.1, '#4a8a30');
+            k.ball(4.0, -7.6, 1.6, 1.6, '#e9c93a', 1).ball(4.4, -7.6, 0.75, 1, '#0c0a08', 0.9); k.box(4.4, -4.6, 2.2, 0.35, '#24401a', 0.5); [[-2, -6], [-0.4, -5], [-4, -4.4]].forEach(function (p) { k.ball(p[0], p[1], 0.8, 0.6, '#356a22', 0.85); });
+        }],
+        leap: [24, 13, function (k) {
+            k.tube(-4, -5, -9.6, -3.2, 2.4, 1.5, '#4a8a30').tube(-9.6, -3.2, -11, -1, 1.2, 1, '#4a8a30').tube(3.4, -5, 8, -2.6, 1.5, 0.9, '#4a8a30').ball(0, -6, 5.8, 2.9, '#5a9c38', 0.9).ball(4.4, -7, 3.2, 2.5, '#6bb043', 1).ball(3.4, -4.7, 3.4, 1.3, '#d8d79a', 0.95);
+            k.ball(5.4, -9.2, 1.5, 1.5, '#e9c93a', 1).ball(5.8, -9.2, 0.7, 0.9, '#0c0a08', 0.9);
+        }],
         cherry: [20, 22, function (k) { k.ball(-1, -6, 7.4, 7, '#b3101f', 1).ball(-3.6, -9, 1.8, 1.4, '#ff9aa4', 1).tube(0, -12, 5, -20, 0.9, 0.7, '#4f7a2c'); }],
         sheep: [22, 18, function (k, rng) { [-5, -2, 3, 6].forEach(function (x) { k.tube(x, 1, x * 0.95, -5, 1.4, 1.5, '#221c1a'); }); for (var i = 0; i < 22; i++) { var a = i * 2.4, r = Math.sqrt(i / 22); k.ball(Math.cos(a) * r * 6.6, -8.4 + Math.sin(a) * r * 3.6, 2.7, 2.5, i % 3 ? '#e6e0d2' : '#d2cabb', 0.75 + 0.25 * rng()); } k.ball(8.6, -10.4, 2.7, 2.2, '#221c1a', 0.9).tube(6.8, -12, 5.4, -11, 1.1, 0.7, '#221c1a').ball(9.4, -11, 0.5, 0.5, '#f4f0e6', 1); }]
     };
@@ -266,19 +287,31 @@ window.SE = window.SE || {};
         ash: ['burnt', 'burnt', 'ruin', 'chimney', 'graves', 'lamp', 'dead', 'board', 'sign', 'tower', 'pole', 'burnt'],
         alien: ['shroom', 'crystal', 'tendril', 'shroom', 'tendril', 'crystal', 'sign', 'shroom', 'board', 'tendril', 'crystal', 'shroom'],
         flesh: ['eye', 'teeth', 'eye', 'sign', 'eye', 'teeth', 'board', 'eye', 'tendril', 'teeth', 'eye', 'eye'],
-        cake: ['candle', 'lolly', 'cane', 'cherry', 'ginger', 'candle', 'cherry', 'cane', 'candle', 'lolly', 'board', 'cherry']
+        cake: ['candle', 'lolly', 'cane', 'cherry', 'ginger', 'candle', 'cherry', 'cane', 'candle', 'lolly', 'board', 'cherry'],
+        geode: ['amethyst', 'amethyst', 'crystal', 'amethyst', 'sign', 'amethyst', 'lamp', 'crystal', 'amethyst', 'board', 'graves', 'amethyst'],
+        circuit: ['capacitor', 'chip', 'led', 'coil', 'heatsink', 'capacitor', 'aerial', 'chip', 'led', 'sign', 'capacitor', 'heatsink']
     };
 
-    // The sheet of everything that can stand on this ground: {ink, cells: [{w, h, uv}]}, the sheep last.
-    function standing(ground, rng, scale) {
-        var names = STANDS[ground].concat(['sheep']), cell = 58, cols = 5, rows = Math.ceil(names.length / cols);
+    // A stone for a tank of an earlier round, with its name on it.
+    function stone(f) {
+        return [26, 28, function (k) {
+            k.path(function (c) { c.moveTo(-10.5, 2); c.lineTo(-10.5, -15); c.arc(0, -15, 10.5, Math.PI, 0); c.lineTo(10.5, 2); }, '#6f6e6a', 0.6).path(function (c) { c.moveTo(-9.4, 2); c.lineTo(-9.4, -14.6); c.arc(0, -14.6, 9.4, Math.PI, 0); c.lineTo(9.4, 2); }, '#a09e97', 0.85);
+            var n = f.name.toUpperCase();
+            k.words(n, 0, -12.4, Math.min(5.6, 26 / Math.max(3, n.length)), '#201c18').words('ROUND ' + f.round, 0, -7.4, 3, '#3a342c').words('GOT THE POINT', 0, -3.6, 1.95, '#3a342c');
+        }];
+    }
+    // The sheet of everything that can stand on this ground: {ink, cells: [{w, h, uv}], sheep, frog, graves},
+    // the last three being where the sheep, the frogs and the stones for `fallen` begin.
+    function standing(ground, rng, scale, fallen) {
+        fallen = fallen || [];
+        var plain = STANDS[ground].length, names = STANDS[ground].concat(['sheep', 'frog', 'leap'], fallen.map(function (f) { return stone(f); })), cell = 58, cols = 5, rows = Math.ceil(names.length / cols);
         var k = new Ink(cell * cols, cell * rows, scale), W = cell * cols, H = cell * rows;
         var cells = names.map(function (n, i) {
-            var p = P[n], x = (i % cols) * cell, y = Math.floor(i / cols) * cell;
+            var p = Array.isArray(n) ? n : P[n], x = (i % cols) * cell, y = Math.floor(i / cols) * cell;
             k.at(x + cell / 2, y + cell - 3, 0, 1, function (q) { p[2](q, rng); });
-            return { name: n, w: p[0], h: p[1] + 2, uv: [(x + cell / 2 - p[0] / 2) / W, (y + cell - 1 - p[1] - 2) / H, (x + cell / 2 + p[0] / 2) / W, (y + cell - 1) / H] };
+            return { name: Array.isArray(n) ? 'graves' : n, w: p[0], h: p[1] + 2, uv: [(x + cell / 2 - p[0] / 2) / W, (y + cell - 1 - p[1] - 2) / H, (x + cell / 2 + p[0] / 2) / W, (y + cell - 1) / H] };
         });
-        return { ink: k, cells: cells };
+        return { ink: k, cells: cells, sheep: plain, frog: plain + 1, graves: plain + 3 };
     }
 
     // The town on the horizon: red how light a wall is, green what still burns or shines in it.
@@ -305,5 +338,5 @@ window.SE = window.SE || {};
         return c;
     }
 
-    SE.paintProps = { buried: buried, standing: standing, town: town };
+    SE.paintProps = { buried: buried, standing: standing, town: town, STANDS: STANDS };
 })(window.SE);

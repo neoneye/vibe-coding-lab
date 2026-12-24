@@ -1,7 +1,8 @@
 # Scorched Earth
 
 A standalone turn-based artillery game in the spirit of the 1991 classic, fought
-over a painted apocalypse: 32 weapons, one of them a piano.
+over a painted apocalypse: 32 weapons, one of them a piano, and tanks that can see
+what is coming.
 Pure HTML + JS + CSS — no backend, no build step, no dependencies; the only
 asset is the soundtrack.
 
@@ -16,6 +17,8 @@ Open `index.html` in any modern browser. That's it.
   *2P Hotseat*, *AI Battle* (watch the CPUs fight).
 - Pick a **country** per tank (Iran, Ukraine, Russia, USA, …) — the flag is
   painted on the hull. Cosmetic only; everyone fights fair.
+- **Start** leads to the setup; **Fight at once** starts with the tanks and rules of last
+  time. The battle behind the title is a real one between four AIs, under the chosen rules.
 - Matches run 1 to 15 rounds; last tank alive wins the round.
 - Give each player a **name** (up to 12 letters); an empty box plays under the
   country's name. The setup (names, players, countries, difficulty, rounds)
@@ -26,24 +29,46 @@ Open `index.html` in any modern browser. That's it.
 The setup has four pages. Everything on them is part of the address that
 *Copy link* makes, and *Surprise me* throws the dice for the lot.
 
-- **Battlefield**: ten ready-made wars (Moon base, Pinball, Low tide, Doomsday,
-  Sandpit, The floor is lava, Antiques, Heavy weather, Inside the patient), or your
-  own: nine kinds of land, its height and roughness, ground that slides when it is
+- **Battlefield**: seventeen ready-made wars (among them Moon base, Pinball, The floor is
+  lava, Antiques, Total eclipse, Inside a geode, Short circuit, Plague of frogs, Newsreel
+  and The longest day), or your own: nine kinds of land, its height and roughness, ground that slides when it is
   too steep, a level of water, acid or lava, and a seed that brings the same land back.
 - **Rules**: gravity, air, the strongest wind and how it changes, edges of the map
   that are open, bounce or wrap round, the size of explosions, hit points, fuel,
   which weapons there are and how many, the temper of the AI, and the speed of shots.
-- **Look** (also **L** during a game): sky, weather, ground, clouds, haze, where the
-  sun stands, what lies buried, what stands on top, flying dirt, glow, shaking, slow
-  motion for hits that kill, last words, and sharpness.
+- **Look** (also **L** during a game), in four pages:
+  - *Place*: ten skies (a total eclipse, the Earth seen from the Moon, a blood moon), ten
+    kinds of weather (fog, petals, frogs), nine grounds (a geode, a circuit board), a day
+    that stands still, moves on three hours a turn or runs, clouds, haze, where the sun
+    stands, what lies buried and what stands on top.
+  - *Tanks*: eyes, shark's teeth or neither, how large they are drawn, crows, wrecks and
+    gravestones of the rounds before, last words.
+  - *Fire*: its colour (by the metal in it), what a shot trails, grass fires, how long
+    craters glow, flying dirt, glow, shaking.
+  - *Camera*: six kinds of film (newsreel, comic, woodcut, night vision, heat camera, worn
+    tape), a camera that stays or follows the shot, how close it comes, slow motion,
+    when a replay comes by itself, from where and how fast it is seen, sharpness.
+
+  *Surprise* there changes only the look, and *Save picture* saves the battlefield without
+  the bars.
+
+None of the look changes a shot. Tanks are hit where they always were, however large they
+are drawn; burning grass, frogs and crows touch nobody.
 
 Water drowns a tank it covers a little each turn, acid burns, lava burns more. The AI
 plays by the same rules and tries its shots under them first.
 
+**R** (or REPLAY) shows the last shot again, with the same luck from the same start; any key
+goes on with the game. The last shot of a round is shown by itself unless the look says no.
+Shells repeat exactly. A few long-lasting weapons, the black hole above all, depend a little
+on the length of a frame, so they may end a few points off; the game keeps the first result.
+
 What is simplified: shells are points in a uniform field, and the air only drags them
 along with the wind. They fly through liquid as if it were air. Loose ground slides
 column by column until no slope is steeper than it can hold, and only after a shot;
-the AI does not foresee the slide.
+the AI does not foresee the slide. The colours of fire are typical flame colours of copper,
+copper chloride, potassium and magnesium, made by swapping channels, not from spectra. The
+heat camera reads brightness, not temperature.
 
 ## Controls
 
@@ -57,6 +82,7 @@ the AI does not foresee the slide.
 | A / D | Move instead of firing: pick a spot to the left / right |
 | V | Start or cancel a move |
 | L | The look of the picture |
+| R | The last shot again |
 | P | Painted or plain picture |
 | M | Toggle sound and music |
 | F | Fullscreen |
@@ -176,13 +202,17 @@ music. The sound effects are synthesised.
 link and back; `js/oddities.js` has the unreasonable weapons, `js/words.js` the last words.
 
 The painted picture is `js/paint.js`, with its shaders in `js/paint-glsl.js`, palettes in
-`js/paint-themes.js`, drawn things in `js/paint-props.js` and tanks in
-`js/paint-models.js`. It is WebGL2 on a canvas of its own below the game's, which then
+`js/paint-themes.js`, drawn things in `js/paint-props.js` and tanks and
+their faces in `js/paint-models.js`. It is WebGL2 on a canvas of its own below the game's, which then
 only carries names, numbers and the aim. It reads the game and never changes it. Without
 WebGL2 with float targets the plain picture is used. The sharpness adapts to the time a frame takes.
 
 `SE.game` in the console: `state()`, `step(s)`, `draw()`, `setRules({...})`,
-`setLook({...})`, `explode(x, y, id)`.
+`setLook({...})`, `explode(x, y, id)`, `replay()`, `picture()`.
+
+A replay is a copy of the round from before the shot, run through the same code with the
+same random numbers while the real round waits (`record`, `startReplay` and `endReplay` in
+`js/game.js`).
 
 The fire is drawn by `js/firegl.js`, a port of the GPU combustion simulation in
 [t2-fire](../t2-fire/) with the terrain solid to the gas. Without WebGL2 the game

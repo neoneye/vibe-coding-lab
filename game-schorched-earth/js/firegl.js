@@ -60,9 +60,20 @@ uniform sampler2D uGround;
 vec2 groundAt(float x) { return texture(uGround, vec2(x, 0.5)).rg; }
 bool solid(vec2 uv) { return uv.y < groundAt(uv.x).r; }
 `;
-    var FIRE = `
+    // The colours of fire, by the metal in it: 0 as it is, 1 copper, 2 copper chloride, 3 potassium, 4 magnesium.
+    var HUE = `
+vec3 fireHue(vec3 c, float k) {
+  if (k < 0.5) return c;
+  if (k < 1.5) return vec3(c.b * 1.3 + c.g * 0.16, c.r, c.g * 0.42 + c.b * 0.3);
+  if (k < 2.5) return vec3(c.g * 0.20 + c.b * 0.5, c.g * 0.85 + c.r * 0.06, c.r * 1.25);
+  if (k < 3.5) return vec3(c.r * 0.72, c.g * 0.22 + c.b * 0.5, c.r * 1.05);
+  return vec3(c.r * 0.86, c.r * 0.92, c.r) * 0.95;
+}
+`;
+    SE.fireHueGlsl = HUE;
+    var FIRE = HUE + `
 uniform sampler2D uLut;
-uniform float uTempScale, uExposure, uCore;
+uniform float uTempScale, uExposure, uCore, uHue;
 vec4 lut(float T) { return texture(uLut, vec2(clamp(T * 0.5, 0.0, 1.0) * (255.0 / 256.0) + 0.5 / 256.0, 0.5)); }
 vec3 fireEmit(float Tr, out float alpha) {
   float T = Tr * uTempScale;
@@ -70,7 +81,7 @@ vec3 fireEmit(float Tr, out float alpha) {
   alpha = l.a;
   vec3 e = l.rgb * uExposure;
   e += vec3(1.0, 0.86, 0.62) * pow(max(T - 1.0, 0.0), 2.0) * uCore * uExposure * 1.5;
-  return e;
+  return fireHue(e, uHue);
 }
 `;
 
@@ -595,7 +606,7 @@ vec3 fireEmit(float Tr, out float alpha) {
     }
 
     function glowPasses() {
-        var look = { uLut: T.lut, uTempScale: P.tempScale, uExposure: P.exposure, uCore: P.core };
+        var look = { uLut: T.lut, uTempScale: P.tempScale, uExposure: P.exposure, uCore: P.core, uHue: api.hue };
         draw(T.down[0], 'bloomPre', Object.assign({ uDye: T.dye.read }, look));
         var n = T.down.length, i;
         for (i = 1; i < n; i++) {
@@ -630,7 +641,8 @@ vec3 fireEmit(float Tr, out float alpha) {
         draw(null, 'composite', Object.assign(composed(T.pic), look));
     }
 
-    var api = { ok: false, P: P, init: init, initInside: initInside, reset: reset, ignite: ignite, update: update, render: render, renderInside: renderInside, active: active };
+    var api = { ok: false, hue: 0, // which metal colours it, see HUE in paint-glsl.js
+        P: P, init: init, initInside: initInside, reset: reset, ignite: ignite, update: update, render: render, renderInside: renderInside, active: active };
     return api;
     }
 

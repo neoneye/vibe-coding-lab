@@ -690,5 +690,29 @@ check('swap: the shooter and the nearest tank change places', sa.x === 500 && sb
     check('the AI still hits under other rules', plan3 && Math.abs(plan3.hitX - 700) < 25);
 }
 
+// --- the look ---
+require('./js/paint-themes.js');
+require('./js/paint-props.js');
+{
+    const T = SE.paintThemes, L = SE.rules.LOOKS, names = k => L[k].pick.map(p => p[0]).filter(n => n !== 'random');
+    check('every sky, weather and ground of the list can be painted', names('sky').every(n => T.SKIES[n] && T.START[n] !== undefined) &&
+        names('weather').every(n => T.WEATHERS[n]) && names('ground').every(n => T.GROUNDS[n] && T.BURNS[n] !== undefined && SE.paintProps.STANDS[n].length > 5));
+    check('drawn and opening places exist', T.TRIOS.concat(T.MORE, T.FIRST).every(t => T.SKIES[t[0]] && T.WEATHERS[t[1]] && T.GROUNDS[t[2]]));
+    const paged = SE.rules.LOOK_PAGES.flatMap(p => p.keys);
+    check('every look control is on exactly one page', paged.length === new Set(paged).size && paged.length === Object.keys(L).length && paged.every(k => L[k]));
+    check('the ready-made wars name only what exists', SE.rules.WARS.every(w =>
+        Object.keys(w.look).every(k => SE.rules.clean(L, w.look)[k] === w.look[k]) && Object.keys(w.rules).every(k => SE.rules.clean(SE.rules.RULES, w.rules)[k] === w.rules[k])));
+    const all = Object.assign({}, SE.rules.defaults(L), { sky: 'eclipse', film: 'comic', faces: 'teeth', tankSize: 1.9, replaySpeed: 0.2, wrecks: false });
+    const back = SE.rules.fromQuery('#' + SE.rules.toQuery(SE.rules.defaults(SE.rules.RULES), all));
+    check('the look travels in a link', ['sky', 'film', 'faces', 'tankSize', 'replaySpeed', 'wrecks'].every(k => SE.rules.clean(L, back.look)[k] === all[k]));
+    let smooth = true, last = T.skyAt(0);
+    for (let h = 0.002; h <= 2; h += 0.002) {
+        const s = T.skyAt(h);
+        ['zen', 'hor', 'amb', 'haze'].forEach(k => s[k].forEach((v, i) => { if (!(v >= 0) || Math.abs(v - last[k][i]) > 0.06) smooth = false; }));
+        last = s;
+    }
+    check('a day passes without a jump in its colours', smooth && T.skyAt(0.25).amb[1] > T.skyAt(0.75).amb[1]);
+}
+
 console.log(failures === 0 ? '\nAll checks passed.' : '\n' + failures + ' check(s) FAILED');
 process.exit(failures === 0 ? 0 : 1);
