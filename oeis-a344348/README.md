@@ -107,3 +107,7 @@ figures, and a clear list of which A338227 results do and do not carry over.
 The page opens with four spirals of floor({α·n}·n) for α = e, √2, the golden ratio and π, with selectors for the number of points, the radius (n or √n) and the colouring.
 
 Every plot has a hover tooltip: a ring on the nearest point, cell or bar and a box with the term and what it is made of.
+
+The picture at the top shows the terms as a galaxy: one star for every n, at angle a(n)/n of a turn, up to a million of them. The haze follows the arms and the dust lies in the gaps between them, both computed from the convergents. With radius ln n the 7, 71 and 1001 arms are in sight together; with radius n or √n it is the spiral of the charts. Drag to look round, click a star for its number, `F` fills the window, `S` opens the settings, `V` switches to the plain page of charts. The picture needs WebGL 2, and without it the page opens as the plain page (`?nogl` and `?look=plain` show that).
+
+`node test.mjs` also checks that the text, style and arithmetic of the sections are unchanged, and that the stars, arms, haze, dust lanes and colours agree with the page's own functions.

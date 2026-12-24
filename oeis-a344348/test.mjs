@@ -4,7 +4,7 @@
 // The page runs here with a stub DOM; its generated text is parsed and compared with
 // independent results: e from its own 100-digit series, a continued fraction expansion
 // of that rational, brute-force nearest neighbours, a sieve and BigInt arithmetic.
-import fs from 'fs';import vm from 'vm';import path from 'path';import {fileURLToPath} from 'url';
+import fs from 'fs';import {createHash} from 'crypto';import vm from 'vm';import path from 'path';import {fileURLToPath} from 'url';
 const DIR=path.dirname(fileURLToPath(import.meta.url));
 const html=fs.readFileSync(path.join(DIR,'index.html'),'utf8');
 const LIMIT=+(process.argv.find(a=>a.startsWith('--limit='))||'--limit=1000000').slice(8);
@@ -17,7 +17,7 @@ const quoted=s=>check(plain.includes(s),`page text should contain "${s}"`);
 const big=x=>x.toLocaleString('en-US');
 
 // ---- run the page with a stub DOM ----
-const scripts=[...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
+const scripts=[...html.matchAll(/<script(?! id="sq-)[^>]*>([\s\S]*?)<\/script>/g)].map(m=>m[1]);   // the picture's blocks are tested at the end
 const g2d=new Proxy({},{get:(t,k)=>['font','fillStyle','strokeStyle','lineWidth','textAlign'].includes(k)?'':()=>{}});
 const els={};
 const el=id=>els[id]||(els[id]={id,value:{limit:String(LIMIT),spN:'10000',spC:'7'}[id]||'',options:[{value:String(LIMIT)}],textContent:'',innerHTML:'',
@@ -25,7 +25,7 @@ const el=id=>els[id]||(els[id]={id,value:{limit:String(LIMIT),spN:'10000',spC:'7
 const ctx={performance,console,Math,URLSearchParams,setTimeout,clearTimeout,document:{getElementById:el,createElement:()=>({}),body:{append(){}},querySelectorAll:()=>[]},window:{devicePixelRatio:1,addEventListener(){}},location:{search:`?sync&limit=${LIMIT}`}};
 vm.createContext(ctx);
 const t0=Date.now();
-vm.runInContext(scripts.join('\n')+';globalThis.P={HOVER,T,CONV,CF,E,DIG,rotationNN,reigns,convergents,OEIS,E_ERR,floatErrorExpected,convergentsBig,extremes,fatouNeighbours,cfE};',ctx);
+vm.runInContext(scripts.join('\n')+';globalThis.P={HOVER,T,CONV,CF,E,DIG,rotationNN,reigns,convergents,OEIS,spiralXY,VIEW_ALPHA,hue,viewPrime:()=>viewPrime,E_ERR,floatErrorExpected,convergentsBig,extremes,fatouNeighbours,cfE};',ctx);
 const P=ctx.P,T=P.T,N=T.N;
 const txt=id=>(els[id].innerHTML||els[id].textContent).replace(/<[^>]+>/g,' ').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/\s+/g,' ').trim();
 const rows=id=>els[id].innerHTML.split('</tr>').filter(r=>r.includes('<td')).map(r=>[...r.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map(m=>m[1].replace(/<[^>]+>/g,'').trim()));
@@ -259,5 +259,42 @@ const listFor=(sign,max)=>{const set=new Set(sign===1?['2']:[]);for(const c of C
   check(J([null, '', 'abc', '-5', '0', 'NaN', 'Infinity'].map(pick)) === J([null, null, null, null, null, null, null]), '?limit: garbage gives the default');
   check(ctx.parseBound('1e6') === 1000000 && ctx.parseBound('10^6') === 1000000 && ctx.parseBound('1,000,000') === 1000000 && ctx.parseBound('2·10^8') === 200000000, 'parseBound');
   check(J(opts) === J([...html.matchAll(/<select id="limit">(.*?)<\/select>/g)][0][1].match(/<option value="[^"]+"/g).map(o => o.slice(15, -1))), 'the options of the page'); }
+// ---------- the galaxy: the words, style and scripts of the sections are fixed, and every star stands where the page's own terms put it
+{
+  const sha=s=>createHash('sha256').update(s).digest('hex'),longest=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]).sort((a,b)=>b.length-a.length)[0];
+  eq(sha(longest),'1104736866579529f1dce5d5f0ea9c78e16be71c2bb481b6f56d05ed48921127','the script of the sections');eq(sha(html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1]),'93ed2e9431a1461eb140cd1a21539bafc240609cf619136c771ce9831368b734','the shared code');
+  eq(sha(html.slice(html.indexOf('<main>'),html.indexOf('</main>')+7)),'01e7161de64e7c049529bbe40e98cab613394fd7ad3c1b8cf7f2ac74ca698efe','the words of the page');eq(sha(html.match(/<style>([\s\S]*?)<\/style>/)[1]),'d5fd51e6acb57ce049e1e02e4a0a4304830b4c5600dab2c2723e95d57caf19c9','the style of the plain page');
+  const block=id=>html.match(new RegExp(`<script id="${id}">([\\s\\S]*?)<\\/script>`))[1];
+  for(const id of ['sq-early','sq-math','sq-core','sq-figures','sq-panel','sq-scene','sq-start']){const code=block(id);new vm.Script(code,{filename:id});check(!/https?:\/\/|\bimport\b\s*\(|fetch\(/.test(code),`${id} loads nothing`)}
+  check(!/<script[^>]+src=/.test(html),'one file');
+  const box=vm.createContext({Math});vm.runInContext(block('sq-math'),box);const G=box.Galaxy,M=Math.min(N,1000000),F=G.field('e',M);
+  let wrong=0,far=0,turn=0;for(let n=1;n<=M;n++){if(F.a[n-1]!==T.a[n]||F.a[n-1]!==A[n])wrong++;far=Math.max(far,Math.abs(F.turn[n-1]-T.a[n]/n));const x=Math.abs(F.exact[n-1]-(T.a[n]+T.frac2[n])/n);turn=Math.max(turn,Math.min(x,1-x))}
+  eq(wrong,0,`all ${big(M)} stars of e carry the exact term`);check(far<2e-7&&turn<2e-7,`angles of the stars (${far}, ${turn})`);
+  // the places: section 02 with radius n, the opening charts with √n, and ln n
+  {const K=10000;let w=0;for(let n=1;n<=K;n++){const [x,y]=ctx.P.spiralXY(T,n,false),r=G.radius(n,K,G.LAWS.lin),t=2*Math.PI*F.turn[n-1];w=Math.max(w,Math.hypot(r*Math.cos(t)-x/K,r*Math.sin(t)-y/K));
+     w=Math.max(w,Math.abs(G.radius(n,K,G.LAWS.sqrt)-Math.sqrt(n)/Math.sqrt(K)),Math.abs(G.radius(n,K,G.LAWS.log)-Math.log(n)/Math.log(K)))}check(w<2e-6,`places of the stars, worst ${w}`)}
+  // √2, golden ratio, π: the formula of drawViews
+  ['sqrt2','phi','pi'].forEach((id,i)=>{const al=ctx.P.VIEW_ALPHA[i+1],f=G.field(id,100000);let k=0;for(let n=1;n<=100000;n++)if(f.a[n-1]!==Math.floor((al*n)%1*n))k++;eq(k,0,`stars of ${id}`)});
+  // convergents and arms against the page: with radius n the rule is the one of section 03
+  for(const [id,key] of [['e','e'],['sqrt2','sqrt2'],['phi','phi'],['pi','pi']]){const c=G.convergents(id,G.GALAXIES.find(g=>g.id===id).alpha),own=c.filter(x=>x.q>1&&x.q<20000),pg=P.CONV[key];
+    check(own.length>5||id==='pi',`${id}: convergents`);for(const x of own){const y=pg.find(y=>y.q===x.q);if(!y||y.p!==x.p||Math.abs(x.delta/y.delta-1)>1e-4){check(false,`${id}: convergent ${x.p}/${x.q}`);break}}ok++;
+    let q=0,v=0;for(let e=1;e<6;e+=.01){const n=10**e,a=G.armsAt(c,n,1e6,G.LAWS.lin),b=P.rotationNN(pg,n);if(a.c.q!==b.q&&Math.abs(a.ratio-b.ratio)>1e-6)q++;v=Math.max(v,Math.abs(a.ratio-b.ratio))}eq(q,0,`${id}: arms at each radius`);check(v<1e-4,`${id}: evenness, worst ${v}`)}
+  // with √n and ln n the nearest star, by brute force over all stars, is the one the picture names
+  const conv=G.convergents('e',Math.E);
+  for(const [law,K] of [['sqrt',10000],['log',40000]]){const w=G.LAWS[law],X=new Float64Array(K+1),Y=new Float64Array(K+1);for(let n=1;n<=K;n++){const r=G.radius(n,K,w),t=2*Math.PI*F.exact[n-1];X[n]=r*Math.cos(t);Y[n]=r*Math.sin(t)}
+    let same=0,all=0;for(let n=20;n<K*.9;n=Math.ceil(n*1.07)){let b=Infinity;for(let m=1;m<=K;m++)if(m!==n)b=Math.min(b,Math.hypot(X[m]-X[n],Y[m]-Y[n]));const c=G.armsAt(conv,n,K,w).c,d=Math.min(...[n-c.q,n+c.q].filter(m=>m>0&&m<=K).map(m=>Math.hypot(X[m]-X[n],Y[m]-Y[n])));all++;if(d<=b*1.06)same++}
+    eq(same,all,`nearest stars with radius ${law}`)}
+  // the opening view: the sets of arms named in the caption, and the radius named in the notes
+  {const r=G.reigns(conv,40000,G.LAWS.log).filter(r=>r.best>=.5&&r.q>2&&r.to/r.from>1.6);eq(r.map(x=>x.q).join(),'7,71,1001','arms of the opening view');eq(r.map(x=>x.p).join(),'19,193,2721','their fractions');near(r[2].from,14600,200,'1001 arms with ln n begin near 14,600');check(block('sq-start').includes('begin near n = 14,600'),'as the notes say')}
+  // haze and dust: every star of a clear ring lies on a whole phase, so on an arm and never in the dust
+  {const K=40000,S=2048,L=G.lanes(conv,K,G.LAWS.log,S);let worst=0,k=0;for(let n=8;n<=K;n+=1){const x=G.radius(n,K,G.LAWS.log)/1.1*S,i=Math.floor(x),q=L[i*4];if(L[i*4+3]<.5)continue;const ph=F.exact[n-1]*q-L[i*4+1]-(x-i-.5)/S*1.1*L[i*4+2],d=Math.abs(ph-Math.round(ph));worst=Math.max(worst,d);k++;
+     if(n%97===0){const m=((Math.round(ph)%q)+q)%q;if(m*L[(S+i)*4+1]%q!==n%q){check(false,`arm of star ${n}`);break}}}ok++;check(k>15000&&worst<.02,`${k} stars on the arms of the haze, worst ${worst.toFixed(4)} of a gap`)}
+  // colours: the page's hues, primes, zeros and maxima, evenness
+  {const K=100000,f=G.field('e',K),pr=G.sieve(K);let k=0;const [c7,c1001,np,ap,ends,ev]=['7','1001','np','ap','ends','even'].map(colour=>G.classes(f,{colour,primes:pr,conv}));
+    for(let n=1;n<=K;n++){const a=A[n],hue=(i,m)=>+ctx.P.hue(i,m).match(/\((\d+),/)[1]%360;if(c7[n-1]!==32+hue(n%7,7)||c1001[n-1]!==32+hue(n%1001,1001)||(np[n-1]===3)!==!!ctx.P.viewPrime()[n]||(ap[n-1]===3)!==!!ctx.P.viewPrime()[a]||(ends[n-1]===4)!==(n>1&&a===0)||(ends[n-1]===5)!==(n>1&&a===n-1))k++}eq(k,0,'colours of the stars');
+    let v=0;for(let n=10;n<K;n+=37){const want=(P.rotationNN(P.CONV.e,n).ratio-.4)/.65;v=Math.max(v,Math.abs((ev[n-1]-400)/99-Math.max(0,Math.min(1,want))))}check(v<.02,`evenness colours, worst ${v.toFixed(3)}`);
+    for(const n of [...zeros.filter(n=>n>2),...tops])if(n<=K){const r=G.reason(conv,n,A[n]===0?1:-1);if(!r||r.j*r.q!==n){check(false,`reason for n = ${n}`);break}}ok++}
+  for(let q=2;q<300;q++)for(const p of [q+1,2*q+1])if(p*G.gcdInverse(p,q)%q!==1){check(false,`inverse of ${p} modulo ${q}`)}ok++;
+}
 console.log(`${ok} checks passed, ${bad} failed (${((Date.now()-t0)/1000).toFixed(1)} s)`);
 process.exit(bad?1:0);
