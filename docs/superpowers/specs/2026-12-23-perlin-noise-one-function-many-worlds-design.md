@@ -1,17 +1,32 @@
 # Perlin noise: one function, many worlds
 
-One noise function shown as eight worlds, taken apart in two explaining views, and made
+One noise function shown as nine worlds, taken apart in two explaining views, and made
 into seamless tiles. Single page, raw WebGL2, no libraries.
 
 ## Views
 
-- Worlds: land, clouds, planet, sea, fire, marble, wood, flow. A divider shows the bare
+- Worlds: land, organic, clouds, planet, sea, fire, marble, wood, flow. A divider shows the bare
   field on the left of the same picture.
 - Explained: "How it works" (lattice, arrows, tilted planes, fade curve, one sample with
   its numbers) and "Octaves" (sheets that add up, a needle with the numbers of each).
 - Tile maker: the fixed-point engine with 128 to 2048 pixels, colour, 16-bit height and
   normal map, a program to copy, and a comparison with the graphics card.
 - `V` is the plain tile page. It is also what a browser without WebGL2 gets (`?nogl`).
+
+## Organic: the chain of operations
+
+- A row of up to 12 steps. The step "Add up the octaves" stands in it: steps before it
+  are done to every octave, steps after it to the sum. Each has a small picture.
+- `OPS` in the shared code holds every step in JavaScript and GLSL. The four modes of the
+  tile maker as chains give the engine's sums bit for bit; a test checks that.
+- The result is baked once per change, into a cube map round a body (traced inwards from
+  outside, so a body must be star-shaped) or a 1024 tile. The normals come from the baked
+  positions, so the chain runs once per texel. Nothing is drawn while nothing changes.
+- Flesh: red light uses blurred normals, blue the sharp ones; red never gets less than
+  blue, or rainbows appear. Vessels are zero lines of two more sums.
+- "Surprise me" and "Random" draw from recipes and palettes, and `lively()` turns down
+  flat, cut-off, blurred and grainy results.
+- The worlds have Sinus, Absolute + Sinus, a gain below zero, amplify and gamma too.
 
 ## Noise
 
