@@ -6,10 +6,11 @@
 // and the whole page against a stub DOM, whose generated text and tooltips are then read.
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
-const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+const scripts = [...html.matchAll(/<script(?! id="sq-)[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]);   // the blocks sq-… belong to the lamp wall, tested at the end
 const shared = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const sandbox = vm.createContext({ console });
 // (wrapped in a function: top-level code in a vm context is several times slower)
@@ -341,4 +342,63 @@ if (process.argv.includes('--far')) {
   ok(J([null, '', 'abc', '-5', '0', 'NaN', 'Infinity'].map(pick)) === J([null, null, null, null, null, null, null]), '?limit: garbage gives the default');
   ok(S.parseBound('1e6') === 1000000 && S.parseBound('10^6') === 1000000 && S.parseBound('1,000,000') === 1000000 && S.parseBound('2·10^8') === 200000000, 'parseBound');
   ok(J(opts) === J([...html.matchAll(/<select id="limit">(.*?)<\/select>/g)][0][1].match(/<option value="[^"]+"/g).map(o => o.slice(15, -1))), 'the options of the page'); }
+// ---------------------------------------------------------------- the lamp wall above the sections
+// The words, the style and the scripts of the page itself stay as they are: checksums of the text the checks above were written for.
+{ const sha = s => createHash('sha256').update(s).digest('hex'), block = id => html.match(new RegExp(`<script id="${id}">([\\s\\S]*?)</script>`))[1];
+  eq(sha([...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).sort((a, b) => b.length - a.length)[0]), 'b709a111b75817166e670e2328326658d072f62b83eb4b6e5e8c6f73f2fcded3', 'the drawing script of the sections');
+  eq(sha(html.slice(html.indexOf('<main>'), html.indexOf('</main>') + 7)), '31f00f4ec0f78c960d3e255b18a89438086ea5b07dc85e26332e5409a8c6aa3e', 'the words of the page');
+  eq(sha(html.match(/<style>([\s\S]*?)<\/style>/)[1]), 'd1efd0aafa18872753402090873315d25e7a4ea7bca5b2e2cba2353adb51a5af', 'the style of the page');
+  eq(sha(shared), 'ba83e7bbbb3fcd73b44ab4dfffc4fea18c9dbf8e3bf4caa8a93ae5bad9b49b13', 'the block shared-code');
+  for (const id of ['sq-early', 'sq-math', 'sq-core', 'sq-figures', 'sq-panel', 'sq-scene', 'sq-start']) { const code = block(id); new vm.Script(code, { filename: id }); ok(!/https?:\/\/|\bimport\b\s*\(|fetch\(/.test(code), `${id} loads nothing`); }
+  ok(!/<script[^>]+src=/.test(html) && html.split('<div id="sq-stage"').length === 2, 'one page, one picture');
+
+  const box2 = vm.createContext({ console }); vm.runInContext('(function(){' + shared + block('sq-math') + ';globalThis.W=Walls;})()', box2);
+  const W = box2.W, M = Math.min(K, 200000), pairs = W.pairs(M), seq = Object.fromEntries(['a', 'b', 'c', 'r'].map(id => [id, W.sequence(id, pairs, M)]));
+  // every term, modulus, symbol and divisor of the lamps against the reference and the page's own arrays
+  for (let n = 1; n <= M; n++) {
+    const p = P[n], q = P[n + 1]; if (pairs[n] !== p || pairs[n + 1] !== q) assert.fail(`primes at ${n}`);
+    if (seq.a.v[n] !== C.a[n] || seq.a.m[n] !== q || seq.a.leg[n] !== C.leg[n] || seq.a.d[n] !== gcd(n, q - 1)) assert.fail(`lamp ${n}, sequence a`);
+    if (seq.b.v[n] !== C.b[n] || seq.b.m[n] !== p || seq.b.d[n] !== gcd(n, p - 1) || n > 1 && seq.b.leg[n] !== S.jacobi(Bv[n], p)) assert.fail(`lamp ${n}, sequence b`);
+    if (seq.c.v[n] !== C.c[n] || seq.c.m[n] !== q || seq.c.leg[n] !== S.jacobi(Cv[n], q)) assert.fail(`lamp ${n}, sequence c`);
+    if (!(seq.r.v[n] >= 1 && seq.r.v[n] < q) || seq.r.leg[n] !== S.jacobi(seq.r.v[n], q)) assert.fail(`lamp ${n}, chance`);
+  }
+  checks += 4;
+  { const share = (s, odd) => { let c = 0, k = 0; for (let n = odd ? 1 : 2; n <= M; n += 2) { k++; if (s.leg[n] === 1) c++; } return c / k; };
+    eq(share(seq.a, false), 1); eq(share(seq.b, false), 1); near(share(seq.c, false), 0.5, 0.01, 'c: nothing forced'); near(share(seq.r, false), 0.5, 0.01, 'chance: nothing forced'); near(share(seq.a, true), 0.5, 0.01, 'odd n'); }
+  // what the filter tells apart
+  { const cl = Object.fromEntries(Object.keys(W.FILTERS).map(id => [id, W.classes(id, seq.a, pairs)])), nearK = [1, 2, 4, 8, 16];
+    for (let n = 1; n <= M; n++) { const q = P[n + 1], g = q - P[n], d = gcd(n, q - 1), e = Math.min(A[n], q - A[n]), ix = C.idx[n];
+      const want = { leg: LEG[n] === 1 ? 0 : 1, why: LEG[n] !== 1 ? 2 : n % 2, par: n % 2, gap: { 2: 0, 4: 1, 6: 2 }[g] ?? 3, pow: d >= 12 ? 0 : d >= 6 ? 1 : d >= 3 ? 2 : d === 2 ? 3 : 4, idx: ix <= 4 ? ix - 1 : 4, small: e > 20 ? 3 : e === 1 ? 0 : nearK.includes(e) ? 1 : 2, hue: Math.floor(32 * A[n] / q) };
+      for (const id in want) if (cl[id][n] !== want[id]) assert.fail(`filter ${id} at n = ${n}`); }
+    checks += 8; for (const id in W.FILTERS) { const f = W.FILTERS[id]; eq(f.side.length, f.col.length); ok(id === 'hue' || f.text.length === f.col.length, `${id}: a word for every colour`); }
+    // turned to 0° and 90° nothing is told apart, at 45° only the first kind passes, at 135° only the second
+    for (const s of [1, -1]) { near(W.passes(s, 0), 0.5, 1e-12); near(W.passes(s, 90), 0.5, 1e-12); near(W.passes(s, 45), s > 0 ? 1 : 0, 1e-12); near(W.passes(s, 135), s > 0 ? 0 : 1, 1e-12); }
+    const p8 = W.ONLY.g8[1]; for (let n = 1; n <= M; n++) if (p8(seq.a, n, pairs) && cl.idx[n] === 0) assert.fail('gap 8: a primitive root'); checks++; }
+  // the places, against the page's own charts: a pointer at the place of lamp n must find term n there
+  const few = 3000, terms = W.sequence('a', pairs, few), F = (id, x, y) => PAGE.HOVER[id](x, y), w0 = 900, h0 = 420; els.vC.value = 'leg'; els.vN.value = els.seqN.value = '3000'; PAGE.drawViews();
+  { const views = {
+      oeis: ['v1', (x, y, L) => { let top = 0; for (let n = 1; n <= few; n++) top = Math.max(top, A[n]); near(L.top, top * 1.04, 1e-6, 'height of the plot'); return null; }], share: ['v2'], spiral: ['v4'], next: ['ret'] };
+    let far = 0; const hw = 1.72;
+    for (const id in views) { const L = W.place(id, terms, { hw }); if (views[id][1]) views[id][1](0, 0, L); eq(L.xy.length, 2 * few);
+      const left = id === 'oeis' ? 62 : 44, r = w0 - 18, b = h0 - 42, t = 14, R = h0 / 2 - 22, unit = id === 'spiral' ? R : (r - left) / 2;
+      for (let n = 1; n <= (id === 'next' ? few - 1 : few); n++) { const x = L.xy[2 * n - 2], y = L.xy[2 * n - 1], px = id === 'spiral' ? w0 / 2 + R * x : id === 'next' ? left + (x + 1) / 2 * (r - left) : left + (x + hw) / (2 * hw) / 1.01 * (r - left), py = id === 'spiral' ? h0 / 2 - R * y : b - (y + 1) / 2 * (b - t), h = F(views[id][0], px, py);
+        if (!h) assert.fail(`${id}: no term ${n} in the chart`); far = Math.max(far, Math.hypot(h.x - px, h.y - py) / unit); if (!h.html.includes(`<span>n</span> ${big(n)}`)) assert.fail(`${id}: another term at the place of ${n}`); } checks++; }
+    ok(far < 2e-6, `largest distance between a lamp and its mark in the chart: ${far}`); console.log(`lamps against the charts: ${big(few)} terms in four views, largest distance ${far.toExponential(1)} of the radius`); }
+  // the wall against the mosaic, with the same number in a row; the columns of even n
+  { eq(W.pageRow(few), 56); const L = W.place('wall', terms, { hw: 1.72, row: 56 }), cw = (w0 - 8) / 56, ch = (h0 - 8) / 56; eq(L.side, 56); eq(L.rows, 54);
+    for (let n = 1; n <= few; n++) { const col = L.xy[2 * n - 2] / L.cell + 27.5, row = 26.5 - L.xy[2 * n - 1] / L.cell, h = F('v3', 4 + (col + .5) * cw, 4 + (row + .5) * ch); if (!h || !h.html.includes(`<span>n</span> ${big(n)}`) || Math.abs(col - Math.round(col)) > 1e-3 || Math.abs(row - Math.round(row)) > 1e-3) assert.fail(`wall: lamp ${n}`);
+      if ((Math.round(col) % 2 === 1) !== (n % 2 === 0)) assert.fail('even n in every second column'); if (Math.round(col) % 2 === 1 && terms.leg[n] !== 1) assert.fail('a hole in a column of squares'); } checks++;
+    for (const N2 of [50, 300, 3000, 30000, 200000]) for (const ratio of [.86, 1, 1.72]) eq(W.autoRow(N2, ratio) % 2, 0, 'the row that fits is even');
+    const odd = W.place('wall', terms, { hw: 1.72, row: 51 }); for (let n = 1; n <= few; n++) { const col = Math.round(odd.xy[2 * n - 2] / odd.cell + 25), row = Math.round((odd.rows - 1) / 2 - odd.xy[2 * n - 1] / odd.cell); if ((col + row) % 2 !== (n - 1) % 2) assert.fail('chessboard'); } checks++; }
+  // the ten piles against the page's own bins
+  { const T = S.makeStats(); for (let n = 1; n <= few; n++) T.add(n, C.a[n], P[n + 1], C.leg[n], 1); const sum = new Array(10).fill(0); for (const D of T.dec) if (D) D.bins.forEach((v, k) => { sum[k] += v; }); const L = W.place('piles', terms, { hw: 1.72 }); same(L.count, sum, 'lamps in each pile'); eq(sum.reduce((x, y) => x + y), few);
+    const seen = new Set(); for (let n = 1; n <= few; n++) { const x = L.xy[2 * n - 2], b = Math.floor((x + 1.72) / .344); eq(b, Math.floor(10 * A[n] / P[n + 1])); seen.add(x.toFixed(5) + ',' + L.xy[2 * n - 1].toFixed(5)); } eq(seen.size, few, 'no two lamps in one place'); }
+  // one power, step by step
+  for (let n = 2; n <= 500; n++) { const w = W.power(n, pairs), q = P[n + 1], g = q - P[n]; let x = 1n; eq(w.walk.length, n + 1);
+    for (let k = 0; k <= n; k++) { if (BigInt(w.walk[k]) !== x) assert.fail(`power ${k} at n = ${n}`); if (k % 2 === 0 && w.S.leg[w.walk[k]] !== 1) assert.fail('an even power that is no square'); if (w.base === -1 && k % 2 && w.S.leg[w.walk[k]] !== -1) assert.fail('an odd power of a non-square'); x = x * BigInt(q - g) % BigInt(q); }
+    if (w.walk[n] !== A[n] || w.g !== g) assert.fail(`a(${n})`); }
+  checks++;
+  // the ringed terms are the page's lists
+  same(W.special('one', M), ones.filter(n => n <= M)); same(W.special('minus', M), minus.filter(n => n <= M)); same(W.special('equal', M), equal.filter(n => n <= M)); same(W.special('div', M), divides.filter(n => n <= M)); eq(W.special('both', M).length, ones.filter(n => n <= M).length + minus.filter(n => n <= M).length);
+}
 console.log(`all ${checks} checks passed`);

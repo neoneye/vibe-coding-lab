@@ -36,10 +36,27 @@ a plot of the values.
 The entry itself cross-references only A000040 and A240546 and has no comment or formula. Section 10 of the page
 lists lines that could be proposed (the formula, the comment about squares, the positions, A105286).
 
+## The picture
+
+Every term is a signal lamp on a wall, row by row, an even number in a row. Its brightness is a(n)/q, and the wall
+looks like noise. In front of it hangs a round glass filter in a brass ring. At 45° it passes the squares modulo q in
+gold, and every second column burns without a gap: the forced bit. At 0° and 90° it tells nothing apart, at 135° it
+passes the others.
+
+Drag the ring to turn the filter, the glass to move it, anything else to look round. A click on a lamp gives its term,
+and up to n = 500 its power can be followed step by step. The lamps can also stand in the page's other pictures (share
+of q, spiral, OEIS plot, term against the next, ten piles), beside random numbers, or beside the two variants. The
+filter can tell apart parity, prime gap, forced powers, the index of −g and small values, for 50 to 200,000 terms.
+`T` turns the filter, `F` fills the window, `S` opens the settings, `V` switches to the plain page of charts. Without
+WebGL 2 the page opens as the plain page (`?nogl` and `?look=plain` show it).
+
+Place, colour, brightness and how far a lamp stands out are data. The filter is a picture for a calculation: no lamp
+shows its kind without it. Hall, floor, haze, brass and the slow breathing of the lamps are scenery.
+
 ## Test
 
 ```
-node test.mjs             # the primes below 10^7, the page default (about ten seconds)
+node test.mjs             # the primes below 10^7, the page default (ten to forty seconds)
 node test.mjs --limit=1e8 # also 1e6; 1e8 takes about a minute
 node test.mjs --far       # repeats the offline search over the primes below 4·10^9 (many minutes)
 ```
@@ -52,6 +69,10 @@ against a stub DOM, reads the generated text, and probes the tooltip of each of 
 The positions beyond the browser's bound (marked † on the page) came from a separate C program run once over the
 primes below 4·10^9. The default test checks that each is a pair of consecutive primes with the stated power;
 `--far` repeats the whole search with the page's own sieve and modular powers.
+
+It also checks by checksum that the words, style and scripts of the sections are unchanged, and tests the wall: 200,000
+terms of each sequence, every kind the filter tells apart, the place of every lamp against the charts' own tooltips, the
+piles against the χ² bins, and each power step by step.
 
 URL parameters: `?limit=1e6|1e7|1e8` and `?sync` (finish before the first paint, for headless screenshots).
 
