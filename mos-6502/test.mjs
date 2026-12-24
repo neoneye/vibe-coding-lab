@@ -1,6 +1,7 @@
 // Runs the SixtyFiveOhTwoTests embedded in index.html's shared-code script
 // block, then runs the cycle-level core in lockstep against the
-// instruction-level core of ../mos-6510/, a separate implementation.
+// instruction-level core of ../mos-6510/, a separate implementation. Last, it
+// builds the drawn chip and board from their table of facts and checks them.
 // Usage: node test.mjs [lockstep trials, default 4000]
 import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -86,4 +87,30 @@ function lockstep(code6502, html6510, trials = 4000) {
 const other = join(here, "..", "mos-6510", "index.html");
 if (existsSync(other)) ok = lockstep(code, readFileSync(other, "utf8"), Number(process.argv[2] || 4000)) && ok;
 else console.log("lockstep skipped: ../mos-6510/index.html not found");
+
+// The picture: the table of facts, and the shapes made from it.
+function picture() {
+  const block = id => html.match(new RegExp('<script id="' + id + '">([\\s\\S]*?)<\\/script>'))[1];
+  const { CHIP_FACTS: F, ChipGeometry: G } = new Function(block('chip-facts') + block('chip-geometry') + '; return { CHIP_FACTS, ChipGeometry };')();
+  const problems = [], check = (good, text) => { if (!good) problems.push(text); };
+  check(F.pins.length === 40, 'forty pins');
+  for (let i = 0; i < 16; i++) check(F.pins.includes('A' + i), 'pin A' + i);
+  for (let i = 0; i < 8; i++) check(F.pins.includes('D' + i), 'pin D' + i);
+  for (const b of F.die.blocks) check(b.x >= 0 && b.y >= 0 && b.x + b.w <= 1.0001 && b.y + b.h <= 1.0001, 'block ' + b.id + ' lies on the die');
+  for (const id of ['ir', 'timing', 'decode', 'control', 'p', 'ab', 'y', 'x', 's', 'alu', 'a', 'pc', 'dl']) check(F.die.blocks.some(b => b.id === id), 'block ' + id);
+  const views = new Set(Object.keys(F.views)), places = new Set(Object.keys(F.places));
+  for (const [id, p] of Object.entries(F.presets)) check((!p.view || views.has(p.view)) && (!p.place || places.has(p.place)), 'preset ' + id);
+  const world = G.build(F, null);
+  let bad = 0;
+  for (const m of Object.values(world.mesh)) for (let i = 0; i < m.nv * G.STRIDE; i++) if (!Number.isFinite(m.data[i])) bad++;
+  check(bad === 0, bad + ' numbers in the shapes are not finite');
+  for (let i = 0; i < 16; i++) check(world.board.wired['A' + i], 'A' + i + ' is wired on the board');
+  for (let i = 0; i < 8; i++) check(world.board.wired['D' + i], 'D' + i + ' is wired on the board');
+  for (const v of Object.values(F.views)) check(typeof v.at !== 'string' || ['die', 'chip', 'board'].includes(v.at) || world.board.byRef[v.at] || F.die.blocks.some(b => b.id === v.at), 'view target ' + v.at);
+  check(world.nets.names.length <= 512, 'the lights fit in their table');
+  for (const text of problems) console.error('PICTURE failed: ' + text);
+  console.log('picture: ' + world.nets.names.length + ' lights, ' + problems.length + ' problems');
+  return problems.length === 0;
+}
+ok = picture() && ok;
 process.exit(ok ? 0 : 1);
