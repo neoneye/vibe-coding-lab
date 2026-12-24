@@ -22,6 +22,13 @@ preview loads anything from outside (three.js, from jsDelivr).
 
 - **Ten cats:** leopard, jaguar, cheetah, snow leopard, clouded leopard, ocelot,
   serval, king cheetah, black panther with ghost rosettes, and custom.
+- **Your own pattern:** the *Pattern* group beside the animal has the sliders of
+  the equations (δ, r₂, D, pigment threshold, tint in the rings, size of the
+  marks, grid) or, in the fast mode, of the drawn rosettes. In the Turing mode
+  the animal keeps its coat until the new one has grown, with a sign that shows
+  how far it is. *Undo my changes* goes back to the species' own numbers.
+- **Animal or sphere:** the same coat on a furry ball, to judge the pattern
+  without a body.
 - **Five places:** a kopje at sunset, a snow ridge, a rainforest, a studio, and
   a living room with a leopard-print sofa. Ten ready-made moments and
   *Surprise me* combine them.
@@ -33,9 +40,10 @@ preview loads anything from outside (three.js, from jsDelivr).
   undercoat, sheen, wetness, age, mood, sun, moon, torch, eyeshine, wind, haze
   and the lens.
 - **Keeping it:** the settings survive a reload. *Copy link* puts them in the
-  address, and *Save picture* writes a PNG without the controls.
-- **Keys:** 1–7 camera, G grow again, Space pause, R surprise, S save,
-  H hide the controls, V plain look.
+  address, with your own pattern numbers. *Save picture* writes a PNG without the
+  controls, and *Save tile* the seamless square.
+- **Keys:** 1–7 camera, G grow again, Space pause, R surprise, S save
+  the picture, T save the tile, H hide the controls, V plain look.
 - **In the address:** `?look=plain`, `?moment=dark`, `?species=ocelot`,
   `?place=snow`, `?view=face`, `?t=230`, `?fallback`.
 
@@ -90,7 +98,8 @@ The page's own choices, which it also lists:
 - **The start:** noise of ±0.1 around the steady state. The paper's start, in
   [0, 1], sometimes blew up.
 - **Periodic boundaries,** so the pattern tiles seamlessly.
-- **The numerics:** a 9-point Laplacian and explicit Euler.
+- **The numerics:** a 9-point Laplacian and explicit Euler. A low D with a high
+  r₂ needs a finer time step; the page cuts it for numbers set by hand.
 - **Everything about rendering,** and the animal itself: body shapes, sizes of
   the marks on them, tail bands, the flecks kept on the legs, the spots of the
   face, and the timing of the ageing. They were judged by eye, not measured.
@@ -116,5 +125,7 @@ The tests run in about half a minute. They check:
 - the timings of all presets, solid spots for the serval, large rings for the
   clouded leopard and bars for the king cheetah;
 - the faces: lips, lids, nose and spots, and the differences between the cats;
+- your own numbers: they replace the species' at the end of the growth, and
+  the start stays the same, and the extreme slider corners tested stay finite;
 - the bodies: the mesh lies on the shape, hairs grow from the skin, the same
   seed gives the same fur, and the ground is level under the animal.
