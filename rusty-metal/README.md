@@ -1,10 +1,49 @@
 # Rusty metal generator
 
-A standalone page that generates rusty metal textures, with a slider for every
-feature. Open `index.html` in a browser; nothing is loaded from the network.
-It needs WebGL2.
+Forty years of rust on six things that stand outdoors, and the texture tile the
+rust is made from. Open `index.html` in a browser; nothing is loaded from the
+network. It needs WebGL2. The places also need float render targets; without
+them the page shows only the tile.
 
-## How it works
+## The places
+
+- **The beach**: the bow of a ship waiting to be broken up, with chain, anchor
+  and tide pools that mirror it.
+- **The bench**: a steel sheet in raking light. Zoom in until pits are valleys.
+  Tools: grinder, magnet, water, salt, one salt drop (Evans' experiment), new
+  sheet.
+- **The meadow**: a pickup with a birch where the engine was.
+- **The yard**: a riveted door, five drums and a sign in the rain, at night.
+- **The museum**: a weathering-steel sculpture and what it does to the paving.
+- **The test rack**: plain, painted, scratched, thin, weathering, galvanised and
+  stainless plates by the sea.
+
+A year slider runs from 0 to 40 with a time-lapse. The air follows the
+corrosivity classes of ISO 9223. 30 settings cover time, decay, weather, light
+and lens, and the rust settings of the tile act on the objects too. Settings
+that would do nothing in a place are hidden there.
+
+Keys: `V` switches between the places and the plain tile, `H` hides the
+controls, `Space` plays. Drag turns, wheel or pinch zooms, Shift-drag or two
+fingers move the view, a double click returns.
+
+Links: `#place=truck&w.years=12&warp=0.9` (world settings start with `w.`, rust
+settings do not). `?place=yard` opens a place, `?noplay` skips the opening
+time-lapse, `?noplaces` shows only the tile.
+
+### How a place is drawn
+
+The tile's noise is baked into three wrapping textures: when each point starts
+to rust, relief, chips, blisters, runs, salt, zinc crystals. Age is then one
+number, so the time-lapse is smooth. The textures are projected on the objects
+from three sides; edges, sheltered corners, seams and low places get a head
+start. One shadow map, a sky baked into a cube, sky visibility per vertex, a
+mirror picture for pools, and flakes, drops and grass as instances. When nothing
+moves, 48 pictures with a shifted lens and lamp are averaged and the page stops
+drawing.
+
+## The tile
+
 
 One field, the onset, says when each point of the sheet starts to rust. It is a
 fractal noise with head starts added at pinpoint specks, along seams, round
@@ -25,7 +64,7 @@ and rivets, scratches, stencil, light and grade: 89 parameters. Presets, seed,
 randomise, 1x1 / 2x2 view, share link, and PNG export (1024 to 4096) of
 whichever map is showing: lit, colour, height, normal or rust mask.
 
-URL parameters for screenshots: `?preset=Ship%20hull`, `?bare` (texture only),
+The tile's URL parameters, for screenshots: `?preset=Ship%20hull`, `?bare` (texture only),
 `?view=normal`, `?tile=2`, `?still` (show the first frame as an image, for tools
 that cannot capture a WebGL canvas).
 
@@ -35,5 +74,7 @@ that cannot capture a WebGL canvas).
 
 The parameter table, presets and shader sources are in the `shared-code` script
 block. The tests check the table, that every shader uniform is a real parameter
-and every parameter reaches a shader, and the presets. The shaders themselves
-are checked in the browser.
+and every parameter reaches a shader, and the presets. For the places they check
+the settings, the metal-loss curves against the ISO classes, that links survive
+a round trip, and the geometry helpers. The shaders themselves are checked in the
+browser.
