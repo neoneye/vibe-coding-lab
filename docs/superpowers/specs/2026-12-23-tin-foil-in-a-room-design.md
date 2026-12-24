@@ -20,6 +20,14 @@ switches between them.
   The other things on the table are ellipsoids and cylinders, traced one by one, so foil mirrors
   them at the right position.
 
+## Writing
+
+Only the flat sheet can carry text, so "Write in foil" stands above the scenes and goes there: with
+the first letter a smooth sheet of the same foil takes the place of whatever is on the table, seen
+from higher up and lit by a low lamp. Table, room and small things stay. A switch chooses pressed in
+or under the foil, a button leads back to what was there, and the two lists with font, size and
+depth follow below. On a sheet scene the field changes that scene's own text and nothing else.
+
 ## How the picture is made
 
 - A still picture is the average of 64, each with its own offset inside the pixel, point on the
