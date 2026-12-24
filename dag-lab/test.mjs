@@ -1,5 +1,6 @@
 // Runs the SynthTests embedded in index.html's shared-code script block,
 // then (if the wasm is embedded) renders the demo patch through it.
+// The look has short tests of its own in look.test.mjs, which run first.
 // Usage: node test.mjs
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -12,7 +13,8 @@ if (!m) {
   process.exit(1);
 }
 const core = new Function(`${m[1]}; return SynthCore;`)();
-let ok = core.SynthTests.run();
+const { default: lookOk } = await import("./look.test.mjs");
+let ok = core.SynthTests.run() && lookOk;
 
 const w = html.match(/<script id="synth-wasm">[\s\S]*?SYNTH_WASM_BASE64\s*=\s*["']([A-Za-z0-9+/=]*)["']/);
 if (!w || !w[1]) {

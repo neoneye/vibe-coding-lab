@@ -554,6 +554,27 @@ instead of gliding up from 0.
 - The toolbar shows an output meter, DSP load (render time against the real-time budget); hover DSP load to see the engine path.
 - The patch autosaves to localStorage and reloads; Projects ▾ saves it to a file and opens one.
 
+## The look
+
+The modules are drawn as lit blocks on a WebGL 2 canvas behind the page's own labels, handles and tabs, so editing
+works the same in both looks. **L** (or Look ▸ Plain look) changes to the plain look and back; V is a note key here.
+
+- **What the light shows.** A note lights its track when the engine reaches its row. The light then moves down the
+  connections, one row of modules per step, with a thread for each voice. Drum Machine, Step Sequencer and Keyboard
+  loops are counted from their own tempo. So the level lights inside a module follow the notes and are not a meter.
+  Measured from the sound: the backdrop, the lights and the thread under an Output or Desk, and the scope line
+  in the selected module.
+- **Look** (toolbar, or the tab beside Inspector): nine presets, Surprise me, Save picture, and settings for
+  modules, threads, backdrop, picture, stage, tracker and drawing. They are kept in the browser, apart from the patch.
+- **Stage** (**K**): the patch seen from the side, over a wet floor. Drag to look around, wheel to come closer, click a
+  module for its inspector, Space to play, Escape to go back.
+- **Map of the song** in the tracker and on the stage: one line per track. Click or drag to go there.
+- `?look=night` (or `brass`, `neon`, `aurora`, `ember`, `phosphor`, `deep`, `warp`, `studio`, `plain`) and `?stage` open
+  the page that way. Without WebGL 2 it stays plain.
+
+The picture never touches the engine. It listens through its own analysers and through the position the tracker asks for.
+A silent page stops drawing after a minute.
+
 ## Engine paths
 
 Over http the engine runs in an AudioWorklet (128-frame blocks). Opened from `file://`, where the worklet
@@ -575,7 +596,8 @@ no diff. The wasm uses SIMD, so the page needs Chrome 91, Firefox 89 or Safari 1
 Tests:
 
     cargo test --manifest-path dag-lab/rust/Cargo.toml   # DSP, graph swaps, limiter, timing
-    node dag-lab/test.mjs                                 # layout wiring, encoding, keys, patch loading, wasm render
+    node dag-lab/look.test.mjs                            # the look: light, clocks, camera, threads (under a second)
+    node dag-lab/test.mjs                                 # the same, then layout wiring, encoding, keys, patch loading, wasm render (about half an hour)
 
 On macOS with only the Command Line Tools, `cargo test` may need `SDKROOT` pointing at the installed SDK.
 
