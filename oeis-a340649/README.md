@@ -26,7 +26,7 @@ Status: done (2026-12-08). The page is [`index.html`](index.html); `node test.mj
   g·(1 − k) (proved). Every repeat a(n+1) = a(n) for 2 ≤ n < 5·10^7 is of that kind (computed, not proved), so
   runs of r equal terms are r + 1 consecutive primes in arithmetic progression (first runs of 3, 4, 5 at the
   primes 251, 9,843,019, 121,174,811).
-- The waits after A062742 are compared with a gap-model expectation (sum 724 against 348; m = 15 waits 326
+- The waits after A062742 are compared with a gap-model expectation (sum 834 against 408; m = 15 waits 326
   because the quotient falls back below 30).
 - A347342 wraps the same gap by floor(p/n): a(n) = n·(g − k·m) − k·(p mod n), and a(n) = n times the A347342
   step when g < m.
@@ -101,3 +101,7 @@ beyond the gaps.
 The page opens with four pictures of the same terms: the OEIS plot, a(n)/n (the rays become level rows at the gap sizes), n·gap before the fold with the curves prime(n), 2·prime(n), 3·prime(n), and a spiral with angle a(n)/prime(n).
 
 Every plot has a hover tooltip: a ring on the nearest point, cell or bar and a box with the term and what it is made of.
+
+The picture at the top shows the terms as searchlights at night: one light for each term, up to a million, on a straight white beam where a(n) = n·gap and on a bent blue one where prime(n) has been taken away, under a cloud that hangs at prime(n). It can be unfolded to n·gap, divided by n or by prime(n), wound into the spiral, and joined by the mirror image A340128. Drag to look round, click a light for its term and the gap read back from it, `F` fills the window, `S` opens the settings, `V` switches to the plain page of charts. The picture needs WebGL 2; without it the page opens as the plain page (`?nogl` and `?look=plain` show that).
+
+`node test.mjs` also checks that the text and arithmetic of the sections are unchanged and that every light stands where the charts put its term.

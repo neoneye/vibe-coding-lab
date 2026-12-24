@@ -205,3 +205,43 @@ console.log('repeats:', C.rep.total, 'runs:', C.runs.map((R, r) => R ? `${r}×${
   ok(S.parseBound('1e6') === 1000000 && S.parseBound('10^6') === 1000000 && S.parseBound('1,000,000') === 1000000 && S.parseBound('2·10^8') === 200000000, 'parseBound');
   ok(J(opts) === J([...html.matchAll(/<select id="limit">(.*?)<\/select>/g)][0][1].match(/<option value="[^"]+"/g).map(o => o.slice(15, -1))), 'the options of the page'); }
 console.log(`all ${checks} checks passed`);
+
+// The page's own words, charts and script, byte for byte. Change these sums only together with a deliberate change of the text or the arithmetic.
+{ const { createHash } = await import('node:crypto'), sha = s => createHash('sha256').update(s).digest('hex');
+  const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).sort((a, b) => b.length - a.length)[0], main = html.slice(html.indexOf('<main>'), html.indexOf('</main>') + 7), style = html.match(/<style>([\s\S]*?)<\/style>/)[1];
+  eq(sha(script), 'fe3c7cc022df1e7aa4870a938f312f25b7c88fc5d2be950ed3d6161c1fc5fee4', 'script of the sections');
+  eq(sha(main), '16f1019bcb5202909d6b96840cfebe78694122abe5a3f8c1465ca6789899c8a0', 'words, tables and links of the sections');
+  eq(sha(style), 'f2a866ca87eb54eb2fb95225c0053589a49b0ac4471130a1cd413db57cd1ab96', 'style of the plain page');
+  eq(sha(shared), '36b0656c884799c2f49d2f09a6c665b4ae4969f371b14cba277cb04a131fdf22', 'arithmetic of the page');
+
+  // The blocks of the lit page: each is a script of its own, parses, and loads nothing from elsewhere.
+  const block = id => { const m = html.match(new RegExp(`<script id="${id}">([\\s\\S]*?)</script>`)); assert.ok(m, `block ${id}`); return m[1]; };
+  for (const id of ['sq-early', 'sq-math', 'sq-core', 'sq-figures', 'sq-panel', 'sq-scene', 'sq-start']) { const code = block(id); new vm.Script(code, { filename: id }); ok(!/https?:\/\/|\bimport\b\s*\(|fetch\(/.test(code), `${id} loads nothing`); }
+  ok(!/<script[^>]+src=/.test(html), 'no script from elsewhere'); eq([...html.matchAll(/<div id="sq-stage"/g)].length, 1, 'one stage');
+
+  // Every light of the picture stands where the page's own charts put the same term.
+  vm.runInContext(block('sq-math'), sandbox); const M = sandbox.Beams, N = KEEP, T = M.terms(N, S.makeSieve);
+  for (let n = 1; n <= N; n++) if (T.p[n] !== C.p[n] || T.g[n] !== C.g[n] || T.a[n] !== C.a[n] || T.b[n] !== b(n) || T.k[n] !== Math.floor(n * C.g[n] / C.p[n]) || T.kb[n] !== Math.floor(n * C.g[n] / P[n + 1])) assert.fail(`light ${n}`);
+  checks++;
+  // the heights are read out of the page's drawing code, not written down again here
+  const cut = script.slice(script.indexOf('function drawViews'), script.indexOf('// 03')), ys = [...cut.matchAll(/fillRect\(c\.X\(n\)-s\/2,c\.Y\((.+?)\)-s\/2,s,s\)/g)].map(m => new Function('n', 'C', `return ${m[1]}`));
+  eq(ys.length, 3, 'three upright charts'); const turn = cut.match(/for\(let n=1;n<=N;n\+\+\)\{const t=([^,;]+)[,;]/)[1], angle = new Function('n', 'C', `return ${turn}`);
+  let worst = 0; const far = d => { if (!(Math.abs(d) <= worst)) worst = Math.abs(d); };
+  for (const count of [1000, 10000, N]) { const L = T.p[count] / count, box = { W: 1.6, H: 1, count, L }, base = { box, go: 0, to: 0, deepGap: 1.2, deepWrap: 0 }, at = (id, n, fold, o = {}) => M.stand({ ...base, from: id, fold, ...o }, n, T.g[n], T.p[n] / n, T.k[n], T.kb[n], o.mirror);
+    for (let n = 1; n <= count; n++) { const s = at(0, n, 99), r = at(1, n, 99), f = at(0, n, 0), w = at(2, n, 99), l = at(3, n, 99), m = at(0, n, 99, { mirror: true });
+      far(s[0] / 1.6 - n / count); far(s[1] - ys[0](n, C) / C.p[count]); far(r[0] / 1.6 - n / count); far(r[1] - ys[1](n, C) / (L * 1.06)); far(f[1] - ys[2](n, C) / C.p[count]); far(m[1] - b(n) / C.p[count]);
+      const t = angle(n, C), rad = n / count * .55; far(w[0] - .8 - rad * Math.cos(t)); far(w[1] - .56 - rad * Math.sin(t)); far(l[0] / 1.6 - Math.log10(n) / Math.log10(count)); far(l[1] - C.a[n] / C.p[n]);
+      far(s[2] + 1.2 * Math.min(C.g[n], 60) / 40); } }
+  ok(worst < 2e-6, `largest distance ${worst}`); console.log(`picture against charts: ${N.toLocaleString('en-US')} terms, five arrangements, largest distance ${worst.toExponential(1)}`);
+  // half way between two arrangements a light is half way between its two places
+  { const o = { box: { W: 1.6, H: 1, count: 1000, L: T.p[1000] / 1000 }, from: 0, to: 2, go: .5, fold: 99, deepGap: 0, deepWrap: 0 }, q = go => M.stand({ ...o, go }, 777, T.g[777], T.p[777] / 777, T.k[777]), A = q(0), Z = q(1), H = q(.5); ok(Math.hypot(H[0] - (A[0] + Z[0]) / 2, H[1] - (A[1] + Z[1]) / 2) < 1e-12, 'half way'); }
+  // a million terms: the picture's own numbers against the definition
+  const big = M.terms(1000000, S.makeSieve); eq(big.p[1000000], 15485863, 'prime(10^6)'); for (let n = 1; n < 1000000; n += 997) if (big.a[n] !== Number(B(n) * B(big.p[n + 1]) % B(big.p[n])) || big.b[n] !== Number(B(n) * B(big.p[n]) % B(big.p[n + 1]))) assert.fail(`term ${n}`); checks++;
+  // rings: the first light of each straight beam is A343496, the places where prime(n)/n passes an even number are in A062742
+  const starts = Array.from(M.MARKS.starts(big, 1000000)), by = new Map(starts.map(n => [big.g[n] / 2, n])); OEIS.A343496.forEach((n, i) => { if (n < 1e6) eq(by.get(i + 1), n, `ring on A343496(${i + 1})`); });
+  eq(starts.length, OEIS.A343496.filter(n => n < 1e6).length, 'no other rings'); const passes = Array.from(M.MARKS.passes(big, 1000000)); eq(passes.join(), OEIS.A062742.filter((n, i) => i % 2 === 1 && n < 1e6).join(), 'rings on A062742(2m)');
+  const equal = Array.from(M.MARKS.equal(T, 3000)); for (let n = 2; n < 3000; n++) if ((a(n) === a(n + 1)) && !(equal.includes(n) && equal.includes(n + 1))) assert.fail(`repeat at ${n}`); ok(equal.every(n => a(n) === a(n + 1) || a(n) === a(n - 1)), 'rings only on repeats');
+  // colours: white exactly for the straight beams, one colour per gap as in the charts
+  for (let n = 1; n <= 20000; n++) { const g = T.g[n], k = T.k[n]; if ((M.classOf('rays', g, k) === 0) !== (a(n) === n * g) || M.classOf('wraps', g, k) !== 24 + Math.min(k, 3) || (g > 1 && g <= 20 && M.classOf('gap', g, k) !== 8 + g / 2 - 1) || (g > 20 && M.classOf('gap', g, k) !== 18)) assert.fail(`colour ${n}`); } checks++;
+}
+console.log(`all ${checks} checks passed, the picture included`);
