@@ -68,6 +68,13 @@ Corrections to the brief: the read-back fails at n = 1 and 3; A075110 is concat(
 reduced here is A075110(n+1) − 1 unless n + 1 is a power of ten); the concatenation stays below 2^53 only for n < 10^7;
 the start of a block is more evenly spread, not evenly spread.
 
+## The picture
+
+The page opens with the first 10,000 terms as crystals in a rock face, one bed of stone for each pair (gap, wraps). The
+beds can be laid level and folded down to the terms, unfolded, rolled up or bent to a spiral. `V` or "Plain page" shows
+the charts and text alone. `test.mjs` compares every crystal, colour and bed with the page's charts in all five bases. The
+stone, the light and the quarry are scenery.
+
 ## Test
 
 ```

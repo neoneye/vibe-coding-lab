@@ -335,7 +335,8 @@ checks += 2;
   quoted('a_b(n) = n exactly when p divides b'); }
 
 // ---------------------------------------------------------------- the whole page against a stub DOM
-const g2d = new Proxy({}, { get: (t, k) => k === 'measureText' ? () => ({ width: 40 }) : ['font', 'fillStyle', 'strokeStyle', 'lineWidth', 'textAlign', 'globalAlpha'].includes(k) ? '' : () => {} });
+let REC = null; /* an array here collects every rectangle that a chart draws, with its colour */
+const g2d = new Proxy({}, { get: (t, k) => k === 'fillRect' ? (x, y, w, h) => { if (REC) REC.push([x + w / 2, y + h / 2, w, t.fillStyle]); } : k === 'measureText' ? () => ({ width: 40 }) : ['font', 'fillStyle', 'strokeStyle', 'lineWidth', 'textAlign', 'globalAlpha'].includes(k) ? '' : () => {} });
 const canvasIds = [...html.matchAll(/<canvas id="([^"]+)"/g)].map(m => m[1]);
 function loadPage(limit, base) {
   const els = {}, lim = String(limit).replace(/^1(0+)$/, (m, z) => '1e' + z.length);
@@ -449,4 +450,57 @@ for (const id of ['rebuildLine', 'parityLine', 'kLimit', 'sixLine', 'repLine', '
   ok(J([null, '', 'abc', '-5', '0', 'NaN', 'Infinity'].map(pick)) === J([null, null, null, null, null, null, null]), '?limit: garbage gives the default');
   ok(S.parseBound('1e6') === 1000000 && S.parseBound('10^6') === 1000000 && S.parseBound('1,000,000') === 1000000 && S.parseBound('2·10^8') === 200000000, 'parseBound');
   ok(J(opts) === J([...html.matchAll(/<select id="limit">(.*?)<\/select>/g)][0][1].match(/<option value="[^"]+"/g).map(o => o.slice(15, -1))), 'the options of the page'); }
+// ---------------------------------------------------------------- the page's own words, charts and scripts, byte for byte.
+// Change these sums only together with a deliberate change of the text or the arithmetic.
+{ const { createHash } = await import('node:crypto'), sha = x => createHash('sha256').update(x).digest('hex');
+  const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).sort((a, b) => b.length - a.length)[0];
+  eq(sha(script), 'f9b0b2e317e46a6e59e9e2b35a55c24767cfc8c83af0c9dfff6557e244452887', 'script of the sections');
+  eq(sha(shared), '71c296534dd2d417591c8f58afbb58f360ed0e6e2dd9cd75353732685acc07d7', 'arithmetic of the page');
+  eq(sha(html.slice(html.indexOf('<main>'), html.indexOf('</main>') + 7)), '1f041abec39c2a56ab5c2aff04f1de24c21339840dc8e81b1fb431bf241a2dcb', 'words, tables and links of the sections');
+  eq(sha(html.match(/<style>([\s\S]*?)<\/style>/)[1]), '87258a063962104699161ed439e20db0309990997cd7ebb2cbf075bb111a920c', 'style of the plain page'); }
+
+// ---------------------------------------------------------------- the blocks of the lit page: scripts of their own that load nothing
+const block = id => { const m = html.match(new RegExp(`<script id="${id}">([\\s\\S]*?)</script>`)); assert.ok(m, `block ${id}`); return m[1]; };
+for (const id of ['sq-early', 'sq-math', 'sq-core', 'sq-figures', 'sq-panel', 'sq-scene', 'sq-start']) { const code = block(id); new vm.Script(code, { filename: id }); ok(!/https?:\/\/|\bimport\b\s*\(|fetch\(/.test(code), id); }
+ok(!/<script[^>]+src=/.test(html)); eq([...html.matchAll(/<div id="sq-stage"/g)].length, 1);
+
+// ---------------------------------------------------------------- every crystal and every bed of the rock against the page
+vm.runInContext(block('sq-math'), sandbox); const M = sandbox.Strata;
+const palettes = vm.runInNewContext(block('sq-scene').match(/const PAGE = [\s\S]*?const PALETTES = \{[\s\S]*?\n\};/)[0] + ';PALETTES');
+// The largest distance after the best fit of scale and origin: two far points give the axis, all the others must follow it.
+function follows(mine, chart, label) { let lo = 0, hi = 0; mine.forEach((v, i) => { if (v < mine[lo]) lo = i; if (v > mine[hi]) hi = i; }); const m = (chart[hi] - chart[lo]) / (mine[hi] - mine[lo]), c = chart[lo] - m * mine[lo]; let worst = 0; mine.forEach((v, i) => { worst = Math.max(worst, Math.abs(m * v + c - chart[i])); }); ok(worst / Math.abs(chart[hi] - chart[lo]) < 2e-6, `${label}: ${worst} pixels off`); return m; }
+for (const bs of BASES) {
+  const R = RUN[bs.id], T = M.terms(20000, bs.b), n10 = 10000, T1 = M.terms(n10, bs.b), F = M.frame(T1), F20 = M.frame(T);
+  for (let n = 1; n <= 20000; n++) { const g = P[n + 1] - P[n], pw = bs.b ** S.digitsOf(n, bs.b); if (T.p[n] !== P[n] || T.g[n] !== g || T.a[n] !== R.a[n] || T.pw[n] !== pw || T.k[n] !== Math.floor((g * pw + n) / P[n]) || !Number.isInteger(T.k[n])) assert.fail(`base ${bs.label}: the rock differs at n = ${n}`); if (M.height(T, n, 1) !== R.a[n] || M.height(T, n, 0) !== g * pw + n) assert.fail(`height at ${n}`); }
+  checks++;
+  // the four charts of the page draw the same places and, in the chart palette, the same colours
+  const { PAGE, els } = loadPage(1e6, bs.id); els.vN.value = '10000'; const pal = palettes.page;
+  for (const mode of ['gap', 'k', 'one']) { els.vC.value = mode; REC = []; PAGE.drawViews(); const dots = REC.filter(r => r[2] === 1.6); REC = null; eq(dots.length, 4 * n10, `base ${bs.label}: four charts of ${n10} terms`);
+    for (const [at, id] of [[0, 'face'], [1, 'fan'], [2, 'before'], [3, 'disc']]) { const xs = [], ys = [], X = [], Y = [];
+      for (let n = 1; n <= n10; n++) { const h = M.height(T1, n, id === 'before' ? 0 : 1), q = M.place(id === 'before' ? 'face' : id, F, n, h, T1.p[n], T1.pw[n]), d = dots[at * n10 + n - 1]; xs.push(q[0]); ys.push(q[1]); X.push(d[0]); Y.push(d[1]);
+        if (mode !== 'one') { const c = M.classOf(T1, n, mode), want = mode === 'k' ? pal.k[c - 16] : c <= 10 ? pal.gaps[c - 1] : c === 11 ? '#ffffff' : null; if (want ? want !== d[3] : /^#ffffff$/.test(d[3]) || pal.gaps.includes(d[3])) assert.fail(`base ${bs.label}, ${id}, colour at n = ${n}: ${d[3]}, not ${want}`); } }
+      const mx = follows(xs, X, `base ${bs.label}, ${id}, x`), my = follows(ys, Y, `base ${bs.label}, ${id}, y`); ok(mx > 0 && my < 0, 'right and up'); if (id === 'disc') ok(Math.abs(mx + my) < 1e-5 * mx, 'a round disc'); } }
+  // equal blocks: a(n)/prime(n) against log n, inside the picture
+  for (let n = 1; n <= n10; n += 7) { const q = M.place('even', F, n, T1.a[n], T1.p[n], T1.pw[n]); if (Math.abs(q[1] - R.a[n] / P[n]) > 1e-12 || Math.abs(q[0] - Math.log(n) / Math.log(n10)) > 1e-12 || q[1] >= 1) assert.fail(`even at ${n}`); }
+  // the beds: every term of a bed lies on it, none outside its stretch, and the counts are right
+  const beds = M.beds(T); if (bs.id === 'big') ok(beds.every(b => b.k > 0 || b.count < 3), 'base 2³⁰ has no level bed'); let on = 0;
+  const key = (d, g, k) => d + ':' + g + ':' + k, seen = new Map(beds.map(b => [key(T.blocks[b.block].d, b.g, b.k), { b, c: 0 }]));
+  for (let n = 1; n <= 20000; n++) { const o = seen.get(key(S.digitsOf(n, bs.b), T.g[n], T.k[n])); if (!o) continue; o.c++; on++; const b = o.b; if (n < b.from || n > b.to || b.g * T.blocks[b.block].pw + n - b.k * P[n] !== R.a[n]) assert.fail(`base ${bs.label}: n = ${n} is not on its bed`); }
+  ok(beds.every(b => seen.get(key(T.blocks[b.block].d, b.g, b.k)).c === b.count && b.count >= 3 && b.share <= 1), `base ${bs.label}: ${on} terms on ${beds.length} beds`);
+  for (const b of beds.slice(0, 400)) { const pw = T.blocks[b.block].pw, f = n => Math.floor((b.g * pw + n) / P[n]); for (const n of [b.from, b.to, (b.from + b.to) >> 1]) if (f(n) !== b.k) assert.fail(`stretch of a bed at ${n}`); if (b.from > T.blocks[b.block].lo && f(b.from - 1) === b.k || b.to < T.blocks[b.block].hi && f(b.to + 1) === b.k) assert.fail('a bed is as long as it can be'); }
+  // a level bed begins where the page says its level line begins
+  for (const b of beds) if (b.k === 0 && b.g > 1 && b.g <= 20) { const B = T.blocks[b.block], st = R.blocks[B.d]?.start?.[b.g]; if (st && B.d > 1) eq(b.from, st.n, `base ${bs.label}: start of gap ${b.g} in block ${B.d}`); }
+  // zeros, p − 1, repeats, fixed terms
+  const sp = M.specials(T), to = (list, f = o => o.n) => [...list].map(f).filter(n => n < 20000);
+  same(sp.zeros.filter(n => n < 20000), to(R.zeros), `base ${bs.label}: zeros`); same(sp.pm1.filter(n => n < 20000), to(R.pm1), 'p − 1'); same(sp.reps.filter(n => n < 20000), to(R.reps), 'repeats'); same(sp.fixed, R.lost, 'a(n) = n');
+  ok(F20.P === P[20000] && F20.n1 === 20000);
+}
+// the knots of the block 1000 … 9999: the first n with prime(n) above r·10⁴, and the heights between which the beds pass
+{ const T = M.terms(9999, 10), K = M.knots(T).filter(q => q.d === 4), first = [...new Set(K.map(q => q.n))]; same(first, [1230, 2263, 3246, 4204, 5134, 6058, 6936, 7838, 8714, 9593], 'the first n beyond r · 10⁴');
+  for (const q of K) { ok(P[q.n] > q.r * 1e4 && P[q.n - 1] < q.r * 1e4 && q.h === q.n + q.j * 1e4 && q.h < P[q.n] && (q.r % 2 === 1 || q.j % 2 === 0), `knot ${q.r}, ${q.j}`); }
+  ok(first.every((n, i) => n === KNOWN(i + 1)), 'where prime(n) passes r · 10⁴'); function KNOWN(r) { let n = 1; while (P[n] < r * 1e4) n++; return n; }
+  const c = M.curves(T), one = M.fall(T, 2519); ok(c.info.length === 4 && one[one.length - 1] === aRef(2519)); eq(M.fall(T, 1005).length, T.k[1005] + 1);
+  // picking only some terms: a block, or all but the first two blocks
+  const F4 = M.frame(T, 4), late = M.frame(T, -1); same([F4.n0, F4.n1, late.n0, late.n1], [1000, 9999, 100, 9999]); eq(M.place('fan', F4, 9999, T.a[9999], P[9999], 1e4)[0], 1); }
+console.log('every crystal, bed, ring and colour of the rock agrees with the charts and the collector');
 console.log(`all ${checks} checks passed`);
