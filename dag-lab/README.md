@@ -96,7 +96,7 @@ Microphone that is off) are drawn dimmed and not computed.
 
 The demo patch has two columns: an 8-voice Keyboard into an oscillator and an envelope, through amp, filter
 and reverb; and the Microphone (off) through compressor, filter and reverb. **Projects ▾** in the toolbar brings it
-back ("Keyboard and microphone"), opens the fifteen tracker projects, opens a patch or a .mod file, and saves the patch
+back ("Keyboard and microphone"), opens the eighteen tracker projects, opens a patch or a .mod file, and saves the patch
 to a file. It asks first when the current patch has been changed. With a song in the patch it also saves the song as sound.
 
 ## Polyphony
@@ -216,6 +216,17 @@ in them comes from a demo. All their sounds are computed by the nodes:
 One takes its inspiration from four demo groups, farbrausch, Kewlers, Loonies and ASD. It is not a copy of any of them: the tune, the
 notes and the sounds are its own.
 
+- **Raster Burn** (130 BPM, F minor, 26 positions, three and a quarter minutes; 102 nodes). One bass riff that never leaves: behind a
+  wall at 00, out in the open at 04, under a tune at 08, over a broken beat at 10. A rave piano opens the middle at 12, and at 14 the
+  same riff stands at half speed with a second, crushed voice on top of it. The last chorus (21) is a whole tone higher.
+- **Vertical Blank** (174 BPM, B minor, 35 positions, three and a quarter minutes; 102 nodes). A tune for three thin voices, where a chord is
+  one voice that runs through its notes, and then the same tune with the whole machine behind it: the lead that was one plain pulse becomes
+  seven, and the two blips become a broken beat. Half as fast at 16, the three voices alone again at 20, a semitone higher at 27, and the
+  three voices have the last word at 32.
+- **Compo Deadline** (145 BPM, D minor, 30 positions, three and a quarter minutes; 102 nodes). The last night before a competition. A clock ticks,
+  the bass plays on every sixteenth but the one the kick has, and there are four breaks, each half as long as the one before: four patterns
+  at 08, two at 16, one at 20 and half of one at 22. At 23 the tune is in major: it is done. Its dragged-down chord is played by a
+  Sandstorm with a long glide.
 - **Greetings** (130 BPM, C sharp minor, 35 positions, four and a quarter minutes; 102 nodes and about 140 moving knobs). One tune in four manners. They
   all stand over the same chords, so that in the end they can be played on top of one another. A crystal behind a wall, in threes and fives
   against the bar, that is ground clear, and only the question of the tune (00). A kick on every beat, a bass that talks, chords whose filter
