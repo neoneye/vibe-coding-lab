@@ -28,7 +28,7 @@ remembers.
 - Tools for the hand, and surgeons who do it for you: each is a set of mistakes on sliders.
 - Wake it up, feed it a big dinner, let it jump, let the days pass.
 - Views: as it is, tension in the skin, blood supply, X-ray (what was left inside).
-- A journal and a bill in kroner, instead of a score.
+- A journal and a bill in veterinarian credits, instead of a score.
 
 ## Left out
 
