@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'index.html'), 'utf8');
 const block = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/);
 if (!block) { console.error('shared-code block not found'); process.exit(1); }
-const { BirdCore: B, BirdForm: F, BirdVoices: V, BirdEar: E, BirdTalk: T } = new Function(block[1] + '; return { BirdCore, BirdForm, BirdVoices, BirdEar, BirdTalk };')();
+const { BirdCore: B, BirdForm: F, BirdVoices: V, BirdEar: E, BirdTalk: T, BirdTouch: H } = new Function(block[1] + '; return { BirdCore, BirdForm, BirdVoices, BirdEar, BirdTalk, BirdTouch };')();
 
 let bad = 0, good = 0;
 const ok = (name, pass, more = '') => { if (pass) good++; else { bad++; console.error('FAIL ' + name + ' ' + more); } };
@@ -167,6 +167,23 @@ for (const sp of V.NAMES) for (const name in T.READY) {
 }
 { // links of both kinds
   const def = { a: 1 }, one = B.unpackState(B.packState({ a: 2 }, def, []), def), two = B.unpackState(B.packState({ a: 2 }, def, [], 2), def); ok('link versions', one.version === 1 && two.version === 2 && two.state.a === 2 && B.unpackState(B.packState({ a: 2 }, def, [], 3), def) === null);
+}
+
+// ---- a hand on a bird ----
+{
+  const sr = 32000, run = (sp, kind, o = {}, seed = 5) => { const s = V.handled(sp, kind, { rnd: B.seeded(seed), ...o }); return { s, d: V.render(s, sr) }; };
+  const peak = d => d.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  for (const sp of V.NAMES) {
+    const song = V.render(V.sing(sp, { rnd: B.seeded(5) }), sr);
+    for (const kind of ['sub', 'snap', 'distress', 'wings']) { let fine = true, lo = 9, hi = 0, len = [9, 0]; for (let seed = 1; seed < 6; seed++) { const { s, d } = run(sp, kind, {}, seed), p = peak(d); fine &&= d.every(isFinite) && !!s.name && s.species === sp && s.els.every(e => e.t >= 0 && e.d > 0 && e.f.every(f => f > 80 && f < 14000)); lo = Math.min(lo, p); hi = Math.max(hi, p); len = [Math.min(len[0], s.total), Math.max(len[1], s.total)]; } ok(`${sp} ${kind}`, fine && lo > 0.03 && hi < 0.95 && len[0] > 0.05 && len[1] < 3.6, `${lo.toFixed(2)}-${hi.toFixed(2)}, ${len.map(v => v.toFixed(2))} s`); }
+    ok(sp + ' sings softly under the hand', peak(run(sp, 'sub').d) < peak(song) * 0.65); ok(sp + ' stroked longer sings longer', run(sp, 'sub', { sec: 3 }).s.total > run(sp, 'sub', { sec: 1 }).s.total + 1);
+    ok(sp + ' cries higher when pulled harder', near(run(sp, 'distress', { up: 5 }).s.els[0].f[0] / run(sp, 'distress').s.els[0].f[0], 2 ** (5 / 12), 1e-6));
+  }
+  const a = V.sing('robin', { kind: 'alarm', rnd: B.seeded(1) }), w = V.handled('robin', 'wings', { rnd: B.seeded(1) }), j = V.after(w, a, -0.1); ok('two sounds of one bird joined', j.els.length === a.els.length + w.els.length && near(j.total, Math.max(w.total, w.total - 0.1 + a.total), 1e-9) && j.els.every((e, i) => !i || e.t >= j.els[i - 1].t) && w.els[0].t === 0);
+  const d = new H.Deck(B.seeded(3)), got = Array.from({ length: 60 }, () => d.draw(H.CLICK.breast)); ok('no sound twice in a row', got.every((k, i) => k !== got[i - 1]) && new Set(got).size === 3);
+  ok('every place gets several sounds and has words', ['head', 'breast', 'back', 'tail'].every(p => new Set(H.CLICK[p]).size >= 3 && H.WORDS[p].length > 2)); const lines = Object.values(H.WORDS).flat(); ok('no line twice', new Set(lines).size === lines.length);
+  const stroke = (part, f, sec = 20) => { const p = new H.Stroke(part, () => 0.5), out = []; for (let t = 0; t < sec; t += 1 / 60) { p.move(f(t) / 60); const m = p.step(1 / 60); if (m && m !== out[out.length - 1]) out.push(m); if (m === 'enough') break; } return out.join(); };
+  ok('stroking', stroke('back', t => t % 0.7 < 0.5 ? 1 : -2.5) === 'stroke,enough'); ok('ruffling', stroke('back', () => -1) === 'ruffle,enough'); ok('the head may be scratched both ways', stroke('head', t => 2 * Math.sin(t * 12), 6) === 'stroke'); ok('a hand that lies still', stroke('breast', t => t < 0.3 ? 1 : 0) === 'stroke');
 }
 
 // ---- the birds ----
