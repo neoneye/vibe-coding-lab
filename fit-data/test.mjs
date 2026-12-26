@@ -4,8 +4,8 @@ import { test } from "node:test";
 
 const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
 const source = html.split('<script id="shared-code">')[1].split("</script>")[0];
-const { parseCSV, serialize, models, fit, score, crossValidate, compute, rankBy, exampleRows } =
-  Function(source + "\nreturn {parseCSV,serialize,models,fit,score,crossValidate,compute,rankBy,exampleRows}")();
+const { parseCSV, serialize, models, fit, score, crossValidate, compute, rankBy, exampleRows, logAxis } =
+  Function(source + "\nreturn {parseCSV,serialize,models,fit,score,crossValidate,compute,rankBy,exampleRows,logAxis}")();
 
 const near = (a,b,tol=1e-9) => assert.ok(Math.abs(a-b)<tol, a+" differs from "+b);
 const sample = (fn,n=41) => Array.from({length:n},(_,i)=>({x:i/4+1,y:fn(i/4+1)}));
@@ -38,6 +38,31 @@ test("scattered examples retain uneven spacing and support the default fits",()=
     }
   }
   assert.ok(crossValidate(exampleRows("rates"),"binomial")<0.1);
+});
+
+test("exponential and logarithmic examples have separated high and low clusters",()=>{
+  for(const id of ["expRise","expFall","logRise","logFall"]) {
+    const data=exampleRows(id);
+    const method=id.startsWith("exp")?"exp":"log";
+    assert.deepEqual(parseCSV(serialize(data)),data);
+    const first=data.slice(0,8), last=data.slice(-8);
+    const [low,high]=id.endsWith("Rise")?[first,last]:[last,first];
+    assert.ok(Math.max(...low.map(r=>r.y))*(method==="exp"?300:4)<Math.min(...high.map(r=>r.y)));
+    const model=compute(data,models.find(m=>m[0]===method));
+    assert.ok(model.r2>0.99 && model.cv<crossValidate(data,"linear"));
+  }
+});
+
+test("log y uses equal spacing per decade and handles small or invalid ranges",()=>{
+  const {labels,position}=logAxis(exampleRows("expRise"));
+  assert.deepEqual(labels,[1,10,100,1000]);
+  near(position(10)-position(1),position(1000)-position(100));
+  assert.ok(position(-1)<0 && position(0)<0);
+  assert.equal(logAxis(exampleRows("binary")),null);
+  assert.equal(logAxis(exampleRows("waves")),null);
+  const flat=logAxis(sample(()=>0.25));
+  near(flat.position(0.25),0.5);
+  assert.ok(flat.labels.length>=2);
 });
 
 test("polynomials reproduce known coefficients on shifted coordinates",()=>{

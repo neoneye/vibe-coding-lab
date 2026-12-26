@@ -61,6 +61,11 @@ select{width:100%;appearance:none;padding:0 36px 0 40px;text-overflow:ellipsis;h
 .meta button{color:var(--ink);font-size:13px;gap:6px}
 .meta svg{width:15px}
 #issue:empty{display:none}
+#sampleNote{grid-column:1/-1;color:var(--muted);font-size:13px}
+#sampleNote:not(:empty){border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
+#sampleNote button{color:var(--rust);margin-top:5px;display:block}
+#logY{font-size:13px;border:1px solid var(--line);border-radius:8px;height:36px;padding:0 10px;white-space:nowrap}
+#logY[aria-pressed=true]{color:var(--rust);background:var(--soft);border-color:#f6b591}
 #issue,.notice{font-size:13px;color:#994017;margin-top:12px;overflow-wrap:anywhere}
 .small{font-size:13px;gap:9px}
 .small i{height:13px;width:1px;background:var(--line)}
@@ -162,7 +167,7 @@ dialog .tools{justify-content:flex-end;margin-top:12px}
  .tools{gap:15px}header .tools button:first-child{font-size:0;gap:0}header .tools button:first-child svg{width:21px;height:21px}
  .btn{font-size:13px;padding:0 11px;height:37px}
  .head{padding:15px 13px}.head h2{font-size:17px}
- .chart .head{display:grid;grid-template-columns:1fr auto;gap:9px}
+ .chart .head{display:grid;grid-template-columns:1fr auto auto;gap:9px}
  .chart .head .row{display:contents}.toggle{grid-column:1/-1;grid-row:2}.toggle button{flex:1}
  .plot{margin:0 9px;height:285px}
  .legend{gap:9px 14px;margin:10px 12px 16px}
@@ -196,6 +201,7 @@ dialog .tools{justify-content:flex-end;margin-top:12px}
    <input type="file" id="file" accept=".csv,text/csv,.tsv" hidden>
    <button id="upload" class="btn" title="CSV columns in order — x, y, optional comment"><span data-icon="upload"></span>Upload CSV</button>
    <div class="row meta"><span id="points"></span><button id="view"><span data-icon="table"></span>View data</button></div>
+   <div id="sampleNote" hidden></div>
    <div id="issue" role="alert"></div>
   </section>
   <section class="card" id="methodsCard">
@@ -207,6 +213,7 @@ dialog .tools{justify-content:flex-end;margin-top:12px}
   <section class="card chart" id="chart">
    <div class="row head"><h2>Curve comparison</h2><div class="row">
     <div class="toggle"><button id="curves" aria-pressed="true">Fitted curves</button><button id="errors" aria-pressed="false">Residuals</button></div>
+    <button id="logY" aria-pressed="false">Log y</button>
     <button id="expand" class="square" title="Expand chart" aria-label="Expand chart"><span data-icon="expand"></span></button>
    </div></div>
    <div class="plot"><canvas id="canvas" aria-label="Observed data and fitted curves" tabindex="0"></canvas><div id="tip" hidden></div></div>
@@ -234,6 +241,7 @@ dialog .tools{justify-content:flex-end;margin-top:12px}
 2,3.8
 3,4.2,"repeat, afternoon"</pre>
  <p>Check any methods to compare them. Click a legend item to hide a curve without changing its rank. Hover or tap the plot for values and comments, or focus it and use the arrow keys. Residuals show observed y minus fitted y.</p>
+ <p>Use <b>Log y</b> for positive observations. Equal vertical steps then represent equal ratios. The plot follows the observed range and clips curves outside it, including nonpositive predictions. Fits and scores still use the original values. Residuals always use a linear scale.</p>
  <h3>Choosing a model</h3>
  <p>Most curves minimize squared vertical errors with equal weight per observation. Nonlinear fits use a bounded numerical search and may find a local optimum. Expand a ranking row for the fitted equation and assumptions. Export results saves the rankings and equations as CSV.</p>
  <p>The horizontal axis shows x. The vertical axis shows y or the residual. The logistic curve estimates two plateaus for continuous data. Logistic regression uses a binomial model for 0/1 outcomes or proportions, with equal weight per row.</p>
@@ -284,7 +292,27 @@ const scattered = {
     [11.5,0.69],[13.7,0.79],[15.2,0.9],[15.8,0.86],[18.6,0.97],[19.9,0.96]
   ]]
 };
+// Three bursts of observations, with fixed measurement noise so comparisons are repeatable.
+const clusteredY = {
+  expRise: ["Exponential rise","exp","2ˣ",x=>2**x],
+  expFall: ["Exponential fall","exp","2¹⁰ × 2⁻ˣ",x=>2**(10-x)],
+  logRise: ["Logarithmic rise","log","10 + 25 ln(x)",x=>10+25*Math.log(x)],
+  logFall: ["Logarithmic fall","log","95 − 25 ln(x)",x=>95-25*Math.log(x)]
+};
+function clusteredRows([,method,,curve]) {
+  const exponential=method==="exp";
+  const xs=exponential ?
+    [0.1,0.18,0.27,0.35,0.42,0.49,0.57,0.64, 4.3,4.6,4.8,5.1,5.4,5.55, 9.36,9.42,9.51,9.56,9.67,9.73,9.82,9.9] :
+    [1,1.04,1.11,1.16,1.22,1.31,1.37,1.45, 4.6,4.9,5.4,5.8,6.1,6.6, 22,23.5,24.3,25.9,26.8,27.2,28.5,30];
+  const noise=[1,-2,3,-1,2,-3,1,-1, -2,1,3,-1,-3,2, 1,-3,2,1,-2,3,-1,1];
+  return xs.map((x,i)=>{
+    const base=curve(x);
+    const y=base+noise[i]*(exponential?base*0.02:1);
+    return {x,y:Number(y.toPrecision(5)),comment:""};
+  });
+}
 function exampleRows(id) {
+  if (clusteredY[id]) return clusteredRows(clusteredY[id]);
   if (scattered[id]) return scattered[id][1].map(([x,y])=>({x,y,comment:""}));
   return evenlySpaced[id][1].map((y,i) => ({x:id==="growth" ? i/4 : i+1, y, comment:i===0?"First observation":""}));
 }
@@ -574,6 +602,27 @@ function ticks(lo,hi,n) {
 function tickLabel(v,span) {
   return Math.abs(v)>1000*span ? String(v) : fmt(v);
 }
+function logAxis(rows) {
+  const y=rows.map(r=>r.y);
+  const min=Math.min(...y), max=Math.max(...y);
+  if(min<=0) return null;
+  const a=Math.log10(min), b=Math.log10(max);
+  const padding=Math.max(0.04,(b-a)*0.05);
+  const low=a-padding, high=b+padding, span=high-low;
+  const labels=[];
+  if(span<0.7) {
+    labels.push(...ticks(10**low,10**high,4));
+  } else {
+    const step=Math.ceil(span/7);
+    for(let i=Math.ceil(low/step)*step-step;i<=high;i+=step) {
+      for(const m of (span<2.6 ? [1,2,5] : [1])) {
+        const v=m*10**i;
+        if(Math.log10(v)>=low && Math.log10(v)<=high) labels.push(v);
+      }
+    }
+  }
+  return {labels,position:v=>v>0?(Math.log10(v)-low)/span:-1};
+}
 function rankBy(results,key) {
   const direction=key==="r2"?-1:1;
   const ordered=[...results].sort((a,b)=>a[key]==null ? Number(b[key]!=null) : b[key]==null ? -1 : direction*(a[key]-b[key]));
@@ -623,9 +672,9 @@ for(const [id,name,color,path] of methods) {
     '<div class="group">'+id+'</div>');
 }
 const checks=[...$("methods").querySelectorAll("input")];
-let rows=[], custom=null, sortKey="rmse", ranked=[], residual=false, hidden=new Set(), active=null;
+let rows=[], custom=null, sortKey="rmse", ranked=[], residual=false, logY=false, hidden=new Set(), active=null;
 const cache=new Map();
-for(const [label,datasets] of [["Evenly spaced x",evenlySpaced],["Scattered x",scattered]]) {
+for(const [label,datasets] of [["Evenly spaced x",evenlySpaced],["Scattered x",scattered],["High and low y clusters",clusteredY]]) {
   const group=document.createElement("optgroup");
   group.label=label;
   for(const [key,[name]] of Object.entries(datasets)) group.append(new Option(name,key));
@@ -639,6 +688,7 @@ function setData(data,name) {
     $("example").value="custom";
   }
   rows=data.slice().sort((a,b)=>a.x-b.x);
+  logY=clusteredY[$("example").value]?.[1]==="exp";
   cache.clear(); hidden.clear(); active=null;
   $("issue").textContent="";
   $("points").textContent=rows.length.toLocaleString()+" points";
@@ -682,6 +732,20 @@ function display(v) {
   return v.toFixed(4);
 }
 function update() {
+  const sample=clusteredY[$("example").value], note=$("sampleNote");
+  note.hidden=!sample;
+  note.replaceChildren();
+  if(sample) {
+    const [,method,formula]=sample;
+    note.textContent="Synthetic y = "+formula+" with "+(method==="exp"?"up to 6% noise.":"noise of up to 3 units.");
+    const check=checks.find(c=>c.value===method);
+    if(!check.checked) {
+      const add=document.createElement("button");
+      add.textContent=method==="exp"?"+ Fit exponential curve":"+ Fit logarithmic curve";
+      add.onclick=()=>check.click();
+      note.append(add);
+    }
+  }
   const valid=[],warnings=[];
   for(const c of checks) {
     const m=models.find(m=>m[0]===c.value);
@@ -764,11 +828,11 @@ $("legend").onclick=e=>{
   if(hidden.has(id)) hidden.delete(id); else hidden.add(id);
   b.setAttribute("aria-pressed",!hidden.has(id));draw();
 };
+$("logY").onclick=()=>{logY=!logY;draw();};
 for(const id of ["curves","errors"]) $(id).onclick=()=>{
   residual=id==="errors";
   $("curves").setAttribute("aria-pressed",!residual);
   $("errors").setAttribute("aria-pressed",residual);
-  $("canvas").setAttribute("aria-label",residual?"Residuals for each fit":"Observed data and fitted curves");
   renderLegend();
 };
 $("expand").onclick=()=>{
@@ -791,6 +855,13 @@ function draw() {
   canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);
   ctx.scale(dpr,dpr);
   const visible=ranked.filter(r=>!hidden.has(r.id));
+  const canLog=!residual && rows.every(r=>r.y>0);
+  const axis=canLog && logY ? logAxis(rows) : null;
+  $("logY").disabled=!canLog;
+  $("logY").setAttribute("aria-pressed",!!axis);
+  $("logY").title=residual?"Residuals use a linear scale":!canLog?"Log y requires positive observations":
+    axis?"Return to a linear y-axis":"Show a logarithmic y-axis";
+  canvas.setAttribute("aria-label",residual?"Residuals for each fit":"Observed data and fitted curves with "+(axis?"logarithmic":"linear")+" y-axis");
   const xmin=rows[0].x,xmax=rows.at(-1).x;
   let low=Infinity,high=-Infinity;
   function include(v) {
@@ -820,8 +891,8 @@ function draw() {
   const span=high-low;
   if(low>0 && low<span*0.15) low=0;
   if(high<0 && -high<span*0.15) high=0;
-  const yLabel=v=>tickLabel(v,high-low), xLabel=v=>tickLabel(v,xmax-xmin);
-  const yt=ticks(low,high,6);
+  const yLabel=v=>axis?fmt(v):tickLabel(v,high-low), xLabel=v=>tickLabel(v,xmax-xmin);
+  const yt=axis?axis.labels:ticks(low,high,6);
   ctx.font='12px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif';
   const left=Math.max(36,...yt.map(v=>ctx.measureText(yLabel(v)).width+16));
   const labelWidth=Math.max(...[xmin,xmax].map(v=>ctx.measureText(xLabel(v)).width));
@@ -829,7 +900,7 @@ function draw() {
   const xt=ticks(xmin,xmax,Math.max(2,Math.min(10,Math.floor((right-left)/Math.max(49,labelWidth+12)))));
   const top=12,bottom=height-32;
   screenX=v=>left+(right-left)*(v-xmin)/(xmax-xmin);
-  screenY=v=>bottom-(bottom-top)*(v-low)/(high-low);
+  screenY=v=>bottom-(bottom-top)*(axis?axis.position(v):(v-low)/(high-low));
   function stroke(x1,y1,x2,y2,color,lineWidth=1) {
     ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.strokeStyle=color;ctx.lineWidth=lineWidth;ctx.stroke();
   }
@@ -856,6 +927,12 @@ function draw() {
     ctx.fillStyle=color;ctx.fill();ctx.strokeStyle="#fff";ctx.lineWidth=1.35;ctx.stroke();
   }
   ctx.lineJoin="round";ctx.lineCap="round";
+  ctx.save();
+  if(axis) {
+    ctx.beginPath();
+    ctx.rect(left-2,top,right-left+4,bottom-top);
+    ctx.clip();
+  }
   for(const {r,values} of lines.reverse()) {
     if(residual) {
       for(const [x,y] of values) point(x,y,r.color,rows.length>300?2:4.3);
@@ -865,6 +942,7 @@ function draw() {
       ctx.lineWidth=r.place===1?3.4:2.5;ctx.strokeStyle=r.color;ctx.stroke();
     }
   }
+  ctx.restore();
   if(!residual && !hidden.has("points")) {
     for(const {x,y} of rows) point(x,y,"#222630",rows.length>300?2.5:width<450?4:5);
   }
