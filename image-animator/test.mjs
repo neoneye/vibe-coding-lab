@@ -1,11 +1,11 @@
-// Run with node webp-animator/test.mjs. Test the actual embedded encoder as well as the containers.
+// Run with node image-animator/test.mjs. Test the actual embedded encoder as well as the containers.
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const block = id => html.split('<script id="'+id+'"')[1].split('</script>')[0].replace(/^[^>]*>/,'');
-const core = new Function(block('shared-code') + '\nreturn {newFrame,layout,frameAt,timeAt,reorder,selection,framing,imagePlacement,wrapLines,stillChunks,webpAnimation,webmVideo,mp4Video};')();
+const core = new Function(block('shared-code') + '\nreturn {newFrame,newText,layout,frameAt,timeAt,pixelAt,setRange,visibleAt,renderSpans,textRows,retime,duplicateRanges,removeRanges,reorder,selection,framing,imagePlacement,wrapLines,stillChunks,webpAnimation,webmVideo,mp4Video};')();
 
 test('The playhead, trim handles and scrubber use the same time spans, including minimum-width clips',()=>{
   const frames=[1000,20,350].map((ms,id)=>({...core.newFrame(id,720),ms}));
@@ -101,4 +101,53 @@ test('MP4 chunk offset, AVC configuration and sample timing table',async()=>{
   assert.equal(u32('stsz',16),3);
   assert.equal(u32('stsz',20),2);
   assert.equal(mp4[mp4.indexOf('avcC')+5],66);
+});
+
+test('Overlapping titles share source images but cut the output at each distinct event',()=>{
+  const spans=core.layout([{ms:1000},{ms:800}],200);
+  const a=core.newText(720,spans[0],[]);
+  const b=core.newText(720,spans[0],[a]);
+  assert.notEqual(a.y,b.y);
+  core.setRange(a,200,1250,1800);
+  core.setRange(b,650,1000,1800);
+  const empty={...a,value:'  ',start:500};
+  const shots=core.renderSpans(spans,[a,b,empty]);
+  assert.deepEqual(shots,[
+    {index:0,start:0,ms:200},{index:0,start:200,ms:450},{index:0,start:650,ms:350},
+    {index:1,start:1000,ms:250},{index:1,start:1250,ms:550}
+  ]);
+  assert.deepEqual(shots.map(s=>[a,b].filter(t=>core.visibleAt(t,s.start)).length),[0,1,2,1,0]);
+  assert.equal(shots.reduce((n,s)=>n+s.ms,0),1800);
+  assert.deepEqual(core.textRows([a,b,{start:1000,end:1600}]),[0,1,1]);
+});
+
+test('Text bounds clamp to the project and project correctly through minimum-width frames',()=>{
+  const spans=core.layout([{ms:20},{ms:1000}],200),t={};
+  core.setRange(t,-10,2000,1020);
+  assert.deepEqual(t,{start:0,end:1020});
+  core.setRange(t,1100,100,1020);
+  assert.deepEqual(t,{start:1000,end:1020});
+  for(const time of [0,10,20,120,520,1020]){
+    assert.equal(core.timeAt(spans,core.pixelAt(spans,time)),time);
+  }
+  assert.equal(core.pixelAt(spans,1020),246);
+});
+
+test('Image edits keep local and spanning titles aligned',()=>{
+  const spans=core.layout([{ms:1000},{ms:500},{ms:750}],200);
+  const layers=[{start:100,end:500},{start:0,end:1500},{start:1250,end:2250}];
+  const shorter=core.layout([{ms:500},{ms:500},{ms:750}],200);
+  assert.deepEqual(core.retime(layers,spans,shorter),[
+    {start:50,end:250},{start:0,end:1000},{start:750,end:1750}
+  ]);
+  const reordered=core.layout([{ms:500},{ms:1000},{ms:750}],200);
+  assert.deepEqual(core.retime(layers,spans,reordered,[1,0,2]),[
+    {start:600,end:1000},{start:0,end:1500},{start:1000,end:2250}
+  ]);
+  const copies=core.duplicateRanges(layers,spans[0]);
+  assert.deepEqual(copies,[
+    {start:100,end:500},{start:1100,end:1500},{start:0,end:2500},{start:2250,end:3250}
+  ]);
+  assert.deepEqual(core.removeRanges(copies,spans[0]),layers);
+  assert.deepEqual(core.removeRanges(layers,spans[0]),[{start:0,end:500},{start:250,end:1250}]);
 });
