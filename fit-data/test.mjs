@@ -4,8 +4,8 @@ import { test } from "node:test";
 
 const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
 const source = html.split('<script id="shared-code">')[1].split("</script>")[0];
-const { parseCSV, serialize, models, fit, score, crossValidate, compute, rankBy, exampleRows, logAxis, nearestCurve } =
-  Function(source + "\nreturn {parseCSV,serialize,models,fit,score,crossValidate,compute,rankBy,exampleRows,logAxis,nearestCurve}")();
+const { parseCSV, serialize, models, guideEntries, fit, score, crossValidate, compute, rankBy, exampleRows, logAxis, nearestCurve } =
+  Function(source + "\nreturn {parseCSV,serialize,models,guideEntries,fit,score,crossValidate,compute,rankBy,exampleRows,logAxis,nearestCurve}")();
 
 const near = (a,b,tol=1e-9) => assert.ok(Math.abs(a-b)<tol, a+" differs from "+b);
 const sample = (fn,n=41) => Array.from({length:n},(_,i)=>({x:i/4+1,y:fn(i/4+1)}));
@@ -24,6 +24,41 @@ test("CSV rejects malformed files and never silently drops bad data rows",()=>{
   for(const text of ["","1,4\n1,6","1,2\n2,4\n3,","1,4\n2,a","1,2\n2,3,a,b",'1,3\n2,3,"a',"1,1e500\n3,1","x,y\n1,2\n3,4\na,b"]) {
     assert.throws(()=>parseCSV(text));
   }
+});
+
+test("each method has a guide and a different comparison method",()=>{
+  const ids=models.map(m=>m[0]);
+  for(const id of ids) {
+    const entry=guideEntries[id];
+    assert.ok(ids.includes(entry.compare) && entry.compare!==id);
+    for(const field of ["use","how","pro","con"]) assert.ok(entry[field].trim().length>0);
+  }
+});
+
+test("ternary scores have three levels and are outside the binary model's domain",()=>{
+  const data=exampleRows("ternary");
+  assert.deepEqual([...new Set(data.map(r=>r.y))].sort(),[0,1,2]);
+  assert.throws(()=>fit(data,"binomial"),/outcomes/);
+  assert.ok(Number.isFinite(crossValidate(data,"linear")));
+  assert.equal(logAxis(data),null);
+});
+
+test("skewed bell has three gaps on log x, with a broader right side",()=>{
+  const data=exampleRows("skew"), axis=logAxis(data,"x");
+  assert.deepEqual(parseCSV(serialize(data)),data);
+  assert.ok(data.every(r=>r.x>0 && r.y>0));
+  const gaps=data.slice(1).map((r,i)=>Math.log10(r.x/data[i].x));
+  assert.ok(gaps.every(d=>d>0));
+  assert.equal(gaps.filter(d=>d>0.2).length,3);
+  const peak=data.reduce((a,b)=>a.y>b.y?a:b);
+  const above=data.filter(r=>r.y>10);
+  assert.ok(above.at(-1).x/peak.x>peak.x/above[0].x);
+  assert.deepEqual(axis.labels,[0.1,1,10,100]);
+  near(axis.position(1)-axis.position(0.1),axis.position(100)-axis.position(10));
+  near(axis.sample(0),0.1);
+  near(axis.sample(1/3),1);
+  near(axis.sample(1),100);
+  assert.equal(logAxis(exampleRows("trend"),"x"),null);
 });
 
 test("scattered examples retain uneven spacing and support the default fits",()=>{
