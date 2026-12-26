@@ -4,8 +4,8 @@ import { test } from "node:test";
 
 const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
 const source = html.split('<script id="shared-code">')[1].split("</script>")[0];
-const { parseCSV, serialize, models, fit, score, crossValidate, compute, rankBy, exampleRows, logAxis } =
-  Function(source + "\nreturn {parseCSV,serialize,models,fit,score,crossValidate,compute,rankBy,exampleRows,logAxis}")();
+const { parseCSV, serialize, models, fit, score, crossValidate, compute, rankBy, exampleRows, logAxis, nearestCurve } =
+  Function(source + "\nreturn {parseCSV,serialize,models,fit,score,crossValidate,compute,rankBy,exampleRows,logAxis,nearestCurve}")();
 
 const near = (a,b,tol=1e-9) => assert.ok(Math.abs(a-b)<tol, a+" differs from "+b);
 const sample = (fn,n=41) => Array.from({length:n},(_,i)=>({x:i/4+1,y:fn(i/4+1)}));
@@ -63,6 +63,20 @@ test("log y uses equal spacing per decade and handles small or invalid ranges",(
   const flat=logAxis(sample(()=>0.25));
   near(flat.position(0.25),0.5);
   assert.ok(flat.labels.length>=2);
+});
+
+test("curve picking follows the closest visible segment between samples",()=>{
+  const flat={r:"flat",path:[[0,50],[100,50]]};
+  const steep={r:"steep",path:[[49,0],[50,50],[50,50],[51,100]]};
+  const lines=[flat,steep];
+  assert.equal(nearestCurve(lines,25,53,7),"flat");
+  assert.equal(nearestCurve(lines,54,78,7),"steep");
+  assert.equal(nearestCurve(lines,50,50,7),"steep");
+  assert.equal(nearestCurve(lines,56,51,7),"flat");
+  assert.equal(nearestCurve(lines,30,61,7),null);
+  assert.equal(nearestCurve(lines,110,50,7),null);
+  assert.equal(nearestCurve([flat],54,78,7),null);
+  assert.equal(nearestCurve([],50,50,7),null);
 });
 
 test("polynomials reproduce known coefficients on shifted coordinates",()=>{
