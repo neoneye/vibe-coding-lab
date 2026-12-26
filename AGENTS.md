@@ -45,7 +45,7 @@ When renaming a folder, leave no page at the old address. Add the old name to th
 
 - Logic that doesn't need the browser goes in a `<script id="shared-code">` block with its
   own tests. `node <folder>/test.mjs` takes that block out of the page and runs them.
-- Run the tests of the experiment you changed. A few suites are long: `dag-lab` renders
+- Run the tests of the experiment you changed. A few suites are long: `dag-audio` renders
   whole songs and takes about half an hour, so run it in the background and only when
   its sound engine or songs changed.
 

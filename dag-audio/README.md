@@ -1,4 +1,4 @@
-# DAG LAB - Synth
+# DAG AUDIO - Synth
 
 A live, audio-only modular synth in the style of Werkkzeug: you build a patch by stacking nodes on a grid
 instead of drawing wires, play it on the computer keyboard or put the microphone through it, and every edit
@@ -626,16 +626,16 @@ An iPhone mutes Web Audio while its silent switch is on. While audio is on, the 
 
 The wasm is embedded in `index.html` as base64 in `<script id="synth-wasm">`. After changing the Rust code:
 
-    sh dag-lab/build.sh
+    sh dag-audio/build.sh
 
 (needs `rustup target add wasm32-unknown-unknown`). It replaces the whole block, so running it twice leaves
 no diff. The wasm uses SIMD, so the page needs Chrome 91, Firefox 89 or Safari 16.4, or newer.
 
 Tests:
 
-    cargo test --manifest-path dag-lab/rust/Cargo.toml   # DSP, graph swaps, limiter, timing
-    node dag-lab/look.test.mjs                            # the look: light, clocks, camera, threads (under a second)
-    node dag-lab/test.mjs                                 # the same, then layout wiring, encoding, keys, patch loading, wasm render (about half an hour)
+    cargo test --manifest-path dag-audio/rust/Cargo.toml   # DSP, graph swaps, limiter, timing
+    node dag-audio/look.test.mjs                            # the look: light, clocks, camera, threads (under a second)
+    node dag-audio/test.mjs                                 # the same, then layout wiring, encoding, keys, patch loading, wasm render (about half an hour)
 
 On macOS with only the Command Line Tools, `cargo test` may need `SDKROOT` pointing at the installed SDK.
 
