@@ -4,7 +4,46 @@ import test from 'node:test';
 
 const html = readFileSync(new URL('index.html', import.meta.url), 'utf8');
 const [, source] = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/);
-const { Keyboard, isModifier, nameOf } = new Function(source + '\nreturn { Keyboard, isModifier, nameOf };')();
+const { Keyboard, isModifier, nameOf, layouts, makeLegends } =
+  new Function(source + '\nreturn { Keyboard, isModifier, nameOf, layouts, makeLegends };')();
+
+test('all PC and Mac diagrams cover every writing key exactly once', () => {
+  for (const [id, layout] of Object.entries(layouts)) {
+    for (const layer of [...layout.pc, ...(layout.mac ?? [])]) assert.equal(layer.length, 48, id);
+    for (const mac of [false, true]) {
+      const keys = makeLegends(id, mac);
+      assert.equal(keys.size, id === 'us' ? 47 : 48, id);
+      assert.equal(keys.has('IntlBackslash'), id !== 'us');
+      assert.ok(keys.has('Backslash'));
+      for (const { label } of keys.values()) assert.match(label, /^\S{1,2}$/u);
+    }
+  }
+});
+
+test('Danish and Norwegian differ beside L, and PC and Mac have distinct symbols', () => {
+  const dk = makeLegends('dk', true);
+  const pc = makeLegends('dk', false);
+  const no = makeLegends('no', true);
+  const row = legends => ['BracketLeft', 'Semicolon', 'Quote'].map(code => legends.get(code).name);
+  assert.deepEqual(row(dk), ['Å', 'Æ', 'Ø']);
+  assert.deepEqual(row(no), ['Å', 'Ø', 'Æ']);
+  assert.equal(dk.get('Backquote').name, '$');
+  assert.equal(pc.get('Backquote').name, '½');
+  assert.equal(dk.get('IntlBackslash').label, '><');
+  assert.equal(nameOf({code:'AltRight'}, false, pc), 'AltGr');
+  assert.equal(nameOf({code:'AltRight'}, true, dk), 'Option');
+});
+
+test('layout changes only the display, preserving browser events', () => {
+  const kb = new Keyboard(false);
+  kb.record({ type: 'keydown', key: 'q', code: 'KeyQ' });
+  kb.record({ type: 'keydown', key: 'y', code: 'KeyY' });
+  const names = id => kb.visible.map(e => nameOf(e, false, makeLegends(id, false)));
+  assert.deepEqual(names('fr'), ['A', 'Y']);
+  assert.deepEqual(names('de'), ['Q', 'Z']);
+  assert.deepEqual(names('us'), ['Q', 'Y']);
+  assert.deepEqual(kb.history.map(e => [e.key, e.code]), [['y', 'KeyY'], ['q', 'KeyQ']]);
+});
 
 const down = (code, key, props) => ({ type: 'keydown', code, key, ...props });
 const up = e => ({ ...e, type: 'keyup' });
