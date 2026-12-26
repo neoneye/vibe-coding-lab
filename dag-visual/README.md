@@ -32,7 +32,7 @@ block closes the gap when that leaves the wiring of all other blocks as it was.
   the picture step through them.
 - **The strip** at the bottom: every step from the selected block down to the viewed one, updated live.
 
-- **The examples**: 260 documents in twelve groups, with a search that also finds them by the blocks they use.
+- **The examples**: 320 documents in fourteen groups, with a search that also finds them by the blocks they use.
   An address such as `#example=Neon sign` opens one directly.
 
 Documents are kept in the browser (IndexedDB) and saved as JSON with their pictures inside. Pictures and
@@ -72,6 +72,12 @@ the others.
   engines, while the figure they form stays the same.
 - Water is a height that spreads as waves over a flat bottom, without splashes. Fire is heat that rises and cools,
   not a flow of gas. Both start again from nothing when a slider moves.
+- Oil Paint, Watercolor, Pencil and Engraving imitate the look from the outlines and the brightness of the picture. No
+  paint flows or dries. Wood, marble, clouds and cracks are noise with a fitting shape, not grown or folded.
+- Tube TV and Video Tape draw the typical faults by eye. They don't simulate a signal.
+- Droplets and Textured Glass shift the picture by the slope of the surface; light isn't traced through the glass.
+- Oil Paint, Crumpled Paper and Watercolor need about half a second for a megapixel, so their sliders lag a little.
+- Firefox finds an installed font a moment after it is first asked for. The first text in a font waits for that.
 - Daltonize moves lost differences to other colours by a fixed rule. How much it helps varies from person to person.
 - The sample pictures are computer renders from other pages of this lab.
 

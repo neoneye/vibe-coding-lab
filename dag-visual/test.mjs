@@ -135,7 +135,7 @@ function cases(d) {
     let r = 7 + k * 131 + d.u;
     const rnd = () => { r = (Math.imul(r, 1103515245) + 12345) & 0x7fffffff; return (r >> 8) / 8388608; };
     const count = Math.max(lo, Math.min(hi, k === 2 ? 3 : 2)), doc = { blocks: [], view: 0 };
-    const kinds = d.n === 'gfx_rendermesh' ? ['mesh_grid', 'gfx_photo'] : Array(count).fill(d.kind === 'mesh' ? 'mesh_grid' : d.kind === 'vector' || /^gfx_(rasterize|renderpath2)$/.test(d.n) ? 'path_shape' : 'gfx_photo');
+    const kinds = d.n === 'gfx_rendermesh' ? ['mesh_grid', 'gfx_photo'] : Array(count).fill(d.n === 'path_trace' ? 'gfx_photo' : d.kind === 'mesh' ? 'mesh_grid' : d.kind === 'vector' || /^gfx_(rasterize|renderpath2)$/.test(d.n) ? 'path_shape' : 'gfx_photo');
     if (/^gfx_(rasterize|renderpath2)$/.test(d.n) && count > 1) kinds[1] = 'gfx_photo';
     kinds.forEach((n, i) => { const b = C.makeBlock(doc, uid(n), i * 2, 0, 2, n === 'gfx_photo' ? { 1000: 'abc'.slice(i) } : {}); if (n === 'path_shape') { b.p[C.def(b).p.find((q) => q.n === 'Assign Tag To Shape').i] = C.def(b).p.find((q) => q.n === 'Assign Tag To Shape').m[1][0]; } doc.blocks.push(b); });
     const b = C.makeBlock(doc, d.u, 0, 1, Math.max(1, kinds.length * 2));
@@ -218,6 +218,39 @@ for (const d of blocks) {
   const half = put(160, 120, (x) => (x < 80 ? K : W)), soft = use('gfx_blurmap', [pic, half], { Radius: 12 });
   const change = (x0, x1) => { let s = 0; for (let y = 0; y < 120; y++) for (let x = x0; x < x1; x++) s += Math.abs(soft.d[(y * 160 + x) * 4 + 1] - plain.d[(y * 160 + x) * 4 + 1]); return s; };
   eq('Blur Map keeps the dark side sharp', [change(0, 79) <= 79 * 120, change(81, 160) > 100000], [true, true]);
+
+  // more settings that should leave the picture alone
+  const close = (a, b, by = 1) => a.w === b.w && a.h === b.h && a.d.every((v, i) => Math.abs(v - b.d[i]) <= by);
+  for (const [n, set] of [
+    ['gfx_vignette', { Amount: 0 }], ['gfx_bloom', { Strength: 0 }], ['gfx_clarity', { Amount: 0, 'Fine Detail': 0 }], ['gfx_shadowlight', { Shadows: 0, Highlights: 0 }], ['gfx_lensblur', { Radius: 0 }],
+    ['gfx_whitebalance', { Guess: 'Off', Warm: 0 }], ['gfx_glass', { Strength: 0, Shine: 0 }], ['gfx_pagecurl', { Amount: 0 }], ['gfx_pixelsort', { Chance: 0 }], ['gfx_droplets', { Amount: 0, Mist: 0, Fog: 0 }],
+    ['gfx_glitch', { Amount: 0, 'Color Split': 0, 'Stuck Pixels': 0, Lines: 0 }], ['gfx_extrude', { Length: 0 }],
+  ]) eq(`${n} switched off`, close(use(n, [pic], set), plain), true);
+
+  // patterns that promise to repeat: the step over the border is like the steps inside
+  const jump = (b) => { let inside = 0, over = 0; const at = (x, y) => (y * b.w + x) * 4; for (let i = 0; i < 3; i++) { for (let y = 0; y < b.h; y++) for (let x = 0; x < b.w; x++) { const e = Math.abs(b.d[at(x, y) + i] - b.d[at((x + 1) % b.w, y) + i]); if (x === b.w - 1) over += e / b.h; else inside += e / b.h / (b.w - 1); } } return over <= inside * 3 + 3; };
+  for (const n of ['gfx_cells', 'gfx_marble', 'gfx_brick', 'gfx_weave', 'gfx_knit', 'gfx_cracks', 'gfx_reaction']) eq(`${n} repeats without a seam`, jump(use(n, [], { Width: 240, Height: 200 })), true);
+
+  const colors = (b) => { const s = new Map(); for (let i = 0; i < b.d.length; i += 4) { const k = b.d.slice(i, i + 4).join(); s.set(k, (s.get(k) || 0) + 1); } return s; };
+  const sorted = use('gfx_pixelsort', [pic], { 'Lower Limit': 0, 'Upper Limit': 100 });
+  eq('Pixel Sort only moves pixels', [...colors(sorted)].sort().join(';') === [...colors(plain)].sort().join(';') && !same(sorted, plain), true);
+  eq('Dither uses few colors', colors(use('gfx_dither', [pic])).size <= 16, true);
+  eq('Low Poly leaves no gap', use('gfx_lowpoly', [noisy], { Points: 300 }).d.every((v, i) => i % 4 !== 3 || v === 255), true);
+  eq('Crumpled Paper without a picture is paper', use('gfx_crumple', [], { Width: 90, Height: 70 }).w, 90);
+
+  // vector shapes: a traced bar has the area of the bar, and a dashed one has gaps
+  const raw = (n, inputs, p = {}) => { const d = by(n), h = run(d.u, inputs, C.encodeParams({ blocks: [] }, { uid: d.u, p: Object.fromEntries(Object.entries(p).map(([k, v]) => { const q = d.p.find((q) => q.n === k); return [q.i, q.t === 'm' ? q.m.find((m) => m[1] === v)[0] : v]; })) })); if (!h) throw new Error(message()); return h; };
+  const traced = raw('path_trace', [square], { Smooth: 0, Round: 0, Simplify: 0 }), ink = (b) => b.d.reduce((a, v, i) => (i % 4 ? a : a + (255 - v) / 255), 0);
+  const drawn = ink(use('gfx_rasterize', [traced], { 'Width Height': 80, 'Fill Color': [0, 0, 0, 1], 'Stroke Width': 0 }));
+  eq('Trace keeps the area', Math.abs(drawn - 800) < 5, true);
+  const line = (h) => ink(use('gfx_rasterize', [h], { 'Width Height': 400, 'Fill Color': [1, 1, 1, 1], 'Stroke Width': 6 }));
+  const share = line(raw('path_dash', [traced], { 'Dash Length': 30, Gap: 30 })) / line(traced);
+  eq('Dash with equal gaps draws half of the line', share > 0.4 && share < 0.6, true);
+  eq('Dash without gaps draws all of it', Math.abs(line(raw('path_dash', [traced], { Gap: 0 })) / line(traced) - 1) < 0.05, true);
+  // a camera in the middle of the tunnel sees the same on the left and on the right
+  const tunnel = use('gfx_rendermesh', [raw('mesh_flight', []), put(128, 128, (x, y) => [(y * 2) % 256, 0, 0, 255])]); let lean = 0;
+  for (let y = 0; y < 128; y++) for (let x = 0; x < 64; x++) lean += Math.abs(tunnel.d[(y * 128 + x) * 4] - tunnel.d[(y * 128 + 127 - x) * 4]);
+  eq('Free flight in the middle is even', lean / 8192 < 12, true);
 }
 // the examples
 for (const e of examples) {

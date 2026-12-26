@@ -53,6 +53,18 @@
   const map = (v, a, b, c, d) => c + (d - c) * (v - a) / (b - a);
   const css = (c) => `rgba(${c.slice(0, 3).map((v) => Math.round(v * 255)).join()},${c[3]})`;
 
+  const known = new Set();
+  /** Firefox looks up an installed font in the background, and draws with another one until it is found. */
+  async function fontReady(name) {
+    const fam = /px ("[^"]+")/.exec(cssFont(name, 100))?.[1];
+    if (!fam || known.has(fam) || !/Firefox/.test(navigator.userAgent)) return;
+    // the font is there when it no longer matters which one comes second. Each try needs a new canvas.
+    const width = (second) => { const g = new OffscreenCanvas(8, 8).getContext('2d'); g.font = `100px ${fam}, ${second}`; return g.measureText('mmmiiiWW').width; };
+    const end = performance.now() + 400;
+    while (width('monospace') !== width('serif') && performance.now() < end) await new Promise((r) => setTimeout(r, 8));
+    known.add(fam);
+  }
+
   function letters(P, below) {
     const [text, , , font, size, cx, cy, color, , shadow, blur, dir, displace, shadowColor, rotate, zoom, padding, kern, , spacing, align, aspect, flip, smooth] = P;
     const scale = 16 ** (zoom * 0.01);
@@ -149,6 +161,7 @@
       if (v.err) { e = { err: v.err, at: v.at || k }; cache.set(key, e); post({ t: 'node', key, ...e }); return e; }
       ins.push(k);
     }
+    if (n.uid === 20053) await fontReady(n.text[3]);
     await tick();
     if (j !== job) return null;
     const keep = new Set([...ins, ...j.hold]);
