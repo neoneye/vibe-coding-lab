@@ -172,6 +172,53 @@ for (const d of blocks) {
   add('gfx_solid', 2, 2); const c = add('gfx_blur', 2, 3), a = add('gfx_solid', 9, 2), b = add('gfx_solid', 14, 2); add('meta_outlet', 14, 5);
   eq('results in reading order, without outlets', C.ends(doc).map((q) => q.id), [a, b, c]);
 }
+// what some blocks promise in their help text
+{
+  const put = (w, h, f) => { const b = X.new_bitmap(w, h), d = new Uint8Array(X.memory.buffer, info(b).ptr, w * h * 4); for (let i = 0; i < w * h; i++) d.set(f(i % w, Math.floor(i / w)), i * 4); return b; };
+  const get = (h) => { if (!h) throw new Error(message()); const i = info(h); return { w: i.w, h: i.h, d: new Uint8Array(X.memory.buffer, i.ptr, i.bytes).slice() }; };
+  const by = (n) => [...C.defs.values()].find((d) => d.n === n);
+  const use = (n, inputs, p = {}) => { const d = by(n), b = { uid: d.u, p: Object.fromEntries(Object.entries(p).map(([k, v]) => { const q = d.p.find((q) => q.n === k); return [q.i, q.t === 'm' ? q.m.find((m) => m[1] === v)[0] : v]; })) }; return get(run(d.u, inputs, C.encodeParams({ blocks: [] }, b))); };
+  const same = (a, b) => a.d.every((v, i) => v === b.d[i]), W = [255, 255, 255, 255], K = [0, 0, 0, 255];
+  const pic = picture(160, 120, 1), square = put(80, 80, (x, y) => (x >= 20 && x < 60 && y >= 30 && y < 50 ? W : K));
+
+  // noise has alpha 0 all over and must not vanish
+  const haze = put(64, 64, (x, y) => [x * 4, y * 4, 90, 0]);
+  for (const n of ['gfx_ramp', 'gfx_tiles', 'gfx_motionblur', 'gfx_tilt', 'gfx_canny', 'gfx_bevel', 'gfx_water', 'gfx_synth']) eq(`${n} sees a picture whose alpha is 0`, use(n, [haze], n === 'gfx_synth' ? { Width: 64, Height: 64, 'Patch Size': 20 } : {}).d.some((v, i) => i % 4 === 3 && v > 0), true);
+
+  // settings that should leave the picture alone
+  const plain = get(pic);
+  eq('Motion Blur of no length', same(use('gfx_motionblur', [pic], { Length: 0 }), plain), true);
+  eq('Levels as they start', same(use('gfx_levels', [pic]), plain), true);
+  eq('Grain of no strength', same(use('gfx_grain', [pic], { Amount: 0 }), plain), true);
+  eq('Daltonize by nothing', use('gfx_daltonize', [pic], { Amount: 0 }).d.every((v, i) => Math.abs(v - plain.d[i]) <= 1), true);
+
+  const thin = use('gfx_thinning', [square]), lit = []; thin.d.forEach((v, i) => { if (i % 4 === 0 && v) lit.push([(i / 4) % 80, Math.floor(i / 320)]); });
+  eq('Thinning leaves one line in the middle of a bar', [lit.length > 15 && lit.length < 45, lit.every(([x, y]) => x >= 20 && x < 60 && y > 35 && y < 45)], [true, true]);
+  eq('Thinning by 0 keeps the shape', use('gfx_thinning', [square], { Amount: 0 }).d.filter((v, i) => i % 4 === 0 && v).length, 800);
+  const fill = use('gfx_filler', [square], { X: 0, Y: 0, Show: 'Only the Area' });
+  eq('Filler stays inside the shape', fill.d.filter((v, i) => i % 4 === 0 && v).length, 800);
+  eq('Filler around the shape', use('gfx_filler', [square], { X: -95, Y: 0, Show: 'Only the Area' }).d.filter((v, i) => i % 4 === 0 && v).length, 5600);
+  const ring = use('gfx_canny', [square], { Smooth: 0.5 }).d.filter((v, i) => i % 4 === 0 && v).length;
+  eq('Canny draws one line around a shape', ring > 100 && ring < 130, true);
+
+  // the synthesised texture only has pixels of the input, and the opposite edges fit
+  const noisy = put(90, 90, (x, y) => [128 + 100 * Math.sin(x * 0.35) * Math.cos(y * 0.3), 80, 128 + 100 * Math.cos(x * 0.3 + y * 0.2), 255]), have = new Set(), q = get(noisy);
+  for (let i = 0; i < q.d.length; i += 4) have.add(q.d.slice(i, i + 4).join());
+  const more = use('gfx_synth', [noisy], { Width: 200, Height: 150, 'Patch Size': 40 }); let odd = 0, step = 0, seam = 0;
+  for (let i = 0; i < more.d.length; i += 4) if (!have.has(more.d.slice(i, i + 4).join())) odd++;
+  for (let y = 0; y < 150; y++) for (let x = 0; x < 200; x++) { const e = Math.abs(more.d[(y * 200 + x) * 4] - more.d[(y * 200 + (x + 1) % 200) * 4]); if (x === 199) seam += e / 150; else step += e / 150 / 199; }
+  eq('Synth copies pixels, and tiles', [odd, seam < step * 2.5], [0, true]);
+
+  // a skewed wave spends the promised share in the second colour
+  const wave = use('gfx_wave', [], { Width: 400, Height: 400, Rings: 0, Arms: 10, Balance: 30 });
+  eq('Balance of Waves', Math.abs(wave.d.reduce((a, v, i) => (i % 4 ? a : a + v), 0) / 160000 / 255 - 0.3) < 0.01, true);
+  const life = (a, b) => use('gfx_randomcells', [], { Width: 90, Height: 90, 'First Line': 'All Alive', 'Chance With 0': a, 'Chance With 3': b, 'Color 1': [0, 0, 0, 1], 'Color 2': [1, 1, 1, 1] }).d.filter((v, i) => i % 4 === 0 && v).length;
+  eq('Random Cells that all die and all live', [life(0, 0), life(0, 100)], [270, 8100]);
+  // what is blurred follows the second picture
+  const half = put(160, 120, (x) => (x < 80 ? K : W)), soft = use('gfx_blurmap', [pic, half], { Radius: 12 });
+  const change = (x0, x1) => { let s = 0; for (let y = 0; y < 120; y++) for (let x = x0; x < x1; x++) s += Math.abs(soft.d[(y * 160 + x) * 4 + 1] - plain.d[(y * 160 + x) * 4 + 1]); return s; };
+  eq('Blur Map keeps the dark side sharp', [change(0, 79) <= 79 * 120, change(81, 160) > 100000], [true, true]);
+}
 // the examples
 for (const e of examples) {
   const doc = C.clean(e.doc);

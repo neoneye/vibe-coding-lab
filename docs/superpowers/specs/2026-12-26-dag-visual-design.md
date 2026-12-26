@@ -28,7 +28,7 @@ result and quick sliders come first; the size of the page doesn't matter much. N
 - **One job at a time.** A new slider position replaces the current job between two blocks. The viewer is
   served first, then the strip, then the small pictures in the grid.
 - **Numbers.** A slider can follow a Number block: the whole range of one maps to the whole range of the other.
-- **Examples are documents.** There are 232, from two blocks to more than four hundred. They are packed
+- **Examples are documents.** There are 260, from one blocks to more than four hundred. They are packed
   (deflate, about a fifth of the size) and unpacked at the start; the thumbnails are the larger part. Company
   logos and pictures by others are left out, and photos are the lab's own.
 
@@ -42,6 +42,16 @@ result and quick sliders come first; the size of the page doesn't matter much. N
 | Worker, cache, jobs | `dag-visual/src/worker.js` |
 | Shaders | `dag-visual/src/gpu.js` |
 | Editor | `dag-visual/src/app.js`, `page.htm`, `style.css` |
+
+## Blocks that make or change whole scenes
+
+Fire, Water, Voxel Land, Random Cells and DLA run a small simulation from the start each time, up to the moment
+set by a slider. That keeps a block a plain function of its settings, so results can be stored and Undo works;
+the price is that a late moment takes longer than an early one. DLA has a limit on the work and says when it
+stops early.
+
+Newer blocks compute with premultiplied colours, so edges next to transparent parts stay clean. A picture with
+alpha 0 everywhere but different colours (Perlin makes these) is taken as opaque by them.
 
 ## Left for later
 

@@ -114,6 +114,29 @@ vec2 aspect(float v) { float a = (1. - cos(clamp(v * .005 + .5, .05, .95) * PI))
           s += v; k *= fade; }
         s *= P[7] * .01 * (mode < 2 ? .6 : mode == 2 ? .5 : .4); if ((mode & 1) == 0) s = (s + 1.) / 2.;
         put(vec4((C[9] + (C[10] - C[9]) * pw(max(s, .00001), P[8] * .01)).rgb, 0.)); }`,
+    gfx_quaternion: `vec4 c4; float slice; int rounds;
+      float reach(vec3 p, out float near) {
+        vec4 q = vec4(p, slice); float grow = 1., m = dot(q, q); near = m;
+        for (int i = 0; i < rounds; i++) { grow *= 4. * m; q = vec4(q.x * q.x - dot(q.yzw, q.yzw), 2. * q.x * q.yzw) + c4; m = dot(q, q); near = min(near, m); if (m > 64.) break; }
+        return m <= 1. ? 0. : .25 * sqrt(m / max(grow, 1e-30)) * log(m); }
+      vec4 pre(vec4 c) { return vec4(c.rgb * c.a / 255., c.a); }
+      void main() {
+        float turn = P[7] * PI / 180., tilt = P[8] * PI / 180., lamp = P[11] * PI / 180.; c4 = vec4(P[2], P[3], P[4], P[5]) * .01; slice = P[6] * .01; rounds = clamp(int(P[10]), 1, 40);
+        mat3 world = mat3(cos(turn), 0., -sin(turn), 0., 1., 0., sin(turn), 0., cos(turn)) * mat3(1., 0., 0., 0., cos(tilt), sin(tilt), 0., -sin(tilt), cos(tilt));
+        vec4 skin = pre(C[12]), fold = pre(C[13]), back = pre(C[14]), q = back; float scale = .62 / (max(P[9], 1.) * .01) / float(min(size.x, size.y)), e2 = scale * 2.5;
+        vec3 eye = world * vec3(0., 0., 5.), light = normalize(world * normalize(vec3(sin(lamp), cos(lamp), .9)));
+        vec2 at = gl_FragCoord.xy - vec2(size) * .5; vec3 dir = normalize(world * vec3(at.x * scale, -at.y * scale, -1.));
+        float b = dot(eye, dir), room = b * b - dot(eye, eye) + 1.75 * 1.75, near;
+        if (room > 0.) {
+          float root = sqrt(room), t = max(-b - root, 0.), end = root - b; int steps = 0; bool hit = false;
+          while (t < end && steps < 160) { float d = reach(eye + dir * t, near); if (d < e2) { hit = true; break; } t += d; steps++; }
+          if (hit) {
+            float keep = near, any; vec3 p = eye + dir * (t - e2), n = vec3(0.), k; float e = e2 * 1.5;
+            k = vec3(1., -1., -1.); n += k * reach(p + k * e, any); k = vec3(-1., -1., 1.); n += k * reach(p + k * e, any); k = vec3(-1., 1., -1.); n += k * reach(p + k * e, any); k = vec3(1.); n += k * reach(p + k * e, any);
+            n *= 1. / sqrt(max(dot(n, n), 1e-12)); float open = 1. / (1. + float(steps) * .02), glint = pow(max(dot(n, normalize(light - dir)), 0.), 40.) * 90. * open, rim = clamp(1. + dot(n, dir), 0., 1.); rim = rim * rim * rim * .25;
+            float shade = (.22 + .2 * n.y + max(dot(n, light), 0.) * .85 + rim) * open * 1.15; q = mix(fold, skin, clamp(sqrt(keep) * 1.4, 0., 1.));
+            q.rgb = clamp(q.rgb * shade + glint * q.a / 255., 0., q.a); q += back * (1. - q.a / 255.); } }
+        o = floor(vec4(q.a > 0. ? q.rgb * 255. / q.a : vec3(0.), q.a) + .5) / 255.; }`,
   };
   // Passes of blocks that need several. They keep fractions between the passes.
   const BOX = `vec4 at(int k, ivec2 p, ivec2 d, int mode) { p += d * k; if (mode == 0) p = clamp(p, ivec2(0), from - 1); else if (mode == 1) { if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, from))) return vec4(0.); } else p = ((p % from) + from) % from; return texelFetch(A, p, 0); }
@@ -186,7 +209,7 @@ vec2 aspect(float v) { float a = (1. - cos(clamp(v * .005 + .5, .05, .95) * PI))
     if (!S[name] && !multi) return null;
     const { P, C } = read(words), src = inputs[0], makes = !/adjust|leak|blur|bump/.test(name);
     const cl = (v) => Math.min(limit, Math.max(1, v)), w = makes ? cl(P[0]) : src.w, h = makes ? cl(P[1]) : src.h;
-    const generates = /radial|flare|perlin/.test(name);
+    const generates = /radial|flare|perlin|quaternion/.test(name);
     if (generates ? inputs.length : inputs.length !== 1) return null;
     if (w * h < 60000 || w < 2 || h < 2 || Math.max(w, h, src?.w || 0, src?.h || 0) > 4096) return null;
     if (name === 'gfx_perlin' && (P[3] < 0 || P[3] + P[4] > 9 || P[4] > 8)) return null; // the numbers overflow there

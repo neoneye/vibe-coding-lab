@@ -32,7 +32,7 @@ block closes the gap when that leaves the wiring of all other blocks as it was.
   the picture step through them.
 - **The strip** at the bottom: every step from the selected block down to the viewed one, updated live.
 
-- **The examples**: 232 documents in eleven groups, with a search that also finds them by the blocks they use.
+- **The examples**: 260 documents in twelve groups, with a search that also finds them by the blocks they use.
   An address such as `#example=Neon sign` opens one directly.
 
 Documents are kept in the browser (IndexedDB) and saved as JSON with their pictures inside. Pictures and
@@ -51,9 +51,9 @@ worked on: the viewer comes first, then the strip, then the grid.
 
 ### Shaders
 
-Eleven of the slowest blocks also exist as WebGL2 shaders (`src/gpu.js`): Blur, BumpMap, Flare, From Polar,
-HSV Adjust, Kaleido, Perlin, RGB Leak, Radial, To Polar and Twirl. The result is read back, because the next
-block may be a Rust one, and still takes 3 to 8 ms for a megapixel where the processor needs 5 to 47 ms (medians
+Twelve of the slowest blocks also exist as WebGL2 shaders (`src/gpu.js`): Blur, BumpMap, Flare, From Polar,
+HSV Adjust, Kaleido, Perlin, Quaternion, RGB Leak, Radial, To Polar and Twirl. The result is read back, because the next
+block may be a Rust one, and still takes 3 to 8 ms for a megapixel where the processor needs 5 to 47 ms, and in Quaternion more than a second (medians
 on an Apple silicon Mac). Rust is used for small pictures, for very wide blurs, when
 WebGL2 is missing and when the Graphics card button is off.
 
@@ -70,6 +70,9 @@ the others.
   font is replaced by a similar one. Lines are placed as on a Mac, without pair kerning.
 - The chaos blocks jump between points, and rounding decides where the dots land. Each dot can differ between
   engines, while the figure they form stays the same.
+- Water is a height that spreads as waves over a flat bottom, without splashes. Fire is heat that rises and cools,
+  not a flow of gas. Both start again from nothing when a slider moves.
+- Daltonize moves lost differences to other colours by a fixed rule. How much it helps varies from person to person.
 - The sample pictures are computer renders from other pages of this lab.
 
 ## Build and test

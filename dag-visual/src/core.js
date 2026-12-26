@@ -22,14 +22,14 @@ const Core = (() => {
   ];
   // The list on the left. Blocks marked old in the catalogue are only found by searching.
   const CATEGORIES = [
-    ['Start with', 'gfx_photo gfx_solid gfx_gradient gfx_radial gfx_text gfx_perlin'],
-    ['Colour', 'gfx_gamma gfx_bias gfx_range gfx_hsvadjust gfx_invert gfx_tritone gfx_threshold gfx_solarize gfx_clamp gfx_extract gfx_match gfx_rgbcycle gfx_rgbleak gfx_colorblind'],
-    ['Combine', 'gfx_mix gfx_blendmap gfx_join gfx_matte gfx_makealpha gfx_distancefromcolor'],
-    ['Blur and sharpen', 'gfx_blur gfx_zoomblur gfx_medianblur gfx_sharp gfx_heal gfx_matrix'],
-    ['Size and place', 'gfx_fit gfx_resize gfx_crop gfx_trim gfx_rotate gfx_transform gfx_shear gfx_offset gfx_slice gfx_repeat gfx_maketile gfx_extracttexture'],
-    ['Distort', 'gfx_deform gfx_twirl gfx_lens gfx_kaleidoscope gfx_topolar gfx_frompolar gfx_reflex gfx_cube'],
-    ['Light and edges', 'gfx_bumpmap gfx_light gfx_material gfx_spot gfx_shadow gfx_outline gfx_outline2 gfx_distance gfx_box gfx_flare gfx_glowrect gfx_disco'],
-    ['Patterns', 'gfx_worley gfx_chaos gfx_city gfx_fault gfx_stripe gfx_dot gfx_pattern gfx_leopard gfx_cell1d gfx_gameoflife gfx_interlace'],
+    ['Start with', 'gfx_photo gfx_solid gfx_gradient gfx_radial gfx_text gfx_perlin gfx_wave gfx_fractal'],
+    ['Colour', 'gfx_levels gfx_gamma gfx_bias gfx_ramp gfx_range gfx_hsvadjust gfx_invert gfx_tritone gfx_threshold gfx_solarize gfx_clamp gfx_extract gfx_match gfx_rgbcycle gfx_rgbleak gfx_grain gfx_colorblind gfx_daltonize'],
+    ['Combine', 'gfx_mix gfx_blendmap gfx_join gfx_matte gfx_makealpha gfx_distancefromcolor gfx_filler'],
+    ['Blur and sharpen', 'gfx_blur gfx_motionblur gfx_zoomblur gfx_blurmap gfx_medianblur gfx_sharp gfx_heal gfx_matrix'],
+    ['Size and place', 'gfx_fit gfx_resize gfx_crop gfx_trim gfx_rotate gfx_transform gfx_shear gfx_offset gfx_slice gfx_repeat gfx_tiles gfx_maketile gfx_synth gfx_extracttexture'],
+    ['Distort', 'gfx_deform gfx_twirl gfx_lens gfx_kaleidoscope gfx_topolar gfx_frompolar gfx_reflex gfx_water gfx_tilt gfx_cube'],
+    ['Light and edges', 'gfx_bumpmap gfx_light gfx_material gfx_spot gfx_shadow gfx_bevel gfx_rays gfx_outline gfx_outline2 gfx_canny gfx_thinning gfx_distance gfx_box gfx_flare gfx_glowrect gfx_disco'],
+    ['Patterns', 'gfx_worley gfx_chaos gfx_fire gfx_dla gfx_quaternion gfx_voxel gfx_city gfx_fault gfx_stripe gfx_randomstripe gfx_dot gfx_pattern gfx_leopard gfx_cell1d gfx_randomcells gfx_gameoflife gfx_interlace'],
     ['Look inside', 'gfx_histogram gfx_scope gfx_waveform gfx_hint gfx_arrow'],
     ['Vector shapes', 'path_shape path_gear path_edit path_stripe path_quilt path_transform path_align path_soft path_style path_mix path_mount gfx_rasterize'],
     ['Mesh', 'mesh_grid mesh_plane mesh_transform mesh_tunnel mesh_twirl gfx_rendermesh'],

@@ -1,6 +1,8 @@
 //! All blocks. The number is the block's id in saved documents and never changes.
 use crate::ctx::*;
 
+pub mod tools;
+
 macro_rules! blocks {
     ($($uid:literal $module:ident $label:literal;)*) => {
         $(pub mod $module;)*
@@ -123,6 +125,29 @@ blocks! {
     20114 gfx_match "Match";
     20115 gfx_shear "Shear";
     20116 gfx_cube "Cube";
+    21000 gfx_fire "Fire";
+    21001 gfx_water "Water";
+    21002 gfx_voxel "Voxel Land";
+    21003 gfx_quaternion "Quaternion";
+    21004 gfx_rays "Light Rays";
+    21005 gfx_randomcells "Random Cells";
+    21006 gfx_dla "DLA";
+    21007 gfx_fractal "Fractal";
+    21008 gfx_wave "Waves";
+    21009 gfx_randomstripe "Random Stripe";
+    21010 gfx_filler "Filler";
+    21011 gfx_thinning "Thinning";
+    21012 gfx_synth "Synth";
+    21013 gfx_daltonize "Daltonize";
+    21014 gfx_canny "Canny";
+    21015 gfx_levels "Levels";
+    21016 gfx_ramp "Color Ramp";
+    21017 gfx_tiles "Tiles";
+    21018 gfx_bevel "Bevel";
+    21019 gfx_motionblur "Motion Blur";
+    21020 gfx_blurmap "Blur Map";
+    21021 gfx_grain "Grain";
+    21022 gfx_tilt "Tilt";
     30000 mesh_grid "Grid";
     30002 mesh_plane "Plane";
     30003 mesh_transform "Transform";
