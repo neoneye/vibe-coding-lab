@@ -293,6 +293,11 @@ const Core = (() => {
   }
 
   // ---- files --------------------------------------------------------------------------------
+  /** The results of a document: blocks that nothing reads, in reading order. */
+  function ends(doc) {
+    const r = rows(doc);
+    return doc.blocks.filter((b) => b.uid !== OUTLET && !isNumber(b) && !consumers(doc, b, r).length).sort((a, b) => a.y - b.y || a.x - b.x);
+  }
   /** From the property list of a .box1 file, already parsed into plain objects. */
   function fromBox1(root) {
     const doc = { blocks: [], view: 0 }, notes = [];
@@ -324,9 +329,8 @@ const Core = (() => {
     }
     const mx = Math.min(...doc.blocks.map((b) => b.x)), my = Math.min(...doc.blocks.map((b) => b.y));
     for (const b of doc.blocks) { b.x += 2 - mx; b.y += 2 - my; }
-    const r = rows(doc), ends = doc.blocks.filter((b) => !consumers(doc, b, r).length && b.uid !== OUTLET && !isNumber(b));
-    ends.sort((a, b) => upstream(doc, b).size - upstream(doc, a).size);
-    doc.view = (ends[0] || doc.blocks[0] || { id: 0 }).id;
+    const last = ends(doc).sort((a, b) => upstream(doc, b).size - upstream(doc, a).size);
+    doc.view = (last[0] || doc.blocks[0] || { id: 0 }).id;
     return { doc, notes };
   }
 
@@ -354,5 +358,5 @@ const Core = (() => {
     return doc;
   }
 
-  return { NUM, CATEGORIES, PASS, INLET, OUTLET, SELECT, PHOTO, TEXT, defs, setCatalog, def, isNumber, makeBlock, find, clone, name, get, rows, touches, producers, consumers, sources, targets, isFree, upstream, downstream, between, insertBelow, removeAndClose, numberOf, param, encodeParams, plan, order, fromBox1, clean };
+  return { NUM, CATEGORIES, PASS, INLET, OUTLET, SELECT, PHOTO, TEXT, defs, setCatalog, def, isNumber, makeBlock, find, clone, name, get, rows, touches, producers, consumers, sources, targets, isFree, upstream, downstream, ends, between, insertBelow, removeAndClose, numberOf, param, encodeParams, plan, order, fromBox1, clean };
 })();

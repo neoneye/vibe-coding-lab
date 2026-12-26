@@ -166,6 +166,12 @@ for (const d of blocks) {
     try { evaluate(doc, id); passed++; } catch (e) { failed++; console.log(`FAILED ${d.n} stops the engine with everything at its ${end === 'lo' ? 'lowest' : 'highest'}: ${e.message}`); }
   }
 }
+// results: blocks that nothing reads, from top to bottom and left to right
+{
+  const doc = { blocks: [], view: 0 }, add = (n, x, y) => { const b = C.makeBlock(doc, [...C.defs.values()].find((d) => d.n === n).u, x, y, 3); doc.blocks.push(b); return b.id; };
+  add('gfx_solid', 2, 2); const c = add('gfx_blur', 2, 3), a = add('gfx_solid', 9, 2), b = add('gfx_solid', 14, 2); add('meta_outlet', 14, 5);
+  eq('results in reading order, without outlets', C.ends(doc).map((q) => q.id), [a, b, c]);
+}
 // the examples
 for (const e of examples) {
   const doc = C.clean(e.doc);

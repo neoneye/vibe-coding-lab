@@ -28,6 +28,8 @@ block closes the gap when that leaves the wiring of all other blocks as it was.
 - **The settings** of the selected block. Changed ones are orange; a double-click on a slider resets it.
 - **The viewer**, which can show another block than the selected one, compare two steps with a wipe, show
   transparency and save a PNG.
+- **The results.** Large documents often make several pictures that don't depend on each other. The arrows above
+  the picture step through them.
 - **The strip** at the bottom: every step from the selected block down to the viewed one, updated live.
 
 - **The examples**: 232 documents in eleven groups, with a search that also finds them by the blocks they use.

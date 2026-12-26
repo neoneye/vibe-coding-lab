@@ -689,7 +689,18 @@ function place(v) {
   if (eye.fit) { eye.z = Math.min((W - 24) / v.w, (H - 24) / v.h, 4); eye.x = (W - v.w * eye.z) / 2; eye.y = (H - v.h * eye.z) / 2; }
   return { x: Math.round(eye.x * d) / d, y: Math.round(eye.y * d) / d };
 }
+function showResults() {
+  const l = C.ends(doc), i = l.findIndex((b) => b.id === doc.view);
+  $('#results').hidden = l.length < 2;
+  $('#f-result').textContent = i < 0 ? `${l.length} results` : `Result ${i + 1} of ${l.length}`;
+}
+function stepResult(d) {
+  const l = C.ends(doc), i = l.findIndex((b) => b.id === doc.view), b = l[i < 0 ? (d > 0 ? 0 : l.length - 1) : (i + d + l.length) % l.length];
+  if (b) { select([b.id], true); reveal(b); }
+}
+$('#b-prev').onclick = () => stepResult(-1); $('#b-next').onclick = () => stepResult(1);
 function reallyDrawView() {
+  showResults();
   const d = fit(vc), W = vc.clientWidth, H = vc.clientHeight, b = viewed();
   const now = b && views.get(keyOf(b.id));
   if (now) shownView = now;
