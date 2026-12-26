@@ -26,6 +26,20 @@ test("CSV rejects malformed files and never silently drops bad data rows",()=>{
   }
 });
 
+test("scattered examples retain uneven spacing and support the default fits",()=>{
+  for(const id of ["trend","clusters","sparse","rates"]) {
+    const data=exampleRows(id);
+    const gaps=data.slice(1).map((r,i)=>r.x-data[i].x);
+    assert.ok(Math.min(...gaps)>0 && Math.max(...gaps)>5*Math.min(...gaps));
+    assert.deepEqual(parseCSV(serialize(data)),data);
+    for(const model of models.filter(m=>["linear","cubic","logistic","exp"].includes(m[0]))) {
+      const result=compute(data,model);
+      assert.ok(Number.isFinite(result.rmse) && Number.isFinite(result.cv));
+    }
+  }
+  assert.ok(crossValidate(exampleRows("rates"),"binomial")<0.1);
+});
+
 test("polynomials reproduce known coefficients on shifted coordinates",()=>{
   for(const [id,,,,degree] of models.filter(m=>m[4])) {
     const fn=x=>1-2*x+0.4*x**degree;
