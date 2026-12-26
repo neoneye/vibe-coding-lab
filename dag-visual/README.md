@@ -1,0 +1,83 @@
+# Dag Visual
+
+An editor for pictures made of stacked blocks. Each block does one thing: load a photo, blur it, mix two
+pictures, bend one with noise. Drag a slider in any block and every step below it changes while you drag.
+
+It is one self-contained `index.html`: the editor, the engine as WebAssembly, the shaders, the sample
+pictures and the examples. It opens straight from disk and nothing is uploaded. It is made for a desktop
+computer with a big screen and a mouse; there is no layout for phones or tablets.
+
+## Wiring by layout
+
+There are no wires. A block takes its inputs from the blocks in the row right above it that it touches, from
+left to right. Several blocks can read the same one. A layout like this can't contain a loop.
+
+- **Pass** hands a picture down one row.
+- **Outlet** and **Inlet** with the same link name carry a picture to anywhere else. A loop made this way is
+  reported on the block.
+- **Select** picks one of the blocks above it.
+- **Number**, **Calculate**, **Remap** and the other blocks under Numbers hold values. A slider can follow
+  one, so that one Number moves sliders in many blocks.
+
+Clicking a block in the list on the left puts it under the selected one and moves the rest down. Deleting a
+block closes the gap when that leaves the wiring of all other blocks as it was.
+
+## What is on the screen
+
+- **The grid** with the blocks. Each shows a small version of its result and how long it took.
+- **The settings** of the selected block. Changed ones are orange; a double-click on a slider resets it.
+- **The viewer**, which can show another block than the selected one, compare two steps with a wipe, show
+  transparency and save a PNG.
+- **The strip** at the bottom: every step from the selected block down to the viewed one, updated live.
+
+Documents are kept in the browser (IndexedDB) and saved as JSON with their pictures inside. Pictures and
+`.box1` documents can be opened as well.
+
+## The engine
+
+`rust/` holds the blocks, one file each in `src/blocks/`, without dependencies. Pictures have 8 bits per
+channel with straight alpha, at most 4096 pixels on a side. Vector shapes and meshes are other kinds of
+result, with blocks of their own.
+
+The engine runs in a worker (`src/worker.js`). A result is stored under a key made of the block's kind, its
+settings and the keys of its inputs. Moving a slider therefore only recomputes what lies below it, and undo is
+instant. The oldest results go first when 900 MB are in use. A new slider position replaces the job being
+worked on: the viewer comes first, then the strip, then the grid.
+
+### Shaders
+
+Eleven of the slowest blocks also exist as WebGL2 shaders (`src/gpu.js`): Blur, BumpMap, Flare, From Polar,
+HSV Adjust, Kaleido, Perlin, RGB Leak, Radial, To Polar and Twirl. The result is read back, because the next
+block may be a Rust one, and still takes 3 to 8 ms for a megapixel where the processor needs 5 to 47 ms (medians
+on an Apple silicon Mac). Rust is used for small pictures, for very wide blurs, when
+WebGL2 is missing and when the Graphics card button is off.
+
+Compared at about one megapixel with random settings in Chrome and Firefox, the two differ by at most one
+step of 255, apart from a few pixels where a colour jumps: up to 0.12 % of them in Flare and 0.03 % in
+the others.
+
+## What is simplified
+
+- Colours are mixed as the numbers in the file, not as light. A blur between red and green gets a bit dark.
+- Light shades a relief with one lamp and a highlight. Nothing casts a shadow on anything else.
+- Color Blind is an approximation of how a picture looks to a colour-blind person, not a test.
+- Text is drawn by the browser, so a document can look different on a computer with other fonts.
+- The three sample pictures are computer renders from other pages of this lab.
+
+## Build and test
+
+```
+./build.sh          # compiles the engine and puts everything into index.html (needs Rust with wasm32-unknown-unknown)
+./build.sh page     # the same without compiling the engine
+node test.mjs       # the tests; run them after either build
+```
+
+Edit the files in `src/`, not `index.html`: the build overwrites the parts it fills in.
+
+`test.mjs` checks the wiring rule, insertion and removal, links, numbers and files. It also runs every block
+with three settings against `fingerprints.json` (6 × 6 averages of the results) and with everything at its
+lowest and highest. When a block is meant to change, `node test.mjs --write` stores new fingerprints. The
+shaders need a browser and aren't covered by it.
+
+A new block needs a file in `rust/src/blocks/`, a line in `rust/src/blocks/mod.rs`, an entry in
+`src/catalog.json` with its settings, and a place in `CATEGORIES` in `src/core.js`.
