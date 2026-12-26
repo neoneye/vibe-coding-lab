@@ -18,8 +18,10 @@ result and quick sliders come first; the size of the page doesn't matter much. N
   its inputs.
 - **Rust for all blocks, shaders for the slow ones.** The Rust version is the definition of a block. A shader
   has to agree with it and is only worth writing when the block is slow and each pixel can be computed by
-  itself. Results are read back from the graphics card after each shader: a few milliseconds, and any two
-  blocks can follow each other.
+  itself, in one or several passes. Oil Paint decides where to paint before each layer, not before each
+  stroke, so that the strokes don't depend on each other.
+  Results are read back from the graphics card after each shader: a few milliseconds, and any two blocks can
+  follow each other.
 - **8 bits per channel, straight alpha.** Small and quick, and the look of the blocks depends on it. The price
   is banding after strong changes and blurs that aren't linear in light; the help says so.
 - **Opaque by default.** Many blocks leave alpha at 0. The viewer shows colours as solid unless Alpha is on.
@@ -40,7 +42,7 @@ result and quick sliders come first; the size of the page doesn't matter much. N
 | Block list and settings | `dag-visual/src/catalog.json` |
 | Wiring, keys, insertion, files | `dag-visual/src/core.js` (tested in node) |
 | Worker, cache, jobs | `dag-visual/src/worker.js` |
-| Shaders | `dag-visual/src/gpu.js` |
+| Shaders | `dag-visual/src/gpu.js`, `shaders.js` |
 | Editor | `dag-visual/src/app.js`, `page.htm`, `style.css` |
 
 ## Blocks that make or change whole scenes
@@ -56,5 +58,5 @@ alpha 0 everywhere but different colours (Perlin makes these) is taken as opaque
 ## Left for later
 
 - Chains of shader blocks could stay on the graphics card and skip reading back.
-- More shaders: the Light blocks are now the slowest ones left.
+- Stipple and Low Poly are the slowest blocks without a shader: each step of them needs the one before.
 - 16 bits per channel, and mixing in linear light as an option.

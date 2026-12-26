@@ -37,7 +37,8 @@ pub fn eval(c: &Ctx) -> Out {
     let thick = c.float(4) * 0.01;
     let bristle = c.float(5) * 0.01;
     let turn = c.float(6);
-    let mut r = Rng::new(c.int(7));
+    let seed = c.int(7);
+    let mut r = Rng::new(seed);
     let px = to_floats(src);
     let along = flow(&px, w, h, brush * 1.5);
     let mut paint = px.clone();
@@ -61,13 +62,15 @@ pub fn eval(c: &Ctx) -> Out {
         }
         // a fine brush only touches what the broad one missed
         let limit = if n == 0 { -1.0 } else { 34.0 * (1.15 - detail) + 6.0 };
+        // which places need a stroke is asked of the paint below this layer, so each stroke can be planned by itself
+        let below = paint.clone();
         for i in order {
+            let mut r = Rng::new(hash(seed.wrapping_add(n), i, 3) as i32);
             let (x, y) = (((i % cols) as f32 + r.unit()) * step, ((i / cols) as f32 + r.unit()) * step);
             let target = sample(&look, w, h, x, y);
-            let now = sample(&paint, w, h, x, y);
+            let now = sample(&below, w, h, x, y);
             let off = (0..3).map(|k| (target[k] - now[k]).abs()).sum::<f32>();
             if off < limit {
-                r.next();
                 continue;
             }
             let shade = (r.unit() - 0.5) * vary * 60.0;

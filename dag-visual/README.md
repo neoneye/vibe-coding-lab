@@ -51,15 +51,24 @@ worked on: the viewer comes first, then the strip, then the grid.
 
 ### Shaders
 
-Twelve of the slowest blocks also exist as WebGL2 shaders (`src/gpu.js`): Blur, BumpMap, Flare, From Polar,
-HSV Adjust, Kaleido, Perlin, Quaternion, RGB Leak, Radial, To Polar and Twirl. The result is read back, because the next
-block may be a Rust one, and still takes 3 to 8 ms for a megapixel where the processor needs 5 to 47 ms, and in Quaternion more than a second (medians
-on an Apple silicon Mac). Rust is used for small pictures, for very wide blurs, when
-WebGL2 is missing and when the Graphics card button is off.
+38 of the slowest blocks also exist as WebGL2 shaders. `src/gpu.js` runs them, `src/shaders.js` has the ones
+that need noise, several passes or two pictures:
 
-Compared at about one megapixel with random settings in Chrome and Firefox, the two differ by at most one
-step of 255, apart from a few pixels where a colour jumps: up to 0.12 % of them in Flare and 0.03 % in
-the others.
+- textures: Bricks, Cells, Clouds, Cracks, Crumpled Paper, Fire, Flow, Marble, Perlin, Quaternion, Reaction, Wood
+- print and paint: Halftone, Oil Paint, Pencil, Watercolor
+- light: Bloom, BumpMap, Flare, Neon, Radial, Tube TV, Vignette
+- blur and sharpen: Blur, Blur Map, Local Contrast, Motion Blur, Shadows Highlights
+- the rest: Droste, From Polar, Globe, HSV Adjust, Kaleido, RGB Leak, Thinning, Tilt, To Polar, Twirl
+
+The result is read back, because the next block may be a Rust one. Most take 2 to 30 ms for a megapixel where
+the processor needs 30 to 550 ms (medians on an Apple silicon Mac). Oil Paint takes about 45 ms, and Reaction
+about 130 ms for 3000 steps. Rust is used for small pictures, for more than 4.5 megapixels, for a wide Blur, for
+Oil Paint on a picture with see-through parts, when WebGL2 is missing and when the Graphics card button is off.
+
+Compared with random settings in Chrome and Firefox, the two mostly differ by at most one step of 255. A few
+pixels are further off where a colour jumps: up to 0.1 % of them, and up to 0.7 % in Oil Paint, where rounding
+can decide whether a stroke is painted. The patterns of Reaction that never come to rest stay on the processor,
+since there the smallest rounding grows into another picture.
 
 ## What is simplified
 
@@ -76,7 +85,8 @@ the others.
   paint flows or dries. Wood, marble, clouds and cracks are noise with a fitting shape, not grown or folded.
 - Tube TV and Video Tape draw the typical faults by eye. They don't simulate a signal.
 - Droplets and Textured Glass shift the picture by the slope of the surface; light isn't traced through the glass.
-- Oil Paint, Crumpled Paper and Watercolor need about half a second for a megapixel, so their sliders lag a little.
+- Without a graphics card, Oil Paint, Crumpled Paper and Watercolor need about half a second for a megapixel, and
+  their sliders lag. Stipple has no shader and takes a third of a second.
 - Firefox finds an installed font a moment after it is first asked for. The first text in a font waits for that.
 - Daltonize moves lost differences to other colours by a fixed rule. How much it helps varies from person to person.
 - The sample pictures are computer renders from other pages of this lab.

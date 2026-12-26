@@ -1,7 +1,7 @@
 // Shader versions of the blocks that take the longest, for WebGL2 in the worker.
 // Each does the same sums as the Rust block of the same name; rounding can differ by a step or so.
 const Gpu = (() => {
-  let gl = null, on = false, fbo = null, vao = null, floats = false;
+  let gl = null, on = false, fbo = null, two = null, vao = null, floats = false, mixes = false;
   const programs = new Map(), textures = new Map(); // key of a result -> { t, used }
   let clock = 0;
   const HEAD = `#version 300 es
@@ -155,20 +155,24 @@ vec2 aspect(float v) { float a = (1. - cos(clamp(v * .005 + .5, .05, .95) * PI))
     try {
       gl = new OffscreenCanvas(8, 8).getContext('webgl2', { antialias: false, depth: false, powerPreference: 'high-performance' });
       if (!gl) return false;
-      floats = !!gl.getExtension('EXT_color_buffer_float');
-      fbo = gl.createFramebuffer(); vao = gl.createVertexArray();
+      floats = !!gl.getExtension('EXT_color_buffer_float') && gl.getParameter(gl.MAX_TEXTURE_SIZE) >= 8192;
+      mixes = !!gl.getExtension('EXT_float_blend') && gl.getParameter(gl.MAX_VERTEX_OUTPUT_COMPONENTS) >= 72 && gl.getParameter(gl.MAX_FRAGMENT_INPUT_COMPONENTS) >= 72;
+      fbo = gl.createFramebuffer(); two = gl.createFramebuffer(); vao = gl.createVertexArray();
       gl.bindVertexArray(vao); gl.disable(gl.BLEND); gl.disable(gl.DITHER); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
       return true;
     } catch { gl = null; return false; }
   }
-  function program(name, body) {
+  const PICTURES = ['A', 'B', 'D', 'E', 'F', 'perm'];
+  const WHOLE = '#version 300 es\nvoid main() { gl_Position = vec4(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1., 0., 1.); }';
+  function program(name, body, corner = WHOLE, head = HEAD) {
     let p = programs.get(name);
     if (p) return p;
     p = gl.createProgram();
-    for (const [type, src] of [[gl.VERTEX_SHADER, '#version 300 es\nvoid main() { gl_Position = vec4(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1., 0., 1.); }'], [gl.FRAGMENT_SHADER, HEAD + body]]) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(`${name}: ${gl.getShaderInfoLog(s)}`); gl.attachShader(p, s); }
+    for (const [type, src] of [[gl.VERTEX_SHADER, corner], [gl.FRAGMENT_SHADER, head + body]]) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(`${name}: ${gl.getShaderInfoLog(s)}`); gl.attachShader(p, s); gl.deleteShader(s); }
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`${name}: ${gl.getProgramInfoLog(p)}`);
-    p.u = Object.fromEntries(['A', 'size', 'from', 'P', 'C', 'K', 'perm'].map((n) => [n, gl.getUniformLocation(p, n)]));
+    p.u = Object.fromEntries(['size', 'from', 'full', 'solid', 'P', 'C', 'K', 'L', 'perm'].map((n) => [n, gl.getUniformLocation(p, n)]));
+    gl.useProgram(p); PICTURES.forEach((n, i) => gl.uniform1i(gl.getUniformLocation(p, n), i));
     programs.set(name, p);
     return p;
   }
@@ -186,26 +190,109 @@ vec2 aspect(float v) { float a = (1. - cos(clamp(v * .005 + .5, .05, .95) * PI))
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target, 0);
     gl.viewport(0, 0, w, h); gl.useProgram(p);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src);
-    gl.uniform1i(p.u.A, 0); gl.uniform2i(p.u.size, w, h); gl.uniform2i(p.u.from, sw, sh); gl.uniform1fv(p.u.P, P); gl.uniform4fv(p.u.C, C); gl.uniform4fv(p.u.K, K);
-    if (p.u.perm) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, permTex); gl.uniform1i(p.u.perm, 1); }
+    gl.uniform2i(p.u.size, w, h); gl.uniform2i(p.u.from, sw, sh); gl.uniform1fv(p.u.P, P); gl.uniform4fv(p.u.C, C); gl.uniform4fv(p.u.K, K);
+    if (p.u.perm) { gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, permTex); }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   const PERM = [151, 160, 137, 91, 90, 15, 131, 13, 201, 95, 96, 53, 194, 233, 7, 225, 140, 36, 103, 30, 69, 142, 8, 99, 37, 240, 21, 10, 23, 190, 6, 148, 247, 120, 234, 75, 0, 26, 197, 62, 94, 252, 219, 203, 117, 35, 11, 32, 57, 177, 33, 88, 237, 149, 56, 87, 174, 20, 125, 136, 171, 168, 68, 175, 74, 165, 71, 134, 139, 48, 27, 166, 77, 146, 158, 231, 83, 111, 229, 122, 60, 211, 133, 230, 220, 105, 92, 41, 55, 46, 245, 40, 244, 102, 143, 54, 65, 25, 63, 161, 1, 216, 80, 73, 209, 76, 132, 187, 208, 89, 18, 169, 200, 196, 135, 130, 116, 188, 159, 86, 164, 100, 109, 198, 173, 186, 3, 64, 52, 217, 226, 250, 124, 123, 5, 202, 38, 147, 118, 126, 255, 82, 85, 212, 207, 206, 59, 227, 47, 16, 58, 17, 182, 189, 28, 42, 223, 183, 170, 213, 119, 248, 152, 2, 44, 154, 163, 70, 221, 153, 101, 155, 167, 43, 172, 9, 129, 22, 39, 253, 19, 98, 108, 110, 79, 113, 224, 232, 178, 185, 112, 104, 218, 246, 97, 228, 251, 34, 242, 193, 238, 210, 144, 12, 191, 179, 162, 241, 81, 51, 145, 235, 249, 14, 239, 107, 49, 192, 214, 31, 181, 199, 106, 157, 184, 84, 204, 176, 115, 121, 50, 45, 127, 4, 150, 254, 138, 236, 205, 93, 222, 114, 67, 29, 24, 72, 243, 141, 128, 195, 78, 66, 215, 61, 156, 180];
 
-  /** Splits the parameter words into numbers and colours, by position. */
+  // ---- blocks with a recipe in shaders.js ---------------------------------------------------------
+  const { LIB, LIT, STROKE, G, R } = Shaders;
+  const pass = (name) => program('+' + name, LIB + LIT + G[name]);
+  const stroke = () => program('+stroke', LIB + STROKE.pixel, HEAD + LIB + STROKE.corner, HEAD.replace('out vec4 o;', 'layout(location = 0) out vec4 o; layout(location = 1) out vec4 o2;'));
+  /** Runs a recipe. `made` collects the pictures to throw away afterwards. */
+  function cook(recipe, P, C, F, inputs, w, h, target, made) {
+    const free = [], solid = inputs.map((e) => (e.seen() ? 0 : 255));
+    const four = (k) => (k ? [...k, 0, 0, 0, 0].slice(0, 4) : [0, 0, 0, 0]);
+    function take(w, h, n) {
+      const i = free.findIndex((t) => t.w === w && t.h === h && t.n === n);
+      if (i >= 0) return free.splice(i, 1)[0];
+      const t = { t: texture(w, h, n === 1 ? gl.R32F : n === 2 ? gl.RG32F : gl.RGBA32F), w, h, n };
+      made.push(t.t);
+      return t;
+    }
+    function ready(p, to, src, K, L, s = solid) {
+      gl.viewport(0, 0, to.w, to.h); gl.useProgram(p);
+      for (let i = 0; i < 5; i++) { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, src[i]?.t || null); }
+      gl.uniform2i(p.u.size, to.w, to.h); gl.uniform2i(p.u.from, src[0]?.w || 1, src[0]?.h || 1); gl.uniform2i(p.u.full, w, h);
+      gl.uniform2f(p.u.solid, s[0] || 0, s[1] || 0); gl.uniform1fv(p.u.P, P); gl.uniform4fv(p.u.C, C); gl.uniform4fv(p.u.K, four(K)); gl.uniform4fv(p.u.L, four(L));
+    }
+    const onto = (t, at = gl.COLOR_ATTACHMENT0) => gl.framebufferTexture2D(gl.FRAMEBUFFER, at, gl.TEXTURE_2D, t.t, 0);
+    function paint(p, to, ...rest) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); onto(to); ready(p, to, ...rest);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      return to;
+    }
+    const g = {
+      P, F, w, h, in: inputs, mixes, opaque: () => solid[0] === 255 || inputs[0].full(),
+      grid: (step) => ({ w: Math.floor(w / step) + 2, h: Math.floor(h / step) + 2 }),
+      raw: (i) => ({ t: inputs[i].t, w: inputs[i].w, h: inputs[i].h }),
+      load: (i = 0) => paint(pass('load'), take(inputs[i].w, inputs[i].h, 4), [g.raw(i)], null, null, [solid[i]]),
+      numbers(w, h, n, data) { const t = { t: texture(w, h, n === 1 ? gl.R32F : n === 2 ? gl.RG32F : gl.RGBA32F, n === 1 ? gl.RED : n === 2 ? gl.RG : gl.RGBA, gl.FLOAT, data), w, h, n }; made.push(t.t); return t; },
+      pass: (name, src = [], o = {}) => paint(pass(name), o.n ? take(o.w || w, o.h || h, o.n) : { t: target, w, h }, src, o.K, o.L),
+      free(t) { free.push(t); },
+      /** The same pass again and again, each time on the result of the one before. K may be a function of the step. */
+      repeat(name, t, times, { K, more = [] } = {}) {
+        if (times < 1) return t;
+        const p = pass(name), pair = [t, take(t.w, t.h, t.n)], frames = [fbo, two], at = (i) => (typeof K === 'function' ? K(i) : K);
+        frames.forEach((f, i) => { gl.bindFramebuffer(gl.FRAMEBUFFER, f); onto(pair[i]); });
+        ready(p, t, [t, ...more], at(0)); gl.activeTexture(gl.TEXTURE0);
+        for (let i = 0; i < times; i++) {
+          gl.bindTexture(gl.TEXTURE_2D, pair[i & 1].t); gl.bindFramebuffer(gl.FRAMEBUFFER, frames[(i + 1) & 1]);
+          if (i && typeof K === 'function') gl.uniform4fv(p.u.K, four(K(i)));
+          gl.drawArrays(gl.TRIANGLES, 0, 3); if (i % 200 === 199) gl.flush();
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, two); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+        free.push(pair[(times + 1) & 1]);
+        return pair[times & 1];
+      },
+      /** Draws `count` strokes in order into two pictures at once. The alpha of each colour says how much of the old one goes. */
+      strokes(to, src, count, o) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, two); onto(to[0]); onto(to[1], gl.COLOR_ATTACHMENT1); gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+        ready(stroke(), to[0], src, o.K, o.L);
+        gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count); gl.disable(gl.BLEND);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, null, 0); gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+      },
+      /** Three soft boxes along the rows and three along the columns, as `soften` in tools.rs. */
+      soften(src, radius) {
+        if (!(radius >= 0.05)) return src;
+        const r = radius * 0.6, ri = Math.floor(r), m = ri > 7 ? Math.round(Math.sqrt(2 * ri + 1)) : 0; let t = src;
+        for (const [dx, dy] of [[1, 0], [0, 1]]) for (let i = 0; i < 3; i++) {
+          const K = [ri, r - ri, dx, dy], to = take(src.w, src.h, src.n);
+          if (m) { const s = paint(pass('sums'), take(src.w + dx * (m - 1), src.h + dy * (m - 1), src.n), [t], K, [m]); paint(pass('wide'), to, [t, s], K, [m]); free.push(s); } else paint(pass('box'), to, [t], K);
+          if (t !== src) free.push(t);
+          t = to;
+        }
+        return t;
+      },
+      around: (radius) => g.soften(g.pass('near2', [g.soften(g.pass('near1', [g.raw(0)], { n: 2 }), radius)], { n: 2 }), radius),
+      value(t) { gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); onto(t); const v = new Float32Array(4); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, v); return v[0]; },
+    };
+    return recipe(g) !== false && { warn: g.warn || '' };
+  }
+  /** False for a picture without any alpha that isn't the same all over: such a one is meant to be seen. */
+  function hasAlpha(d) {
+    const p = new Uint32Array(d.buffer, d.byteOffset, d.length >> 2), n = p.length;
+    for (let i = 0; i < n; i++) if (p[i] > 0xffffff) return true;
+    for (let i = 1; i < n; i++) if (p[i] !== p[0]) return false;
+    return true;
+  }
+
+  /** Splits the parameter words into numbers and colours, by position; F has the colours as they came. */
   function read(words) {
-    const P = new Float32Array(24), C = new Float32Array(96), f = new Float32Array(1), i = new Int32Array(f.buffer), F = (w) => { i[0] = w; return f[0]; };
+    const P = new Float32Array(24), C = new Float32Array(96), all = new Float32Array(96), f = new Float32Array(1), i = new Int32Array(f.buffer), F = (w) => { i[0] = w; return f[0]; };
     for (let k = 0, n = 0; k < words.length && n < 24; n++) {
       const t = words[k++];
       if (t === 0) P[n] = F(words[k++]); else if (t === 1 || t === 2) P[n] = words[k++];
-      else if (t === 3) { for (let c = 0; c < 4; c++) C[n * 4 + c] = Math.trunc(F(words[k++]) * 255); } else k += 1 + Math.ceil(words[k] / 4);
+      else if (t === 3) { for (let c = 0; c < 4; c++) { const v = F(words[k++]); all[n * 4 + c] = v; C[n * 4 + c] = Math.trunc(Math.fround(v * 255)); } } else k += 1 + Math.ceil(words[k] / 4);
     }
-    return { P, C };
+    return { P, C, F: all };
   }
   /** The block's picture as { w, h, read(into) }, or null when the processor should do it. */
   function run(name, words, inputs, limit) {
     if (!on) return null;
     const multi = name === 'gfx_blur' || name === 'gfx_bumpmap';
+    if (R[name]) return cooked(name, words, inputs, limit);
     if (!S[name] && !multi) return null;
     const { P, C } = read(words), src = inputs[0], makes = !/adjust|leak|blur|bump/.test(name);
     const cl = (v) => Math.min(limit, Math.max(1, v)), w = makes ? cl(P[0]) : src.w, h = makes ? cl(P[1]) : src.h;
@@ -221,15 +308,9 @@ vec2 aspect(float v) { float a = (1. - cos(clamp(v * .005 + .5, .05, .95) * PI))
       if (Math.max(...sizes) > 48 || !floats) return null; // a wide box is quicker with running sums on the processor
     }
     if (name === 'gfx_bumpmap' && !floats) return null;
-    if (gl.isContextLost()) { gl = null; programs.clear(); textures.clear(); permTex = null; on = start(); return null; }
+    if (lost()) return null;
     const made = [], tmp = (f) => { const t = f ? texture(w, h, f === 1 ? gl.R32F : gl.RGBA32F) : texture(w, h, gl.RGBA8); made.push(t); return t; };
-    let input = null;
-    if (src) {
-      let e = textures.get(src.key);
-      if (!e) { e = { t: texture(src.w, src.h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, src.data()) }; textures.set(src.key, e); }
-      e.used = ++clock; input = e.t;
-      if (textures.size > 6) { const [k, old] = [...textures].sort((a, b) => a[1].used - b[1].used)[0]; gl.deleteTexture(old.t); textures.delete(k); }
-    }
+    const input = src ? upload(src).t : null;
     if (name === 'gfx_perlin' && !permTex) permTex = texture(256, 1, gl.R32I, gl.RED_INTEGER, gl.INT, new Int32Array(PERM));
     const target = texture(w, h, gl.RGBA8);
     if (name === 'gfx_blur') {
@@ -241,19 +322,46 @@ vec2 aspect(float v) { float a = (1. - cos(clamp(v * .005 + .5, .05, .95) * PI))
       for (let n = 0; n < Math.min(20, P[0]); n++) { draw(program('lower', LOWER), t[k ^ 1], w, h, t[k], w, h, P, C, [P[2] * 0.01 / 9, 0, 0, 0]); k ^= 1; }
       draw(program('slope', SLOPE), target, w, h, t[k], w, h, P, C);
     } else draw(program(name, S[name]), target, w, h, input, src?.w || 1, src?.h || 1, P, C);
-    return { w, h, read(into) { gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, into); for (const t of made) gl.deleteTexture(t); gl.deleteTexture(target); } };
+    return result(w, h, target, made);
+  }
+  const lost = () => { if (!gl.isContextLost()) return false; gl = null; programs.clear(); textures.clear(); permTex = null; on = start(); return true; };
+  const result = (w, h, target, made) => ({ w, h, read(into) { gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target, 0); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, into); for (const t of made) gl.deleteTexture(t); gl.deleteTexture(target); } });
+  /** A picture on the graphics card. The last six stay there, since a slider asks for the same one again and again. */
+  function upload(src) {
+    let e = textures.get(src.key);
+    if (!e) { e = { t: texture(src.w, src.h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, src.data()), w: src.w, h: src.h, data: src.data, seen() { return this.alpha ??= hasAlpha(this.data()); }, full() { return this.solid ??= new Uint32Array(this.data().slice().buffer).every((v) => v > 0xfeffffff); } }; textures.set(src.key, e); }
+    e.used = ++clock; e.data = src.data;
+    if (textures.size > 6) { const [k, old] = [...textures].sort((a, b) => a[1].used - b[1].used)[0]; gl.deleteTexture(old.t); textures.delete(k); }
+    return e;
+  }
+  function cooked(name, words, inputs, limit) {
+    const [least, most, makes, recipe] = R[name], src = inputs[0];
+    if (!floats || inputs.length < least || inputs.length > most || inputs.some((i) => i.kind !== 1 || Math.max(i.w, i.h) > 4096)) return null;
+    const { P, C, F } = read(words), own = makes && !(src && least === 0), side = (v) => Math.min(limit, Math.max(1, v)), w = own ? side(P[0]) : src.w, h = own ? side(P[1]) : src.h;
+    // several passes keep pictures of 16 bytes for a pixel, so very large ones stay on the processor
+    if (w * h < 60000 || Math.min(w, h) < 2 || Math.max(w, h) > 4096 || w * h > 4.5e6 || inputs.some((i) => i.w * i.h > 9e6)) return null;
+    if (lost()) return null;
+    const made = [], target = texture(w, h, gl.RGBA8), drop = () => { for (const t of made) gl.deleteTexture(t); gl.deleteTexture(target); };
+    try { const r = cook(recipe, P, C, F, inputs.map(upload), w, h, target, made); if (r) return { ...result(w, h, target, made), ...r }; } catch (x) { drop(); throw x; }
+    drop();
+    return null;
   }
   /** Prepares one shader ahead of its first use, since that takes a moment. False when all are ready. */
   const PASSES = [['box', BOX, 1], ['boost', BOOST], ['level', LEVEL, 2], ['lower', LOWER, 2], ['slope', SLOPE]];
   function warm() {
     if (!on || gl.isContextLost()) return false;
     const next = [...Object.entries(S), ...PASSES].find(([n, , f]) => !programs.has(n) && !(f && !floats));
-    if (!next) return false;
-    if (!permTex) permTex = texture(256, 1, gl.R32I, gl.RED_INTEGER, gl.INT, new Int32Array(PERM));
-    const a = texture(4, 4, gl.RGBA8), b = texture(4, 4, next[2] === 1 ? gl.RGBA32F : next[2] ? gl.R32F : gl.RGBA8);
-    draw(program(next[0], next[1]), b, 4, 4, a, 4, 4, new Float32Array(24), new Float32Array(96));
-    gl.finish(); gl.deleteTexture(a); gl.deleteTexture(b);
-    return true;
+    if (next) {
+      if (!permTex) permTex = texture(256, 1, gl.R32I, gl.RED_INTEGER, gl.INT, new Int32Array(PERM));
+      const a = texture(4, 4, gl.RGBA8), b = texture(4, 4, next[2] === 1 ? gl.RGBA32F : next[2] ? gl.R32F : gl.RGBA8);
+      draw(program(next[0], next[1]), b, 4, 4, a, 4, 4, new Float32Array(24), new Float32Array(96));
+      gl.finish(); gl.deleteTexture(a); gl.deleteTexture(b);
+      return true;
+    }
+    const more = floats && Object.keys(G).find((n) => !programs.has('+' + n));
+    if (more) { pass(more); return true; }
+    if (mixes && !programs.has('+stroke')) stroke();
+    return false;
   }
-  return { run, warm, forget(key) { const e = textures.get(key); if (e) { gl.deleteTexture(e.t); textures.delete(key); } }, set(v) { on = v && start(); return on; }, get on() { return on; }, names: [...Object.keys(S), 'gfx_blur', 'gfx_bumpmap'] };
+  return { run, warm, forget(key) { const e = textures.get(key); if (e) { gl.deleteTexture(e.t); textures.delete(key); } }, set(v) { on = v && start(); return on; }, get on() { return on; }, names: [...Object.keys(S), 'gfx_blur', 'gfx_bumpmap', ...Object.keys(R)] };
 })();

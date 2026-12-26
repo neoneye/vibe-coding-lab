@@ -24,7 +24,7 @@ const examples = JSON.parse(read("src/examples.json"));
 put("script", "example-data", JSON.stringify({ list: examples.map(({ doc, ...e }) => e), docs: require("zlib").deflateRawSync(JSON.stringify(examples.map((e) => e.doc)), { level: 9 }).toString("base64") }).replace(/<\//g, "<\\/"));
 put("script", "sample-pictures", JSON.stringify(Object.fromEntries(fs.readdirSync("pictures").filter((f) => /\.jpg$/.test(f)).sort().map((f) => [f, "data:image/jpeg;base64," + fs.readFileSync("pictures/" + f).toString("base64")]))));
 put("script", "shared-code", read("src/core.js"));
-put("script", "worker-code", read("src/gpu.js") + "\n" + read("src/worker.js"));
+put("script", "worker-code", ["shaders", "gpu", "worker"].map((f) => read("src/" + f + ".js")).join("\n"));
 put("script", "engine-wasm", "globalThis.ENGINE_WASM_BASE64 = \"" + fs.readFileSync(process.argv[1]).toString("base64") + "\";");
 put("script", "app", read("src/app.js"));
 html = html.replace(/(<!-- page: made by build.sh from src\/ -->)[\s\S]*?(<!-- \/page -->)/, (m, a, b) => a + "\n" + read("src/page.htm") + "\n" + b);

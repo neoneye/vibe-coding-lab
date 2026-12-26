@@ -145,10 +145,11 @@
       const b = X.new_bitmap(r.w, r.h), i = info(b);
       r.read(bytes(i.ptr, i.bytes));
       onGpu = true;
+      gpuWarn = r.warn || '';
       return b;
     } catch (x) { console.error(x); Gpu.set(false); post({ t: 'gpu', on: false, why: String(x.message || x) }); return 0; }
   }
-  let onGpu = false;
+  let onGpu = false, gpuWarn = '';
 
   /** Makes sure the result for a key is there. Returns null when a newer job has taken over. */
   async function ensure(key, j) {
@@ -195,7 +196,7 @@
     else {
       const i = info(h);
       drop(key);
-      e = { h, kind: i.kind, w: i.w, h2: i.h2, bytes: i.bytes + 5000, ms, gpu: onGpu, warn: n.uid === 20036 || onGpu ? '' : message(), used: ++clock };
+      e = { h, kind: i.kind, w: i.w, h2: i.h2, bytes: i.bytes + 5000, ms, gpu: onGpu, warn: onGpu ? gpuWarn : n.uid === 20036 ? '' : message(), used: ++clock };
       bytesHeld += e.bytes;
     }
     cache.set(key, e);

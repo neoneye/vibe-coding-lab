@@ -34,6 +34,10 @@ pub fn eval(c: &Ctx) -> Out {
     let front = [right[1] * down[2] - right[2] * down[1], right[2] * down[0] - right[0] * down[2], right[0] * down[1] - right[1] * down[0]];
     // Position on the picture for a point of the screen, and how far away it is.
     let find = |u: f32, v: f32| -> Option<(f32, f32, f32)> {
+        // seen exactly from the side there is nothing to see
+        if front[2].abs() < 1e-5 {
+            return None;
+        }
         let ray = [u / zoom, v / zoom, -away];
         let slant = dot(ray, front);
         let t = -away * front[2] / slant;
