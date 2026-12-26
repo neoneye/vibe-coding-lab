@@ -363,6 +363,14 @@ impl Cells {
             .collect();
         Cells { cols, rows, points, around: [(0, 0.0, 0.0); 25], last: (i32::MIN, 0) }
     }
+    /// Moves every point. `f` gets the point and answers with a place that must lie in the same cell of the grid.
+    pub fn shift(&mut self, f: impl Fn(f32, f32) -> (f32, f32)) {
+        for (k, p) in self.points.iter_mut().enumerate() {
+            let (i, j) = ((k as i32 % self.cols) as f32, (k as i32 / self.cols) as f32);
+            let q = f(i + p.0, j + p.1);
+            *p = ((q.0 - i).clamp(0.0, 1.0), (q.1 - j).clamp(0.0, 1.0));
+        }
+    }
     #[inline(always)]
     fn point(&self, i: i32, j: i32) -> (usize, f32, f32) {
         let k = (j.rem_euclid(self.rows) * self.cols + i.rem_euclid(self.cols)) as usize;
@@ -507,4 +515,30 @@ pub fn patches(px: &[Rgba], w: i32, h: i32, radius: f32) -> Vec<Rgba> {
 #[inline(always)]
 pub fn tone(p: Rgba) -> f32 {
     ((p[0] * 0.299 + p[1] * 0.587 + p[2] * 0.114 + 255.0 - p[3]) * (1.0 / 255.0)).clamp(0.0, 1.0)
+}
+
+/// A rounded surface over a shape: how high it is at each pixel, 0 outside and up to `width` pixels inside.
+/// `mask` holds 0 to 1. `round` is 0 for a straight slope and 1 for a quarter circle.
+pub fn dome(mask: &[f32], w: i32, h: i32, width: f32, round: f32) -> Vec<f32> {
+    let inside: Vec<bool> = mask.iter().map(|m| *m > 0.5).collect();
+    let far = if inside.iter().all(|v| *v) {
+        // nothing to be far from but the edge of the picture
+        (0..w * h).map(|i| { let (x, y) = (i % w, i / w); (x.min(y).min(w - 1 - x).min(h - 1 - y) + 1) as f32 }).collect()
+    } else {
+        distance_inside(&inside, w, h)
+    };
+    let mut z: Vec<[f32; 1]> = far
+        .iter()
+        .zip(mask)
+        .map(|(d, m)| {
+            let t = ((d - 0.5 + (m - 0.5).min(0.5)) / width).clamp(0.0, 1.0);
+            [(t + ((1.0 - (1.0 - t) * (1.0 - t)).sqrt() - t) * round) * width]
+        })
+        .collect();
+    soften(&mut z, w, h, (width * 0.12).clamp(0.7, 6.0));
+    z.iter().map(|v| v[0]).collect()
+}
+/// What counts as the shape in a picture: its opaque parts or its bright parts.
+pub fn shape_of(b: &Bitmap, bright: bool) -> Vec<f32> {
+    b.px.iter().map(|p| if bright { smooth(0.35, 0.65, light(*p) * p.a as f32 / 255.0) } else { p.a as f32 / 255.0 }).collect()
 }

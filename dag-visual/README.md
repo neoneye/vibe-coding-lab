@@ -32,7 +32,7 @@ block closes the gap when that leaves the wiring of all other blocks as it was.
   the picture step through them.
 - **The strip** at the bottom: every step from the selected block down to the viewed one, updated live.
 
-- **The examples**: 320 documents in fourteen groups, with a search that also finds them by the blocks they use.
+- **The examples**: 374 documents in fourteen groups, with a search that also finds them by the blocks they use.
   An address such as `#example=Neon sign` opens one directly.
 
 Documents are kept in the browser (IndexedDB) and saved as JSON with their pictures inside. Pictures and
@@ -89,6 +89,19 @@ since there the smallest rounding grows into another picture.
   their sliders lag. Stipple has no shader and takes a third of a second.
 - Firefox finds an installed font a moment after it is first asked for. The first text in a font waits for that.
 - Daltonize moves lost differences to other colours by a fixed rule. How much it helps varies from person to person.
+- Film Look imitates ten kinds of film by eye. The colours aren't measured from real film.
+- Smoke is a flow without viscosity on a coarse grid, with the swirls strengthened to make up for it. Erosion lets
+  drops run down a height map one by one; the soil has no layers. Caustics follow light through a wavy surface to a
+  flat floor. Snowflake is Reiter's growth rule on a grid of hexagons, which gives lifelike shapes without
+  knowing about temperature.
+- Chrome and Glass Shape look up a picture by the slope of the surface; nothing is mirrored twice.
+- 3D Glasses shifts the picture by its depth and stretches what comes out from behind something. Without a depth
+  picture the depth is guessed: lower is closer.
+- Green Screen, Magic Wand and Main Colors compare colours and don't recognise things. Dehaze takes the haze to be
+  thickest where no colour is dark, which is wrong for white objects.
+- The dots of Circle Packing can look like a test for colour vision. They aren't one.
+- QR Code writes every text as bytes, the longest being 2953. 77 codes of all four repair levels and all three looks
+  were read back with the QR reader of macOS.
 - The sample pictures are computer renders from other pages of this lab.
 
 ## Build and test

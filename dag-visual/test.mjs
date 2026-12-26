@@ -251,6 +251,60 @@ for (const d of blocks) {
   const tunnel = use('gfx_rendermesh', [raw('mesh_flight', []), put(128, 128, (x, y) => [(y * 2) % 256, 0, 0, 255])]); let lean = 0;
   for (let y = 0; y < 128; y++) for (let x = 0; x < 64; x++) lean += Math.abs(tunnel.d[(y * 128 + x) * 4] - tunnel.d[(y * 128 + 127 - x) * 4]);
   eq('Free flight in the middle is even', lean / 8192 < 12, true);
+
+  // more settings that should leave the picture alone
+  for (const [n, set] of [
+    ['gfx_autolevels', { Strength: 0 }], ['gfx_film', { Strength: 0, Grain: 0 }], ['gfx_balance', {}], ['gfx_denoise', { Strength: 0 }], ['gfx_seamcarve', { Width: 100 }], ['gfx_wobble', { Amount: 0 }],
+    ['gfx_fourier', { From: 0, To: 100 }], ['gfx_corners', { 'Top Left X': 0, 'Top Left Y': 0, 'Top Right X': 100, 'Top Right Y': 0, 'Bottom Right X': 100, 'Bottom Right Y': 100, 'Bottom Left X': 0, 'Bottom Left Y': 100, Do: 'Straighten' }],
+    ['gfx_weather', { Amount: 0, Mist: 0 }], ['gfx_mosaic', { Tiles: 'Squares', Size: 2, Gap: 0, Depth: 0, Variation: 0 }],
+  ]) {
+    if (n === 'gfx_mosaic') { const q = use(n, [square], set); eq('Mosaic of 2 pixels keeps a shape that fits', close(q, get(square)), true); } else eq(`${n} switched off`, close(use(n, [pic], set), plain, n === 'gfx_corners' ? 40 : 1), true);
+  }
+
+  // photo tools
+  const dull = put(100, 60, (x) => [80 + x, 80 + x, 80 + x, 255]), wideLight = use('gfx_autolevels', [dull], { 'Cut Off': 0 });
+  eq('Auto Levels reaches black and white', [Math.min(...wideLight.d), Math.max(...wideLight.d)], [0, 255]);
+  eq('Smart Resize gives the size', ['w', 'h'].map((k) => use('gfx_seamcarve', [pic], { Width: 60, Height: 140 })[k]), [96, 168]);
+  // the bar stays as wide as it is when the empty ground around it is taken away
+  const slim = use('gfx_seamcarve', [square], { Width: 70 }), row = (b, y) => { let n = 0; for (let x = 0; x < b.w; x++) n += b.d[(y * b.w + x) * 4] / 255; return n; };
+  eq('Smart Resize keeps the bar', [slim.w, Math.abs(row(slim, 40) - 40) < 5], [56, true]);
+  const rough = put(100, 100, (x, y) => { const v = (x < 50 ? 60 : 190) + (((x * 7919 + y * 104729) % 23) - 11); return [v, v, v, 255]; }), calm = use('gfx_denoise', [rough], { Strength: 60, 'Keep Grain': 0 }), spread = (b, x0, x1) => { let s = 0, q = 0, n = 0; for (let y = 10; y < 90; y++) for (let x = x0; x < x1; x++) { const v = b.d[(y * 100 + x) * 4]; s += v; q += v * v; n++; } return Math.sqrt(q / n - (s / n) ** 2); };
+  eq('Denoise calms the areas and keeps the edge', [spread(calm, 10, 40) < spread(get(rough), 10, 40) * 0.5, calm.d[(50 * 100 + 51) * 4] - calm.d[(50 * 100 + 48) * 4] > 100], [true, true]);
+  const stage = put(80, 80, (x, y) => (x >= 20 && x < 60 && y >= 30 && y < 50 ? [200, 60, 50, 255] : [32, 176 - x, 64, 255])), keyed = use('gfx_chromakey', [stage]);
+  eq('Green Screen removes the cloth only', [keyed.d[(5 * 80 + 5) * 4 + 3], keyed.d[(40 * 80 + 40) * 4 + 3]], [0, 255]);
+  const count = (b, i) => b.d.filter((v, k) => k % 4 === i && v > 127).length;
+  eq('Magic Wand takes the bar', count(use('gfx_wand', [square], { Then: 'Show It as a Mask', Feather: 0 }), 0), 800);
+  eq('Magic Wand keeps what it did not take', count(use('gfx_wand', [square], { Feather: 0 }), 3), 5600);
+  const dots = put(128, 128, (x, y) => { const v = 128 + 60 * Math.cos(x * Math.PI / 2) * Math.cos(y * Math.PI / 2); return [v, v, v, 255]; }), clean = use('gfx_fourier', [dots], { To: 100, 'Remove Patterns': 100 });
+  eq('Frequencies removes a regular pattern', Math.max(...clean.d.filter((v, i) => i % 4 === 0)) - Math.min(...clean.d.filter((v, i) => i % 4 === 0)) < 40, true);
+  // a red cut-out in a gray picture turns gray; without matching it stays red
+  const patch = put(40, 40, () => [220, 40, 40, 255]), gray = put(100, 100, () => [120, 120, 120, 255]), mid = (50 * 100 + 50) * 4;
+  eq('Blend In shifts the colors', [[...use('gfx_clone', [patch, gray]).d.slice(mid, mid + 3)], [...use('gfx_clone', [patch, gray], { 'Match Colors': 0 }).d.slice(mid, mid + 3)]], [[120, 120, 120], [220, 40, 40]]);
+
+  // the hidden picture repeats after one strip where it is flat, and after a shorter distance where it is high
+  const flat = put(400, 40, () => K), high = put(400, 40, () => W), again = (b, by) => { let n = 0; for (let y = 0; y < 20; y++) for (let x = 200; x < 380; x++) n += b.d[(y * 400 + x) * 4] === b.d[(y * 400 + x - by) * 4]; return n / 3600; };
+  const set = { 'Strip Width': 100, Depth: 50, 'Guide Dots': 'No', 'Dot Size': 1 };
+  eq('Hidden Picture repeats', [again(use('gfx_stereogram', [flat], set), 100), again(use('gfx_stereogram', [high], set), 84)], [1, 1]);
+
+  // moving once around is back at the start
+  for (const [n, k] of [['gfx_field', 'Time'], ['gfx_blobs', 'Time'], ['gfx_flame', 'Morph']]) eq(`${n}: ${k} 100 looks like 0`, close(use(n, [], { Width: 120, Height: 90, [k]: 0 }), use(n, [], { Width: 120, Height: 90, [k]: 100 }), n === 'gfx_flame' ? 60 : 2), true);
+  eq('Craters repeats without a seam', jump(use('gfx_craters', [], { Width: 240, Height: 200, Show: 'Heights' })), true);
+  const flake = use('gfx_snowflake', [], { Size: 200, Detail: 50, 'Edge Color': [1, 1, 1, 1], 'Middle Color': [1, 1, 1, 1], 'Background Color': [0, 0, 0, 1], Depth: 0 }), mirror = flake.d.reduce((a, v, i) => (i % 4 ? a : a + Math.abs(v - flake.d[((Math.floor(i / 800)) * 200 + 199 - (i / 4) % 200) * 4])), 0);
+  eq('Snowflake is even', mirror / 40000 < 1, true);
+  // no two circles overlap: each of them has one flat color, with the ground between them
+  const packed = use('gfx_circles', [pic], { Gap: 3, Smallest: 4, Largest: 20, 'Background Color': [0, 0, 0, 1] }), ground = colors(packed).get('0,0,0,255');
+  eq('Circle Packing leaves gaps but fills most', [ground > 1900, ground < 11000], [true, true]);
+  eq('Penrose Tiles and Star Pattern cover everything', ['gfx_penrose', 'gfx_starpattern'].every((n) => use(n, [], { Width: 200, Height: 200 }).d.every((v, i) => i % 4 !== 3 || v === 255)), true);
+
+  // QR Code: the three corner squares, and an error for a text that can't fit
+  const code = use('gfx_qr', [], { Text: 'HELLO', Size: 290, Border: 4 }), dark = (x, y) => (code.d[((y * 10 + 45) * 290 + x * 10 + 45) * 4] < 128 ? 1 : 0), finder = [0, 1, 2, 3, 4, 5, 6].map((x) => dark(x, 3)).join('');
+  eq('QR Code has its corner squares', [finder, [14, 15, 16, 17, 18, 19, 20].map((x) => dark(x, 3)).join(''), dark(7, 3), dark(20, 20) + dark(17, 20) + dark(14, 20) < 3], ['1011101', '1011101', 0, true]);
+  let refused = ''; try { use('gfx_qr', [], { Text: 'x'.repeat(3000) }); } catch (e) { refused = e.message; }
+  eq('QR Code refuses a text that is too long', refused.includes('too long'), true);
+
+  // vector shapes
+  eq('Rough without shaking keeps the line', Math.abs(line(raw('path_rough', [traced], { Shake: 0, Times: 1, Miss: 0 })) / line(traced) - 1) < 0.02, true);
+  eq('Warp by nothing keeps the line', Math.abs(line(raw('path_warp', [traced], { Amount: 0 })) / line(traced) - 1) < 0.02, true);
 }
 // the examples
 for (const e of examples) {

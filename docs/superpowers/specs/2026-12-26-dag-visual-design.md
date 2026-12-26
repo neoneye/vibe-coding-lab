@@ -30,7 +30,7 @@ result and quick sliders come first; the size of the page doesn't matter much. N
 - **One job at a time.** A new slider position replaces the current job between two blocks. The viewer is
   served first, then the strip, then the small pictures in the grid.
 - **Numbers.** A slider can follow a Number block: the whole range of one maps to the whole range of the other.
-- **Examples are documents.** There are 320, from one block to more than four hundred. They are packed
+- **Examples are documents.** There are 374, from one block to more than four hundred. They are packed
   (deflate, about a fifth of the size) and unpacked at the start; the thumbnails are the larger part. Company
   logos and pictures by others are left out, and photos are the lab's own.
 
