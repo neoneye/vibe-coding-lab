@@ -1,11 +1,13 @@
 // node test.mjs : takes the shared code out of index.html and tests it, and checks the engine inside
 // the page against stored fingerprints of every block.
 import fs from 'fs';
+import { inflateRawSync } from 'zlib';
 import { fileURLToPath } from 'url';
 const html = fs.readFileSync(fileURLToPath(new URL('./index.html', import.meta.url)), 'utf8');
 const block = (id) => new RegExp(`<script id="${id}"[^>]*>([\\s\\S]*?)</script>`).exec(html)[1];
 const C = new Function(`${block('shared-code')}\nreturn Core;`)();
-const catalog = JSON.parse(block('catalog')), examples = JSON.parse(block('example-data'));
+const catalog = JSON.parse(block('catalog')), packed = JSON.parse(block('example-data')),
+  examples = JSON.parse(inflateRawSync(Buffer.from(packed.docs, 'base64'))).map((doc, i) => ({ ...packed.list[i], doc }));
 C.setCatalog(catalog);
 const blocks = [...C.defs.values()].filter((d) => d.u >= 20000 && d.u < 60000 && d.u !== C.PHOTO);
 let failed = 0, passed = 0;

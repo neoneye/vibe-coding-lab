@@ -30,6 +30,9 @@ block closes the gap when that leaves the wiring of all other blocks as it was.
   transparency and save a PNG.
 - **The strip** at the bottom: every step from the selected block down to the viewed one, updated live.
 
+- **The examples**: 232 documents in eleven groups, with a search that also finds them by the blocks they use.
+  An address such as `#example=Neon sign` opens one directly.
+
 Documents are kept in the browser (IndexedDB) and saved as JSON with their pictures inside. Pictures and
 `.box1` documents can be opened as well.
 
@@ -61,8 +64,11 @@ the others.
 - Colours are mixed as the numbers in the file, not as light. A blur between red and green gets a bit dark.
 - Light shades a relief with one lamp and a highlight. Nothing casts a shadow on anything else.
 - Color Blind is an approximation of how a picture looks to a colour-blind person, not a test.
-- Text is drawn by the browser, so a document can look different on a computer with other fonts.
-- The three sample pictures are computer renders from other pages of this lab.
+- Text is drawn by the browser, so a document can look different on a computer with other fonts. A missing
+  font is replaced by a similar one. Lines are placed as on a Mac, without pair kerning.
+- The chaos blocks jump between points, and rounding decides where the dots land. Each dot can differ between
+  engines, while the figure they form stays the same.
+- The sample pictures are computer renders from other pages of this lab.
 
 ## Build and test
 
@@ -72,7 +78,8 @@ the others.
 node test.mjs       # the tests; run them after either build
 ```
 
-Edit the files in `src/`, not `index.html`: the build overwrites the parts it fills in.
+Edit the files in `src/`, not `index.html`: the build overwrites the parts it fills in. `src/examples.json` has
+one example per line; the build compresses the documents and leaves names, texts and thumbnails readable.
 
 `test.mjs` checks the wiring rule, insertion and removal, links, numbers and files. It also runs every block
 with three settings against `fingerprints.json` (6 × 6 averages of the results) and with everything at its

@@ -293,7 +293,6 @@ const Core = (() => {
   }
 
   // ---- files --------------------------------------------------------------------------------
-  const OLD_FONTS = ['TrebuchetMS', 'LucidaGrande', 'Times-Roman', 'Monaco', 'Helvetica', 'Courier', 'ArialMT', 'GillSans', 'BankGothic-Medium', 'Copperplate', 'Didot', 'Cochin'];
   /** From the property list of a .box1 file, already parsed into plain objects. */
   function fromBox1(root) {
     const doc = { blocks: [], view: 0 }, notes = [];
@@ -317,7 +316,7 @@ const Core = (() => {
         if (JSON.stringify(v) !== JSON.stringify(q.v)) b.p[q.i] = v;
       }
       if (b.uid === TEXT && seen[1017] === undefined && (seen[1001] || seen[1002])) {
-        const f = (OLD_FONTS[((seen[1001] ?? 1033) - 999) % 34] || 'Helvetica').split('-')[0], t = (seen[1002] ?? 1001) - 1000;
+        const f = d.p.find((q) => q.i === 1001).m.find((m) => m[0] === (seen[1001] ?? 1033))[1], t = (seen[1002] ?? 1001) - 1000;
         b.p[1017] = f + ['', '-Bold', '-Italic', '-BoldItalic'][t];
       }
       if (b.uid === TEXT) { delete b.p[1001]; delete b.p[1002]; }

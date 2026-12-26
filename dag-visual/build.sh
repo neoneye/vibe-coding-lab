@@ -20,7 +20,8 @@ const put = (tag, id, text) => {
 };
 put("style", "css", read("src/style.css"));
 put("script", "catalog", read("src/catalog.json"));
-put("script", "example-data", read("src/examples.json").replace(/<\//g, "<\\/"));
+const examples = JSON.parse(read("src/examples.json"));
+put("script", "example-data", JSON.stringify({ list: examples.map(({ doc, ...e }) => e), docs: require("zlib").deflateRawSync(JSON.stringify(examples.map((e) => e.doc)), { level: 9 }).toString("base64") }).replace(/<\//g, "<\\/"));
 put("script", "sample-pictures", JSON.stringify(Object.fromEntries(fs.readdirSync("pictures").filter((f) => /\.jpg$/.test(f)).sort().map((f) => [f, "data:image/jpeg;base64," + fs.readFileSync("pictures/" + f).toString("base64")]))));
 put("script", "shared-code", read("src/core.js"));
 put("script", "worker-code", read("src/gpu.js") + "\n" + read("src/worker.js"));

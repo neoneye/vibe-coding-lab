@@ -39,27 +39,33 @@
   }
 
   // ---- blocks that need the browser -----------------------------------------------------------
-  const FAMILY = { TrebuchetMS: 'Trebuchet MS', LucidaGrande: 'Lucida Grande', 'Times-Roman': 'Times New Roman', Times: 'Times New Roman', TimesNewRomanPS: 'Times New Roman', ArialMT: 'Arial', GillSans: 'Gill Sans', CourierNewPS: 'Courier New', HelveticaNeue: 'Helvetica Neue', ArialRoundedMTBold: 'Arial Rounded MT Bold', AmericanTypewriter: 'American Typewriter', MarkerFelt: 'Marker Felt', ArialBlack: 'Arial Black', 'Arial-Black': 'Arial Black' };
+  const FAMILY = { TrebuchetMS: 'Trebuchet MS', 'Times-Roman': 'Times', TimesNewRomanPS: 'Times New Roman', GillSans: 'Gill Sans', CourierNewPS: 'Courier New', ArialRoundedMTBold: 'Arial Rounded MT Bold', 'Arial-Black': 'Arial Black', 'Apple-Chancery': 'Apple Chancery', 'Share-TechMono': 'Share Tech Mono', MonaLisaSolidITCTT: 'Mona Lisa Solid ITC TT' };
+  // what to use where a font is missing, by a word in its name
+  const INSTEAD = [[/mono|courier|monaco|menlo|consol/i, 'Menlo, "Courier New", "DejaVu Sans Mono", monospace'], [/calligraphy|chancery|script|cursive/i, '"Apple Chancery", "Lucida Calligraphy", cursive'], [/impact|black|heavy|haettensch/i, 'Impact, "Arial Black", sans-serif'], [/bank ?gothic|copperplate/i, 'Copperplate, "Copperplate Gothic Bold", fantasy'], [/times|didot|cochin|baskerville|palatino|garamond|schoolbook|georgia|serif|rockwell|bodoni/i, 'Georgia, "Times New Roman", serif'], [/helvetica|arial|gothic|univers/i, 'Helvetica, Arial, "Liberation Sans", sans-serif']];
+  /** A CSS font for a name such as Futura-CondensedExtraBold or "Trebuchet MS-Bold". */
   function cssFont(name, size) {
-    const m = /^(.*?)(?:-([A-Za-z]+))?$/.exec(name);
-    let fam = FAMILY[name] || FAMILY[m[1]] || (m[2] ? m[1] : name), st = FAMILY[name] ? '' : (m[2] || '');
-    fam = fam.replace(/MT$/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
-    const weight = /Heavy|Black/i.test(st) ? 900 : /Bold/i.test(st) ? 700 : /Light|Thin/i.test(st) ? 300 : 400;
-    return `${/Italic|Oblique/i.test(st) ? 'italic ' : ''}${weight} ${size}px "${fam}", "Trebuchet MS", "DejaVu Sans", sans-serif`;
+    const m = /^(.*?)(?:-([A-Za-z]+))?$/.exec(name), whole = FAMILY[name], st = whole ? '' : (m[2] || '');
+    const fam = whole || FAMILY[m[1]] || (m[2] ? m[1] : name).replace(/([a-z])MT$/, '$1').replace(/([a-z])([A-Z])/g, '$1 $2');
+    const weight = /Heavy|Black/i.test(st) ? 900 : /ExtraBold/i.test(st) ? 800 : /Bold/i.test(st) ? 700 : /Medium/i.test(st) ? 500 : /Light|Thin/i.test(st) ? 300 : 400;
+    const rest = INSTEAD.find(([r]) => r.test(fam))?.[1] || '"Trebuchet MS", "DejaVu Sans", sans-serif';
+    return `${/Italic|Oblique/i.test(st) ? 'italic ' : ''}${weight} ${/Condensed/i.test(st) ? 'condensed ' : ''}${size}px "${fam}", ${rest}`;
   }
   const map = (v, a, b, c, d) => c + (d - c) * (v - a) / (b - a);
   const css = (c) => `rgba(${c.slice(0, 3).map((v) => Math.round(v * 255)).join()},${c[3]})`;
 
   function letters(P, below) {
-    const [text, , , font, size, cx, cy, color, , shadow, blur, dir, displace, shadowColor, rotate, zoom, padding, kern, , spacing, align, aspect, flip] = P;
+    const [text, , , font, size, cx, cy, color, , shadow, blur, dir, displace, shadowColor, rotate, zoom, padding, kern, , spacing, align, aspect, flip, smooth] = P;
     const scale = 16 ** (zoom * 0.01);
     const g0 = new OffscreenCanvas(8, 8).getContext('2d');
-    const setup = (g) => { g.font = cssFont(font, size); g.letterSpacing = `${16 ** ((kern + 100) * 0.005) * 10 - 40}px`; g.textBaseline = 'alphabetic'; };
+    const setup = (g) => { g.font = cssFont(font, size); g.letterSpacing = `${16 ** ((kern + 100) * 0.005) * 10 - 40}px`; g.fontKerning = 'none'; g.textBaseline = 'alphabetic'; };
     setup(g0);
     const lines = String(text).split('\n'), ms = lines.map((l) => g0.measureText(l));
-    const up = ms[0].fontBoundingBoxAscent ?? size * 0.94, dn = ms[0].fontBoundingBoxDescent ?? size * 0.24;
-    const step = Math.max(5, (up + dn) * map(spacing, 0, 200, 0, 2));
-    const w = Math.max(1, ...ms.map((m) => m.width)), h = (up + dn) + step * (lines.length - 1);
+    // Line heights as on a Mac: whole numbers, and some old fonts get a fifth more.
+    const up = Math.round(ms[0].fontBoundingBoxAscent ?? size * 0.94), dn = Math.round(ms[0].fontBoundingBoxDescent ?? size * 0.24);
+    const gap = /^(Arial-|ArialMT)/.test(font) ? 0.033 : /^Futura/.test(font) ? 0.03 : /^Didot/.test(font) ? 0.026 : /^Copperplate/.test(font) ? 0.02 : 0;
+    const line = /^(Times-|Times$|Helvetica-|Helvetica$|Courier-|Courier$)/.test(font) ? Math.round(size * 1.2) : /^Palatino/.test(font) ? Math.round((up + dn) * 1.2) : up + dn + Math.round(size * gap);
+    const step = line * Math.max(5, spacing) * 0.01;
+    const w = Math.max(1, ...ms.map((m) => m.width)), h = step * lines.length;
     const pct = map(aspect, -100, 100, 0.1, 0.9), rad = (1 - Math.cos(pct * Math.PI)) / 2 * Math.PI / 2;
     const ax = Math.cos(rad) * Math.SQRT2, ay = Math.sin(rad) * Math.SQRT2;
     const a = rotate * Math.PI / 180, s = Math.abs(Math.sin(a)), c = Math.abs(Math.cos(a));
@@ -72,13 +78,15 @@
       g.shadowColor = css(shadowColor); g.shadowBlur = blur;
       g.shadowOffsetX = Math.cos(d) * displace; g.shadowOffsetY = -Math.sin(d) * displace;
     }
-    g.translate(map(cx, -100, 100, 0, W), map(cy, -100, 100, H, 0));
+    g.translate(map(cx, -100, 100, 0, W), map(cy, -100, 100, 0, H));
     g.scale(scale, scale);
     g.rotate(-a);
     g.scale(ax * (flip & 1 ? -1 : 1), ay * (flip & 2 ? -1 : 1));
     g.fillStyle = css(color);
-    lines.forEach((l, i) => g.fillText(l, -w / 2 + (w - ms[i].width) * (align === 1 ? 0.5 : align === 2 ? 1 : 0), -h / 2 + up + step * i));
-    return putPixels(g.getImageData(0, 0, W, H).data, W, H);
+    lines.forEach((l, i) => g.fillText(l, -w / 2 + (w - ms[i].width) * (align === 1 ? 0.5 : align === 2 ? 1 : 0), -h / 2 + step * (i + 1) - dn));
+    const px = g.getImageData(0, 0, W, H).data;
+    if (smooth === 1) for (let i = 3; i < px.length; i += 4) px[i] = px[i] < 128 ? 0 : 255;
+    return putPixels(px, W, H);
   }
 
   async function photo(P) {

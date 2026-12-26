@@ -807,10 +807,34 @@ $('#b-rows').onclick = () => { rowMode = (rowMode + 1) % 3; showAll(); };
 for (const d of document.querySelectorAll('dialog')) { $('.close', d).onclick = () => d.close(); d.addEventListener('click', (e) => { if (e.target === d) d.close(); }); }
 $('#b-gpu').onclick = () => { try { localStorage.setItem('dag-visual-gpu', useGpu ? 'off' : 'on'); } catch { /* no storage */ } worker.postMessage({ t: 'gpu', on: !useGpu }); };
 $('#b-help').onclick = () => $('#help').showModal();
-$('#b-examples').onclick = () => $('#examples').showModal();
-const EX = JSON.parse($('#example-data').textContent);
+$('#b-examples').onclick = () => { $('#examples').showModal(); $('#examplefind').focus(); };
+const EX = [];
+async function unpackExamples() {
+  // The list is readable; the documents themselves are packed, since there are many.
+  const { list, docs } = JSON.parse($('#example-data').textContent);
+  const raw = await new Response(new Blob([Uint8Array.from(atob(docs), (c) => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).json();
+  EX.push(...list.map((e, i) => ({ ...e, doc: raw[i] })));
+  const groups = [...new Set(EX.map((e) => e.group))].map((g) => {
+    const cards = EX.filter((e) => e.group === g).map((e) => ({ e, node: el('button', { onclick: () => openExample(e) }, el('img', { src: e.thumb || '', alt: '', loading: 'lazy' }), el('span', {}, el('b', { textContent: e.name }), e.text)) }));
+    const box = el('section', {}, el('h3', { textContent: g }), el('div', { className: 'cards' }, ...cards.map((c) => c.node)));
+    return { g, cards, box, chip: el('button', { textContent: `${g} ${cards.length}`, onclick: () => { $('#examplefind').value = ''; find(); box.scrollIntoView(); } }) };
+  });
+  const find = () => {
+    const words = $('#examplefind').value.toLowerCase().split(/\s+/).filter(Boolean);
+    let n = 0;
+    for (const s of groups) {
+      let m = 0;
+      for (const { e, node } of s.cards) { const t = `${e.name} ${e.group} ${e.text} ${e.kinds ??= [...new Set(e.doc.blocks.map(C.name))].join(' ')}`.toLowerCase(); node.hidden = !words.every((w) => t.includes(w)); if (!node.hidden) m++; }
+      s.box.hidden = !m; n += m;
+    }
+    $('#examplenone').hidden = n > 0;
+  };
+  $('#examplefind').oninput = find;
+  $('#examplefind').placeholder = `Find among ${EX.length} examples, by name or by a block in them`;
+  $('#examplegroups').append(...groups.map((s) => s.chip));
+  $('#examplelist').append(...groups.map((s) => s.box));
+}
 function openExample(e) { if ($('#examples').open) $('#examples').close(); openDoc(C.clean(e.doc), e.name, e.pick); }
-for (const kind of [...new Set(EX.map((e) => e.group))]) $('#examplelist').append(el('h3', { textContent: kind }), el('div', { className: 'cards' }, ...EX.filter((e) => e.group === kind).map((e) => el('button', { onclick: () => openExample(e) }, el('img', { src: e.thumb || '', alt: '', loading: 'lazy' }), el('span', {}, el('b', { textContent: e.name }), e.text)))));
 
 // ---- keys, clipboard, dropping -------------------------------------------------------------------------
 const typing = (e) => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.target.type !== 'range';
@@ -873,6 +897,7 @@ const SAMPLES = JSON.parse($('#sample-pictures').textContent);
 for (const [name, data] of Object.entries(SAMPLES)) setPic(name, fromData(data), true);
 buildPalette(); buildInspector(); hint({ l: 'Blocks', d: 'Click one to put it under the selected block, or drag it to where you want it.' });
 const started = (async () => {
+  await unpackExamples();
   const h = new URLSearchParams(location.hash.slice(1)).get('example'), named = h && EX.find((e) => e.name.toLowerCase() === h.toLowerCase());
   const last = named || h ? null : await store('readonly', (s) => s.get('now'));
   if (last?.doc?.blocks?.length) { for (const [nm, b] of last.pics || []) if (!pics.has(nm)) setPic(nm, b); openDoc(C.clean(last.doc), last.name || 'Untitled'); }
