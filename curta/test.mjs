@@ -1,0 +1,94 @@
+import {readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+
+const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+const code = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
+const {ready, digits, setSlider, enter, crank, clearDial, examples, lessonStep} =
+  Function(code + 'return {ready,digits,setSlider,enter,crank,clearDial,examples,lessonStep}')();
+
+const m = ready();
+assert.equal(digits(m,'input'), '00000000000');
+assert.equal(digits(m,'counter'), '00000000');
+assert.equal(digits(m,'result'), '000000000000000');
+for(let i=0;i<11;i++) setSlider(m,i,(10-i)%10);
+assert.equal(digits(m,'input'), '01234567890');
+setSlider(m,10,9);
+assert.equal(m.input, 91234567890n);
+for(const value of ['1.23','1,23']){
+  assert(enter(m,value));
+  assert.equal(m.marks.input,2);
+  assert.equal(m.input,123n);
+}
+for(const bad of ['12.3.4','-1','1e2','123456789012']){
+  assert(!enter(m,bad));
+  assert.equal(m.input,123n);
+}
+assert(enter(m,'0.0000000001'));
+crank(m);
+assert.equal(m.result,1n);
+clearDial(m,'both');
+m.raised=true;
+crank(m);
+assert.equal(digits(m,'result'),'999999999999999');
+assert.equal(digits(m,'counter'),'99999999');
+m.raised=false;
+crank(m);
+assert.equal(m.result,0n);
+assert.equal(m.counter,0n);
+
+// Exercise all eight shifts, including products beyond Number.MAX_SAFE_INTEGER.
+for(let position=1;position<=8;position++){
+  const n=ready();
+  n.position=position;
+  enter(n,'99999999999');
+  const scale=10n**BigInt(position-1);
+  crank(n);
+  assert.equal(n.result,10n**BigInt(Math.min(15,10+position))-scale);
+  assert.equal(n.counter,scale);
+  n.raised=true;
+  n.reverse=true;
+  crank(n);
+  assert.equal(n.result,0n);
+  assert.equal(n.counter,2n*scale);
+  n.raised=false;
+  crank(n);
+  assert.equal(n.counter,scale);
+  clearDial(n,'counter');
+  assert.equal(n.counter,0n);
+  assert(n.otherStop);
+  assert(n.result>0n);
+  clearDial(n,'result');
+  assert.equal(n.result,0n);
+  assert(!n.otherStop);
+  assert.equal(n.input,99999999999n);
+  clearDial(n,'input');
+  assert.equal(n.input,0n);
+  assert.equal(n.position,position);
+}
+
+const answers=[[1368n,3n],[555n,0n],[39488n,32n],[0n,36n]];
+examples.forEach(([name,expression,steps],i)=>{
+  const machine=ready();
+  for(const [,action,turns] of steps){
+    lessonStep(machine,action);
+    for(let j=0;j<turns;j++)crank(machine);
+  }
+  assert.deepEqual([machine.result,machine.counter],answers[i],expression);
+  console.log(name,expression,'OK');
+});
+
+// Long division across all places, with a nonzero remainder.
+const n=ready();
+n.position=8;
+enter(n,'65430000');
+crank(n);
+clearDial(n,'counter');
+n.raised=n.reverse=true;
+enter(n,'37000000');
+for(let count of [1,7,6,8,3,7,8,3]){
+  for(let i=0;i<count;i++)crank(n);
+  if(n.position>1)n.position--;
+}
+assert.equal(n.counter,17683783n);
+assert.equal(n.result,29000000n);
+console.log('Sliders, registers, carry, reversal, clearing, shifts and long division OK');
