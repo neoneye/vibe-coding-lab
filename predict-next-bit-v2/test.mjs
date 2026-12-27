@@ -241,8 +241,9 @@ const layoutCode=html.slice(html.indexOf("const extras="),html.indexOf("const ur
 const {planFromFlags,workerConfig}=runInNewContext(layoutCode+";({planFromFlags,workerConfig})");
 const workerCode=html.split('<script id="worker" type="text/plain">')[1].split('</script>')[0];
 const codec=html.split('<script id="shared-code">')[1].split('</script>')[0];
-const {encodeWeights,decodeWeights,convertWeights,sampleParts,trainingBatch,learningRateStep}=runInNewContext(
-  codec+";({encodeWeights,decodeWeights,convertWeights,sampleParts,trainingBatch,learningRateStep})",{TextEncoder,TextDecoder,Blob});
+const {encodeWeights,decodeWeights,convertWeights,sampleParts,trainingBatch,learningRateStep,defaultLearningRate}=runInNewContext(
+  codec+";({encodeWeights,decodeWeights,convertWeights,sampleParts,trainingBatch,learningRateStep,defaultLearningRate})",{TextEncoder,TextDecoder,Blob});
+assert.deepEqual([0,1,2].map(defaultLearningRate),[0.003,0.000001,0.000001]);
 assert.equal(+learningRateStep(0.001),1e-7);
 assert.equal(+learningRateStep(1e-7),1e-7);
 assert.equal(+learningRateStep(1.5e-7),1e-8);

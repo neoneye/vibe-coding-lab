@@ -227,7 +227,7 @@ The seed controls padding lengths independently of chunk selection, noise and sa
 
 ## Model settings
 
-The built-in Transformer has width 32 and a learning rate of 0.001. The Looped Transformer has width 48 and a learning rate of 0.0001. Both use four heads, two layers or loops, 16-byte chunks and seed 42. **Reset** restores these settings and the built-in weights.
+The built-in Transformer has width 32 and the Looped Transformer has width 48. Both default to a learning rate of 0.000001 and use four heads, two layers or loops, 16-byte chunks and seed 42. **Reset** restores these settings and the built-in weights. Loading your own weights restores the rates saved in the file.
 
 **Weights** in each model heading shows the number of trainable parameters, including biases, before training. It updates as you edit the settings and extra predictions. Adding a layer increases the count for Forward-Forward and Transformer. Increasing Loops keeps the count fixed because the Looped Transformer reuses one block.
 
