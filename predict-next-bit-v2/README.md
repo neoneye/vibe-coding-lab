@@ -16,14 +16,16 @@ python3 -m http.server 8000 --bind 127.0.0.1
 
 Open [Predict Next Bit v2](http://localhost:8000/predict-next-bit-v2/). Press **Ctrl+C** in the terminal to stop the server. If port 8000 is busy, change it in both the command and URL.
 
-You can also open [index.html](index.html) directly in a modern browser. It includes the compiled engine and Frankenstein. No build step is required.
+You can also open [index.html](index.html) directly in a modern browser. It includes the compiled engine, Frankenstein and the starting weights. No build step is required.
 
 ## First run
 
-1. Start with **Frankenstein** or choose **Use Shakespeare** on localhost. When opening the HTML directly, pick [shakespeare.txt](train/shakespeare.txt) using the file picker. You can also drop your own files. Multiple files form a single byte stream.
-2. Select the architectures to compare. Expand their **Model settings** to tune them independently, or click **Train all** to start with the defaults. Each card reports steps and bytes processed.
-3. Watch **Generated text**. Live samples reuse a fixed sampling seed so you can see the effect of training. **Generate** changes that seed. At temperature zero the highest scoring byte wins with **Use training alphabet** enabled. Turn that option off to choose the more likely bit at each step.
-4. Click **Pause**, expand a model under **Model settings** and adjust the learning rate. **Resume** applies edits on the next training update. **Reset** discards learned weights and unlocks all settings.
+1. The Transformer and Looped Transformer start paused with built-in weights. Click **Generate** to compare continuations of your prompt. **Live samples** uses a fixed sampling seed so you can see the effect of training. **Generate** changes that seed.
+2. Start with **Frankenstein** or choose **Use Shakespeare** on localhost. When opening the HTML directly, pick [shakespeare.txt](train/shakespeare.txt) using the file picker. You can also drop your own files. Multiple files form a single byte stream.
+3. Click **Resume** to continue training both models. To train from scratch or include Forward-Forward, click **Reset**, select the architectures and click **Train** or **Train all**.
+4. Click **Pause**, expand a model under **Model settings** and adjust the learning rate. **Resume** applies edits on the next training update.
+
+At temperature zero the highest scoring byte wins with **Use training alphabet** enabled. Turn that option off to choose the more likely bit at each step.
 
 Regular spaces appear normally in **Generated text**. Each newline appears inline as a single `↵` in the regular text color, including Windows line endings. Red symbols reveal tabs (`⇥`) and other invisible characters. Hover over a symbol to see its Unicode code point. A red `�` can also indicate invalid UTF-8. These markers appear only in the displayed continuation. The model still receives the original bytes.
 
@@ -167,9 +169,9 @@ The binary format starts with `PNB2`, a little-endian 32-bit header length and a
 
 ## Saved settings
 
-The page automatically saves your architecture choices, model settings, expanded panels, extra predictions, noise levels, prompt and generation controls in this browser’s local storage. Return to the same address in the same browser profile to restore them. On localhost and the hosted site, the page also remembers your choice of Frankenstein or Shakespeare.
+The browser remembers your prompt, generation controls, noise levels and expanded panels. On localhost and the hosted site, the page also remembers your choice of Frankenstein or Shakespeare. Each reload restores the built-in snapshot’s architectures, model settings and extra predictions.
 
-Reloading starts a fresh session with training stopped. Use **Save weights** before reloading to keep a copy. Training progress, generated samples and uploaded files stay in memory only. If you used your own files, select them again after reloading. **Reset** keeps your saved preferences.
+Use **Save weights** before reloading to keep a copy of your trained models. Training progress, generated samples and uploaded files stay in memory only. If you used your own files, select them again after reloading. **Reset** keeps the current settings and unlocks them for editing.
 
 ## Switch training text
 
@@ -192,7 +194,7 @@ A new chunk size changes the training excerpt length and the amount of prompt us
 
 ## Random padding
 
-Enable **Random padding** above **Extra predictions** before training. It is off by default. Each training chunk starts with a uniformly sampled 1–7 low bits of its first byte. For a draw of 3, positions `76543210` become `210`. In a 16-byte chunk the next 15 bytes stay intact, so the chunk contains 123 bits. Discarded bits are never replaced with zeros or carried into the next byte.
+The built-in models use **Random padding**. Each training chunk starts with a uniformly sampled 1–7 low bits of its first byte. For a draw of 3, positions `76543210` become `210`. In a 16-byte chunk the next 15 bytes stay intact, so the chunk contains 123 bits. Discarded bits are never replaced with zeros or carried into the next byte.
 
 * **8 bits** trains on the retained bit positions in their usual execution order, including any shuffle. Whole-byte predictions are skipped for the partial byte. Accuracy and loss include the retained bits. Count metrics use only complete bytes.
 * **4 counts + 4 bits** uses the retained bits as initial context, since partial pairs can lack a partner. Scoring begins with the next complete byte.
@@ -201,7 +203,7 @@ The seed controls padding lengths independently of chunk selection, noise and sa
 
 ## Model settings
 
-Each architecture has its own width (32), layers or loops (2), chunk size (16 bytes), seed (42) and learning rate (0.003). **Reset** keeps your settings and discards the learned weights.
+The built-in Transformer has width 32 and a learning rate of 0.001. The Looped Transformer has width 48 and a learning rate of 0.0001. Both use four heads, two layers or loops, 16-byte chunks and seed 42. **Reset** keeps your settings and discards the learned weights.
 
 **Weights** in each model heading shows the number of trainable parameters, including biases, before training. It updates as you edit the settings and extra predictions. Adding a layer increases the count for Forward-Forward and Transformer. Increasing Loops keeps the count fixed because the Looped Transformer reuses one block.
 
@@ -210,8 +212,8 @@ Forward-Forward supports **1–16 layers**. Transformer supports 1–6 layers an
 | Model | Additional settings | What they control |
 | --- | --- | --- |
 | Forward-Forward | Threshold θ (2.5), Memory α (0.3) | Each layer compares its goodness with θ. After each bit or float, α sets the fraction of memory replaced with current activity. Zero disables this memory, and one replaces it entirely. |
-| Transformer | Heads (2), Weight decay (0.01) | Attention splits the width among heads. Each layer has separate weights. AdamW shrinks weights during training, with zero disabling decay. |
-| Looped Transformer | Heads (2), Weight decay (0.01) | The same controls apply to a single block that runs once per loop with shared weights. |
+| Transformer | Heads (4), Weight decay (0.01) | Attention splits the width among heads. Each layer has separate weights. AdamW shrinks weights during training, with zero disabling decay. |
+| Looped Transformer | Heads (4), Weight decay (0.01) | The same controls apply to a single block that runs once per loop with shared weights. |
 
 Use the same seed and chunk size for matching training excerpts at each step. The seed also controls model initialization, noise, shuffled position labels and sampling. When the selected architectures have different seeds, choose a seed in the **Shuffle** preview to inspect its order. The corpus, extra predictions, noise controls and generation controls stay shared.
 

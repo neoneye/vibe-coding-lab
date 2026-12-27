@@ -289,6 +289,23 @@ for(const id of [0,1,2]){
   assert.deepEqual(saved.weights,new Uint8Array(wasm.memory.buffer,wasm.report(),saved.weights.length));
   snapshots.push(saved);
 }
+function reloadInWorker({config,weights}){
+  const messages=[];
+  const worker={onmessage:null,postMessage:data=>messages.push(structuredClone(data))};
+  runInNewContext(workerCode,worker);
+  const plan=planFromFlags(config.flags,config.randomPadding);
+  worker.onmessage({data:{type:"init",config:workerConfig(config,plan),weights,corpus:book,module}});
+  assert.equal(messages.at(-1).type,"loaded");
+  worker.onmessage({data:{type:"save"}});
+  return messages.at(-1);
+}
+// Both bundled models must load and save unchanged before any training.
+{
+  const file=binary("startupWeights");
+  const loaded=decodeWeights(Uint8Array.from(file).buffer);
+  assert.deepEqual(Array.from(loaded,r=>r.config.id),[1,2]);
+  assert.deepEqual(Buffer.from(encodeWeights(loaded.map(reloadInWorker))),file);
+}
 // Round-trip all three workers in one file. Failures must leave every weight intact.
 {
   const file=encodeWeights(snapshots);
@@ -301,14 +318,7 @@ for(const id of [0,1,2]){
   assert.throws(()=>decodeWeights(encodeWeights([snapshots[0],snapshots[0]]).buffer));
   assert.throws(()=>decodeWeights(encodeWeights([{...snapshots[0],config:{...snapshots[0].config,width:99}}]).buffer));
   for(const {config,weights} of loaded){
-    const messages=[];
-    const worker={onmessage:null,postMessage:data=>messages.push(structuredClone(data))};
-    runInNewContext(workerCode,worker);
-    const plan=planFromFlags(config.flags,config.randomPadding);
-    worker.onmessage({data:{type:"init",config:workerConfig(config,plan),weights,corpus:book,module}});
-    assert.equal(messages.at(-1).type,"loaded");
-    worker.onmessage({data:{type:"save"}});
-    assert.deepEqual(messages.at(-1).weights,snapshots[config.id].weights);
+    assert.deepEqual(reloadInWorker({config,weights}).weights,snapshots[config.id].weights);
     write(book);
     const count=init(config.id,16,2,8,42,0,true,0);
     const before=()=>{assert.equal(wasm.save_weights(),count);return read(count)};
