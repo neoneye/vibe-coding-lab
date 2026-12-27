@@ -3,8 +3,22 @@ import assert from 'node:assert/strict';
 
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const code = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
-const {ready, digits, sliderLayers, setSlider, enter, crank, clearDial, examples, lessonStep} =
-  Function(code + 'return {ready,digits,sliderLayers,setSlider,enter,crank,clearDial,examples,lessonStep}')();
+const {ready, digits, inputMarkerSpan, sliderLayers, setSlider, enter, crank, clearDial, examples, lessonStep} =
+  Function(code + 'return {ready,digits,inputMarkerSpan,sliderLayers,setSlider,enter,crank,clearDial,examples,lessonStep}')();
+
+// The lower balls must remain partly visible past either tangent.
+let previous=14;
+for(let degrees=0;degrees<=180;degrees+=0.25){
+  const angle=degrees*Math.PI/180;
+  const right=inputMarkerSpan(angle), left=inputMarkerSpan(-angle);
+  assert.equal(left.width,right.width);
+  assert(Math.abs(left.left+right.left+right.width)<1e-10);
+  assert(right.width<=previous && previous-right.width<0.25);
+  if(degrees===90)assert.equal(right.width,9);
+  if(degrees===100)assert(right.width>0 && right.width<9);
+  if(degrees>=110)assert.equal(right.width,0);
+  previous=right.width;
+}
 
 // At either edge a knob can still project beyond the barrel while its
 // track has already rotated out of sight. It belongs in the rear pass.
