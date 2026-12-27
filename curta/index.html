@@ -176,12 +176,25 @@ main{display:block;padding:10px 0 24px}.viewport{flex:none;height:clamp(315px,49
 </dialog>
 <script id="shared-code">
 const widths = {result:15, counter:8, input:11};
+const pitch = Math.PI/12;
 function ready() {
   return {input:0n, result:0n, counter:0n, position:1, raised:false, reverse:false, otherStop:false,
           marks:{input:0, result:0, counter:0}};
 }
 function digits(m,key) {
   return String(m[key]).padStart(widths[key],'0');
+}
+// Split at the barrel's tangent and paint each side from farthest to nearest.
+function sliderLayers(m,yaw) {
+  const front=[],rear=[],read=digits(m,'input');
+  for(let i=0;i<=11;i++){
+    const reverse=i===11, a=yaw+(reverse?Math.PI:(i-5)*pitch);
+    const depth=Math.cos(a), value=reverse?+m.reverse:+read[i];
+    const layer=depth<0?rear:front;
+    layer.push({a,depth,value,reverse,i,isRed:!reverse&&(11-i)%3===0});
+  }
+  const byDepth=(a,b)=>a.depth-b.depth;
+  return {rear:rear.sort(byDepth),front:front.sort(byDepth)};
 }
 function setSlider(m,place,value) {
   const scale=10n**BigInt(place);
@@ -264,7 +277,7 @@ let m=ready();
 // Leave the sliders spread out so their travel is visible on first load.
 enter(m,'31415926535');
 const canvas=document.querySelector('canvas'), c=canvas.getContext('2d',{willReadFrequently:true});
-const {sin,cos,PI,abs,min,max}=Math, rad=PI/180, pitch=15*rad, tau=2*PI;
+const {sin,cos,PI,abs,min,max}=Math, rad=PI/180, tau=2*PI;
 const clamp=(v,lo,hi)=>min(hi,max(lo,v));
 let yaw=0, tilt=.32, zoom=1, showLabels=true;
 let C,S,scale,cx,cy,W,H,hits=[],angle=0,lift=0,travel=0,shift=0,ring=0;
@@ -405,7 +418,7 @@ function branding(){
 function lever(a,value,isRed,reverse=false){
   const y=reverse?186+value*57:191+value*14.75, paint=isRed?red:black;
   const x=sin(a)*156,z=cos(a)*156;
-  if(z<-66||C<.1)return;
+  if(C<.1)return;
   side(a,156,y,()=>{
     spot(5,9,24,32,.8);
     box(-6,-19,12,39,'#10100f',2);
@@ -439,6 +452,10 @@ function body(){
     const a=yaw+(5.5-i)*pitch;
     if(cos(a)>0)marker(a,163,362);
   }
+  // The barrel masks the far levers, leaving just the tips that project
+  // past its silhouette. Only the near levers get tracks and hit targets.
+  const {rear,front}=sliderLayers(m,yaw);
+  for(const s of rear)lever(s.a,s.value,s.isRed,s.reverse);
   tube(156,90,267,enamel);
   band(156,354,154,4,metal(156,steel));
   band(156,153,156,3,'#28261866');
@@ -448,11 +465,7 @@ function body(){
     c.ellipse(0,354*C,156,max(.01,S*156),0,0,PI);
     c.clip();c.globalAlpha=.83;c.drawImage(grain,-156,140*C-1,312,225*C+S*160);c.restore();
   }
-  const slots=[], read=digits(m,'input');
-  for(let i=0;i<=11;i++){
-    const reverse=i===11,a=yaw+(reverse?PI:(i-5)*pitch),value=reverse?+m.reverse:+read[i];
-    if(cos(a)<-.45)continue;
-    slots.push({a,value,reverse,i});
+  for(const {a,value,reverse,i} of front){
     side(a,156,0,()=>{
       if(reverse){
         box(-8,174,16,92,'#141513',3);
@@ -462,13 +475,22 @@ function body(){
         box(-7.6,151,15,178,gradient(-8,0,8,0,['#272722','#030404','#1a1b1b','#343634','#161714']));
         box(-4,177,1.5,150,'#77797270');
         box(-9,150,18,27,'#101111',1);
-        c.save();c.scale(.74,1);textAt(read[i],0,165,21,'#fff');c.restore();
+        c.save();c.scale(.74,1);textAt(value,0,165,21,'#fff');c.restore();
         textAt(11-i,0,343,15,'#fcfbf2',600);
       }
     });
     if(C>.28&&cos(a)>.02){
       hit(reverse?'reverse':'slider',156*sin(a),C*(reverse?214:260)+156*S*cos(a),
           max(6,17*cos(a)),(reverse?54:92)*C,{place:10-i,a,value});
+    }
+  }
+  // At steep angles the overhanging collar also hides part of a near slider.
+  for(const {a,value,reverse,i,isRed} of front){
+    lever(a,value,isRed,reverse);
+    if(C>.28){
+      const y=reverse?186+value*57:191+value*14.75;
+      hit(reverse?'reverse':'slider',173*sin(a),y*C+173*S*cos(a),max(9,11*cos(a)),17*C+4,
+          {place:10-i,a,value,knob:true});
     }
   }
   tube(162,91,58,enamel);
@@ -482,15 +504,6 @@ function body(){
   side(yaw+5*pitch,162,99,()=>{
     poly([[-4,12],[0,2],[4,12]],'#fff');box(-1,11,2,25,'#fff');
   });
-  slots.sort((a,b)=>cos(a.a)-cos(b.a));
-  for(const s of slots){
-    lever(s.a,s.value,!s.reverse&&(11-s.i)%3===0,s.reverse);
-    if(C>.28&&cos(s.a)>-.09){
-      const y=s.reverse?186+s.value*57:191+s.value*14.75;
-      hit(s.reverse?'reverse':'slider',173*sin(s.a),y*C+173*S*cos(s.a),max(9,11*cos(s.a)),17*C+4,
-          {place:10-s.i,a:s.a,value:s.value,knob:true});
-    }
-  }
 }
 function carriage(rot){
   const y=-travel;

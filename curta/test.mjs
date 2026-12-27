@@ -3,8 +3,21 @@ import assert from 'node:assert/strict';
 
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const code = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
-const {ready, digits, setSlider, enter, crank, clearDial, examples, lessonStep} =
-  Function(code + 'return {ready,digits,setSlider,enter,crank,clearDial,examples,lessonStep}')();
+const {ready, digits, sliderLayers, setSlider, enter, crank, clearDial, examples, lessonStep} =
+  Function(code + 'return {ready,digits,sliderLayers,setSlider,enter,crank,clearDial,examples,lessonStep}')();
+
+// At either edge a knob can still project beyond the barrel while its
+// track has already rotated out of sight. It belongs in the rear pass.
+for(const direction of [-1,1]){
+  const {front,rear}=sliderLayers(ready(),direction*34*Math.PI/180);
+  const outer=direction<0?[0,1]:[9,10];
+  assert.deepEqual(rear.map(s=>s.i).sort((a,b)=>a-b),[...outer,11]);
+  assert.equal(front.length,9);
+  for(const layer of [front,rear]){
+    assert(layer.every((s,i)=>i===0||s.depth>=layer[i-1].depth));
+  }
+}
+assert(sliderLayers(ready(),Math.PI).front.some(s=>s.reverse));
 
 const m = ready();
 assert.equal(digits(m,'input'), '00000000000');
