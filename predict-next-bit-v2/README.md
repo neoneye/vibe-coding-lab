@@ -179,7 +179,9 @@ Use **Save weights** before resetting or reloading to keep a copy of your traine
 
 ## Switch training text
 
-While training or paused, click **Training text**, drop files onto the page, or choose another book. The new text replaces the previous text for all selected models. Multiple files combine into one stream. If the selection is empty or unreadable, the current text stays in use.
+Under **Training text**, click **Choose files** or drop one or more files onto the page to replace the book. Use **Add files** or drop more files to append them. The numbered list shows the order and size of each file. All models train on the same stream of bytes, with no added spaces or newlines between files.
+
+Click **×** beside a file to remove it from the list. **Replace files** starts a new selection, and choosing a book clears the list. If the selection is empty or unreadable, the current text stays in use. Load a `.pnb` weights file separately.
 
 Training continues on the current text while the new one loads. Each model finishes its current batch and starts a fresh reporting interval when it switches. Weights, optimizer state, step counts, total bytes processed and accuracy history carry over. A paused model waits for **Resume**. Use **Start from scratch** for fresh weights on the selected text.
 

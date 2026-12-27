@@ -240,7 +240,19 @@ const layoutCode=html.slice(html.indexOf("const extras="),html.indexOf("const ur
 const {planFromFlags,workerConfig}=runInNewContext(layoutCode+";({planFromFlags,workerConfig})");
 const workerCode=html.split('<script id="worker" type="text/plain">')[1].split('</script>')[0];
 const codec=html.split('<script id="shared-code">')[1].split('</script>')[0];
-const {encodeWeights,decodeWeights,sampleParts}=runInNewContext(codec+";({encodeWeights,decodeWeights,sampleParts})",{TextEncoder,TextDecoder});
+const {encodeWeights,decodeWeights,sampleParts,trainingBatch}=runInNewContext(codec+";({encodeWeights,decodeWeights,sampleParts,trainingBatch})",{TextEncoder,TextDecoder,Blob});
+// Adding files preserves both the prior selection and the exact byte stream.
+{
+  const first=new File([Uint8Array.of(32,0xc3)],"first.txt");
+  const second=new File([Uint8Array.of(0xa9,10)],"second.txt");
+  const third=new File(["end "],"third.txt");
+  const initial=trainingBatch([],[first,second]);
+  const added=trainingBatch(initial.files,[third]);
+  assert.equal(added.name,"first.txt + second.txt + third.txt");
+  assert.equal(initial.files.length,2);
+  assert.deepEqual(Buffer.from(await added.read()),Buffer.from(" é\nend "));
+  assert.deepEqual(Buffer.from(await trainingBatch([],[third,second]).read()),Buffer.from([101,110,100,32,169,10]));
+}
 const snapshots=[];
 for(const id of [0,1,2]){
   let now=0;

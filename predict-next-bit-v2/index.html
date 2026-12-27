@@ -68,6 +68,12 @@ fieldset{border:0;margin:0;padding:0;min-width:0}
 .caption{text-transform:uppercase;letter-spacing:1.3px;font-size:11px;font-weight:650}
 .help,footer,dialog p{color:var(--sub);font-size:13px}
 .group h3{margin-bottom:13px}
+#trainingText h3{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}
+#trainingFiles{max-height:180px;overflow:auto;margin:8px 0 0;padding-left:24px;color:var(--sub);font-size:12px}
+#trainingFiles li+li{border-top:1px solid #eee}
+#trainingFiles .inline{gap:6px;min-height:34px}
+#trainingFiles .name{flex:1;overflow-wrap:anywhere;color:var(--ink)}
+#trainingFiles button{width:28px;height:28px;padding:0;border:0;font:18px/1 var(--mono);color:var(--sub)}
 #source{width:100%;height:auto;text-align:left;white-space:normal;font-size:14px;background:#f6f6f6;border:1px dashed #ccc;padding:11px;border-radius:9px;gap:9px}
 #source:hover:enabled,body.drop #source{border-color:var(--accent);background:#ebebeb}
 #source>span{min-width:0;flex:1}
@@ -301,13 +307,16 @@ a{color:var(--accent)}
 </section>
 <div id="settings">
 <fieldset class="group" id="trainingText" disabled>
-<h3>Training text</h3>
+<h3>Training text <button class="link" id="chooseFiles">Choose files</button></h3>
 <button id="source" class="inline" aria-label="Choose training files" aria-describedby="filename size">
 <svg width="21" height="24" viewBox="0 0 22 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 2h11l5 5v15H3zM14 2v6h5M7 12h8M7 16h6"/></svg>
 <span aria-live="polite"><strong id="filename">Frankenstein</strong><small id="size">Loading book…</small></span>
 <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.4" fill="none"><path d="M8 11V2m-4 4 4-4 4 4M2 10v4h12v-4"/></svg></button>
 <input type="file" id="file" multiple hidden>
-<div class="books"><button class="link" id="restore" hidden>Use Frankenstein</button>
+<input type="file" id="replacementFiles" multiple hidden>
+<ol id="trainingFiles" aria-label="Files in training order" hidden></ol>
+<div class="books"><button class="link" id="replaceFiles" hidden>Replace files</button>
+<button class="link" id="restore" hidden>Use Frankenstein</button>
 <button class="link" id="shakespeare" hidden>Use Shakespeare</button></div>
 <p class="help" id="textHelp" role="status" style="margin-top:8px"></p>
 </fieldset>
@@ -580,6 +589,16 @@ function decodeWeights(buffer){
   return records;
 }
 
+// Preserve the bytes at file boundaries, including spaces and partial UTF-8 sequences.
+function trainingBatch(existing,additions){
+  const files=[...existing,...additions];
+  return {
+    files,
+    name:files.map(file=>file.name).join(" + "),
+    read:async()=>new Uint8Array(await new Blob(files).arrayBuffer())
+  };
+}
+
 const graphemes=new Intl.Segmenter(undefined,{granularity:"grapheme"});
 const lineEndings={
   "\n":"Line feed (U+000A)", "\r":"Carriage return (U+000D)",
@@ -724,6 +743,7 @@ const extras=[
 const url=URL.createObjectURL(new Blob([$("worker").textContent],{type:"text/javascript"}));
 let moduleWasm, preview, book, corpus, jobs=[], mode="loading", sampleOffset=0;
 let pendingText=null, saving=null;
+let trainingFiles=[],corpusName;
 const selected=()=>modelOrder.filter(i=>$("model"+i).checked);
 for(let pair=0;pair<4;pair++){
   const k=2*pair;
@@ -894,7 +914,9 @@ for(const el of controls){
 function setMode(m){
   mode=m;
   $("trainingText").disabled=m==="loading"||m==="error";
-  $("textHelp").textContent=pendingText?"Loading new training text…":"Click or drop files to switch texts without losing learned weights.";
+  $("textHelp").textContent=pendingText?"Loading training text…":trainingFiles.length
+    ?"Add or drop more files to append them in order. No separators are added."
+    :"Choose or drop one or more files to replace the book. Files stay on this device.";
   for(const group of document.querySelectorAll("#settings > fieldset:not(#trainingText)"))group.disabled=m!=="ready";
   if(m==="paused"){
     $("modelSettings").disabled=false;
@@ -1220,7 +1242,7 @@ function valid(sel){
 function makeJob(settings,plan,weights){
   const {id,seed}=settings;
   const worker=new Worker(url);
-  const job={id,worker,history:[],timeline:[],texts:[$("filename").textContent],seed,plan,reports:[],sum:[],version:0};
+  const job={id,worker,history:[],timeline:[],texts:[corpusName],seed,plan,reports:[],sum:[],version:0};
   const config=workerConfig(settings,plan);
   worker.onmessage=e=>{if(jobs.includes(job))receive(job,e.data);};
   worker.onerror=e=>{if(jobs.includes(job))fail(models[id].name+" stopped. "+e.message);};
@@ -1417,29 +1439,54 @@ for(const id of ["temp","length","live","genNoise","genFeedback","alphabet"])$(i
 };
 $("guide").onclick=()=>$("about").showModal();
 $("close").onclick=()=>$("about").close();
-function use(data,name,isShakespeare=false){
+function renderTrainingFiles(){
+  const list=$("trainingFiles");
+  const custom=trainingFiles.length>0;
+  $("chooseFiles").textContent=custom?"Add files":"Choose files";
+  $("source").setAttribute("aria-label",custom?"Add training files":"Choose training files");
+  $("replaceFiles").hidden=!custom;
+  list.hidden=trainingFiles.length<2;
+  list.replaceChildren();
+  if(list.hidden)return;
+  trainingFiles.forEach((file,index)=>{
+    const item=document.createElement("li");
+    item.innerHTML='<div class="inline"><span class="name"></span><small></small><button type="button">×</button></div>';
+    item.querySelector(".name").textContent=file.name;
+    item.querySelector("small").textContent=formatBytes(file.size);
+    const remove=item.querySelector("button");
+    remove.title="Remove "+file.name;
+    remove.setAttribute("aria-label",remove.title);
+    remove.onclick=()=>loadText(trainingBatch([],trainingFiles.filter((_,i)=>i!==index)));
+    list.append(item);
+  });
+}
+function use(data,{name,isShakespeare=false,files=[]}){
   corpus=data;
+  corpusName=name;
+  trainingFiles=files;
   for(const job of jobs){
     job.sum=[];job.reports=[];job.texts.push(name);
     job.worker.postMessage({type:"corpus",corpus,version:++job.version});
   }
   renderKpis();
-  $("filename").textContent=name;
+  $("filename").textContent=files.length>1?fmt(files.length)+" training files":name;
+  renderTrainingFiles();
   $("size").textContent=formatBytes(data.length)+" · "+fmt(data.length)+" bytes";
   $("restore").hidden=data===book;
   $("shakespeare").hidden=isShakespeare || location.protocol==="file:";
   $("message").hidden=true;
 }
-async function loadText(name,read,isShakespeare=false){
+async function loadText(request){
   if($("trainingText").disabled)return;
   // A later selection or reset supersedes any read still in flight.
-  const request=pendingText={};
+  pendingText=request;
+  const {read,isShakespeare=false}=request;
   setMode(mode);
   try{
     const data=await read();
     if(request!==pendingText)return;
     if(!data.length)throw Error("Choose a nonempty file.");
-    use(data,name,isShakespeare);
+    use(data,request);
     preferences.shakespeare=isShakespeare;
     saveSettings();
   }catch(e){
@@ -1451,26 +1498,27 @@ async function loadText(name,read,isShakespeare=false){
     }
   }
 }
-function loadFiles(files){
+function loadFiles(files,replace=false){
   const list=[...files];
   if(list.some(f=>/\.pnb$/i.test(f.name))){
-    if(list.length!==1)weightNote("Choose one weights file at a time.",true);
+    if(list.length!==1)weightNote("Load one .pnb file separately from training files.",true);
     else if($("loadWeights").disabled)weightNote("Pause training before loading weights.",true);
     else loadWeights(list[0]);
     return;
   }
-  if(list.length)loadText(list.map(f=>f.name).join(" + "),async()=>new Uint8Array(await new Blob(list).arrayBuffer()));
+  if(list.length)loadText(trainingBatch(replace?[]:pendingText?.files??trainingFiles,list));
 }
-$("source").onclick=()=>$("file").click();
-$("restore").onclick=()=>loadText("Frankenstein",()=>book);
-const loadShakespeare=()=>loadText("Shakespeare",async()=>{
+$("source").onclick=$("chooseFiles").onclick=()=>$("file").click();
+$("replaceFiles").onclick=()=>$("replacementFiles").click();
+$("restore").onclick=()=>loadText({name:"Frankenstein",read:()=>book});
+const loadShakespeare=()=>loadText({name:"Shakespeare",isShakespeare:true,read:async()=>{
   const response=await fetch("train/shakespeare.txt");
   if(!response.ok)throw Error();
   return new Uint8Array(await response.arrayBuffer());
-},true);
+}});
 $("shakespeare").onclick=loadShakespeare;
-$("file").onchange=e=>{
-  loadFiles(e.target.files);
+$("file").onchange=$("replacementFiles").onchange=e=>{
+  loadFiles(e.target.files,e.target.id==="replacementFiles");
   e.target.value="";
 };
 document.ondragover=e=>{e.preventDefault();if(!$("trainingText").disabled)document.body.classList.add("drop");};
@@ -1948,7 +1996,9 @@ const descriptions={
   saveWeights:"Download all active models and their settings in one file. Your text and prompt stay on this page.",
   reset:"Restore the built-in weights and model settings, clear training history and pause. Keep your text, prompt and sampling settings.",
   scratch:"Discard weights and training history. Keep your current settings and unlock them for editing.",
-  source:"Choose one or more files to replace the training text. Files are joined in order. Switching text keeps the weights and clears the KPI history.",
+  source:()=>trainingFiles.length?"Append files to the current training text. All models keep their weights.":"Replace the book with one or more training files. All models keep their weights.",
+  chooseFiles:"Select one or more files. Each model trains on the same combined text.",
+  replaceFiles:"Replace the entire list with a new selection. All models keep their weights.",
   restore:"Switch to Mary Shelley’s Frankenstein. Keep the weights and start a fresh KPI history.",
   shakespeare:"Switch to Shakespeare. Keep the weights and start a fresh KPI history.",
   model0:"Train a recurrent network. Each layer learns from its own activity and keeps a running memory.",
@@ -2047,7 +2097,7 @@ async function start(){
   preview=new WebAssembly.Instance(moduleWasm).exports;
   const stream=new Blob([bytes("book")]).stream().pipeThrough(new DecompressionStream("gzip"));
   book=new Uint8Array(await new Response(stream).arrayBuffer());
-  use(book,"Frankenstein");refresh();
+  use(book,{name:"Frankenstein"});refresh();
   if(preferences.shakespeare && location.protocol!=="file:")await loadShakespeare();
   await loadDefaultWeights();
 }
