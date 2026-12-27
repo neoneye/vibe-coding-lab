@@ -21,7 +21,7 @@ You can also open [index.html](index.html) directly in a modern browser. It incl
 ## First run
 
 1. The Transformer and Looped Transformer start paused with built-in weights. Click **Generate** to compare continuations of your prompt. **Live samples** uses a fixed sampling seed so you can see the effect of training. **Generate** changes that seed.
-2. Start with **Frankenstein** or choose **Use Shakespeare** on localhost. When opening the HTML directly, pick [shakespeare.txt](train/shakespeare.txt) using the file picker. You can also drop your own files. Multiple files form a single byte stream.
+2. Start with **Frankenstein** or open **Training data** to choose your own files. On localhost you can also choose **Use Shakespeare**. When opening the HTML directly, pick [shakespeare.txt](train/shakespeare.txt) using the file picker.
 3. Click **Resume** to continue training both models. To train from scratch or include Forward-Forward, click **Start from scratch**, select the architectures and click **Train** or **Train all**.
 4. Click **Pause**, expand a model under **Model settings** and adjust the learning rate. **Resume** applies edits on the next training update.
 
@@ -177,11 +177,14 @@ Use **Save weights** before resetting or reloading to keep a copy of your traine
 
 **Reset** stops training, clears the run history and reloads the built-in Transformer and Looped Transformer in a paused state. It keeps your current text, prompt, temperature and other sampling controls. **Start from scratch** clears the weights and history and unlocks all model settings.
 
-## Switch training text
+## Training data
 
-Under **Training text**, click **Choose files** or drop one or more files onto the page to replace the book. Use **Add files** or drop more files to append them. The numbered list shows the order and size of each file. All models train on the same stream of bytes, with no added spaces or newlines between files.
+Open the **Training data** tab or click the current source in the sidebar. **Choose files** replaces the built-in book. The numbered list shows the order and size of each file. All models train on the same stream of bytes, with no added spaces or newlines between files.
 
-Click **×** beside a file to remove it from the list. **Replace files** starts a new selection, and choosing a book clears the list. If the selection is empty or unreadable, the current text stays in use. Load a `.pnb` weights file separately.
+- **Replace all** swaps the entire list in one selection. Canceling the picker or choosing unreadable or entirely empty files keeps the current data.
+- **Add files** or drop more files onto the page to append them. Load a `.pnb` weights file separately.
+- **Remove** takes one file out of the list. **Clear all** empties the list in one click. Removing the last file or clearing all data pauses training and keeps the model weights. Generation uses individual bits until a training alphabet is available again.
+- Select files or a built-in book to enable training again. **Resume** continues a paused run.
 
 Training continues on the current text while the new one loads. Each model finishes its current batch and starts a fresh reporting interval when it switches. Weights, optimizer state, step counts, total bytes processed and accuracy history carry over. A paused model waits for **Resume**. Use **Start from scratch** for fresh weights on the selected text.
 

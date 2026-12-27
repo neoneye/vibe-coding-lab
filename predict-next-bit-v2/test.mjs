@@ -398,6 +398,23 @@ for (const id of [0,1,2]) {
       assert.equal(messages.at(-1).text,new TextDecoder().decode(new Uint8Array(wasm.memory.buffer,ptr,sample.length)));
     }
   }
+  // Clearing the last file keeps the weights and falls back to sampling bits.
+  send({type:"save"});
+  const before=messages.at(-1).weights;
+  send({type:"generate",sample:{...sample,alphabet:false}});
+  const direct=messages.at(-1).text;
+  send({type:"corpus",version:1,corpus:null});
+  assert.throws(()=>send({type:"train",sample}),/Choose training data/);
+  send({type:"generate",sample:{...sample,alphabet:true}});
+  assert.equal(messages.at(-1).text,direct);
+  send({type:"corpus",version:2,corpus:Buffer.from("AAAA")});
+  send({type:"generate",sample:{...sample,alphabet:true}});
+  assert.equal(messages.at(-1).text,"A".repeat(sample.length));
+  send({type:"save"});
+  assert.deepEqual(messages.at(-1).weights,before);
+  send({type:"train",sample});
+  send({type:"pause"});
+  assert.equal(messages.filter(m=>m.type==="stats").at(-1).version,2);
 }
 console.log("Embedded WASM passed layouts, training, pause and resume, corpus changes, retries and generation for all three models.");
 
