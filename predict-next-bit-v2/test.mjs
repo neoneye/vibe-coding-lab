@@ -243,9 +243,9 @@ const workerCode=html.split('<script id="worker" type="text/plain">')[1].split('
 const codec=html.split('<script id="shared-code">')[1].split('</script>')[0];
 const {encodeWeights,decodeWeights,convertWeights,sampleParts,trainingBatch,learningRateStep}=runInNewContext(
   codec+";({encodeWeights,decodeWeights,convertWeights,sampleParts,trainingBatch,learningRateStep})",{TextEncoder,TextDecoder,Blob});
-assert.equal(+learningRateStep(0.001),0.00001);
-assert.equal(+learningRateStep(0.0001),0.00001);
-assert.equal(+learningRateStep(0.0000123),0.0000001);
+assert.equal(+learningRateStep(0.001),1e-7);
+assert.equal(+learningRateStep(1e-7),1e-7);
+assert.equal(+learningRateStep(1.5e-7),1e-8);
 // Adding files preserves both the prior selection and the exact byte stream.
 {
   const first=new File([Uint8Array.of(32,0xc3)],"first.txt");
@@ -312,13 +312,14 @@ for(const id of [0,1,2]){
   assert.deepEqual(messages.at(-1).weights,saved.weights);
   send({type:"train",sample});
   assert.equal(wasm.train(batch,0.000123,0.05),1);
-  send({type:"rate",rate:0.00002});
+  send({type:"rate",rate:1e-7});
+  send({type:"rate",rate:1e-8});
   send({type:"rate",rate:0.5});
   nextTick();
-  assert.equal(wasm.train(batch,0.00002,0.05),1);
+  assert.equal(wasm.train(batch,1e-7,0.05),1);
   send({type:"pause"});
   send({type:"save"});
-  assert.equal(messages.at(-1).config.rate,0.00002);
+  assert.equal(messages.at(-1).config.rate,1e-7);
   assert.equal(wasm.save_weights(),saved.weights.length/4);
   assert.deepEqual(messages.at(-1).weights,new Uint8Array(wasm.memory.buffer,wasm.report(),saved.weights.length));
 }
@@ -345,6 +346,18 @@ function restoreWorker({config,weights},train){
   return messages.at(-1);
 }
 const reloadInWorker=record=>restoreWorker(record,false);
+// The minimum must survive saving, loading and training in both engines.
+for(const precision of [32,64]){
+  const records=convertWeights(decodeWeights(encodeWeights(snapshots).buffer),precision);
+  for(const record of records)record.config.rate=1e-7;
+  for(const record of decodeWeights(encodeWeights(records).buffer)){
+    const trained=restoreWorker(record,true);
+    assert.equal(trained.config.rate,1e-7);
+    assert.notDeepEqual(trained.weights,record.weights);
+  }
+  records[0].config.rate=1e-8;
+  assert.throws(()=>decodeWeights(encodeWeights(records).buffer),/Invalid or damaged/);
+}
 // Both bundled models must load and save unchanged before any training.
 {
   const file=binary("startupWeights");

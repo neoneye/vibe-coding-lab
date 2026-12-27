@@ -332,7 +332,7 @@ impl Session {
 
     pub fn train(&mut self, lr: F, stats: &mut Stats) -> Result<(), &'static str> {
         let c = self.config;
-        if !(0.000001..=0.1).contains(&lr) {
+        if !(0.0000001..=0.1).contains(&lr) {
             return Err("Invalid learning rate");
         }
         self.noise.rate = if c.cycle_noise {

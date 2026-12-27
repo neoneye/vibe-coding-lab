@@ -203,7 +203,7 @@ Training continues on the current text while the new one loads. Each model finis
 
 ## Pause and adjust training
 
-**Learning rates** are editable before, during and after training. Type a rate from 0.00001 to 0.1 and press **Enter** or **Tab**. The arrows adjust by 0.00001, or by a finer increment for values with more decimal places. The next batch uses the new rate. If an error stopped training, **Start from scratch** keeps your edited rates for the new run.
+**Learning rates** are editable before, during and after training. Type a rate from 0.0000001 to 0.1 and press **Enter** or **Tab**. The arrows adjust by 0.0000001, or by a finer increment for values with more decimal places. The next batch uses the new rate. If an error stopped training, **Start from scratch** keeps your edited rates for the new run.
 
 **Pause** waits for each model to finish its current work. When **Resume** appears, the other fields below become editable. The model keeps its weights, optimizer state, random sequences, counters and accuracy history. Generating while paused uses the current model.
 
