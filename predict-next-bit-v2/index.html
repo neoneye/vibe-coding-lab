@@ -111,6 +111,15 @@ fieldset{border:0;margin:0;padding:0;min-width:0}
 .top{margin-bottom:15px}
 #auto{font-size:13px}
 .generate{display:grid;grid-template-columns:minmax(110px,1fr) 119px 103px auto;align-items:end;gap:12px;margin-bottom:6px}
+.generate label:first-child{min-width:0}
+.promptField{display:block;position:relative;margin-top:5px}
+#prompt,#promptMarks{font:16px/20px var(--mono);tab-size:4;white-space:pre}
+#prompt{margin:0}
+#promptMarks{position:absolute;inset:1px 11px;overflow:hidden;padding-top:8px;pointer-events:none;user-select:none;color:transparent}
+#promptMarks span{position:relative}
+#promptMarks span::after{content:attr(data-symbol);position:absolute;inset:0;text-align:center;color:#bc2432}
+#promptMarks [data-symbol="·"]::after{color:#707070}
+#promptMarks .zero::after{content:"";inset:auto auto -3px -2px;border:2px solid #bc2432;border-radius:50%}
 .sampling{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;margin:9px 0 15px}
 .sampling label{display:flex;align-items:center;gap:7px;white-space:nowrap;color:var(--ink);font-size:13px}
 #countFeedback{grid-column:1/-1;justify-self:start}
@@ -351,7 +360,10 @@ a{color:var(--accent)}
 <div id="message" role="alert" hidden></div>
 <div id="generation" role="tabpanel" aria-labelledby="textTab">
 <div class="generate">
-<label>Prompt<input id="prompt" value="I was " maxlength="256" spellcheck="false"></label>
+<label>Prompt<span class="promptField">
+<input id="prompt" value="I was " placeholder="Type a prompt…" maxlength="256" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off">
+<span id="promptMarks" aria-hidden="true"></span>
+</span></label>
 <label>Temperature<input type="number" id="temp" aria-describedby="tempHelp" required value="0.15" min="0" max="3" step="0.05"></label>
 <label>Bytes<select id="length"><option>16</option><option>32</option><option>64</option><option selected>160</option><option>320</option><option>640</option></select></label>
 <button id="sample" disabled><svg width="15" height="15" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.5" fill="none"><path d="M14 7a6 6 0 1 0-1 5M14 2v5H9"/></svg>Generate</button>
@@ -566,6 +578,40 @@ function decodeWeights(buffer){
   });
   if(offset!==bytes.length)invalid();
   return records;
+}
+
+const graphemes=new Intl.Segmenter(undefined,{granularity:"grapheme"});
+const lineEndings={
+  "\n":"Line feed (U+000A)", "\r":"Carriage return (U+000D)",
+  "\r\n":"Carriage return + line feed (U+000D U+000A)",
+  "\u0085":"Next line (U+0085)", "\u2028":"Line separator (U+2028)", "\u2029":"Paragraph separator (U+2029)"
+};
+const invisibleSymbols={
+  " ":["·","Space"],"\t":["⇥","Tab"],
+  "\u00a0":["␣","Non-breaking space"],"\u200b":["␣","Zero-width space"],
+  "\ufeff":["␣","Byte order mark"],"\ufffd":["�","Replacement character, possibly invalid UTF-8"]
+};
+function sampleParts(text,showSpaces=false){
+  const parts=[];
+  let start=0;
+  // Leave joiners and variation selectors inside visible emoji intact.
+  for(const {segment,index} of graphemes.segment(text)){
+    if((!showSpaces && segment===" ") || !/^[\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800\ufffd]+$/u.test(segment))continue;
+    if(index>start)parts.push(text.slice(start,index));
+    start=index+segment.length;
+    // Intl.Segmenter groups CRLF into one line ending.
+    if(lineEndings[segment]){
+      parts.push({raw:segment,symbol:"↵",title:lineEndings[segment],newline:true});
+      continue;
+    }
+    for(const ch of segment){
+      const code=ch.codePointAt(0).toString(16).toUpperCase().padStart(4,"0");
+      const [symbol,name]=invisibleSymbols[ch]??["�","Invisible character"];
+      parts.push({raw:ch,symbol,title:name+" (U+"+code+")"});
+    }
+  }
+  if(start<text.length)parts.push(text.slice(start));
+  return parts;
 }
 </script>
 <script id="worker" type="text/plain">
@@ -1088,39 +1134,6 @@ function sampling(job){
     cycleNoise:$("cycleNoise").checked,trainNoise:+$("trainNoise").value/100,genNoise:+$("genNoise").value/100,
     prompt:$("prompt").value,temp:Math.min(3,Math.max(0,+$("temp").value)),length:+$("length").value,live:$("live").checked,seed:(job.seed+sampleOffset)>>>0};
 }
-const graphemes=new Intl.Segmenter(undefined,{granularity:"grapheme"});
-const lineEndings={
-  "\n":"Line feed (U+000A)", "\r":"Carriage return (U+000D)",
-  "\r\n":"Carriage return + line feed (U+000D U+000A)",
-  "\u0085":"Next line (U+0085)", "\u2028":"Line separator (U+2028)", "\u2029":"Paragraph separator (U+2029)"
-};
-const invisibleSymbols={
-  "\t":["⇥","Tab"],
-  "\u00a0":["␣","Non-breaking space"],"\u200b":["␣","Zero-width space"],
-  "\ufeff":["␣","Byte order mark"],"\ufffd":["�","Replacement character, possibly invalid UTF-8"]
-};
-function sampleParts(text){
-  const parts=[];
-  let start=0;
-  // Leave joiners and variation selectors inside visible emoji intact.
-  for(const {segment,index} of graphemes.segment(text)){
-    if(segment===" " || !/^[\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800\ufffd]+$/u.test(segment))continue;
-    if(index>start)parts.push(text.slice(start,index));
-    start=index+segment.length;
-    // Intl.Segmenter groups CRLF into one line ending.
-    if(lineEndings[segment]){
-      parts.push({symbol:"↵",title:lineEndings[segment],newline:true});
-      continue;
-    }
-    for(const ch of segment){
-      const code=ch.codePointAt(0).toString(16).toUpperCase().padStart(4,"0");
-      const [symbol,name]=invisibleSymbols[ch]??["�","Invisible character"];
-      parts.push({symbol,title:name+" (U+"+code+")"});
-    }
-  }
-  if(start<text.length)parts.push(text.slice(start));
-  return parts;
-}
 function receive(job,data){
   const i=job.id;
   if(data.type==="weights" && saving){
@@ -1161,6 +1174,7 @@ function receive(job,data){
     $("line"+i).setAttribute("points",h.map((v,k)=>(k*140/Math.max(1,h.length-1))+","+Math.min(25,2+44*(1-v))).join(" "));
   }
   if(data.type==="sample"){
+    if(data.prompt!==$("prompt").value)return;
     const el=$("text"+i),prompt=document.createElement("span");
     prompt.textContent=data.prompt;
     el.replaceChildren(prompt,...sampleParts(data.text).map(part=>{
@@ -1181,6 +1195,7 @@ function receive(job,data){
   }
 }
 function broadcast(type){
+  if(type==="generate")clearTimeout(promptTimer);
   for(const j of jobs){
     const message={type,sample:sampling(j)};
     if(type==="train" && j.paused){
@@ -1321,6 +1336,7 @@ $("train").onclick=()=>{
 };
 $("sample").onclick=()=>{if(valid("#temp")){sampleOffset++;broadcast("generate");}};
 function clearRun(){
+  clearTimeout(promptTimer);
   pendingText=saving=null;
   weightNote("");
   jobs.forEach(j=>j.worker.terminate());
@@ -1355,7 +1371,47 @@ function describeSampler(){
   $("genFeedback").options[0].textContent=$("alphabet").checked?"Sampled draft bit":"Sampled bit";
 }
 describeSampler();
-for(const id of ["prompt","temp","length","live","genNoise","genFeedback","alphabet"])$(id).onchange=()=>{
+// Keep editing, selection and clipboard text native. Only the overlay draws marks.
+const promptInput=$("prompt"),promptMarks=$("promptMarks");
+let promptTimer;
+function alignPromptMarks(){
+  promptMarks.scrollLeft=promptInput.scrollLeft;
+}
+function renderPromptMarks(){
+  promptMarks.replaceChildren(...sampleParts(promptInput.value,true).map(part=>{
+    if(typeof part==="string")return part;
+    const mark=document.createElement("span");
+    mark.textContent=part.raw;
+    mark.dataset.symbol=part.symbol;
+    if(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/u.test(part.raw))mark.className="zero";
+    return mark;
+  }));
+  alignPromptMarks();
+}
+function refreshPrompt(){
+  clearTimeout(promptTimer);
+  if(jobs.length && $("temp").validity.valid)broadcast("generate");
+}
+function editPrompt(e){
+  renderPromptMarks();
+  clearTimeout(promptTimer);
+  if(!e.isComposing && jobs.length)promptTimer=setTimeout(refreshPrompt,100);
+}
+promptInput.addEventListener("scroll",alignPromptMarks);
+promptInput.addEventListener("input",editPrompt);
+promptInput.addEventListener("compositionend",editPrompt);
+promptInput.addEventListener("keydown",e=>{
+  if(e.key!=="Enter" || e.isComposing)return;
+  e.preventDefault();
+  refreshPrompt();
+});
+promptInput.addEventListener("beforeinput",e=>{
+  if(e.inputType!=="insertLineBreak" && e.inputType!=="insertParagraph")return;
+  e.preventDefault();
+  refreshPrompt();
+});
+renderPromptMarks();
+for(const id of ["temp","length","live","genNoise","genFeedback","alphabet"])$(id).onchange=()=>{
   if(id==="alphabet")describeSampler();
   if(jobs.length && valid("#temp"))broadcast($("live").checked && mode==="paused"?"generate":"options");
 };
@@ -1920,7 +1976,7 @@ const descriptions={
   live:"Refresh continuations automatically with a fixed sampling seed so you can see how training changes the text.",
   guide:"Open the guide to training, feedback, prediction modes and metrics.",
   close:"Close the guide and return to the experiment.",
-  prompt:"Text that starts each continuation. Only the last chunk warms each model’s memory.",
+  prompt:"A dot marks each space. Samples update as you type. Enter refreshes immediately without changing the prompt. Only the last chunk warms each model’s memory.",
   alphabet:"Score candidates from the current training text using the model’s predictions, then feed the selected byte back. Turn off to sample bits directly.",
   temp:"Higher values allow more variety. Zero chooses the highest scoring byte with the training alphabet, or the most likely bit when sampling directly.",
   length:"How many bytes each model generates after the prompt. A character can take several bytes.",

@@ -240,7 +240,7 @@ const layoutCode=html.slice(html.indexOf("const extras="),html.indexOf("const ur
 const {planFromFlags,workerConfig}=runInNewContext(layoutCode+";({planFromFlags,workerConfig})");
 const workerCode=html.split('<script id="worker" type="text/plain">')[1].split('</script>')[0];
 const codec=html.split('<script id="shared-code">')[1].split('</script>')[0];
-const {encodeWeights,decodeWeights}=runInNewContext(codec+";({encodeWeights,decodeWeights})",{TextEncoder,TextDecoder});
+const {encodeWeights,decodeWeights,sampleParts}=runInNewContext(codec+";({encodeWeights,decodeWeights,sampleParts})",{TextEncoder,TextDecoder});
 const snapshots=[];
 for(const id of [0,1,2]){
   let now=0;
@@ -624,8 +624,13 @@ assert.equal(historyChange("Bit accuracy",null,.7),null);
 console.log("Passed long-run history, weighted smoothing, training text changes and improvement directions.");
 
 // Live and manual samples share the same rendering path.
-const sampleParts=runInNewContext(html.slice(html.indexOf("const graphemes="),html.indexOf("function receive(job,data)"))+"\nsampleParts");
-const shown=text=>sampleParts(text).map(part=>part.symbol??part).join("");
+const shown=(text,showSpaces=false)=>sampleParts(text,showSpaces).map(part=>part.symbol??part).join("");
+assert.equal(shown("To be ",true),"To·be·");
+assert.equal(shown("  To\tbe  ",true),"··To⇥be··");
+assert.equal(shown("👩‍💻 \u00a0\u200b",true),"👩‍💻·␣␣");
+for(const prompt of [""," ","To be ","  To\tbe  ","👩‍💻 e\u0301\u00a0\u200b\r\n"]){
+  assert.equal(sampleParts(prompt,true).map(part=>part.raw??part).join(""),prompt);
+}
 const spaced="  To be  or not "+" ".repeat(28);
 assert.deepEqual([...sampleParts(spaced)],[spaced]);
 assert.equal(shown("a \t b"),"a ⇥ b");

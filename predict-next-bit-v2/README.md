@@ -27,6 +27,8 @@ You can also open [index.html](index.html) directly in a modern browser. It incl
 
 At temperature zero the highest scoring byte wins with **Use training alphabet** enabled. Turn that option off to choose the more likely bit at each step.
 
+Edit **Prompt** to update both continuations as you type, even with **Live samples** off. Press **Enter** to refresh immediately without adding a character. The monospaced field marks each space with a dot (`·`), tabs with `⇥` and zero-width spaces with a red dot below the text. These marks are for display only. Leading, repeated and trailing spaces all reach the models unchanged.
+
 Regular spaces appear normally in **Generated text**. Each newline appears inline as a single `↵` in the regular text color, including Windows line endings. Red symbols reveal tabs (`⇥`) and other invisible characters. Hover over a symbol to see its Unicode code point. A red `�` can also indicate invalid UTF-8. These markers appear only in the displayed continuation. The model still receives the original bytes.
 
 Bit accuracy and loss cover the most recent training interval. Loss is measured in nats per directly predicted bit. Lower mean absolute error (MAE) means more accurate count predictions. These are training metrics. A high bit accuracy can still produce garbled text.
