@@ -23,7 +23,7 @@ You can also open [index.html](index.html) directly in a modern browser. It incl
 1. The Transformer and Looped Transformer start paused with built-in weights. Click **Generate** to compare continuations of your prompt. **Live samples** uses a fixed sampling seed so you can see the effect of training. **Generate** changes that seed.
 2. Start with **Frankenstein** or open **Training data** to choose your own files. On localhost you can also choose **Use Shakespeare**. When opening the HTML directly, pick [shakespeare.txt](train/shakespeare.txt) using the file picker.
 3. Click **Resume** to continue training both models. To train from scratch or include Forward-Forward, click **Start from scratch**, select the architectures and click **Train** or **Train all**.
-4. Click **Pause**, expand a model under **Model settings** and adjust the learning rate. **Resume** applies edits on the next training update.
+4. Click **Pause** and edit a model's value under **Learning rates** at the top of any tab. **Resume** applies the new rate on the next training update.
 
 At temperature zero the highest scoring byte wins with **Use training alphabet** enabled. Turn that option off to choose the more likely bit at each step.
 
@@ -207,7 +207,7 @@ Training continues on the current text while the new one loads. Each model finis
 
 | While paused | What you can change |
 | --- | --- |
-| All models | Learning rate and chunk size in bytes. Use **Copy learning rate to selected** to set just the rate across models. |
+| All models | Edit each model under **Learning rates**, or use the copy button beside a rate to apply it to all selected models. Adjust chunk size in bytes under **Model settings**. |
 | Forward-Forward | Goodness threshold and memory α |
 | Both Transformers | Weight decay |
 | Retry enabled | Random retry chance for all selected models |

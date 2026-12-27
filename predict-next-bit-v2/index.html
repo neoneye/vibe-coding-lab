@@ -131,7 +131,6 @@ body.drop #manageData{color:#106953}
 #modelSettings small{display:block;font-weight:400;margin:2px 0 0 17px}
 #modelSettings .two{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 #modelSettings .link{margin:0 0 14px;font-size:12px}
-#modelSettings .wide{grid-column:1/-1}
 #modelSettings .help{margin-bottom:10px}
 #architecture{display:grid;gap:10px}
 #architecture label{display:flex;align-items:center;font-size:14px;font-weight:450;cursor:pointer;color:var(--ink)}
@@ -143,6 +142,21 @@ body.drop #manageData{color:#106953}
 .right{min-width:0}
 .top{margin-bottom:15px;flex-wrap:wrap}
 #auto{font-size:13px}
+#learningRates{display:flex;align-items:center;gap:14px;padding:12px 18px;margin-bottom:15px}
+#learningRates .rate{display:flex;align-items:end;gap:6px;flex:1;min-width:0}
+#learningRates label{flex:1;min-width:0}
+#learningRates button{padding:0 8px}
+#learningRates input:disabled{background:#f5f5f5;color:var(--sub)}
+@media(max-width:1050px){
+  #learningRates{flex-wrap:wrap;gap:8px 12px;padding:12px 14px}
+  #learningRates>div:first-child{width:100%;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 12px}
+}
+@media(max-width:860px){#learningRates{order:-2;margin:0}}
+@media(max-width:590px){
+  #learningRates .rate{flex-basis:100%}
+  #learningRates label{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:6px}
+  #learningRates input[type=number]{margin:0}
+}
 .generate{display:grid;grid-template-columns:minmax(110px,1fr) 119px 103px auto;align-items:end;gap:12px;margin-bottom:6px}
 .generate label:first-child{min-width:0}
 .promptField{display:block;position:relative;margin-top:5px}
@@ -395,6 +409,9 @@ a{color:var(--accent)}
 <button id="historyTab" role="tab" aria-selected="false" aria-controls="history" tabindex="-1">History</button>
 </div><div class="inline"><label id="auto"><input type="checkbox" id="live" checked>Live samples</label><button id="guide" class="link">How it works</button></div></div>
 <div id="message" role="alert" hidden></div>
+<fieldset id="learningRates" class="panel" disabled aria-labelledby="rateTitle">
+<div><h3 id="rateTitle">Learning rates</h3><p class="help" id="rateHelp"></p></div>
+</fieldset>
 <div id="generation" role="tabpanel" aria-labelledby="textTab">
 <div class="generate">
 <label>Prompt<span class="promptField">
@@ -909,11 +926,6 @@ function describeModel(i){
       output.dataset.shape=shape.join(",");
     }
   }
-  if(mode==="paused"){
-    $("copy"+i).textContent="Copy learning rate to selected";
-    $("copy"+i).dataset.help="Use this learning rate for all selected models";
-    return;
-  }
   const skipDepth=c.depth>transformerMaxDepth;
   $("copy"+i).textContent=skipDepth?"Copy shared fields except depth":"Copy shared fields to selected";
   $("copy"+i).dataset.help=skipDepth?"Copy width, chunk size, seed and learning rate. Transformer depths stay unchanged.":"Copy width, depth, chunk size, seed and learning rate to all selected models";
@@ -922,7 +934,14 @@ for(const i of modelOrder){
   const m=models[i];
   $("architecture").insertAdjacentHTML("beforeend",`<label><input type="checkbox" checked id="model${i}">${m.name}</label>`);
   const select=(key,label,values,initial)=>`<label>${label}<select id="${key}${i}">${values.map(v=>`<option${v===initial?" selected":""}>${v}</option>`).join("")}</select></label>`;
-  const number=(key,label,value,min,max,step="any")=>`<label class="${key==="rate"?"wide":""}">${label}<input type="number" id="${key}${i}" required value="${value}" min="${min}" max="${max}" step="${step}"></label>`;
+  const number=(key,label,value,min,max,step="any")=>`<label>${label}<input type="number" id="${key}${i}" required value="${value}" min="${min}" max="${max}" step="${step}"></label>`;
+  $("learningRates").insertAdjacentHTML("beforeend",`
+    <div class="rate">
+      <label>${m.name}<input type="number" id="rate${i}" aria-label="${m.name} learning rate" aria-describedby="rateHelp" required value="0.003" min="0.00001" max="0.1" step="any"></label>
+      <button id="copyRate${i}" aria-label="Copy ${m.name} learning rate to all selected models">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="5.5" y="5.5" width="9" height="9" rx="1.5"/><path d="M3.5 10.5H3A1.5 1.5 0 0 1 1.5 9V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5"/></svg>
+      </button>
+    </div>`);
   $("modelSettings").insertAdjacentHTML("beforeend",`
     <details id="settings${i}" ${i===modelOrder[0]?"open":""}>
       <summary><span class="weightCount">Weights<output id="weights${i}" aria-label="${m.name} weights">—</output></span>${m.name}<small id="spec${i}"></small></summary>
@@ -934,16 +953,17 @@ for(const i of modelOrder){
           :select("heads","Heads",[1,2,4,8],2)+number("decay","Weight decay",0.01,0,1)}
         ${select("bytes","Chunk (bytes)",[4,8,16,32],16)}
         ${number("seed","Seed",42,0,4294967295,1)}
-        ${number("rate","Learning rate",0.003,0.00001,0.1)}
       </fieldset>
       <button class="link" id="copy${i}"></button>
     </details>`);
   $("settings"+i).oninput=()=>describeModel(i);
   $("seed"+i).oninput=()=>{if(mode==="ready")layout();};
-  $("copy"+i).onclick=()=>{
-    if(!valid("#settings"+i+" input"))return;
+  $("copyRate"+i).onclick=()=>copyFields(["rate"]);
+  $("copy"+i).onclick=()=>copyFields(commonFields);
+  function copyFields(fields){
+    if(!valid("#rate"+i) || (fields===commonFields && !valid("#settings"+i+" input")))return;
     for(const j of selected()){
-      for(const field of mode==="paused"?["rate"]:commonFields){
+      for(const field of fields){
         const value=$(field+i).value;
         if(field==="depth" && +value>maxDepth(j))continue;
         $(field+j).value=value;
@@ -952,7 +972,7 @@ for(const i of modelOrder){
     }
     if(mode==="ready")layout();
     saveSettings();
-  };
+  }
 }
 for(const [i,label] of extras){
   const expression=i===6?"Set bits / 8":i===19?"(A − B + 4) / 8":"";
@@ -1023,12 +1043,15 @@ function setMode(m){
     :trainingFiles.length?"Models read the files in the order shown, with no added spaces or newlines. Clearing the list pauses training."
     :"Choosing files replaces the current book and keeps the model weights.";
   for(const group of document.querySelectorAll("#settings > fieldset"))group.disabled=m!=="ready";
+  $("learningRates").disabled=m!=="ready" && m!=="paused";
+  $("rateHelp").textContent=m==="paused"?"Changes apply on Resume.":m==="running"?"Pause to edit rates.":"Set a rate for each model.";
   if(m==="paused"){
     $("modelSettings").disabled=false;
     $("extraSettings").disabled=false;
   }
   for(const box of $("extraSettings").querySelectorAll('input[type="checkbox"]'))box.disabled=m!=="ready";
   for(const i of models.keys()){
+    $("copy"+i).hidden=m!=="ready" || selected().length<2;
     for(const field of ["width","depth","heads","seed"]){
       const input=$(field+i);
       if(input)input.disabled=m!=="ready";
@@ -1240,11 +1263,12 @@ $("positionSeed").onchange=()=>{
 };
 function refresh(){
   const ids=selected();
-  $("modelSettings").hidden=$("positions").hidden=!ids.length;
+  $("modelSettings").hidden=$("learningRates").hidden=$("positions").hidden=!ids.length;
   for(const i of models.keys()){
     const panel=$("settings"+i);
     panel.hidden=panel.querySelector("fieldset").disabled=!ids.includes(i);
-    $("copy"+i).hidden=ids.length<2;
+    $("rate"+i).closest(".rate").hidden=$("rate"+i).disabled=!ids.includes(i);
+    $("copyRate"+i).hidden=ids.length<2;
   }
   renderCards();layout();setMode("ready");renderKpis();
 }
@@ -1497,7 +1521,7 @@ $("weightFile").onchange=e=>{
 };
 $("train").onclick=()=>{
   if(mode==="running"){setMode("pausing");broadcast("pause");return;}
-  if(!valid("#settings input[type=number],#temp"))return;
+  if(!valid("#settings input[type=number],#learningRates input,#temp"))return;
   $("message").hidden=true;
   if(!jobs.length){
     sampleOffset=0;
@@ -2240,6 +2264,7 @@ for(const [i,m] of models.entries()){
   explain($("bytes"+i),"Bytes per training excerpt and maximum prompt context. Each excerpt starts with fresh context.");
   explain($("seed"+i),"Controls initialization, training excerpts, noise, shuffling and sampling. Match seeds and chunk sizes to train on the same excerpts.");
   explain($("rate"+i),"Size of each update to the weights. Smaller steps can stabilize training.");
+  explain($("copyRate"+i),$("copyRate"+i).getAttribute("aria-label"));
   explain($("copy"+i),()=>$("copy"+i).dataset.help);
   if(i){
     explain($("heads"+i),"Split the model width across parallel attention heads. Each head can focus on different earlier positions.");
