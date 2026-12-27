@@ -22,7 +22,7 @@ You can also open [index.html](index.html) directly in a modern browser. It incl
 
 1. The Transformer and Looped Transformer start paused with built-in weights. Click **Generate** to compare continuations of your prompt. **Live samples** uses a fixed sampling seed so you can see the effect of training. **Generate** changes that seed.
 2. Start with **Frankenstein** or choose **Use Shakespeare** on localhost. When opening the HTML directly, pick [shakespeare.txt](train/shakespeare.txt) using the file picker. You can also drop your own files. Multiple files form a single byte stream.
-3. Click **Resume** to continue training both models. To train from scratch or include Forward-Forward, click **Reset**, select the architectures and click **Train** or **Train all**.
+3. Click **Resume** to continue training both models. To train from scratch or include Forward-Forward, click **Start from scratch**, select the architectures and click **Train** or **Train all**.
 4. Click **Pause**, expand a model under **Model settings** and adjust the learning rate. **Resume** applies edits on the next training update.
 
 At temperature zero the highest scoring byte wins with **Use training alphabet** enabled. Turn that option off to choose the more likely bit at each step.
@@ -31,7 +31,7 @@ Regular spaces appear normally in **Generated text**. Each newline appears inlin
 
 Bit accuracy and loss cover the most recent training interval. Loss is measured in nats per directly predicted bit. Lower mean absolute error (MAE) means more accurate count predictions. These are training metrics. A high bit accuracy can still produce garbled text.
 
-Hover over a control or focus it with the keyboard for help. Press **Escape** to dismiss the tooltip. Hovering over a locked setting tells you whether **Pause** or **Reset** unlocks it. The extra prediction checkboxes also show the latest report for each model, even on the **Generated text** tab.
+Hover over a control or focus it with the keyboard for help. Press **Escape** to dismiss the tooltip. Hovering over a locked setting tells you whether **Pause** or **Start from scratch** unlocks it. The extra prediction checkboxes also show the latest report for each model, even on the **Generated text** tab.
 
 ## Inspect a training run
 
@@ -171,13 +171,15 @@ The binary format starts with `PNB2`, a little-endian 32-bit header length and a
 
 The browser remembers your prompt, generation controls, noise levels and expanded panels. On localhost and the hosted site, the page also remembers your choice of Frankenstein or Shakespeare. Each reload restores the built-in snapshot’s architectures, model settings and extra predictions.
 
-Use **Save weights** before reloading to keep a copy of your trained models. Training progress, generated samples and uploaded files stay in memory only. If you used your own files, select them again after reloading. **Reset** keeps the current settings and unlocks them for editing.
+Use **Save weights** before resetting or reloading to keep a copy of your trained models. Training progress, generated samples and uploaded files stay in memory only. If you used your own files, select them again after reloading.
+
+**Reset** stops training, clears the run history and reloads the built-in Transformer and Looped Transformer in a paused state. It keeps your current text, prompt, temperature and other sampling controls. **Start from scratch** clears the weights and history and unlocks all model settings.
 
 ## Switch training text
 
 While training or paused, click **Training text**, drop files onto the page, or choose another book. The new text replaces the previous text for all selected models. Multiple files combine into one stream. If the selection is empty or unreadable, the current text stays in use.
 
-Training continues on the current text while the new one loads. Each model finishes its current batch and starts a fresh reporting interval when it switches. Weights, optimizer state, step counts, total bytes processed and accuracy history carry over. A paused model waits for **Resume**. Use **Reset** to start with fresh weights on the selected text.
+Training continues on the current text while the new one loads. Each model finishes its current batch and starts a fresh reporting interval when it switches. Weights, optimizer state, step counts, total bytes processed and accuracy history carry over. A paused model waits for **Resume**. Use **Start from scratch** for fresh weights on the selected text.
 
 ## Pause and adjust training
 
@@ -190,7 +192,7 @@ Training continues on the current text while the new one loads. Each model finis
 | Both Transformers | Weight decay |
 | Retry enabled | Random retry chance for all selected models |
 
-A new chunk size changes the training excerpt length and the amount of prompt used for generation. The Transformers also resize their attention window. The byte counter keeps the actual total across all chunk sizes. Changing the architecture, width, depth, heads, seed or output layout requires **Reset**. Training text and noise controls remain available while running.
+A new chunk size changes the training excerpt length and the amount of prompt used for generation. The Transformers also resize their attention window. The byte counter keeps the actual total across all chunk sizes. Changing the architecture, width, depth, heads, seed or output layout requires **Start from scratch**. Training text and noise controls remain available while running.
 
 ## Random padding
 
@@ -199,11 +201,11 @@ The built-in models use **Random padding**. Each training chunk starts with a un
 * **8 bits** trains on the retained bit positions in their usual execution order, including any shuffle. Whole-byte predictions are skipped for the partial byte. Accuracy and loss include the retained bits. Count metrics use only complete bytes.
 * **4 counts + 4 bits** uses the retained bits as initial context, since partial pairs can lack a partner. Scoring begins with the next complete byte.
 
-The seed controls padding lengths independently of chunk selection, noise and sampling. Generation is unchanged. The progress counter measures scored bits in byte units. **Reset** unlocks this setting.
+The seed controls padding lengths independently of chunk selection, noise and sampling. Generation is unchanged. The progress counter measures scored bits in byte units. **Start from scratch** unlocks this setting.
 
 ## Model settings
 
-The built-in Transformer has width 32 and a learning rate of 0.001. The Looped Transformer has width 48 and a learning rate of 0.0001. Both use four heads, two layers or loops, 16-byte chunks and seed 42. **Reset** keeps your settings and discards the learned weights.
+The built-in Transformer has width 32 and a learning rate of 0.001. The Looped Transformer has width 48 and a learning rate of 0.0001. Both use four heads, two layers or loops, 16-byte chunks and seed 42. **Reset** restores these settings and the built-in weights.
 
 **Weights** in each model heading shows the number of trainable parameters, including biases, before training. It updates as you edit the settings and extra predictions. Adding a layer increases the count for Forward-Forward and Transformer. Increasing Loops keeps the count fixed because the Looped Transformer reuses one block.
 
@@ -252,7 +254,7 @@ Both sliders run from 0% to 100% and take effect without a reset. Each bit gets 
 - **Shuffle 1%, 2%, 4%, 8%, 16%** uses one rate per training update. Every five updates, the model draws a new random order of all five rates. The average is **6.2%**. Models with the same seed use the same order. Uncheck to return to the slider value. Rechecking resumes the cycle.
 - **During generation** defaults to **0%**. Only the copy of the value fed back into the model can change. The prompt and bytes already generated stay intact.
 
-To compare continuations, leave **Live samples** on, pause training, and adjust **During generation**. The weights and sampling seed stay fixed. Return the slider to zero to reproduce the clean sample. To compare training rates from scratch, reset between runs and keep the seed, training data and step count the same.
+To compare continuations, leave **Live samples** on, pause training, and adjust **During generation**. The weights and sampling seed stay fixed. Return the slider to zero to reproduce the clean sample. To compare training rates from scratch, choose **Start from scratch** between runs and keep the seed, training data and step count the same.
 
 ## How predictions work
 
