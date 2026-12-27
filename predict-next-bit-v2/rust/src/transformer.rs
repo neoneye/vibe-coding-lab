@@ -7,6 +7,7 @@ use ncm::{
     param::{pull_grads, Param, Params},
     rng::Rng,
     tape::{Id, Tape},
+    F,
 };
 use std::rc::Rc;
 
@@ -44,7 +45,7 @@ impl Params for Transformer {
 
 #[derive(Clone, Copy)]
 struct Input {
-    value: f32,
+    value: F,
     last: u32,
     pos: u32,
     prefix: u32,
@@ -163,7 +164,7 @@ impl Transformer {
         (0..self.depth).map(|_| Cache::default()).collect()
     }
 
-    fn incremental(&self, input: Input, caches: &mut [Cache]) -> Vec<f32> {
+    fn incremental(&self, input: Input, caches: &mut [Cache]) -> Vec<F> {
         let w = self.width;
         let mut x: Vec<_> = (0..w)
             .map(|i| {
@@ -189,8 +190,8 @@ impl Transformer {
         h: History,
         caches: &mut [Cache],
         i: usize,
-        hints: &[f32],
-    ) -> f32 {
+        hints: &[F],
+    ) -> F {
         let mut row = self.incremental(Input::new(layout, h, i), caches);
         if layout.retry && i >= layout.aux {
             row.extend(self.incremental(Input::new(layout, h, layout.tasks.len()), caches));
@@ -205,10 +206,10 @@ impl Transformer {
         &self,
         layout: &Layout,
         i: usize,
-        row: &[f32],
-        hints: &[f32],
-        train: Option<(&mut Training<'_>, &mut [f32])>,
-    ) -> f32 {
+        row: &[F],
+        hints: &[F],
+        train: Option<(&mut Training<'_>, &mut [F])>,
+    ) -> F {
         let mut z = row[0];
         for (j, &p) in hints.iter().enumerate() {
             z += p * row[1 + j];
@@ -279,7 +280,7 @@ impl Transformer {
         chunk: &Chunk<'_>,
         noise: &mut FeedbackNoise,
         t: &mut Training<'_>,
-    ) -> (Vec<Input>, Vec<f32>) {
+    ) -> (Vec<Input>, Vec<F>) {
         let mut caches = self.caches();
         let mut inputs = Vec::with_capacity(self.mask.len());
         let mut h = chunk.prime(layout, noise, |h, i| {
@@ -336,8 +337,8 @@ impl Transformer {
         layout: &Layout,
         chunk: &Chunk<'_>,
         t: &mut Training<'_>,
-        rows: &[f32],
-    ) -> Vec<f32> {
+        rows: &[F],
+    ) -> Vec<F> {
         let mut grad = vec![0.; rows.len()];
         let mut offset = if layout.split && chunk.keep < 8 {
             chunk.keep as usize * self.outputs

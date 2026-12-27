@@ -8,6 +8,7 @@ use forward::Forward;
 use ncm::{
     param::{clip_grad_norm, count, zero_grad, AdamW, Params},
     rng::Rng,
+    F,
 };
 use stream::{sigmoid, FeedbackNoise, History, NoiseCycle};
 pub use stream::{BitFeedback, Layout, Stats, Task, FLOAT_STREAM};
@@ -26,21 +27,21 @@ pub struct Config {
     pub width: usize,
     pub depth: usize,
     pub bytes: usize,
-    pub threshold: f32,
-    pub memory_rate: f32,
+    pub threshold: F,
+    pub memory_rate: F,
     pub heads: usize,
-    pub weight_decay: f32,
+    pub weight_decay: F,
     pub seed: u64,
     pub flags: u32,
     pub shuffle: bool,
-    pub explore: f32,
+    pub explore: F,
     pub training_feedback: BitFeedback,
     pub predicted_counts: bool,
     pub generation_feedback: BitFeedback,
-    pub training_noise: f32,
+    pub training_noise: F,
     pub cycle_noise: bool,
     pub random_padding: bool,
-    pub generation_noise: f32,
+    pub generation_noise: F,
 }
 
 impl Default for Config {
@@ -126,7 +127,7 @@ impl<'a> Chunk<'a> {
                 step(h, layout.aux + (k / 2) as usize);
                 let bit = noise.apply((self.partial >> k) & 1);
                 if layout.float_stream {
-                    h.push_float(bit as f32);
+                    h.push_float(bit as F);
                 } else {
                     h.push(bit, k);
                 }
@@ -141,14 +142,14 @@ struct Training<'a> {
     stats: &'a mut Stats,
     feedback: BitFeedback,
     predicted_counts: bool,
-    target: f32,
-    scale: f32,
+    target: F,
+    scale: F,
     rng: &'a mut Rng,
-    explore: f32,
+    explore: F,
 }
 
 impl Training<'_> {
-    fn feedback_value(&self, task: Task, z: f32) -> f32 {
+    fn feedback_value(&self, task: Task, z: F) -> F {
         if self.predicted_counts && !matches!(task, Task::Bit(_)) {
             sigmoid(z)
         } else {
@@ -162,7 +163,7 @@ impl Training<'_> {
         layout: &Layout,
         byte: u8,
         order: &[usize],
-        mut predict: impl FnMut(&mut Self, usize, &[f32]) -> f32,
+        mut predict: impl FnMut(&mut Self, usize, &[F]) -> F,
     ) {
         let mut logits = [0.; stream::MAX_ITEMS];
         let mut hints = [0.; stream::MAX_AUX];
@@ -217,7 +218,7 @@ impl Model {
 #[derive(Clone, Default)]
 struct Context {
     h: History,
-    memory: Vec<f32>,
+    memory: Vec<F>,
     caches: Vec<ncm::block::incremental::Cache>,
 }
 
@@ -273,10 +274,10 @@ impl Session {
     pub fn tune(
         &mut self,
         bytes: usize,
-        explore: f32,
-        threshold: f32,
-        memory_rate: f32,
-        weight_decay: f32,
+        explore: F,
+        threshold: F,
+        memory_rate: F,
+        weight_decay: F,
     ) -> Result<(), &'static str> {
         let c = Config {
             bytes,
@@ -329,7 +330,7 @@ impl Session {
         })
     }
 
-    pub fn train(&mut self, lr: f32, stats: &mut Stats) -> Result<(), &'static str> {
+    pub fn train(&mut self, lr: F, stats: &mut Stats) -> Result<(), &'static str> {
         let c = self.config;
         if !(0.000001..=0.1).contains(&lr) {
             return Err("Invalid learning rate");
@@ -363,7 +364,7 @@ impl Session {
                 BitFeedback::Original
             },
             target: 0.,
-            scale: 1. / targets as f32,
+            scale: 1. / targets as F,
             rng: &mut self.retry_rng,
             explore: c.explore,
         };
@@ -400,7 +401,7 @@ impl Session {
     /// In split mode the direct bit precedes its inferred partner, whose
     /// deterministic probability (zero or one) has an infinite logit.
     /// Float streams deliver inferred bits at the end of each byte.
-    pub fn stream(&mut self, bytes: usize, choose: impl FnMut(usize, u8, f32) -> u8) {
+    pub fn stream(&mut self, bytes: usize, choose: impl FnMut(usize, u8, F) -> u8) {
         self.stream_with_feedback(bytes, &[], choose, |_, _, v| v);
     }
 
@@ -408,8 +409,8 @@ impl Session {
         &mut self,
         bytes: usize,
         prompt: &[u8],
-        mut choose: impl FnMut(usize, u8, f32) -> u8,
-        mut feedback: impl FnMut(usize, Task, f32) -> f32,
+        mut choose: impl FnMut(usize, u8, F) -> u8,
+        mut feedback: impl FnMut(usize, Task, F) -> F,
     ) {
         let mut state = self.new_context();
         for b in 0..bytes {
@@ -437,9 +438,9 @@ impl Session {
         &mut self,
         state: &mut Context,
         known_byte: Option<u8>,
-        mut choose: impl FnMut(u8, f32) -> u8,
-        mut feedback: impl FnMut(Task, f32) -> f32,
-    ) -> [f32; stream::MAX_ITEMS] {
+        mut choose: impl FnMut(u8, F) -> u8,
+        mut feedback: impl FnMut(Task, F) -> F,
+    ) -> [F; stream::MAX_ITEMS] {
         let layout = &self.layout;
         let mut known = 0;
         let mut values = [0.; stream::MAX_ITEMS];
@@ -462,7 +463,7 @@ impl Session {
             forecasts[i] = sigmoid(z);
             if layout.float_stream {
                 let v = match (task, known_byte) {
-                    (Task::Bit(k), _) => choose(k, z) as f32,
+                    (Task::Bit(k), _) => choose(k, z) as F,
                     (_, Some(byte)) => task.target(byte),
                     _ => forecasts[i],
                 };
@@ -481,9 +482,9 @@ impl Session {
                 if layout.split {
                     let inferred = layout.partner(&forecasts, k, bit);
                     let fixed = if inferred == 1 {
-                        f32::INFINITY
+                        F::INFINITY
                     } else {
-                        f32::NEG_INFINITY
+                        F::NEG_INFINITY
                     };
                     let other = choose(k ^ 1, fixed);
                     assert!(other <= 1, "feedback must be a bit");
@@ -492,7 +493,7 @@ impl Session {
                 for j in layout.feedback_bits(k) {
                     state
                         .h
-                        .push(feedback(Task::Bit(j), ((pair >> j) & 1) as f32) as u8, j);
+                        .push(feedback(Task::Bit(j), ((pair >> j) & 1) as F) as u8, j);
                 }
             } else {
                 known += 1;
@@ -505,9 +506,9 @@ impl Session {
                 choose(
                     k ^ 1,
                     if bit == 1 {
-                        f32::INFINITY
+                        F::INFINITY
                     } else {
-                        f32::NEG_INFINITY
+                        F::NEG_INFINITY
                     },
                 );
             }
@@ -515,7 +516,7 @@ impl Session {
         forecasts
     }
 
-    pub fn generate(&mut self, prompt: &[u8], len: usize, temp: f32, seed: u64) -> Vec<u8> {
+    pub fn generate(&mut self, prompt: &[u8], len: usize, temp: F, seed: u64) -> Vec<u8> {
         let prompt = &prompt[prompt.len().saturating_sub(self.config.bytes)..];
         let mut out = vec![0; len];
         let mut rng = Rng::new(seed);
@@ -542,7 +543,7 @@ impl Session {
                 } else if float_stream {
                     feedback.scalar(task, v)
                 } else {
-                    feedback.apply(v as u8) as f32
+                    feedback.apply(v as u8) as F
                 }
             },
         );
@@ -743,14 +744,14 @@ mod tests {
         assert_eq!(order, Layout::new(255, false, 42).positions);
         assert_ne!(order, layout.positions);
         for b in 0..=255u8 {
-            assert_eq!(Task::Count.target(b), b.count_ones() as f32 / 8.);
+            assert_eq!(Task::Count.target(b), b.count_ones() as F / 8.);
             for k in 1..=4 {
                 let changes = (0..8)
                     .filter(|i| (b >> i) & 1 != (b >> ((i + k) % 8)) & 1)
                     .count();
                 let task = Task::Transition(k);
-                assert_eq!(task.target(b), changes as f32 / 8.);
-                assert_eq!(task.target(b) * task.scale(), changes as f32);
+                assert_eq!(task.target(b), changes as F / 8.);
+                assert_eq!(task.target(b) * task.scale(), changes as F);
             }
             let mut h = History::default();
             for k in 0..8 {

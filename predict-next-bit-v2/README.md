@@ -159,15 +159,28 @@ For example, after Retry the model might predict 0.73 and temperature sampling m
 
 Training always scores against the true targets. With predicted feedback, each Transformer makes a sequential pass to collect the inputs, then replays them for the gradient update. Feedback values are held constant during that update. This costs extra training time. Forward-Forward already predicts sequentially.
 
+## Choose training precision
+
+The **Precision** menu above **Load weights** controls all selected models. Both WebAssembly engines are included in the page. The setting applies to weights, activations, gradients, optimizer state and generation.
+
+- **32-bit (FP32)** is the startup default. Each floating-point value takes 4 bytes.
+- **64-bit (FP64)** uses 8 bytes per value. It preserves every FP32 weight exactly and gives subsequent updates more precision. It cannot recover digits lost in earlier rounding.
+
+To continue a saved run at a different precision, choose **Load weights**, select the file, change **Training precision** and click **Load weights** in the dialog. Click **Resume** to train. The dialog defaults to the precision stored in the file.
+
+You can also change **Precision** while paused without downloading a file. This converts the current weights and starts a fresh optimizer, random sequences, counters and training history. Switching from FP64 to FP32 rounds the weights. Save a copy first if you want to keep the original precision. If conversion would produce an infinite value, the page keeps the existing models.
+
+**Start from scratch** and **Reset** keep the selected precision. Reset loads the built-in weights at that precision. Reloading the page returns to FP32.
+
 ## Save and load weights
 
 **Save weights** downloads a single `.pnb` file for all active models. You can save while training or paused. Each model finishes its current batch before saving. The file includes the model settings in effect at that point, including the seed, prediction mode, extra predictions and shuffle settings. Edits made while paused take effect on **Resume**.
 
-Choose **Load weights** or drop a `.pnb` file on the page before training or while paused. The page checks the file and initializes all saved models before asking to replace a paused run. Loading restores the models paused. Click **Generate** to sample immediately or **Resume** to train from those weights. The optimizer, random sequences, counters and history start fresh.
+Choose **Load weights** or drop a `.pnb` file on the page before training or while paused. The page replaces the current models only after every new model has loaded successfully. Loading restores the models paused. Click **Generate** to sample immediately or **Resume** to train from those weights. The optimizer, random sequences, counters and history start fresh.
 
 The page keeps your current training text, prompt, feedback, noise and sampling controls. To reproduce a sample, use the same text, prompt and generation settings. **Live samples** uses the model seed. The file contains no training text or prompt.
 
-The binary format starts with `PNB2`, a little-endian 32-bit header length and a 32-bit FNV-1a checksum of the remaining bytes. A UTF-8 JSON header contains the format version and each model's settings and byte count. The weights follow in parameter visit order as little-endian 32-bit floats.
+The binary format starts with `PNB2`, a little-endian 32-bit header length and a 32-bit FNV-1a checksum of the remaining bytes. A UTF-8 JSON header contains the format version and each model's settings and byte count. The weights follow in parameter visit order as little-endian floats. FP32 files retain the original version 1 format. FP64 files use version 2 with a header field of `"precision":64` and store all 64 bits of every weight.
 
 ## Saved settings
 
@@ -289,6 +302,7 @@ rustup target add wasm32-unknown-unknown
 ./build.sh
 node test.mjs
 cargo test --manifest-path rust/Cargo.toml
+cargo test --manifest-path rust/Cargo.toml --features f64
 cargo run --release --manifest-path rust/Cargo.toml --example sample -- 10000
 ```
 

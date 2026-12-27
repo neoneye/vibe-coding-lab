@@ -1,6 +1,7 @@
 //! Byte selection from Predict Next Bit v1. The network still runs one
 //! position at a time. Only the sampler sees the set of possible next bytes.
 use super::{stream::FeedbackNoise, Layout, Rng, Session, Task};
+use ncm::F;
 
 pub(super) fn contexts(text: &[u8]) -> Vec<u8> {
     let mut seen = [false; 256];
@@ -11,7 +12,7 @@ pub(super) fn contexts(text: &[u8]) -> Vec<u8> {
     (0..=255).filter(|&b| seen[b as usize]).collect()
 }
 
-fn scores(layout: &Layout, predictions: &[f32], alphabet: &[u8], out: &mut [f32]) {
+fn scores(layout: &Layout, predictions: &[F], alphabet: &[u8], out: &mut [F]) {
     let mut probabilities = [0.; 8];
     for (&task, &p) in layout.tasks.iter().zip(predictions).skip(layout.aux) {
         let Task::Bit(k) = task else { unreachable!() };
@@ -42,7 +43,7 @@ fn scores(layout: &Layout, predictions: &[f32], alphabet: &[u8], out: &mut [f32]
     }
 }
 
-fn pick(alphabet: &[u8], scores: &mut [f32], temp: f32, random: f32) -> u8 {
+fn pick(alphabet: &[u8], scores: &mut [F], temp: F, random: F) -> u8 {
     let mut best = 0;
     for i in 1..scores.len() {
         if scores[i] > scores[best] {
@@ -78,13 +79,7 @@ impl Session {
         true
     }
 
-    pub fn generate_alphabet(
-        &mut self,
-        prompt: &[u8],
-        len: usize,
-        temp: f32,
-        seed: u64,
-    ) -> Vec<u8> {
+    pub fn generate_alphabet(&mut self, prompt: &[u8], len: usize, temp: F, seed: u64) -> Vec<u8> {
         let mut state = self.new_context();
         let mut rng = Rng::new(seed);
         let mut draft_rng = Rng::new(seed ^ 13);
@@ -94,7 +89,7 @@ impl Session {
             if floats {
                 noise.scalar(task, value)
             } else {
-                noise.apply(value as u8) as f32
+                noise.apply(value as u8) as F
             }
         };
         let prompt = if prompt.is_empty() { b" " } else { prompt };

@@ -1,5 +1,5 @@
 //! Input features are constructed before the target bit is revealed.
-use ncm::rng::Rng;
+use ncm::{rng::Rng, F};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Task {
@@ -18,28 +18,28 @@ pub enum Task {
 }
 
 impl Task {
-    pub fn target(self, byte: u8) -> f32 {
+    pub fn target(self, byte: u8) -> F {
         match self {
             // Each differing pair counts once, in either direction, including wraparound.
-            Self::Transition(k) => (byte ^ byte.rotate_left(k)).count_ones() as f32 / 8.,
+            Self::Transition(k) => (byte ^ byte.rotate_left(k)).count_ones() as F / 8.,
             Self::MinT1 | Self::MaxT1 => Self::Transition(1).target(byte),
             Self::Balance | Self::MinBalance | Self::MaxBalance => {
                 // A is the left nibble in binary notation, regardless of execution order.
-                let a = (byte >> 4).count_ones() as f32;
-                let b = (byte & 0x0f).count_ones() as f32;
+                let a = (byte >> 4).count_ones() as F;
+                let b = (byte & 0x0f).count_ones() as F;
                 (a - b + 4.) / 8.
             }
-            Self::Count | Self::Min | Self::Max => byte.count_ones() as f32 / 8.,
+            Self::Count | Self::Min | Self::Max => byte.count_ones() as F / 8.,
             Self::Group(start, len) => {
-                ((byte >> start) & ((1 << len) - 1)).count_ones() as f32 / len as f32
+                ((byte >> start) & ((1 << len) - 1)).count_ones() as F / len as F
             }
-            Self::Bit(k) => ((byte >> k) & 1) as f32,
+            Self::Bit(k) => ((byte >> k) & 1) as F,
             Self::Retry => unreachable!("a retry is supervised by improvement, not a byte"),
         }
     }
 
     /// Number of count units represented by a full-scale prediction.
-    pub(super) fn scale(self) -> f32 {
+    pub(super) fn scale(self) -> F {
         match self {
             Self::Transition(_)
             | Self::MinT1
@@ -50,12 +50,12 @@ impl Task {
             | Self::Balance
             | Self::MinBalance
             | Self::MaxBalance => 8.,
-            Self::Group(_, len) => len as f32,
+            Self::Group(_, len) => len as F,
             Self::Bit(_) | Self::Retry => 1.,
         }
     }
 
-    fn rounded_count(self, prediction: f32) -> f32 {
+    fn rounded_count(self, prediction: F) -> F {
         let count = prediction * self.scale();
         match self {
             // Every rise has a matching fall in a circular sequence.
@@ -72,7 +72,7 @@ impl Task {
     }
 
     /// Weight on squared error for an emitted bound, shared with the KPI report.
-    pub(super) fn bound_weight(self, error: f32) -> f32 {
+    pub(super) fn bound_weight(self, error: F) -> F {
         match self {
             Self::Min | Self::MinT1 | Self::MinBalance if error < 0. => 4.,
             Self::Max | Self::MaxT1 | Self::MaxBalance if error > 0. => 4.,
@@ -82,7 +82,7 @@ impl Task {
 
     /// d(loss)/d(logit). Min and Max use the simulator's asymmetric
     /// squared error. Other positions use binary cross-entropy.
-    pub fn grad(self, p: f32, target: f32) -> f32 {
+    pub fn grad(self, p: F, target: F) -> F {
         let d = p - target;
         if self.is_bound() {
             2. * self.bound_weight(d) * d * p * (1. - p)
@@ -188,17 +188,17 @@ impl Layout {
 
     /// Recover the missing member of a pair using only the model's estimates
     /// and the chosen binary output. Keep fractional counts until the last step.
-    pub fn partner(&self, hints: &[f32], k: u8, chosen: u8) -> u8 {
-        (self.pair_count(hints, k) - chosen as f32 >= 0.5) as u8
+    pub fn partner(&self, hints: &[F], k: u8, chosen: u8) -> u8 {
+        (self.pair_count(hints, k) - chosen as F >= 0.5) as u8
     }
 
-    pub(super) fn pair_count(&self, hints: &[f32], k: u8) -> f32 {
+    pub(super) fn pair_count(&self, hints: &[F], k: u8) -> F {
         let base = self.aux - 4;
-        let child = |index: usize, parent: f32| {
+        let child = |index: usize, parent: F| {
             let Task::Group(start, len) = self.tasks[base + index] else {
                 unreachable!()
             };
-            let count = hints[base + index] * len as f32;
+            let count = hints[base + index] * len as F;
             if (start..start + len).contains(&k) {
                 count
             } else {
@@ -223,7 +223,7 @@ impl Layout {
 /// Keep the permutation independent of chunk selection and per-bit noise.
 pub struct NoiseCycle {
     rng: Rng,
-    rates: [f32; 5],
+    rates: [F; 5],
     remaining: usize,
 }
 
@@ -236,7 +236,7 @@ impl NoiseCycle {
         }
     }
 
-    pub fn next_rate(&mut self) -> f32 {
+    pub fn next_rate(&mut self) -> F {
         if self.remaining == 0 {
             self.remaining = self.rates.len();
         }
@@ -252,11 +252,11 @@ impl NoiseCycle {
 #[derive(Clone)]
 pub struct FeedbackNoise {
     rng: Rng,
-    pub rate: f32,
+    pub rate: F,
 }
 
 impl FeedbackNoise {
-    pub fn new(seed: u64, rate: f32) -> Self {
+    pub fn new(seed: u64, rate: F) -> Self {
         Self {
             rng: Rng::new(seed),
             rate,
@@ -264,7 +264,7 @@ impl FeedbackNoise {
     }
 
     /// Replace a selected scalar with the same task computed on a random byte.
-    pub fn scalar(&mut self, task: Task, value: f32) -> f32 {
+    pub fn scalar(&mut self, task: Task, value: F) -> F {
         let selected = self.rng.uniform() < self.rate;
         let byte = (self.rng.next_u32() >> 24) as u8;
         if selected {
@@ -296,7 +296,7 @@ pub enum BitFeedback {
 }
 
 impl BitFeedback {
-    pub(crate) fn value(self, task: Task, original: f32, logit: f32) -> f32 {
+    pub(crate) fn value(self, task: Task, original: F, logit: F) -> F {
         if !matches!(task, Task::Bit(_)) {
             return original;
         }
@@ -311,13 +311,13 @@ impl BitFeedback {
 #[derive(Default, Clone, Copy, Debug, PartialEq)]
 pub struct History {
     /// Most recent scalar first. Centered so empty history contributes zero.
-    pub floats: [f32; MAX_ITEMS],
+    pub floats: [F; MAX_ITEMS],
     pub recent: u8,
     pub prefix: u8,
 }
 
 impl History {
-    pub fn push_float(&mut self, value: f32) {
+    pub fn push_float(&mut self, value: F) {
         self.floats.copy_within(..MAX_ITEMS - 1, 1);
         self.floats[0] = 2. * value - 1.;
     }
@@ -327,7 +327,7 @@ impl History {
         layout: &Layout,
         byte: u8,
         task: Task,
-        value: f32,
+        value: F,
         noise: &mut FeedbackNoise,
     ) {
         if layout.float_stream {
@@ -352,23 +352,23 @@ impl History {
     }
 }
 
-pub fn sigmoid(z: f32) -> f32 {
+pub fn sigmoid(z: F) -> F {
     1. / (1. + (-z).exp())
 }
 
 pub const LIMIT: usize = 3;
 
-pub fn gate_target(old: f32, new: f32, target: f32, attempt: usize) -> (f32, f32) {
+pub fn gate_target(old: F, new: F, target: F, attempt: usize) -> (F, F) {
     let gain = (old - target).powi(2) - (new - target).powi(2);
-    let scale = gain.abs() + 0.02 * attempt as f32;
+    let scale = gain.abs() + 0.02 * attempt as F;
     (gain.max(0.) / scale, scale)
 }
 
 #[derive(Default)]
 pub struct Misses {
     pub count: usize,
-    pub distance: f32,
-    pub penalty: f32,
+    pub distance: F,
+    pub penalty: F,
 }
 
 #[derive(Default)]
@@ -377,8 +377,8 @@ pub struct Stats {
     pub bits: usize,
     pub correct: usize,
     pub inferred_correct: usize,
-    pub loss: f32,
-    pub errors: [f32; MAX_AUX],
+    pub loss: F,
+    pub errors: [F; MAX_AUX],
     /// For each auxiliary count, predictions below and above target after rounding.
     pub rounded_misses: [[usize; 2]; MAX_AUX],
     /// Canonical output index × undershoot, overshoot. Exact predictions add no loss.
@@ -388,7 +388,7 @@ pub struct Stats {
 }
 
 impl Stats {
-    pub fn record(&mut self, layout: &Layout, i: usize, logit: f32, byte: u8, hints: &[f32]) {
+    pub fn record(&mut self, layout: &Layout, i: usize, logit: F, byte: u8, hints: &[F]) {
         let target = layout.tasks[i].target(byte);
         if let Task::Bit(k) = layout.tasks[i] {
             let predicted = (logit > 0.) as u8;
@@ -455,7 +455,7 @@ mod tests {
                 .map(|i| if i >= 4 { 1 } else { -1 })
                 .sum::<i32>();
             for task in tasks {
-                assert_eq!(task.target(byte) * 8. - 4., difference as f32);
+                assert_eq!(task.target(byte) * 8. - 4., difference as F);
                 assert_eq!(task.grad(0.5, 0.5), 0.);
             }
         }

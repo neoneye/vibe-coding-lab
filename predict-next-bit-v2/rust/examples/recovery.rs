@@ -1,5 +1,5 @@
 //! Matched clean and single-error trials on unseen Frankenstein excerpts.
-use ncm::rng::Rng;
+use ncm::{rng::Rng, F};
 use next_bit::{Architecture::*, Config, Session, Stats};
 
 fn main() {
@@ -28,7 +28,7 @@ fn main() {
         trials.len()
     );
     let sweep = std::env::args().nth(3).as_deref() == Some("--sweep");
-    let rates: &[f32] = if sweep {
+    let rates: &[F] = if sweep {
         &[0., 0.01, 0.02, 0.04, 0.05, 0.062, 0.08, 0.16]
     } else {
         &[0., 0.05]

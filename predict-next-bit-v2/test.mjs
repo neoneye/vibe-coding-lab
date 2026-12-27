@@ -9,6 +9,7 @@ const binary = id => Buffer.from(html.split('id="' + id + '">')[1].split('</scri
 const book = gunzipSync(binary('book'));
 assert.deepEqual(book, readFileSync(new URL("./train/frankenstein.txt", import.meta.url)));
 const module = new WebAssembly.Module(binary("engine"));
+const module64 = new WebAssembly.Module(binary("engine64"));
 const wasm = new WebAssembly.Instance(module).exports;
 const write = bytes => {
   const ptr = wasm.input(bytes.length);
@@ -240,7 +241,8 @@ const layoutCode=html.slice(html.indexOf("const extras="),html.indexOf("const ur
 const {planFromFlags,workerConfig}=runInNewContext(layoutCode+";({planFromFlags,workerConfig})");
 const workerCode=html.split('<script id="worker" type="text/plain">')[1].split('</script>')[0];
 const codec=html.split('<script id="shared-code">')[1].split('</script>')[0];
-const {encodeWeights,decodeWeights,sampleParts,trainingBatch}=runInNewContext(codec+";({encodeWeights,decodeWeights,sampleParts,trainingBatch})",{TextEncoder,TextDecoder,Blob});
+const {encodeWeights,decodeWeights,convertWeights,sampleParts,trainingBatch}=runInNewContext(
+  codec+";({encodeWeights,decodeWeights,convertWeights,sampleParts,trainingBatch})",{TextEncoder,TextDecoder,Blob});
 // Adding files preserves both the prior selection and the exact byte stream.
 {
   const first=new File([Uint8Array.of(32,0xc3)],"first.txt");
@@ -301,23 +303,67 @@ for(const id of [0,1,2]){
   assert.deepEqual(saved.weights,new Uint8Array(wasm.memory.buffer,wasm.report(),saved.weights.length));
   snapshots.push(saved);
 }
-function reloadInWorker({config,weights}){
+function restoreWorker({config,weights},train){
+  let now=0;
   const messages=[];
-  const worker={onmessage:null,postMessage:data=>messages.push(structuredClone(data))};
+  const worker={onmessage:null,postMessage:data=>messages.push(structuredClone(data)),
+    performance:{now:()=>now+=100},setTimeout:()=>0,clearTimeout:()=>{},TextEncoder,TextDecoder};
   runInNewContext(workerCode,worker);
   const plan=planFromFlags(config.flags,config.randomPadding);
-  worker.onmessage({data:{type:"init",config:workerConfig(config,plan),weights,corpus:book,module}});
+  const send=data=>worker.onmessage({data});
+  send({type:"init",config:workerConfig(config,plan),weights,corpus:book,module:config.precision===64?module64:module});
   assert.equal(messages.at(-1).type,"loaded");
-  worker.onmessage({data:{type:"save"}});
+  if(train){
+    const sample={trainNoise:0,cycleNoise:false,live:false,genNoise:0,prompt:"To be ",length:32,temp:0.15,seed:42,alphabet:true};
+    send({type:"train",sample});
+    send({type:"pause"});
+    const stats=messages.find(m=>m.type==="stats");
+    assert.ok(stats.totals.every(Number.isFinite) && stats.totals[0]>0 && stats.totals[2]>0);
+    send({type:"generate",sample});
+    assert.ok(messages.at(-1).text.length);
+  }
+  send({type:"save"});
   return messages.at(-1);
 }
+const reloadInWorker=record=>restoreWorker(record,false);
 // Both bundled models must load and save unchanged before any training.
 {
   const file=binary("startupWeights");
   const loaded=decodeWeights(Uint8Array.from(file).buffer);
   assert.deepEqual(Array.from(loaded,r=>r.config.id),[1,2]);
   assert.deepEqual(Buffer.from(encodeWeights(loaded.map(reloadInWorker))),file);
+  assert.deepEqual(Buffer.from(encodeWeights(convertWeights(convertWeights(loaded,64),32))),file);
 }
+// Exercise the real workers in both directions, including FP64-only low bits.
+{
+  const original=decodeWeights(encodeWeights(snapshots).buffer);
+  const wide=convertWeights(original,64);
+  for(const [i,record] of wide.entries()){
+    assert.equal(record.config.precision,64);
+    assert.deepEqual(new Float64Array(record.weights.buffer),Float64Array.from(new Float32Array(original[i].weights.buffer)));
+  }
+  const trained=wide.map(record=>restoreWorker(record,true));
+  const file=encodeWeights(trained);
+  const loaded=decodeWeights(file.buffer);
+  const narrow=convertWeights(loaded,32);
+  for(const [i,record] of loaded.entries()){
+    assert.equal(record.config.precision,64);
+    const values=new Float64Array(record.weights.buffer);
+    assert.ok(values.some(x=>x!==Math.fround(x)));
+    assert.deepEqual(new Float32Array(narrow[i].weights.buffer),Float32Array.from(values));
+    assert.notDeepEqual(Buffer.from(restoreWorker(narrow[i],true).weights),Buffer.from(narrow[i].weights));
+  }
+  assert.deepEqual(Buffer.from(encodeWeights(loaded.map(reloadInWorker))),Buffer.from(file));
+  assert.throws(()=>convertWeights(loaded,16),/precision/);
+  assert.throws(()=>encodeWeights([loaded[0],narrow[1]]),/same precision/);
+  const values=new Float64Array(loaded[0].weights.buffer);
+  values[0]=Number.MAX_VALUE;
+  assert.throws(()=>convertWeights(loaded,32),/32-bit range/);
+  values[0]=NaN;
+  assert.throws(()=>convertWeights(loaded,64),/invalid weights/);
+  assert.throws(()=>encodeWeights(loaded),/invalid weights/);
+}
+console.log("Passed FP32 ↔ FP64 conversion, resumed training and lossless FP64 snapshots for all models.");
 // Round-trip all three workers in one file. Failures must leave every weight intact.
 {
   const file=encodeWeights(snapshots);

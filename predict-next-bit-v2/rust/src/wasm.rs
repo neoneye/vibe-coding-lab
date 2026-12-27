@@ -8,7 +8,7 @@ struct State {
     session: Option<Session>,
     input: Vec<u8>,
     sample: Vec<u8>,
-    report: Vec<f32>,
+    report: Vec<F>,
 }
 thread_local! { static STATE: RefCell<State> = RefCell::default(); }
 
@@ -66,11 +66,11 @@ pub extern "C" fn init(
     seed: u32,
     flags: u32,
     shuffle: bool,
-    explore: f32,
-    threshold: f32,
-    memory_rate: f32,
+    explore: F,
+    threshold: F,
+    memory_rate: F,
     heads: usize,
-    weight_decay: f32,
+    weight_decay: F,
     random_padding: bool,
 ) -> usize {
     STATE.with_borrow_mut(|s| {
@@ -97,7 +97,7 @@ pub extern "C" fn init(
             return 0;
         };
         let params = net.params;
-        s.report = net.layout.positions.iter().map(|&p| p as f32).collect();
+        s.report = net.layout.positions.iter().map(|&p| p as F).collect();
         s.session = Some(net);
         params
     })
@@ -106,10 +106,10 @@ pub extern "C" fn init(
 #[no_mangle]
 pub extern "C" fn tune(
     bytes: usize,
-    explore: f32,
-    threshold: f32,
-    memory_rate: f32,
-    weight_decay: f32,
+    explore: F,
+    threshold: F,
+    memory_rate: F,
+    weight_decay: F,
 ) -> bool {
     STATE.with_borrow_mut(|s| {
         s.session.as_mut().is_some_and(|net| {
@@ -130,7 +130,7 @@ pub extern "C" fn replace_corpus() -> bool {
 }
 
 #[no_mangle]
-pub extern "C" fn report() -> *const f32 {
+pub extern "C" fn report() -> *const F {
     STATE.with_borrow(|s| s.report.as_ptr())
 }
 
@@ -154,12 +154,12 @@ pub extern "C" fn load_weights() -> bool {
         let Some(net) = &mut s.session else {
             return false;
         };
-        if s.input.len() != net.params * 4 {
+        if s.input.len() != net.params * size_of::<F>() {
             return false;
         }
-        let (words, _) = s.input.as_chunks::<4>();
-        let mut values = words.iter().copied().map(f32::from_le_bytes);
-        if !values.clone().all(f32::is_finite) {
+        let (words, _) = s.input.as_chunks::<{ size_of::<F>() }>();
+        let mut values = words.iter().copied().map(F::from_le_bytes);
+        if !values.clone().all(F::is_finite) {
             return false;
         }
         net.model.params().visit(&mut |p| {
@@ -182,8 +182,8 @@ fn bit_feedback(mode: u32) -> BitFeedback {
 #[no_mangle]
 pub extern "C" fn train(
     steps: usize,
-    lr: f32,
-    noise: f32,
+    lr: F,
+    noise: F,
     cycle: bool,
     feedback: u32,
     predicted_counts: bool,
@@ -207,22 +207,22 @@ pub extern "C" fn train(
         }
         s.report.clear();
         s.report.extend([
-            stats.bits as f32,
-            stats.correct as f32,
+            stats.bits as F,
+            stats.correct as F,
             stats.loss,
-            stats.retries as f32,
-            stats.random as f32,
+            stats.retries as F,
+            stats.random as F,
         ]);
         s.report.extend(&stats.errors[..net.layout.aux]);
         if net.layout.split {
-            s.report.push(stats.inferred_correct as f32);
+            s.report.push(stats.inferred_correct as F);
         }
         // Append six additive fields per enabled bound after the original metrics.
         for (task, directions) in net.layout.tasks.iter().zip(stats.bounds) {
             if task.is_bound() {
                 for misses in directions {
                     s.report
-                        .extend([misses.count as f32, misses.distance, misses.penalty]);
+                        .extend([misses.count as F, misses.distance, misses.penalty]);
                 }
             }
         }
@@ -230,10 +230,10 @@ pub extern "C" fn train(
         for (i, task) in net.layout.tasks[..net.layout.aux].iter().enumerate() {
             let [low, high] = stats.rounded_misses[i];
             s.report
-                .extend([stats.errors[i] * task.scale(), low as f32, high as f32]);
+                .extend([stats.errors[i] * task.scale(), low as F, high as F]);
         }
         if net.config.random_padding {
-            s.report.push(stats.full_bytes as f32);
+            s.report.push(stats.full_bytes as F);
         }
         true
     })
@@ -242,9 +242,9 @@ pub extern "C" fn train(
 #[no_mangle]
 pub extern "C" fn sample(
     len: usize,
-    temp: f32,
+    temp: F,
     seed: u32,
-    noise: f32,
+    noise: F,
     feedback: u32,
     alphabet: bool,
 ) -> *const u8 {
@@ -270,13 +270,13 @@ pub extern "C" fn sample(
 pub extern "C" fn positions(flags: u32, shuffle: bool, seed: u32, byte: u8) -> usize {
     STATE.with_borrow_mut(|s| {
         let layout = Layout::new(flags, shuffle, seed as u64);
-        s.report = layout.positions.iter().map(|&p| p as f32).collect();
+        s.report = layout.positions.iter().map(|&p| p as F).collect();
         // Preview the same clean targets used by both training paths.
         if layout.float_stream {
             s.report
                 .extend(layout.tasks.iter().map(|task| task.target(byte)));
             // Execution order excludes Retry, which is a per-bit control.
-            s.report.extend(layout.order.iter().map(|&i| i as f32));
+            s.report.extend(layout.order.iter().map(|&i| i as F));
         }
         layout.positions.len()
     })

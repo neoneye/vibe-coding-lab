@@ -1,3 +1,4 @@
+use ncm::F;
 use next_bit::{Architecture::*, Config, Session, Stats};
 use std::time::Instant;
 
@@ -29,7 +30,7 @@ fn main() {
             stats.bits
         };
         println!("{arch:?}, {} weights, {steps} steps in {:.2?}, {:.2}% training bit accuracy, {:.3} nats/direct bit, {} retries ({} random)",
-            net.params,start.elapsed(),100.*stats.correct as f32/stats.bits as f32,stats.loss/direct as f32,stats.retries,stats.random);
+            net.params,start.elapsed(),100.*stats.correct as F/stats.bits as F,stats.loss/direct as F,stats.retries,stats.random);
         let sample = net.generate(b"I was ", 160, 0.8, 42);
         println!("I was {}", String::from_utf8_lossy(&sample).escape_debug());
     }

@@ -5,6 +5,7 @@ use ncm::{
     ops::{axpy, dot},
     param::{Param, Params},
     rng::Rng,
+    F,
 };
 
 struct Layer {
@@ -18,8 +19,8 @@ pub struct Forward {
     passes: Vec<Pass>,
     width: usize,
     carry: usize,
-    theta: f32,
-    memory_rate: f32,
+    theta: F,
+    memory_rate: F,
 }
 
 impl Params for Forward {
@@ -32,10 +33,10 @@ impl Params for Forward {
 }
 
 struct Pass {
-    features: Vec<(usize, f32)>,
-    acts: Vec<Vec<f32>>,
-    goodness: Vec<f32>,
-    logit: f32,
+    features: Vec<(usize, F)>,
+    acts: Vec<Vec<F>>,
+    goodness: Vec<F>,
+    logit: F,
 }
 
 impl Forward {
@@ -54,7 +55,7 @@ impl Forward {
         for l in 0..depth {
             // Expected squared ReLU norm near theta for three active
             // lookup rows, or for a unit vector in the deeper layers.
-            let std = (2. * theta / (width as f32 * if l == 0 { 3. } else { 1. })).sqrt();
+            let std = (2. * theta / (width as F * if l == 0 { 3. } else { 1. })).sqrt();
             layers.push(Layer {
                 weights: Param::normal(inputs * width, std, rng),
                 bias: Param::zeros(width),
@@ -78,12 +79,12 @@ impl Forward {
         }
     }
 
-    pub fn tune(&mut self, threshold: f32, memory_rate: f32) {
+    pub fn tune(&mut self, threshold: F, memory_rate: F) {
         self.theta = threshold;
         self.memory_rate = memory_rate;
     }
 
-    pub fn memory(&self) -> Vec<f32> {
+    pub fn memory(&self) -> Vec<F> {
         vec![0.; self.carry * self.layers.len()]
     }
 
@@ -92,10 +93,10 @@ impl Forward {
         slot: usize,
         layout: &Layout,
         h: History,
-        memory: &[f32],
-        hints: &[f32],
-        (pos, feedback): (usize, Option<(f32, usize)>),
-    ) -> f32 {
+        memory: &[F],
+        hints: &[F],
+        (pos, feedback): (usize, Option<(F, usize)>),
+    ) -> F {
         let Pass {
             features,
             acts,
@@ -106,7 +107,7 @@ impl Forward {
         let base = if layout.float_stream {
             // One byte's worth of rolling history, including across boundaries.
             let n = layout.tasks.len();
-            let scale = (2. / n as f32).sqrt();
+            let scale = (2. / n as F).sqrt();
             features.push((layout.positions[pos], 1.));
             let base = layout.positions.len();
             for (i, &v) in h.floats[..n].iter().enumerate() {
@@ -125,7 +126,7 @@ impl Forward {
         };
         if let Some((p, n)) = feedback {
             features.push((base, p));
-            features.push((base + 1, n as f32 / LIMIT as f32));
+            features.push((base + 1, n as F / LIMIT as F));
         }
         let base = base + 2 * layout.retry as usize;
         for (i, &v) in memory.iter().enumerate() {
@@ -156,15 +157,15 @@ impl Forward {
             }
             goodness[l] = dot(a, a);
         }
-        let mut logit = goodness.iter().map(|g| g - self.theta).sum::<f32>();
+        let mut logit = goodness.iter().map(|g| g - self.theta).sum::<F>();
         if pos < layout.aux {
-            logit /= self.layers.len() as f32;
+            logit /= self.layers.len() as F;
         }
         *result = logit;
         logit
     }
 
-    fn learn(&mut self, slot: usize, task: Task, y: f32, scale: f32) {
+    fn learn(&mut self, slot: usize, task: Task, y: F, scale: F) {
         let pass = &self.passes[slot];
         let w = self.width;
         for (l, layer) in self.layers.iter_mut().enumerate() {
@@ -192,11 +193,11 @@ impl Forward {
         &mut self,
         layout: &Layout,
         h: History,
-        memory: &mut [f32],
+        memory: &mut [F],
         pos: usize,
-        hints: &[f32],
+        hints: &[F],
         mut train: Option<&mut super::Training<'_>>,
-    ) -> f32 {
+    ) -> F {
         let task = layout.tasks[pos];
         // Keep the accepted pass available until the gate accepts its replacement.
         let (mut current, gate, mut next) = (0, 1, 2);
