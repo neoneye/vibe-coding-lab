@@ -3,8 +3,27 @@ import assert from 'node:assert/strict';
 
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const code = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
-const {ready, digits, inputMarkerSpan, sliderLayers, setSlider, enter, crank, clearDial, examples, lessonStep} =
-  Function(code + 'return {ready,digits,inputMarkerSpan,sliderLayers,setSlider,enter,crank,clearDial,examples,lessonStep}')();
+const {ready, digits, bandTangent, inputMarkerSpan, sliderLayers, setSlider, enter, crank, clearDial, examples, lessonStep} =
+  Function(code + 'return {ready,digits,bandTangent,inputMarkerSpan,sliderLayers,setSlider,enter,crank,clearDial,examples,lessonStep}')();
+
+// The underside of each grip must stay below its knurling, even at the
+// two ends of the visible arc. Steeper tilts hide the entire underside.
+for(let degrees=0;degrees<90;degrees++){
+  const tilt=degrees*Math.PI/180, c=Math.cos(tilt), s=Math.sin(tilt);
+  assert.equal(bandTangent(180,180,62,c,s),0);
+  for(const [r,b,h] of [[180,174,7],[174,169,3],[169,162,3]]){
+    const a=bandTangent(r,b,h,c,s);
+    if((r-b)*s>=h*c){
+      assert.equal(a,null);
+      continue;
+    }
+    assert(a!==null && a>=0 && a<Math.PI/2);
+    // At the tangent the two projected radii share a supporting line.
+    assert(Math.abs(h*c*Math.sin(a)-(r-b)*s)<1e-10);
+    assert(h*c+b*s*Math.sin(a)>=s*Math.sqrt(r*r-(b*Math.cos(a))**2)-1e-9);
+  }
+}
+assert.equal(bandTangent(174,180,8,0,1),-Math.PI/2);
 
 // The lower balls must remain partly visible past either tangent.
 let previous=14;

@@ -179,6 +179,14 @@ const widths = {result:15, counter:8, input:11};
 const pitch = Math.PI/12;
 const inputRim=161, inputTrack=163, socketRadius=7;
 
+// The visible arcs end where the line joining the two rims is tangent
+// to both projected ellipses. A cylinder uses a half turn.
+function bandTangent(r,b,h,cosTilt,sinTilt) {
+  const rise=(r-b)*sinTilt, height=h*cosTilt;
+  if(rise>=height)return null;
+  return Math.asin(Math.max(-1,rise/height));
+}
+
 // Project the inner end of the socket's tangent onto the screen. On
 // the far side the rim hides everything inside its silhouette instead.
 function inputMarkerSpan(a) {
@@ -330,9 +338,11 @@ function spot(x,y,w,h,alpha){
 // A band joins two elliptical sections of the same turned part.
 function band(r,y,b,h,paint,x=0,z=0){
   if(C<.001)return;
+  const a=bandTangent(r,b,h,C,S);
+  if(a===null)return;
   const top=y*C+z*S, bottom=(y+h)*C+z*S;
-  c.beginPath();c.ellipse(x,top,r,max(.01,r*S),0,PI,0,true);
-  c.lineTo(x+b,bottom);c.ellipse(x,bottom,b,max(.01,b*S),0,0,PI);
+  c.beginPath();c.ellipse(x,top,r,max(.01,r*S),0,PI-a,a,true);
+  c.ellipse(x,bottom,b,max(.01,b*S),0,a,PI-a);
   c.closePath();c.fillStyle=paint;c.fill();
 }
 function tube(r,y,h,colors,x=0,z=0,top='#292b2d'){
@@ -340,9 +350,11 @@ function tube(r,y,h,colors,x=0,z=0,top='#292b2d'){
   oval(x,y*C+z*S,r,r*S,top);
 }
 // Local tangent plane at a point on the circumference.
-function side(a,r,y,fn){
-  if(cos(a)<.015||C<.01)return;
-  c.save();c.transform(cos(a),-S*sin(a),0,C,r*sin(a),y*C+r*S*cos(a));fn();c.restore();
+function side(a,r,y,fn,slope=0){
+  if(cos(a)<.015||C<.01||C*cos(a)+S*slope<=0)return;
+  c.save();
+  c.transform(cos(a),-S*sin(a),slope*sin(a),C+S*slope*cos(a),r*sin(a),y*C+r*S*cos(a));
+  fn();c.restore();
 }
 function plane(y,fn){
   if(S<.001)return;
@@ -354,7 +366,11 @@ function hit(name,x,y,w,h,data){
 // Hammered paint and machined square knurling. Project one strip of
 // the pre-shaded facets at a time to keep their pitch constant around the rim.
 function texture(w,h,draw){
-  const t=document.createElement('canvas');t.width=w;t.height=h;draw(t.getContext('2d',{willReadFrequently:true}));return t;
+  // Keep the finished pixels independent of the temporary drawing surface.
+  const t=typeof OffscreenCanvas==='function'?new OffscreenCanvas(w,h):document.createElement('canvas');
+  t.width=w;t.height=h;
+  draw(t.getContext('2d',{willReadFrequently:true}));
+  return t.transferToImageBitmap?t.transferToImageBitmap():t;
 }
 const grain=texture(512,512,g=>{
   let seed=341, pixels=g.createImageData(512,512);
@@ -529,10 +545,13 @@ function carriage(rot){
   const y=-travel;
   tube(152,74-travel,24,black);
   band(175,77+y,164,18,metal(175,black));
+  const slope=(164-175)/18, radius=175+11*slope;
   for(let i=0;i<8;i++){
     const a=rot+(5-i)*pitch;
-    side(a,169,88+y,()=>textAt(i+1,0,0,12,'#fff'));
-    if(cos(a)>.12&&C>.4)hit('position',169*sin(a),C*(86+y)+169*S*cos(a),17*cos(a),10*C,i+1);
+    side(a,radius,88+y,()=>{
+      textAt(i+1,0,0,12,'#fff');
+      if(cos(a)>.12&&C>.4)hit('position',radius*sin(a),C*(88+y)+radius*S*cos(a),17*cos(a),10*C,i+1);
+    },slope);
   }
   bezel(y,rot,false);
   tube(168,y-3,4,black,0,0,'#1b1b1b');
