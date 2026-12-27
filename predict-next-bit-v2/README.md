@@ -23,7 +23,7 @@ You can also open [index.html](index.html) directly in a modern browser. It incl
 1. The Transformer and Looped Transformer start paused with built-in weights. Click **Generate** to compare continuations of your prompt. **Live samples** uses a fixed sampling seed so you can see the effect of training. **Generate** changes that seed.
 2. Start with **Frankenstein** or open **Training data** to choose your own files. On localhost you can also choose **Use Shakespeare**. When opening the HTML directly, pick [shakespeare.txt](train/shakespeare.txt) using the file picker.
 3. Click **Resume** to continue training both models. To train from scratch or include Forward-Forward, click **Start from scratch**, select the architectures and click **Train** or **Train all**.
-4. Click **Pause** and edit a model's value under **Learning rates** at the top of any tab. **Resume** applies the new rate on the next training update.
+4. Edit a model's value under **Learning rates** at the top of any tab. Press **Enter** or leave the field to apply the new rate. You can do this while training or paused.
 
 At temperature zero the highest scoring byte wins with **Use training alphabet** enabled. Turn that option off to choose the more likely bit at each step.
 
@@ -174,7 +174,7 @@ You can also change **Precision** while paused without downloading a file. This 
 
 ## Save and load weights
 
-**Save weights** downloads a single `.pnb` file for all active models. You can save while training or paused. Each model finishes its current batch before saving. The file includes the model settings in effect at that point, including the seed, prediction mode, extra predictions and shuffle settings. Edits made while paused take effect on **Resume**.
+**Save weights** downloads a single `.pnb` file for all active models. You can save while training or paused. Each model finishes its current batch before saving. The file includes the model settings in effect at that point, including the seed, prediction mode, extra predictions and shuffle settings. You can save an edited learning rate while paused. Other paused edits take effect on **Resume**.
 
 Choose **Load weights** or drop a `.pnb` file on the page before training or while paused. The page replaces the current models only after every new model has loaded successfully. Loading restores the models paused. Click **Generate** to sample immediately or **Resume** to train from those weights. The optimizer, random sequences, counters and history start fresh.
 
@@ -203,7 +203,9 @@ Training continues on the current text while the new one loads. Each model finis
 
 ## Pause and adjust training
 
-**Pause** waits for each model to finish its current work. When **Resume** appears, the available fields become editable. The model keeps its weights, optimizer state, random sequences, counters and accuracy history. Generating while paused uses the current model. Training edits take effect on **Resume**.
+**Learning rates** are editable before, during and after training. Type a rate from 0.00001 to 0.1 and press **Enter** or **Tab**. The arrows adjust by 0.00001, or by a finer increment for values with more decimal places. The next batch uses the new rate. If an error stopped training, **Start from scratch** keeps your edited rates for the new run.
+
+**Pause** waits for each model to finish its current work. When **Resume** appears, the other fields below become editable. The model keeps its weights, optimizer state, random sequences, counters and accuracy history. Generating while paused uses the current model.
 
 | While paused | What you can change |
 | --- | --- |

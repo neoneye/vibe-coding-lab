@@ -241,8 +241,11 @@ const layoutCode=html.slice(html.indexOf("const extras="),html.indexOf("const ur
 const {planFromFlags,workerConfig}=runInNewContext(layoutCode+";({planFromFlags,workerConfig})");
 const workerCode=html.split('<script id="worker" type="text/plain">')[1].split('</script>')[0];
 const codec=html.split('<script id="shared-code">')[1].split('</script>')[0];
-const {encodeWeights,decodeWeights,convertWeights,sampleParts,trainingBatch}=runInNewContext(
-  codec+";({encodeWeights,decodeWeights,convertWeights,sampleParts,trainingBatch})",{TextEncoder,TextDecoder,Blob});
+const {encodeWeights,decodeWeights,convertWeights,sampleParts,trainingBatch,learningRateStep}=runInNewContext(
+  codec+";({encodeWeights,decodeWeights,convertWeights,sampleParts,trainingBatch,learningRateStep})",{TextEncoder,TextDecoder,Blob});
+assert.equal(+learningRateStep(0.001),0.00001);
+assert.equal(+learningRateStep(0.0001),0.00001);
+assert.equal(+learningRateStep(0.0000123),0.0000001);
 // Adding files preserves both the prior selection and the exact byte stream.
 {
   const first=new File([Uint8Array.of(32,0xc3)],"first.txt");
@@ -257,13 +260,13 @@ const {encodeWeights,decodeWeights,convertWeights,sampleParts,trainingBatch}=run
 }
 const snapshots=[];
 for(const id of [0,1,2]){
-  let now=0;
+  let now=0,nextTick;
   const messages=[];
   const worker={
     onmessage:null,
     postMessage:data=>messages.push(structuredClone(data)),
     performance:{now:()=>now+=100},
-    setTimeout:()=>0, clearTimeout:()=>{}
+    setTimeout:fn=>{nextTick=fn;return 1;}, clearTimeout:()=>{nextTick=null;}
   };
   runInNewContext(workerCode,worker);
   const send=data=>worker.onmessage({data});
@@ -302,6 +305,22 @@ for(const id of [0,1,2]){
   assert.equal(wasm.save_weights(),saved.weights.length/4);
   assert.deepEqual(saved.weights,new Uint8Array(wasm.memory.buffer,wasm.report(),saved.weights.length));
   snapshots.push(saved);
+  // Save an edit without training, then change the rate between running batches.
+  send({type:"rate",rate:0.000123});
+  send({type:"save"});
+  assert.equal(messages.at(-1).config.rate,0.000123);
+  assert.deepEqual(messages.at(-1).weights,saved.weights);
+  send({type:"train",sample});
+  assert.equal(wasm.train(batch,0.000123,0.05),1);
+  send({type:"rate",rate:0.00002});
+  send({type:"rate",rate:0.5});
+  nextTick();
+  assert.equal(wasm.train(batch,0.00002,0.05),1);
+  send({type:"pause"});
+  send({type:"save"});
+  assert.equal(messages.at(-1).config.rate,0.00002);
+  assert.equal(wasm.save_weights(),saved.weights.length/4);
+  assert.deepEqual(messages.at(-1).weights,new Uint8Array(wasm.memory.buffer,wasm.report(),saved.weights.length));
 }
 function restoreWorker({config,weights},train){
   let now=0;
