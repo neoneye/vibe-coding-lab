@@ -3,8 +3,30 @@ import assert from 'node:assert/strict';
 
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const code = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
-const {ready, digits, bandTangent, inputMarkerSpan, sliderLayers, setSlider, enter, crank, clearDial, examples, lessonStep} =
-  Function(code + 'return {ready,digits,bandTangent,inputMarkerSpan,sliderLayers,setSlider,enter,crank,clearDial,examples,lessonStep}')();
+const {ready, digits, solidOutline, armOutline, ringOpening, bandTangent, inputMarkerSpan, sliderLayers, setSlider, enter, crank, clearDial, examples, lessonStep} =
+  Function(code + 'return {ready,digits,solidOutline,armOutline,ringOpening,bandTangent,inputMarkerSpan,sliderLayers,setSlider,enter,crank,clearDial,examples,lessonStep}')();
+
+// Edge-on, the clearing lever has a solid rectangular profile. At shallow
+// angles the near wall of the ring still blocks the entire opening.
+const lever=[[93,-25,0,14],[160,-25,0,14],[93,-17,0,14],[160,-17,0,14]];
+assert.deepEqual(solidOutline(lever,1,0),[[79,-25],[174,-25],[174,-17],[79,-17]]);
+for(const degrees of [0,.4,1.5,4,7,18,45,90]){
+  const tilt=degrees*Math.PI/180, c=Math.cos(tilt), s=Math.sin(tilt);
+  const opening=ringOpening(33,8,c,s);
+  if(degrees<7)assert.equal(opening,null);
+  else {
+    assert(opening!==null);
+    assert(Math.abs(2*33*s*Math.sin(opening)-8*c)<1e-10);
+  }
+  // The middle of the crank stays inside the silhouette at every height.
+  const arm=armOutline(Math.PI/2,0,c,s);
+  for(const [i,[x,y]] of arm.entries()){
+    const [u,v]=arm[(i+1)%arm.length];
+    for(const h of [-77,-64,-57]){
+      assert((u-x)*(h*c-y)-(v-y)*(60-x)>=-1e-10);
+    }
+  }
+}
 
 // The underside of each grip must stay below its knurling, even at the
 // two ends of the visible arc. Steeper tilts hide the entire underside.

@@ -179,6 +179,50 @@ const widths = {result:15, counter:8, input:11};
 const pitch = Math.PI/12;
 const inputRim=161, inputTrack=163, socketRadius=7;
 
+// The silhouette of a solid with round ends is the convex hull of its
+// projected cross sections, including when a section is seen edge-on.
+const circle=Array.from({length:64},(_,i)=>{
+  const t=i*Math.PI/32;
+  return [Math.cos(t),Math.sin(t)];
+});
+function solidOutline(sections,cosTilt,sinTilt){
+  const points=[];
+  for(const [x,y,z,r] of sections){
+    for(const [u,v] of circle)points.push([x+r*u,y*cosTilt+(z+r*v)*sinTilt]);
+  }
+  points.sort(([x,y],[u,v])=>x-u||y-v);
+  function chain(list){
+    const edge=[];
+    for(const p of list){
+      while(edge.length>1){
+        const a=edge[edge.length-2], b=edge[edge.length-1];
+        if((b[0]-a[0])*(p[1]-a[1])>(b[1]-a[1])*(p[0]-a[0]))break;
+        edge.pop();
+      }
+      edge.push(p);
+    }
+    edge.pop();
+    return edge;
+  }
+  return chain(points).concat(chain(points.reverse()));
+}
+
+function armOutline(a,y,cosTilt,sinTilt){
+  // Straight lower edge followed by a bevel up to the inset top.
+  const sections=[];
+  for(const [h,k] of [[-56,1],[-63,1],[-78,.94]]){
+    sections.push([0,y+h,0,36*k],[113*k*Math.sin(a),y+h,113*k*Math.cos(a),25*k]);
+  }
+  return solidOutline(sections,cosTilt,sinTilt);
+}
+
+// Only the intersection of the two openings is visible through a thick ring.
+function ringOpening(radius,height,cosTilt,sinTilt){
+  const gap=height*cosTilt, half=radius*sinTilt;
+  if(gap>=2*half)return null;
+  return Math.asin(gap/(2*half));
+}
+
 // The visible arcs end where the line joining the two rims is tangent
 // to both projected ellipses. A cylinder uses a half turn.
 function bandTangent(r,b,h,cosTilt,sinTilt) {
@@ -345,8 +389,17 @@ function band(r,y,b,h,paint,x=0,z=0){
   c.ellipse(x,bottom,b,max(.01,b*S),0,a,PI-a);
   c.closePath();c.fillStyle=paint;c.fill();
 }
+// Fill the whole silhouette before adding the top face, so antialiasing
+// at the join cannot show anything behind the cylinder.
+function cylinderPath(x,top,bottom,r){
+  c.beginPath();
+  c.ellipse(x,top,r,r*S,0,PI,tau);
+  c.ellipse(x,bottom,r,r*S,0,0,PI);
+  c.closePath();
+}
 function tube(r,y,h,colors,x=0,z=0,top='#292b2d'){
-  band(r,y,r,h,metal(r,colors,x),x,z);
+  cylinderPath(x,y*C+z*S,(y+h)*C+z*S,r);
+  c.fillStyle=metal(r,colors,x);c.fill();
   oval(x,y*C+z*S,r,r*S,top);
 }
 // Local tangent plane at a point on the circumference.
@@ -481,7 +534,7 @@ function lever(a,value,isRed,reverse=false){
 }
 function body(){
   bezel(372,yaw,true);
-  tube(inputRim,350,21,black,0,0,'#1d1e20');
+  tube(inputRim,350,23,black,0,0,'#1d1e20');
   band(160,364,164,5,metal(164,grip));
   band(164,369,164,2,metal(164,steel));
   for(const i of [m.marks.input||3,6,9]){
@@ -541,7 +594,7 @@ function body(){
     poly([[-4,12],[0,2],[4,12]],'#fff');box(-1,11,2,25,'#fff');
   });
 }
-function carriage(rot){
+function carriage(rot,arm){
   const y=-travel;
   tube(152,74-travel,24,black);
   band(175,77+y,164,18,metal(175,black));
@@ -570,82 +623,85 @@ function carriage(rot){
       }
     }
   });
-  tube(128,y-13,11,black);
-  tube(125,y-17,5,grip,0,0,metal(125,black));
-  plane(y-17,()=>{
-    oval(0,0,123,123,gradient(-108,-92,103,87,['#141616','#383a3c','#19191a','#272929','#0b0c0d']));
-    for(let i=45;i<123;i+=1.3){c.beginPath();c.arc(0,0,i,0,tau);c.strokeStyle='#b9bdbe0e';c.lineWidth=.5;c.stroke()}
-    spot(5,6,76,76,.84);
-  });
+  const angles=[];
   for(const key of ['result','counter']){
     const marks=new Set(key==='result'?[3,6,9,12]:[3,6]);
     if(m.marks[key]){marks.delete(3);marks.add(m.marks[key])}
-    for(const n of marks)marker(rot+(5.5-n)*pitch-(key==='counter'?232.5*rad:0),126,y-12);
+    for(const n of marks)angles.push(rot+(5.5-n)*pitch-(key==='counter'?232.5*rad:0));
   }
+  angles.sort((a,b)=>cos(a)-cos(b));
+  const track=126, plate=track-socketRadius;
+  tube(128,y-13,11,black);
+  // The socket just touches the raised plate at the silhouette, so
+  // changing layers here doesn't make a partly visible ball disappear.
+  for(const a of angles)if(cos(a)<0)marker(a,track,y-12);
+  tube(plate,y-17,15,black,0,0,metal(plate,black));
+  plane(y-17,()=>{
+    oval(0,0,plate,plate,gradient(-108,-92,103,87,['#141616','#383a3c','#19191a','#272929','#0b0c0d']));
+    for(let i=45;i<plate;i+=1.3){c.beginPath();c.arc(0,0,i,0,tau);c.strokeStyle='#b9bdbe0e';c.lineWidth=.5;c.stroke()}
+    spot(5,6,76,76,.84);
+    // Keep the crank shadow on the plate even when seen nearly edge-on.
+    c.beginPath();c.arc(0,0,plate,0,tau);c.clip();
+    c.rotate(-arm);spot(9,65,56,94,.85);
+  });
+  for(const a of angles)if(cos(a)>=0)marker(a,track,y-12);
 }
 function clearing(a){
-  const y=-25-travel;
-  if(S<.016){
-    const x=207*sin(a),base=92*sin(a);
-    box(min(base,x)-12,y,abs(x-base)+24,8,'#242527',3);
-    box(x-41,y,82,8,metal(41,grip,x),4);
+  const y=-25-travel, thickness=8, x=207*sin(a), v=y*C+207*S*cos(a);
+  const stem=[];
+  for(const h of [y,y+thickness]){
+    for(const d of [93,160])stem.push([d*sin(a),h,d*cos(a),14]);
   }
-  function shape(h,paint){
-    plane(h,()=>{
-      c.rotate(-a);
-      box(-14,79,28,96,paint,12);
-      c.beginPath();c.arc(0,207,41,0,tau);c.arc(0,207,33,0,tau,true);c.fillStyle=paint;c.fill();
-    });
+  poly(solidOutline(stem,C,S),'#171819');
+
+  // Trace the outer wall and cut out the lens between its two inner rims.
+  const bottom=v+thickness*C, opening=ringOpening(33,thickness,C,S);
+  cylinderPath(x,v,bottom,41);
+  if(opening!==null){
+    c.moveTo(x+33*cos(opening),(v+bottom)/2);
+    c.ellipse(x,v,33,33*S,0,opening,PI-opening);
+    c.ellipse(x,bottom,33,33*S,0,PI+opening,tau-opening);
+    c.closePath();
   }
-  for(let i=8;i>0;i-=1)shape(y+i,'#121315');
-  shape(y,metal(240,grip));
+  c.fillStyle=metal(41,black,x);c.fill('evenodd');
   plane(y,()=>{
-    c.rotate(-a);c.strokeStyle='#979791';c.lineWidth=1.6;
+    const paint=metal(240,grip);
+    c.rotate(-a);
+    box(-14,79,28,95,paint,14);
+    c.beginPath();c.arc(0,207,41,0,tau);c.arc(0,207,33,0,tau,true);c.fillStyle=paint;c.fill();
+    c.strokeStyle='#979791';c.lineWidth=1.6;
     c.beginPath();c.arc(0,207,39,0,tau);c.stroke();
     c.beginPath();c.arc(0,207,34,.5,2.7);c.stroke();
     oval(0,99,10,10,'#0c0e0e');pin(0,99,7);
   });
-  hit('ring',207*sin(a),y*C+207*S*cos(a),46,13+35*S);
+  hit('ring',x,v,46,13+35*S);
 }
 function handle(a){
   const y=-lift,x=110*sin(a),z=110*cos(a);
-  plane(-18,()=>{
-    c.rotate(-a);spot(9,65,56,94,.85);
-  });
   tube(53,-26,10,black);
   tube(50,-32,7,grip);
   tube(36,-44+y,15+lift,steel);
   if(lift)tube(37,-34+y,2+lift,red);
   tube(36,-61+y,29,black);
   side(yaw+.05,36,-46+y,()=>pin(0,0,5));
-  // Rounded crank arm, with a bevel on its upper face.
-  const path=new Path2D('M-36 0 A36 36 0 0 1 36 0 L25 113 A25 25 0 0 1 -25 113 Z');
-  function arm(h,k,paint,stroke){
-    plane(h,()=>{
-      c.rotate(-a);c.scale(k,k);c.fillStyle=paint;c.fill(path);
-      if(stroke){c.lineWidth=1.6;c.strokeStyle=stroke;c.stroke(path)}
-    });
-  }
-  if(S>.005){
-    const g=gradient(min(0,x)-36,0,max(x,0)+35,0,['#131414','#505256','#232527','#101113','#242628','#161619','#444649','#141414']);
-    for(let j=0;j<=22;j++){
-      const k=1-max(0,j-7)*.004;
-      arm(-56-j+y,k,j===0?'#070808':g);
-    }
-    arm(-78+y,.94,gradient(-25,-14,24,135,['#484a4b','#202224','#141516','#343638']),'#858783');
-    plane(-78+y,()=>{
-      c.rotate(-a);poly([[0,-16],[7,4],[-7,4]],'#efe5c9');
-    });
-  }else{
-    box(min(x,0)-33,-78+y,abs(x)+62,22,metal(abs(x)/2+33,grip,x/2),7);
-  }
-  tube(15,-86+y,12,steel,x,z);
+  const g=gradient(min(0,x)-36,0,max(x,0)+35,0,['#131414','#505256','#232527','#101113','#242628','#161619','#444649','#141414']);
+  poly(armOutline(a,y,C,S),g);
+  plane(-78+y,()=>{
+    c.rotate(-a);c.scale(.94,.94);
+    const path=new Path2D('M-36 0 A36 36 0 0 1 36 0 L25 113 A25 25 0 0 1 -25 113 Z');
+    c.fillStyle=gradient(-25,-14,24,135,['#484a4b','#202224','#141516','#343638']);
+    c.fill(path);c.lineWidth=1.6;c.strokeStyle='#858783';c.stroke(path);
+    poly([[0,-16],[7,4],[-7,4]],'#efe5c9');
+  });
+  tube(15,-86+y,8,steel,x,z);
   tube(20,-91+y,10,black,x,z);
   band(23,-98+y,19,10,metal(23,grip,x),x,z);
   tube(23,-151+y,55,black,x,z);
   knurl(23,-150+y,54,0,x,z,24,8);
   tube(23,-153+y,3,grip,x,z);
-  for(let i=0;i<6;i++)tube(23-i*i*.5,-153+y-i,1.3,grip,x,z,metal(23,grip,x));
+  const dome=[[x,-152+y,z,23]];
+  for(let i=0;i<=5;i+=.5)dome.push([x,-153+y-i,z,23-i*i*.5]);
+  poly(solidOutline(dome,C,S),metal(23,grip,x));
   plane(-158+y,()=>{oval(x,z,11,11,'#1d1e20');pin(x,z,6);box(x-5,z-.8,10,1.6,'#161717')});
   hit('hub',0,(-57+y)*C,41,35);
   for(let t=.38;t<1;t+=.1)hit('handle',t*x,(-67+y)*C+t*z*S,25,15+14*S);
@@ -677,7 +733,7 @@ function draw(){
   spot(30,457*C,263,34+S*168,.24);spot(0,456*C,195,14+S*177,.57);
   const rot=yaw+shift*pitch, arm=yaw+56*rad-angle, ringAngle=rot+86.25*rad-ring;
   if(C>.005)body();
-  carriage(rot);
+  carriage(rot,arm);
   clearing(ringAngle);
   handle(arm);
   if(showLabels&&zoom<=1&&!angle&&!travel){
