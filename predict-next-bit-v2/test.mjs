@@ -631,52 +631,6 @@ for(const precision of [32,64]){
     }
   }
 }
-// A storage permutation changes the physical bytes but preserves every
-// parameter identity, even after a second reorder or a precision switch.
-{
-  const {reorganizeWeights,weightChecksum}=runInNewContext(codec+";({reorganizeWeights,weightChecksum})");
-  const random=()=>0.25;
-  const to=Float64Array.of(9,8,7,6,5,4,3);
-  const from=Float64Array.of(0,10,2,6,1,7,2);
-  const prior=Uint32Array.of(2,0,3,6,5,4,1);
-  const group=reorganizeWeights(to,from,1,6,prior,"0");
-  assert.deepEqual([...group],[5,0,1,6,3,4,2]);
-  assert.deepEqual([...weightRange(to,from,1,6,false,group).values],[-3,-2,0,4,5]);
-  assert.equal(reorganizeWeights(to,from,1,6,group,"reset"),undefined);
-  const original=decodeWeights(Uint8Array.from(binary("startupWeights")).buffer);
-  for(const precision of [32,64]){
-    const record=convertWeights(original,precision).find(r=>r.config.id===2);
-    const Float=precision===32?Float32Array:Float64Array;
-    const values=new Float(record.weights.buffer), n=values.length;
-    const sorted=reorganizeWeights(values,null,0,n,null,"0");
-    const rank=new Uint32Array(n);
-    sorted.forEach((v,i)=>rank[v]=i);
-    for(const method of ["0","4","8","shuffle"]){
-      const storageOrder=reorganizeWeights(values,null,0,n,null,method,random);
-      const file=encodeWeights([{...record,storageOrder}]);
-      const view=new DataView(file.buffer),start=12+view.getUint32(4,true);
-      const packed=new Float(file.slice(start,start+record.weights.length).buffer);
-      assert.ok(packed.every((v,i)=>Object.is(v,values[storageOrder[i]])));
-      if(method==="0")assert.ok(packed.every((v,i)=>!i || v>=packed[i-1]));
-      const shift=storageOrder.reduce((d,v,i)=>Math.max(d,Math.abs(i-rank[v])),0);
-      if(method==="shuffle")assert.ok(shift>8);
-      else assert.ok(shift<=Number(method) && (method==="0" || shift>0));
-      const [restored]=decodeWeights(file.buffer);
-      assert.deepEqual([...restored.storageOrder],[...storageOrder]);
-      assert.deepEqual(restored.weights,record.weights);
-      assert.deepEqual(encodeWeights([restored]),file);
-      assert.deepEqual(Buffer.from(reloadInWorker(restored).weights),Buffer.from(record.weights));
-      assert.equal(convertWeights([restored],precision===32?64:32)[0].storageOrder,restored.storageOrder);
-      // A valid checksum cannot make duplicate or out-of-range indices safe.
-      for(const index of [storageOrder[1],n]){
-        view.setUint32(start+record.weights.length,index,true);
-        view.setUint32(8,weightChecksum(file.subarray(12)),true);
-        assert.throws(()=>decodeWeights(file.buffer),/Invalid or damaged/);
-      }
-    }
-  }
-  console.log("Passed persistent weight order, displacement limits and exact parameter recovery.");
-}
 // Learn a byte cycle with shuffled slots and partial first bytes. Generate
 // past the eight-byte attention window to exercise sliding 2D coordinates.
 for(const engine of [module,module64]){

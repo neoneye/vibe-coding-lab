@@ -364,14 +364,7 @@ a{color:var(--accent)}
 .mapFilters.compare{grid-template-columns:repeat(2,minmax(0,1fr))}
 .mapFilters select{font-size:13px;height:34px;padding:5px 8px}
 #mapLegend{padding:14px 0;border-top:1px solid var(--line)}
-#sortWeights,#storageControls button{height:34px}
-#storagePanel{padding:12px 0;border-top:1px solid var(--line)}
-#storageControls{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0;padding:0;border:0}
-#storageControls button{padding-inline:9px}
-#storageControls strong{margin-right:6px}
-#storageHelp{margin-top:7px}
-#storageStatus{color:#106953;font-weight:600}
-@media(max-width:590px){#storageControls strong{width:100%}#storageControls button{font-size:12px;padding-inline:6px}}
+#sortWeights{height:34px}
 #mapDirections{font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums}
 #mapNegative{color:#175b9d}
 #mapPositive{color:#af3e0c}
@@ -639,21 +632,10 @@ a{color:var(--accent)}
 </div>
 <p class="help" id="mapEmpty"></p>
 <div id="mapDisplay" hidden>
-<div id="storagePanel">
-<fieldset id="storageControls" aria-labelledby="storageTitle" aria-describedby="storageHelp">
-<strong id="storageTitle">Model weight order</strong>
-<button data-order="0">Sort</button>
-<button data-order="4">Sort ±4</button>
-<button data-order="8">Sort ±8</button>
-<button data-order="shuffle">Shuffle</button>
-<button data-order="reset" id="resetOrder">Restore model order</button>
-</fieldset>
-<p class="help" id="storageHelp"><span id="storageStatus" role="status"></span> <span id="storageKey"></span> ±4 and ±8 limit movement from sorted positions. Use <b>Save weights</b> to keep the order.</p>
-</div>
 <div class="row" id="mapLegend">
 <div><strong id="mapTitle"></strong><p id="mapSummary" class="help"></p>
 <p id="mapDirections" hidden><span id="mapNegative"></span> · <span id="mapZero"></span> · <span id="mapPositive"></span></p></div>
-<button id="sortWeights" aria-controls="mapScroll">Sort view</button>
+<button id="sortWeights" aria-controls="mapScroll">Sort weights</button>
 <div id="mapScale"><div></div><div class="row"><span id="mapLow"></span><span>0</span><span id="mapHigh"></span></div></div>
 </div>
 <div id="mapScroll" tabindex="0" role="slider" aria-label="Inspect heatmap cells" aria-describedby="mapHelp">
@@ -795,7 +777,7 @@ function weightGroups({id,depth},sizes){
   }).filter(g=>g.end>g.start);
 }
 // Always subtract at JS number precision. Never modify a frozen snapshot.
-function weightRange(to,from,start,end,sorted=false,storageOrder){
+function weightRange(to,from,start,end,sorted=false){
   const values=from?new Float64Array(end-start):to.subarray(start,end);
   let peak=0,changed=0,negative=0;
   for(let i=start;i<end;i++){
@@ -805,45 +787,12 @@ function weightRange(to,from,start,end,sorted=false,storageOrder){
     if(v<0)negative++;
     peak=Math.max(peak,Math.abs(v));
   }
-  if(!sorted && !storageOrder)return {values,peak,changed};
-  const order=groupOrder(storageOrder,start,end);
-  if(sorted)order.sort((a,b)=>values[a]-values[b]);
+  if(!sorted)return {values,peak,changed};
+  // Sort a permutation, never the parameter buffer. Equal values retain file order.
+  const order=new Uint32Array(values.length);
+  for(let i=0;i<order.length;i++)order[i]=i;
+  order.sort((a,b)=>values[a]-values[b]);
   return {values:values.map((_,i)=>values[order[i]]),order,peak,changed,negative};
-}
-// A storage slot points to the original parameter index. Restricting the
-// view to a tensor keeps its relative file order and gives local offsets.
-function groupOrder(storageOrder,start,end){
-  const order=new Uint32Array(end-start);
-  if(storageOrder){
-    let i=0;
-    for(const index of storageOrder)if(index>=start && index<end)order[i++]=index-start;
-  }else{
-    for(let i=0;i<order.length;i++)order[i]=i;
-  }
-  return order;
-}
-function reorganizeWeights(to,from,start,end,storageOrder,method,random=Math.random){
-  if(method==="reset")return undefined;
-  const order=method==="shuffle"?groupOrder(storageOrder,start,end):
-    weightRange(to,from,start,end,true,storageOrder).order;
-  if(method!=="0"){
-    // Fisher–Yates within blocks of d+1 bounds every displacement by d.
-    const block=method==="shuffle"?Math.max(1,order.length):Number(method)+1;
-    for(let base=0;base<order.length;base+=block){
-      for(let i=Math.min(base+block,order.length)-1;i>base;i--){
-        const j=base+Math.floor(random()*(i-base+1));
-        [order[i],order[j]]=[order[j],order[i]];
-      }
-    }
-  }
-  if(start===0 && end===to.length)return order;
-  // Only replace the slots occupied by this group, even after a global shuffle.
-  const result=groupOrder(storageOrder,0,to.length);
-  let next=0;
-  for(let i=0;i<result.length;i++){
-    if(result[i]>=start && result[i]<end)result[i]=start+order[next++];
-  }
-  return result;
 }
 function heatPixels(values,peak,pixels){
   for(let i=0;i<values.length;i++){
@@ -861,8 +810,7 @@ function weightAt(x,y,cellWidth,cellHeight,cols,length){
 }
 // PNB2, header length and checksum, UTF-8 JSON, then little-endian weights.
 // Keep the original v1 header byte-for-byte for FP32. v2 identifies FP64.
-// v3 stores a uint32 parameter index per reordered weight after its model.
-const maxWeightsFile=16*1024*1024;
+const maxWeightsFile=8*1024*1024;
 function floatType(precision){
   if(precision===32)return Float32Array;
   if(precision===64)return Float64Array;
@@ -877,12 +825,12 @@ function weightValues(weights,precision){
 }
 function convertWeights(records,precision){
   const Float=floatType(precision);
-  return records.map(({config,weights,storageOrder})=>{
+  return records.map(({config,weights})=>{
     const values=weightValues(weights,config.precision);
-    if(config.precision===precision)return {config,weights,storageOrder};
+    if(config.precision===precision)return {config,weights};
     const converted=new Float(values);
     if(!converted.every(Number.isFinite))throw Error("Some weights exceed the 32-bit range. Keep 64-bit precision.");
-    return {config:{...config,precision,size:converted.byteLength},weights:new Uint8Array(converted.buffer),storageOrder};
+    return {config:{...config,precision,size:converted.byteLength},weights:new Uint8Array(converted.buffer)};
   });
 }
 function weightChecksum(bytes){
@@ -892,35 +840,22 @@ function weightChecksum(bytes){
 }
 function encodeWeights(records){
   const precision=records[0].config.precision??32;
-  const models=records.map(({config,weights,storageOrder})=>{
+  const models=records.map(({config,weights})=>{
     if((config.precision??32)!==precision)throw Error("All models must use the same precision.");
-    const values=weightValues(weights,precision);
-    if(storageOrder && storageOrder.length!==values.length)throw Error("Wrong weight order length.");
+    weightValues(weights,precision);
     const {id,width,depth,bytes,seed,rate,flags,shuffle,randomPadding,random,threshold,memory,heads,decay}=config;
-    return {id,width,depth,bytes,seed,rate,flags,shuffle,randomPadding,random,threshold,memory,heads,decay,rope2d:config.rope2d||undefined,size:weights.length,reordered:storageOrder?true:undefined};
+    return {id,width,depth,bytes,seed,rate,flags,shuffle,randomPadding,random,threshold,memory,heads,decay,rope2d:config.rope2d||undefined,size:weights.length};
   });
-  const version=models.some(m=>m.reordered)?3:precision===32?1:2;
-  const header=new TextEncoder().encode(JSON.stringify(version===1?{version,models}:{version,precision,models}));
-  const bytes=new Uint8Array(12+header.length+records.reduce((s,r)=>s+r.weights.length+4*(r.storageOrder?.length??0),0));
+  const header=new TextEncoder().encode(JSON.stringify(precision===32?{version:1,models}:{version:2,precision,models}));
+  const bytes=new Uint8Array(12+header.length+models.reduce((s,m)=>s+m.size,0));
   const view=new DataView(bytes.buffer);
   bytes.set([80,78,66,50]);
   view.setUint32(4,header.length,true);
   bytes.set(header,12);
   let offset=12+header.length;
-  for(const {weights,storageOrder} of records){
-    if(storageOrder){
-      const values=weightValues(weights,precision);
-      const packed=values.map((_,slot)=>values[storageOrder[slot]]);
-      bytes.set(new Uint8Array(packed.buffer),offset);
-      offset+=weights.length;
-      for(const index of storageOrder){
-        view.setUint32(offset,index,true);
-        offset+=4;
-      }
-    }else{
-      bytes.set(weights,offset);
-      offset+=weights.length;
-    }
+  for(const {weights} of records){
+    bytes.set(weights,offset);
+    offset+=weights.length;
   }
   view.setUint32(8,weightChecksum(bytes.subarray(12)),true);
   return bytes;
@@ -935,7 +870,7 @@ function decodeWeights(buffer){
   let header;
   try{header=JSON.parse(new TextDecoder().decode(bytes.subarray(12,12+length)));}
   catch{invalid();}
-  if(![1,2,3].includes(header?.version))throw Error("Unsupported weights file version.");
+  if(header?.version!==1 && header?.version!==2)throw Error("Unsupported weights file version.");
   const precision=header.version===1?32:header.precision;
   const stride=floatType(precision).BYTES_PER_ELEMENT;
   const list=header.models;
@@ -957,28 +892,9 @@ function decodeWeights(buffer){
                  : ![1,2,4,8].includes(c.heads) || !between(c.decay,0,1)) ||
        (c.rope2d!==undefined && (c.id!==2 || typeof c.rope2d!=="boolean" || (c.rope2d && c.width<4*c.heads))) ||
        !Number.isInteger(c.size) || c.size<=0 || c.size%stride || offset+c.size>bytes.length)invalid();
-    const {reordered,...config}=c;
-    if(reordered!==undefined && (header.version!==3 || reordered!==true))invalid();
     const weights=bytes.slice(offset,offset+c.size);
     offset+=c.size;
-    let storageOrder;
-    if(reordered){
-      const count=c.size/stride;
-      if(offset+count*4>bytes.length)invalid();
-      // Keep computation and optimizer slots in the exact original order.
-      const native=weightValues(weights,precision),packed=native.slice();
-      const seen=new Uint8Array(count);
-      storageOrder=new Uint32Array(count);
-      for(let slot=0;slot<count;slot++){
-        const index=view.getUint32(offset,true);
-        offset+=4;
-        if(index>=count || seen[index])invalid();
-        seen[index]=1;
-        storageOrder[slot]=index;
-        native[index]=packed[slot];
-      }
-    }
-    return {config:{...config,precision},weights,storageOrder};
+    return {config:{...c,precision},weights};
   });
   if(offset!==bytes.length)invalid();
   return records;
@@ -1502,7 +1418,7 @@ function setMode(m){
   $("loadWeights").disabled=!["ready","paused"].includes(m) || !!pendingText || !!saving;
   $("precision").disabled=$("loadWeights").disabled;
   $("precision").value=precision;
-  $("storageControls").disabled=$("snapshot").disabled=$("saveWeights").disabled=!["running","paused"].includes(m) || !!saving;
+  $("snapshot").disabled=$("saveWeights").disabled=!["running","paused"].includes(m) || !!saving;
   $("sample").disabled=!jobs.length||!["running","paused"].includes(m);
   $("lock").textContent=jobs.length?"Choose Start from scratch to unlock all settings.":"Each model starts from fresh weights.";
 }
@@ -1790,7 +1706,6 @@ function receive(job,data){
   if(data.type==="weights" && saving){
     // Retry chance is shared in the file even when a worker sat out the last run.
     data.config.random=saving.random;
-    data.storageOrder=job.storageOrder;
     saving.records.set(i,saving.snapshot?weightRecord(job,data):data);
     if(saving.records.size===jobs.length){
       saving.resolve(jobs.map(j=>saving.records.get(j.id)));
@@ -1887,10 +1802,10 @@ function valid(sel){
   }
   return true;
 }
-function makeJob(settings,plan,weights,storageOrder){
+function makeJob(settings,plan,weights){
   const {id,seed}=settings;
   const worker=new Worker(url);
-  const job={id,worker,storageOrder,key:Symbol(),joined:0,offset:0,segment:0,fresh:false,random:settings.random,history:[],timeline:[],texts:[corpusName],seed,plan,reports:[],sum:[],version:0};
+  const job={id,worker,key:Symbol(),joined:0,offset:0,segment:0,fresh:false,random:settings.random,history:[],timeline:[],texts:[corpusName],seed,plan,reports:[],sum:[],version:0};
   const config=workerConfig(settings,plan);
   worker.onmessage=e=>{if(jobs.includes(job))receive(job,e.data);};
   worker.onerror=e=>{if(jobs.includes(job))fail(models[id].name+" stopped. "+e.message);};
@@ -2013,7 +1928,7 @@ async function installWeights(read,source){
     if(!records){weightNote("");return;}
     const {flags,randomPadding}=records[0].config;
     const plan=planFromFlags(flags,randomPadding);
-    for(const {config,weights,storageOrder} of records)staged.push(makeJob(config,plan,weights,storageOrder));
+    for(const {config,weights} of records)staged.push(makeJob(config,plan,weights));
     // Keep every original worker until all converted models have loaded successfully.
     await Promise.all(staged.map(job=>job.ready));
     if(source==="switch"){
@@ -2691,16 +2606,10 @@ function drawWeights(){
     if(to.groups.some(g=>g.name===previous))mapGroup.value=previous;
   }
   const {start,end}=to.groups.find(g=>g.name===mapGroup.value)??{start:0,end:to.values.length};
-  const job=jobs.find(j=>j.key===to.key);
-  const storageOrder=job?.storageOrder;
-  $("storagePanel").hidden=!job;
-  $("resetOrder").disabled=!storageOrder;
-  $("storageStatus").textContent=job?.orderNote || (storageOrder?"Custom order loaded.":"");
-  $("storageKey").textContent="Sort by "+(compare?"the displayed change":"value")+" in "+(mapGroup.value?"this group.":"this model.");
-  const {values,order,peak,changed,negative}=weightRange(to.values,from?.values,start,end,sortWeights,storageOrder);
-  $("sortWeights").textContent=sortWeights?"Show model order":"Sort view";
-  $("mapDirections").hidden=!order;
-  if(order){
+  const {values,order,peak,changed,negative}=weightRange(to.values,from?.values,start,end,sortWeights);
+  $("sortWeights").textContent=sortWeights?"Original order":"Sort weights";
+  $("mapDirections").hidden=!sortWeights;
+  if(sortWeights){
     $("mapNegative").textContent=fmt(negative)+(compare?" decreased":" negative");
     $("mapZero").textContent=fmt(values.length-changed)+(compare?" unchanged":" zero");
     $("mapPositive").textContent=fmt(changed-negative)+(compare?" increased":" positive");
@@ -2715,14 +2624,14 @@ function drawWeights(){
   const auto=mapGroup.value?to.width:mapScroll.clientWidth>=550?256:128;
   const cols=Math.min(values.length,+$("mapColumns").value || auto);
   const rows=Math.ceil(values.length/cols);
-  const keep=heat?.to.key===to.key && heat.start===start && heat.values.length===values.length && heat.cols===cols && heat.preview===sortWeights && heat.storageOrder===storageOrder;
+  const keep=heat?.to.key===to.key && heat.start===start && heat.values.length===values.length && heat.cols===cols && !!heat.order===sortWeights;
   const raster=document.createElement("canvas");
   raster.width=cols;
   raster.height=rows;
   const ctx=raster.getContext("2d"),image=ctx.createImageData(cols,rows);
   heatPixels(values,peak,image.data);
   ctx.putImageData(image,0,0);
-  heat={from,to,values,order,storageOrder,preview:sortWeights,start,cols,rows,raster,index:keep?heat.index:-1,keyboard:keep && heat.keyboard};
+  heat={from,to,values,order,start,cols,rows,raster,index:keep?heat.index:-1,keyboard:keep && heat.keyboard};
   mapScroll.setAttribute("aria-valuemin",start);
   mapScroll.setAttribute("aria-valuemax",end-1);
   if(!keep){
@@ -2732,18 +2641,6 @@ function drawWeights(){
   resizeHeatmap();
   if(heat.index>=0)inspectWeight(heat.index,heat.keyboard);
   else hideWeight();
-}
-for(const button of $("storageControls").querySelectorAll("[data-order]")){
-  button.onclick=()=>{
-    if(!heat)return;
-    const {to,from,start,values}=heat;
-    const job=jobs.find(j=>j.key===to.key);
-    if(!job)return;
-    job.storageOrder=reorganizeWeights(to.values,from?.values,start,start+values.length,job.storageOrder,button.dataset.order);
-    job.orderNote=job.storageOrder?button.textContent+" applied at step "+fmt(to.steps)+".":"Original model order restored.";
-    sortWeights=false;
-    drawWeights();
-  };
 }
 $("sortWeights").onclick=()=>{
   sortWeights=!sortWeights;
@@ -2797,7 +2694,6 @@ function inspectWeight(i,keyboard=false){
   const rect=cell.getBoundingClientRect();
   if(rect.bottom<0 || rect.top>=innerHeight){mapTip.hidden=true;return;}
   const lines=[group.name+" ["+(index-group.start)+"] · Weight "+fmt(index)];
-  if(heat.storageOrder)lines.push("Model slot "+fmt(heat.storageOrder.indexOf(index)));
   if(from)lines.push("#"+mapFrom.value+"   "+from.values[index]);
   lines.push((mapTo.value==="now"?"Now":"#"+mapTo.value)+"   "+to.values[index]);
   if(from)lines.push("Change   "+(values[i]>0?"+":"")+values[i]);
@@ -3152,10 +3048,9 @@ const descriptions={
   positionSeed:"Choose a training seed to see its order again. This only changes the preview.",
   textTab:"Compare continuations of a shared prompt and inspect the output positions.",
   snapshot:"Capture every loaded model’s weights for this run. Compare snapshots in Weights or find their times in History.",
-  sortWeights:()=>sortWeights?"Show the model’s current storage order.":mapFrom.value?
+  sortWeights:()=>sortWeights?"Restore saved weight order in the heatmap.":mapFrom.value?
     "Group weights from the largest decrease to the largest increase. Now updates the order as training continues.":
     "Sort the heatmap from lowest to highest value. Select a snapshot under Compare from to sort by change.",
-  resetOrder:"Return this entire model to its original parameter order, including all groups.",
   weightsTab:"Inspect individual parameters or compare two sets of weights.",
   historyTab:"Inspect the whole training run, including earlier training texts, until Reset or reload.",
   historyMetric:"Choose a training score for the chart and the comparison below.",

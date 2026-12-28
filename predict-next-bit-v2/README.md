@@ -51,25 +51,14 @@ Switching text leaves earlier lines in History and starts a fresh comparison. Th
 
 Click **Snapshot** while training or paused to capture every loaded model, including models with training turned off. Each worker finishes its current batch. A green vertical line in **History** marks the latest active training time among those captures. Snapshots taken during the same pause share a line. Click a numbered time above the chart to compare that snapshot with **Now**.
 
-On **Weights**, select a model and optionally a parameter group. By default, the grid follows the saved weight order from left to right, then top to bottom. Hover, tap or use the arrow keys to see the zero-based parameter and group indices and the full weight values. **Columns** changes how the grid wraps. Choose fewer columns to enlarge the cells.
+On **Weights**, select a model and optionally a parameter group. By default, the grid follows the saved weight order from left to right, then top to bottom. Hover, tap or use the arrow keys to see the zero-based file and group indices and the full weight values. **Columns** changes how the grid wraps. Choose fewer columns to enlarge the cells.
 
 * Leave **Compare from** at **No comparison** to inspect the values in **Show**. **Now** refreshes with training reports.
 * Choose a snapshot in **Compare from** to subtract it from **Show**. Choose a second snapshot in **Show** to freeze both sides. The tooltip shows both values and their signed difference. Comparisons require the same model in both states. A newly added model has no earlier weights.
-* **Sort view** orders the displayed cells from the largest decrease through unchanged weights to the largest increase. With **No comparison**, it sorts by raw value. **Now** re-sorts on each update, so the weight under the pointer can change. Tooltips keep the original parameter indices. Click **Show model order** to leave this temporary view.
+* **Sort weights** orders the displayed cells from the largest decrease through unchanged weights to the largest increase. With **No comparison**, it sorts by raw value. **Now** re-sorts on each update, so the weight under the pointer can change. Tooltips keep the original parameter indices. Click **Original order** to restore the layout. Sorting only affects the display.
 * Blue cells are negative, orange cells positive and neutral cells zero. Color intensity follows the square root of the magnitude relative to the largest absolute value in the displayed group. The scale updates with the selection.
 
 Snapshots are in-memory copies of the weights for inspection. Use the × beside a snapshot to free it or **Save weights** to download the current models. Snapshots survive training text changes and pauses. Reset, Start from scratch, loading weights, switching precision and reloading the page clear them along with training history.
-
-### Model weight order
-
-Under **Weights**, choose a model and optionally a parameter group. The buttons under **Model weight order** set a fixed order that stays in place as training continues. **Save weights** writes the current model in that order. Loading the file restores it, even when switching precision. A tooltip shows the storage slot alongside the original parameter index.
-
-* **Sort** orders weights by the displayed values, or by signed change when comparing snapshots. The selected snapshots decide the order. The model keeps its current values.
-* **Sort ±4** and **Sort ±8** sort first, then randomly permute consecutive blocks of five or nine entries. Each weight moves at most four or eight places from its sorted position.
-* **Shuffle** randomly permutes the selection with no distance limit.
-* **Restore model order** resets the entire selected model to the original parameter order.
-
-With a group selected, only that group’s slots change. Distances count positions within the group. The calculation still uses the original parameter indices, so predictions, optimizer state and training are unchanged. Snapshot comparisons always match the same parameters.
 
 ## Exact next-byte accuracy
 
@@ -225,7 +214,7 @@ While paused, check any missing architecture to add it with fresh weights. It sh
 
 The page keeps your current training text, prompt, feedback, noise and sampling controls. To reproduce a sample, use the same text, prompt and generation settings. **Live samples** uses the model seed. The file contains no training text or prompt.
 
-The binary format starts with `PNB2`, a little-endian 32-bit header length and a 32-bit FNV-1a checksum of the remaining bytes. A UTF-8 JSON header contains the format version and each model's settings and byte count. Weights are little-endian floats. With the original parameter order, FP32 uses version 1 and FP64 uses version 2. A custom order uses version 3 with explicit precision. For each model marked `reordered`, its weight block contains the actual values in storage order, followed by one little-endian 32-bit unsigned parameter index per weight. The loader checks that each index occurs exactly once and restores the computation order. Older app versions cannot read version 3. Restore the original order for every model before saving to use the earlier file formats.
+The binary format starts with `PNB2`, a little-endian 32-bit header length and a 32-bit FNV-1a checksum of the remaining bytes. A UTF-8 JSON header contains the format version and each model's settings and byte count. The weights follow in parameter visit order as little-endian floats. FP32 files retain the original version 1 format. FP64 files use version 2 with a header field of `"precision":64` and store all 64 bits of every weight.
 
 ## Saved settings
 
