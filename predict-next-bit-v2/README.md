@@ -75,9 +75,21 @@ By default the heatmap covers the run so far. Use **Compare from** and **Show** 
 
 In either single view, dark blue means the weight reached the corresponding band in at least 50% of intervals, medium blue from 10% up to 50% and light blue below 10%. Weights outside the selected group stay white. Hover for exact counts or use **Sort weights** to see the most frequent first.
 
-To try restricted training, pause, choose **Primary only** and **All weights**, and check **Train only the most active 1%**. The selected range needs enough distinct primary weights to fill 1% of the model, rounded to the nearest weight. Ties use file order, so longer observations help distinguish weights. The selection stays fixed across views until you uncheck it while paused. Other models keep their own training settings. A snapshot before resuming lets you verify the changes with **Absolute difference**.
+### Alternate primary and secondary training
 
-Only selected weights participate in gradient clipping, Adam updates and decay. The other weights and their optimizer moments stay fixed while the shared step counter advances. Frequency tracking continues, so subsequent intervals reflect the restriction. Activity counts and selections last for the current run and are omitted from saved weight files.
+Train with **All weights** to collect several 100-step intervals, then pause. Under **Weights → Update frequency**, choose the model, set **Parameter group** to **All weights** and choose the snapshot range that should define the groups. **Training mode** applies to this model in all three views.
+
+* **All weights** allows normal training.
+* **Primary only · top 1%** updates the weights that appeared most often in the top 100.
+* **Alternate A / B · 1% each** starts with the same primary group A. B contains the most frequent secondary weights, excluding every weight that reached the top 100 in the chosen range. The default cycle is one optimizer step on A, one on B, then back to A. Each step samples a fresh training chunk with the current weights. Choose 10 or 100 **Steps per phase** to alternate in longer blocks.
+
+Each group must fill 1% of the model, rounded to the nearest weight. The built-in Looped Transformer needs 293 distinct weights in each group. Ties use file order. If a group is too small, try a different snapshot range or collect more intervals. Check the model under **Learning rates** and click **Resume**.
+
+The groups stay fixed as the heatmap changes. Hover to check a weight’s training assignment. The phase indicator shows the next step after the latest training report. Pause and resume preserve the cycle. Changing the phase length restarts at A with the same groups. To select new groups, switch to **All weights**, then choose the range and training mode again. Other models keep their own settings.
+
+To check the lock, take snapshots within one phase and inspect **Absolute difference**. To test whether alternating helps, compare held-out accuracy against primary-only training from the same starting weights, with the same data, learning rate and total step count.
+
+Only the active group participates in gradient clipping, Adam updates and decay. The other weights and their optimizer moments stay fixed while the shared step counter advances. Frequency tracking continues, so subsequent intervals reflect the restriction. Activity counts, selections and the phase last for the current run and are omitted from saved weight files.
 
 ## Exact next-byte accuracy
 

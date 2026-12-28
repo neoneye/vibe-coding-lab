@@ -247,13 +247,13 @@ struct Selection {
 }
 
 impl Selection {
-    fn new(model: &mut dyn Params, mut mask: &[u8]) -> Self {
+    fn new(model: &mut dyn Params, mut mask: &[u8], group: u8) -> Self {
         let mut indices = Vec::new();
         let mut tensors = Vec::new();
         model.visit(&mut |p| {
             let (flags, rest) = mask.split_at(p.w.len());
             mask = rest;
-            let active: Vec<_> = (0..flags.len()).filter(|&i| flags[i] != 0).collect();
+            let active: Vec<_> = (0..flags.len()).filter(|&i| flags[i] == group).collect();
             tensors.push(Param::from_vec(vec![0.; active.len()], p.decay));
             indices.push(active);
         });
@@ -288,10 +288,28 @@ impl Selection {
     }
 }
 
+struct TrainingMask {
+    primary: Selection,
+    secondary: Option<Selection>,
+    start: u32,
+    phase_steps: u32,
+}
+
+impl TrainingMask {
+    fn active(&mut self, step: u32) -> &mut Selection {
+        if let Some(secondary) = &mut self.secondary {
+            if (step - self.start) / self.phase_steps % 2 == 1 {
+                return secondary;
+            }
+        }
+        &mut self.primary
+    }
+}
+
 pub struct Session {
     model: Model,
     optimizer: AdamW,
-    selection: Option<Selection>,
+    selection: Option<TrainingMask>,
     pub layout: Layout,
     pub params: usize,
     config: Config,
@@ -423,13 +441,30 @@ impl Session {
 
     /// One flag per saved weight. An empty slice restores full training.
     pub fn set_training_mask(&mut self, mask: &[u8]) -> bool {
-        if mask.is_empty() {
+        self.set_training_groups(mask, 0)
+    }
+
+    /// 0 stays frozen, 1 is primary, 2 is secondary. A positive phase length
+    /// requires both groups and starts a new cycle at the next optimizer step.
+    pub fn set_training_groups(&mut self, mask: &[u8], phase_steps: u32) -> bool {
+        if mask.is_empty() && phase_steps == 0 {
             self.selection = None;
-        } else if mask.len() == self.params && mask.contains(&1) && mask.iter().all(|&x| x <= 1) {
-            self.selection = Some(Selection::new(self.model.params(), mask));
-        } else {
+            return true;
+        }
+        if mask.len() != self.params
+            || !mask.contains(&1)
+            || mask.contains(&2) != (phase_steps > 0)
+            || mask.iter().any(|&x| x > 2)
+        {
             return false;
         }
+        let params = self.model.params();
+        self.selection = Some(TrainingMask {
+            primary: Selection::new(params, mask, 1),
+            secondary: (phase_steps > 0).then(|| Selection::new(params, mask, 2)),
+            start: self.optimizer.t,
+            phase_steps,
+        });
         true
     }
 
@@ -498,7 +533,8 @@ impl Session {
             return Err(unstable);
         }
         if let Some(selected) = &mut self.selection {
-            if !selected.step(params, &mut self.optimizer, lr) {
+            let active = selected.active(self.optimizer.t);
+            if !active.step(params, &mut self.optimizer, lr) {
                 return Err(unstable);
             }
         } else {
@@ -688,6 +724,51 @@ impl Session {
 mod tests {
     use super::{Architecture::*, *};
     const ALL: [Architecture; 4] = [Forward, Transformer, Looped, Ncm];
+
+    #[test]
+    fn alternating_groups_freeze_other_weights_and_moments() {
+        fn state(net: &mut Session) -> Vec<(F, F, F)> {
+            let mut values = Vec::new();
+            net.model.params().visit(&mut |p| {
+                for i in 0..p.w.len() {
+                    values.push((p.w[i], p.m[i], p.v[i]));
+                }
+            });
+            values
+        }
+        for arch in ALL {
+            let config = Config {
+                arch,
+                width: 16,
+                depth: 1,
+                bytes: 4,
+                weight_decay: 0.1,
+                ..Config::default()
+            };
+            let mut net = Session::new(config, b"example".to_vec()).unwrap();
+            // Warm up all moments. The first restricted step must still be A.
+            net.train(0.001, &mut Stats::default()).unwrap();
+            let mask: Vec<_> = (0..net.params).map(|i| (i % 3) as u8).collect();
+            assert!(!net.set_training_mask(&mask));
+            assert!(!net.set_training_groups(&vec![1; net.params], 1));
+            assert!(!net.set_training_groups(&vec![2; net.params], 1));
+            for length in [1, 3] {
+                assert!(net.set_training_groups(&mask, length));
+                for step in 0..4 * length {
+                    let active = 1 + (step / length % 2) as u8;
+                    let before = state(&mut net);
+                    net.train(0.001, &mut Stats::default()).unwrap();
+                    let after = state(&mut net);
+                    assert!(before.iter().zip(&after).any(|(x, y)| x.0 != y.0));
+                    for (i, &group) in mask.iter().enumerate() {
+                        if group != active {
+                            assert_eq!(before[i], after[i], "{arch:?} step {step}, weight {i}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn padding_filters_by_bit_number_and_preserves_every_later_byte() {

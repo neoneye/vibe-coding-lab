@@ -200,11 +200,11 @@ pub extern "C" fn secondary_counts() -> *const u32 {
 }
 
 #[no_mangle]
-pub extern "C" fn training_mask() -> bool {
+pub extern "C" fn training_mask(phase_steps: u32) -> bool {
     STATE.with_borrow_mut(|s| {
         s.session
             .as_mut()
-            .is_some_and(|net| net.set_training_mask(&s.input))
+            .is_some_and(|net| net.set_training_groups(&s.input, phase_steps))
     })
 }
 

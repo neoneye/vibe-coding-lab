@@ -366,7 +366,26 @@ assert.equal(+learningRateStep(1.5e-7),1e-8);
 }
 const {weightGroups,weightRange,heatPixels,weightAt}=runInNewContext(codec+
   ";({weightGroups,weightRange,heatPixels,weightAt})");
-const {frequencyRange,activeMask}=runInNewContext(codec+";({frequencyRange,activeMask})");
+const {frequencyRange,activeMask,trainingGroups,nextPhase}=runInNewContext(codec+
+  ";({frequencyRange,activeMask,trainingGroups,nextPhase})");
+{
+  // Two slots per group. Primary appearances exclude a weight from B even
+  // when the weight missed the cutoff for A. Ties follow file order.
+  const to={steps:1200,hits:new Uint32Array(200),secondaryHits:new Uint32Array(200)};
+  to.hits.set([3,5,3]);
+  to.secondaryHits.set([0,0,9,1,3,4,3]);
+  const mask=trainingGroups(to,null,true);
+  assert.deepEqual([...mask.slice(0,7)],[1,1,0,0,2,2,0]);
+  const from={steps:200,hits:new Uint32Array(200),secondaryHits:new Uint32Array(200)};
+  from.secondaryHits.set([2,0,2],4);
+  assert.equal(trainingGroups(to,from,true),null);
+  assert.deepEqual(trainingGroups(to,from,false),activeMask(to.hits));
+  assert.equal(trainingGroups(from,null,true),null);
+  for(const phaseSteps of [1,10,100]){
+    const phase=n=>nextPhase({phaseSteps,phaseStart:427,latestStep:427+n});
+    assert.deepEqual([0,phaseSteps-1,phaseSteps,phaseSteps*2].map(phase),[1,1,2,1]);
+  }
+}
 {
   const from={steps:178,hits:Uint32Array.of(1,1,1,1,0,0)};
   const to={steps:2103,hits:Uint32Array.of(1,2,3,11,9,20)};
@@ -462,9 +481,36 @@ for(const [engine,Float] of [[module,Float32Array],[module64,Float64Array]]){
     assert.ok(w.training_mask());
     train(1);
     assert.ok(weights().some((v,i)=>!mask[i] && v!==limited[i]));
+
+    // Alternate on optimizer steps, even inside a multi-step worker batch.
+    const groups=Uint8Array.from(mask,(v,i)=>v?1:i%10===0?2:0);
+    put(groups);
+    assert.ok(w.training_mask(1));
+    const start=weights();
+    train(1);
+    const a=weights();
+    train(1);
+    const b=weights();
+    assert.ok(a.some((v,i)=>v!==start[i]));
+    assert.ok(b.some((v,i)=>v!==a[i]));
+    for(let i=0;i<n;i++){
+      if(groups[i]!==1)assert.equal(a[i],start[i]);
+      if(groups[i]!==2)assert.equal(b[i],a[i]);
+    }
+    put(groups);
+    assert.ok(w.training_mask(10));
+    train(8);
+    const first=weights();
+    train(8);
+    const crossed=weights();
+    assert.ok(crossed.some((v,i)=>groups[i]===2 && v!==first[i]));
+    for(let i=0;i<n;i++){
+      if(groups[i]!==1)assert.equal(first[i],b[i]);
+      if(!groups[i])assert.equal(crossed[i],b[i]);
+    }
   }
 }
-console.log("Passed update frequency, top 1% training and unfreezing for all models at both precisions.");
+console.log("Passed frequency, primary-only, alternating and unrestricted training for all models at both precisions.");
 {
   const a=Float64Array.of(10,1,1,-1,10),b=Float64Array.of(11,1-Number.EPSILON,1,-1+Number.EPSILON,11);
   const {values,peak,changed}=weightRange(b,a,1,4);
