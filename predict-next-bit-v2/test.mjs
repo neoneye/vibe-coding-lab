@@ -280,6 +280,51 @@ assert.equal(+learningRateStep(1.5e-7),1e-8);
   assert.deepEqual(Buffer.from(await added.read()),Buffer.from(" é\nend "));
   assert.deepEqual(Buffer.from(await trainingBatch([],[third,second]).read()),Buffer.from([101,110,100,32,169,10]));
 }
+// A paused run can gain new models before Resume. Existing workers must
+// stay intact, even when the new model is reconfigured or unchecked.
+{
+  const {canChooseModel}=runInNewContext(codec+";({canChooseModel})");
+  const plan=planFromFlags(floats|0x1bf,true);
+  const loaded=[1,2].map(id=>({id,plan,random:0.1,paused:true,timeline:[{time:10+id}],
+    worker:{postMessage(){}}}));
+  const jobs=loaded.slice(),checked=new Set([1,2]),stopped=[],sent=[];
+  const controls={opt7:{checked:true},random:{value:"25"},temp:{validity:{valid:true}}};
+  const context={jobs,canChooseModel,mode:"paused",saving:null,
+    $:key=>controls[key]??{checked:checked.has(+key.slice(5)),remove(){},querySelector(){return {}}},
+    newModel:(id,plan,random)=>({id,plan,random,timeline:[],worker:{postMessage:m=>sent.push([id,m])}}),
+    stopJob:j=>stopped.push(j),refresh:keep=>assert.equal(keep,true),requestValidation(){},
+    sampling:()=>({}),modelConfig:()=>({rate:0.002,bytes:16})};
+  const code=html.slice(html.indexOf("function updateAddition("),html.indexOf('$("settings").onchange='))+
+    html.slice(html.indexOf("function broadcast("),html.indexOf("function valid("));
+  runInNewContext(code,context);
+  for(const id of [3,0]){
+    checked.add(id);
+    context.updateAddition(id);
+    const fresh=jobs.at(-1);
+    assert.equal(fresh.plan,plan);
+    assert.equal(fresh.random,0.1); // Pending retry chance applies only on Resume.
+    assert.equal(fresh.joined,12);
+    assert.ok(canChooseModel("paused",fresh,null));
+    assert.ok(!canChooseModel("paused",fresh,{}));
+    assert.ok(!canChooseModel("running",fresh,null));
+  }
+  const first=jobs[2];
+  context.updateAddition(3);
+  assert.deepEqual(stopped,[first]);
+  checked.delete(0);
+  context.updateAddition(0);
+  assert.deepEqual(jobs.map(j=>j.id),[1,2,3]);
+  assert.equal(jobs[0],loaded[0]);
+  assert.equal(jobs[1],loaded[1]);
+  context.broadcast("train");
+  assert.equal(sent.at(-1)[1].tuning.random,0.25);
+  for(const job of jobs){
+    assert.equal(job.random,0.25);
+    assert.equal(canChooseModel("paused",job,null),false);
+  }
+  assert.equal(canChooseModel("paused",undefined,null),true);
+  assert.equal(canChooseModel("ready",loaded[0],null),true);
+}
 const snapshots=[];
 for(const id of [0,1,2,3]){
   let now=0,nextTick;
@@ -715,7 +760,7 @@ for(const floatsEnabled of [true,false]){
     positionSeed:{replaceChildren(){},add(){}},seedChoice:{},total:{},layout:{},positionHelp:{},exampleByte:{},exampleRange:{},shuffle:{checked:true}};
   const context={positionRows,positionExampleBytes,preview:wasm,predictionPlan:()=>layout,selected:()=>[0],
     $:id=>ui[id],Option:class {},Math:{floor:Math.floor,random:()=>551/2**32}};
-  runInNewContext(html.slice(html.indexOf("let exampleSeed="),html.indexOf("function refresh()")),context);
+  runInNewContext(html.slice(html.indexOf("let exampleSeed="),html.indexOf("function refresh(")),context);
   const orderIds=()=>Array.from(ui.layout.innerHTML.matchAll(/<td>(\d+)<\/td><th/g),m=>Number(m[1]));
   const click=button=>{button.onclick();return orderIds()};
   const numeric=click(ui.positionDefault);

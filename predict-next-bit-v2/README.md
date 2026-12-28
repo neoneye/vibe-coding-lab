@@ -22,7 +22,7 @@ You can also open [index.html](index.html) directly in a modern browser. It incl
 
 1. The Transformer and Looped Transformer start paused with built-in weights. Click **Generate** to compare continuations of your prompt. **Live samples** uses a fixed sampling seed so you can see the effect of training. **Generate** changes that seed.
 2. Start with **Frankenstein** or open **Training data** to choose your own files. On localhost you can also choose **Use Shakespeare**. When opening the HTML directly, pick [shakespeare.txt](train/shakespeare.txt) using the file picker.
-3. Click **Resume** to continue training both models. To train from scratch or include Forward-Forward or NCM, click **Start from scratch**, select the architectures and click **Train** or **Train all**.
+3. Check **Forward-Forward** or **NCM** under **Architectures** to add either or both to the paused models. Click **Resume** to train the selected models together. Use **Start from scratch** only when you want to discard all current weights and begin a new run.
 4. Edit a model's value under **Learning rates** at the top of any tab. Press **Enter** or leave the field to apply the new rate. You can do this while training or paused.
 
 At temperature zero the highest scoring byte wins with **Use training alphabet** enabled. Turn that option off to choose the more likely bit at each step.
@@ -37,7 +37,7 @@ Hover over a control or focus it with the keyboard for help. Press **Escape** to
 
 ## Inspect a training run
 
-Open **History** next to **KPIs** at any point in a run. The chart records every selected model even when another tab is open. The horizontal axis measures active training time for each worker, excluding pauses. Models can process different numbers of bytes in the same time.
+Open **History** next to **KPIs** at any point in a run. The chart records every selected model even when another tab is open. The horizontal axis measures active training time, excluding pauses. A model added mid-run starts its line when it joins. Models can process different numbers of bytes in the same time.
 
 * **Metric** includes bit accuracy, direct loss and the enabled extra predictions, penalties and retries. Hover, touch or focus the chart and use the arrow keys to inspect earlier scores. **Home** and **End** jump to the beginning and latest values.
 * **Time range** defaults to **Full run**. Zoom in on the last minute, 5 minutes, 30 minutes or hour.
@@ -188,6 +188,8 @@ You can also change **Precision** while paused without downloading a file. This 
 
 Choose **Load weights** or drop a `.pnb` file on the page before training or while paused. The page replaces the current models only after every new model has loaded successfully. Loading restores the models paused. Click **Generate** to sample immediately or **Resume** to train from those weights. The optimizer, random sequences, counters and history start fresh.
 
+While paused, check any missing architecture to add it with fresh weights. It shares the current precision, prediction mode, extra predictions and training data. Existing models keep their weights, optimizer state and history. You can configure or uncheck a new model until you resume. **Generate** and **Save weights** include it immediately. Once you resume or load the combined file, all included models stay selected.
+
 The page keeps your current training text, prompt, feedback, noise and sampling controls. To reproduce a sample, use the same text, prompt and generation settings. **Live samples** uses the model seed. The file contains no training text or prompt.
 
 The binary format starts with `PNB2`, a little-endian 32-bit header length and a 32-bit FNV-1a checksum of the remaining bytes. A UTF-8 JSON header contains the format version and each model's settings and byte count. The weights follow in parameter visit order as little-endian floats. FP32 files retain the original version 1 format. FP64 files use version 2 with a header field of `"precision":64` and store all 64 bits of every weight.
@@ -224,7 +226,7 @@ Training continues on the current text while the new one loads. Each model finis
 | Both Transformers and NCM | Weight decay |
 | Retry enabled | Random retry chance for all selected models |
 
-A new chunk size changes the training excerpt length and the amount of prompt used for generation. The Transformers also resize their attention window. The byte counter keeps the actual total across all chunk sizes. Changing the architecture, width, depth, heads, seed or output layout requires **Start from scratch**. Training text and noise controls remain available while running.
+A new chunk size changes the training excerpt length and the amount of prompt used for generation. The Transformers also resize their attention window. The byte counter keeps the actual total across all chunk sizes. Removing a loaded or trained model, changing its width, depth, heads or seed, or changing the output layout requires **Start from scratch**. Training text and noise controls remain available while running.
 
 ## Random padding
 
@@ -298,7 +300,7 @@ With **Float stream** off, both prediction modes use the partial byte as an inpu
 
 ### NCM (next concept modeling)
 
-Choose **Start from scratch**, check **NCM** and uncheck any models you want to leave out. Start with a learning rate of **0.002**, width 32, two layers and 16-byte chunks. NCM starts with random weights. Save a trained NCM with **Save weights** to use it again.
+Check **NCM** under **Architectures** while paused to keep your current models. To train NCM alone, choose **Start from scratch** and select only **NCM**. Start with a learning rate of **0.002**, width 32, two layers and 16-byte chunks. NCM starts with random weights. Save a trained NCM with **Save weights** to use it again.
 
 This is a small byte-level adaptation of [Next-Concept Modeling](https://arxiv.org/abs/2610.14162). A concept here is a learned code for a recurring bit pattern. Four bytes can cross word boundaries or even split a UTF-8 character. The codes have no prescribed linguistic meaning.
 
