@@ -65,13 +65,17 @@ Snapshots are in-memory copies of the weights for inspection. Use the × beside 
 
 ### Which weights keep changing?
 
-Choose **Weights → Visualization → Update frequency**. Each model records its 100 largest nonzero absolute weight changes from step 0 to 100, 100 to 200 and so on, even with another tab open. Each interval compares its two endpoints. Changes that cancel out within the interval can go undetected. A top 100 appearance measures movement and says nothing on its own about how much the weight improves predictions.
+Choose **Weights → Visualization → Update frequency**. Each model ranks nonzero absolute weight changes from step 0 to 100, 100 to 200 and so on, even with another tab open. It counts appearances in two bands, ranks 1–100 and 101–1,000. Ties follow file order. Each interval compares its two endpoints. Changes that cancel out within the interval can go undetected. A high rank measures movement and says nothing on its own about how much the weight improves predictions.
 
 By default the heatmap covers the run so far. Use **Compare from** and **Show** to narrow the range. Each endpoint rounds down to the last completed 100 steps. Filtering a parameter group keeps the model-wide ranking. **Distinct** counts weights that made the top 100 at least once and **repeated** counts those that did so at least twice.
 
-Dark blue means a weight made the top 100 in at least 50% of intervals, medium blue from 10% up to 50%, light blue below 10% and white never. Hover to see exact counts or **Sort weights** to see the most frequent first.
+* **Primary only** shows every weight that reached the top 100 at least once in the selected range.
+* **Secondary only** shows weights that reached ranks 101–1,000 in at least two intervals and never made the top 100 in that range. A weight can move from secondary to primary as you extend the range.
+* **Primary + secondary** shows primary weights in dark blue, secondary weights in medium blue and everything else in white. **Sort weights** puts primary weights first, then secondary weights, most frequent first within each group.
 
-To try restricted training, pause, choose **All weights**, and check **Train only the most active 1%**. The selected range needs enough distinct weights to fill 1% of the model, rounded to the nearest weight. Ties use file order, so longer observations help distinguish weights. The selection stays fixed until you uncheck it while paused. Other models keep their own training settings. A snapshot before resuming lets you verify the changes with **Absolute difference**.
+In either single view, dark blue means the weight reached the corresponding band in at least 50% of intervals, medium blue from 10% up to 50% and light blue below 10%. Weights outside the selected group stay white. Hover for exact counts or use **Sort weights** to see the most frequent first.
+
+To try restricted training, pause, choose **Primary only** and **All weights**, and check **Train only the most active 1%**. The selected range needs enough distinct primary weights to fill 1% of the model, rounded to the nearest weight. Ties use file order, so longer observations help distinguish weights. The selection stays fixed across views until you uncheck it while paused. Other models keep their own training settings. A snapshot before resuming lets you verify the changes with **Absolute difference**.
 
 Only selected weights participate in gradient clipping, Adam updates and decay. The other weights and their optimizer moments stay fixed while the shared step counter advances. Frequency tracking continues, so subsequent intervals reflect the restriction. Activity counts and selections last for the current run and are omitted from saved weight files.
 

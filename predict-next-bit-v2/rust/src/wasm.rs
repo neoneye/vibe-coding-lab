@@ -17,6 +17,7 @@ thread_local! { static STATE: RefCell<State> = RefCell::default(); }
 struct Activity {
     baseline: Vec<F>,
     hits: Vec<u32>,
+    secondary_hits: Vec<u32>,
     changes: Vec<(usize, f64)>,
 }
 
@@ -34,13 +35,17 @@ impl Activity {
                 i += 1;
             }
         });
-        // Partition in linear time. File position breaks ties at the cutoff.
-        if self.changes.len() > 100 {
-            self.changes
-                .select_nth_unstable_by(100, |a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-        }
-        for &(index, _) in self.changes.iter().take(100) {
-            self.hits[index] += 1;
+        // Partition only the two rank bands. File position breaks ties at either cutoff.
+        let mut band = self.changes.as_mut_slice();
+        for (limit, counts) in [(100, &mut self.hits), (900, &mut self.secondary_hits)] {
+            if band.len() > limit {
+                band.select_nth_unstable_by(limit, |a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+            }
+            let (selected, rest) = band.split_at_mut(band.len().min(limit));
+            for &(index, _) in selected.iter() {
+                counts[index] += 1;
+            }
+            band = rest;
         }
     }
 }
@@ -135,6 +140,7 @@ pub extern "C" fn init(
         let params = net.params;
         s.activity = Activity {
             hits: vec![0; params],
+            secondary_hits: vec![0; params],
             ..Activity::default()
         };
         s.report = net.layout.positions.iter().map(|&p| p as F).collect();
@@ -186,6 +192,11 @@ pub extern "C" fn report() -> *const F {
 #[no_mangle]
 pub extern "C" fn activity_counts() -> *const u32 {
     STATE.with_borrow(|s| s.activity.hits.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn secondary_counts() -> *const u32 {
+    STATE.with_borrow(|s| s.activity.secondary_hits.as_ptr())
 }
 
 #[no_mangle]

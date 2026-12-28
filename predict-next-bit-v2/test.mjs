@@ -390,6 +390,29 @@ const {frequencyRange,activeMask}=runInNewContext(codec+";({frequencyRange,activ
   assert.equal(mask.reduce((a,b)=>a+b),293);
   assert.ok(mask[500] && mask[501] && mask[290] && !mask[291]);
 }
+{
+  // Ignore primary appearances outside the range. Inside, primary wins even
+  // when a weight was in the second band more often than in the first.
+  const from={steps:150,hits:Uint32Array.of(0,1,0,0,0,0),secondaryHits:Uint32Array.of(0,0,1,1,0,0)};
+  const to={steps:1099,hits:Uint32Array.of(2,1,1,0,0,0),secondaryHits:Uint32Array.of(1,2,8,2,6,0)};
+  const colors=range=>{
+    const pixels=new Uint8ClampedArray(range.values.length*4);
+    heatPixels(range.values,null,pixels,null,range.windows,range.bands);
+    return [...pixels.filter((_,i)=>i%4===0)];
+  };
+  const only=frequencyRange(to,from,0,6,false,"secondary");
+  assert.deepEqual([...only.values],[0,2,0,0,6,0]);
+  assert.deepEqual(colors(only),[255,41,255,255,13,255]);
+  const both=frequencyRange(to,from,0,6,false,"both");
+  assert.equal(both.seen,2);
+  assert.equal(both.secondary,2);
+  assert.deepEqual(colors(both),[13,41,13,255,41,255]);
+  const sorted=frequencyRange(from,to,1,6,true,"both");
+  assert.deepEqual([...sorted.order],[1,3,0,2,4]);
+  assert.deepEqual([...sorted.values],[1,6,2,0,0]);
+  assert.deepEqual(colors(sorted),[13,41,41,255,255]);
+  assert.deepEqual(colors(frequencyRange(to,to,0,6,false,"both")),Array(6).fill(255));
+}
 // Check independent 100-step windows against saved weights, including a
 // batch straddling a boundary and a nonzero AdamW decay while frozen.
 for(const [engine,Float] of [[module,Float32Array],[module64,Float64Array]]){
@@ -401,17 +424,22 @@ for(const [engine,Float] of [[module,Float32Array],[module64,Float64Array]]){
     assert.ok(n);
     const weights=()=>{assert.equal(w.save_weights(),n);return new Float(w.memory.buffer,w.report(),n).slice();};
     const hits=()=>new Uint32Array(w.memory.buffer,w.activity_counts(),n).slice();
+    const secondaryHits=()=>new Uint32Array(w.memory.buffer,w.secondary_counts(),n).slice();
     const train=k=>assert.ok(w.train(k,0.001,0));
     const expected=new Uint32Array(n);
+    const secondary=new Uint32Array(n);
     let before=weights();
     for(let i=0;i<2;i++){
       train(99);
       assert.deepEqual(hits(),expected);
+      assert.deepEqual(secondaryHits(),secondary);
       train(1);
       const after=weights();
       const {ranks}=weightRange(after,before,0,n,false,true);
       ranks.forEach((rank,j)=>{if(rank && rank<=100)expected[j]++;});
+      ranks.forEach((rank,j)=>{if(rank>100 && rank<=1000)secondary[j]++;});
       assert.deepEqual(hits(),expected);
+      assert.deepEqual(secondaryHits(),secondary);
       before=after;
     }
     const mask=activeMask(expected);
@@ -424,9 +452,11 @@ for(const [engine,Float] of [[module,Float32Array],[module64,Float64Array]]){
     const limited=weights();
     assert.ok(limited.some((v,i)=>v!==before[i]));
     const current=hits();
+    const lower=secondaryHits();
     for(let i=0;i<n;i++)if(!mask[i]){
       assert.equal(limited[i],before[i]);
       assert.equal(current[i],expected[i]);
+      assert.equal(lower[i],secondary[i]);
     }
     put(new Uint8Array());
     assert.ok(w.training_mask());
@@ -574,6 +604,8 @@ for(const id of [0,1,2,3]){
   assert.equal(messages.at(-1).type,"inspect");
   assert.deepEqual(messages.at(-1).weights,shot.weights);
   assert.deepEqual(messages.at(-1).sizes,shot.sizes);
+  assert.equal(shot.secondaryHits.length,shot.hits.length);
+  assert.deepEqual(messages.at(-1).secondaryHits,shot.secondaryHits);
   send({type:"rate",rate:1e-7});
   send({type:"rate",rate:1e-8});
   send({type:"rate",rate:0.5});
