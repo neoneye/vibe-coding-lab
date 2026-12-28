@@ -364,8 +364,14 @@ for(const precision of [32,64]){
   const file=binary("startupWeights");
   const loaded=decodeWeights(Uint8Array.from(file).buffer);
   assert.deepEqual(Array.from(loaded,r=>r.config.id),[1,2]);
+  for(const {config} of loaded){
+    assert.equal(config.precision,64);
+    assert.equal(config.rate,defaultLearningRate(config.id));
+  }
   assert.deepEqual(Buffer.from(encodeWeights(loaded.map(reloadInWorker))),file);
-  assert.deepEqual(Buffer.from(encodeWeights(convertWeights(convertWeights(loaded,64),32))),file);
+  const narrow=convertWeights(loaded,32);
+  assert.deepEqual(encodeWeights(narrow.map(reloadInWorker)),encodeWeights(narrow));
+  assert.notDeepEqual(Buffer.from(encodeWeights(convertWeights(narrow,64))),file);
 }
 // Exercise the real workers in both directions, including FP64-only low bits.
 {

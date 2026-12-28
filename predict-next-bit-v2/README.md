@@ -163,14 +163,14 @@ Training always scores against the true targets. With predicted feedback, each T
 
 The **Precision** menu above **Load weights** controls all selected models. Both WebAssembly engines are included in the page. The setting applies to weights, activations, gradients, optimizer state and generation.
 
-- **32-bit (FP32)** is the startup default. Each floating-point value takes 4 bytes.
-- **64-bit (FP64)** uses 8 bytes per value. It preserves every FP32 weight exactly and gives subsequent updates more precision. It cannot recover digits lost in earlier rounding.
+- **32-bit (FP32)** uses 4 bytes per value.
+- **64-bit (FP64)** is the startup default and preserves the full precision of the built-in weights. It uses 8 bytes per value. It preserves every FP32 weight exactly and gives subsequent updates more precision. It cannot recover digits lost in earlier rounding.
 
 To continue a saved run at a different precision, choose **Load weights**, select the file, change **Training precision** and click **Load weights** in the dialog. Click **Resume** to train. The dialog defaults to the precision stored in the file.
 
 You can also change **Precision** while paused without downloading a file. This converts the current weights and starts a fresh optimizer, random sequences, counters and training history. Switching from FP64 to FP32 rounds the weights. Save a copy first if you want to keep the original precision. If conversion would produce an infinite value, the page keeps the existing models.
 
-**Start from scratch** and **Reset** keep the selected precision. Reset loads the built-in weights at that precision. Reloading the page returns to FP32.
+**Start from scratch** and **Reset** keep the selected precision. Reset loads the built-in weights at that precision. Reloading the page returns to FP64.
 
 ## Save and load weights
 
