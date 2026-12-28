@@ -12,6 +12,7 @@ use ncm::{
     rng::Rng,
     F,
 };
+use std::collections::HashMap;
 use stream::{sigmoid, FeedbackNoise, History, NoiseCycle};
 pub use stream::{BitFeedback, Layout, Stats, Task, FLOAT_STREAM};
 use transformer::Transformer;
@@ -41,6 +42,7 @@ pub struct Config {
     pub seed: u64,
     pub flags: u32,
     pub shuffle: bool,
+    pub reshuffle_chunks: bool,
     pub explore: F,
     pub training_feedback: BitFeedback,
     pub predicted_counts: bool,
@@ -66,6 +68,7 @@ impl Default for Config {
             seed: 42,
             flags: 0,
             shuffle: true,
+            reshuffle_chunks: false,
             explore: 0.1,
             training_feedback: BitFeedback::Original,
             predicted_counts: false,
@@ -79,18 +82,20 @@ impl Default for Config {
 }
 
 /// A short first byte is never represented by a zero-padded training target.
-/// Complete bytes retain their original layout and execution order.
+/// Complete bytes share one execution order for the whole training pass.
 struct Chunk<'a> {
     complete: &'a [u8],
+    order: &'a [usize],
     partial: u8,
     keep: u8,
     first_order: Vec<usize>,
 }
 
 impl<'a> Chunk<'a> {
-    fn new(bytes: &'a [u8], layout: &Layout, keep: u8) -> Self {
+    fn new(bytes: &'a [u8], layout: &Layout, keep: u8, order: &'a [usize]) -> Self {
         let mut chunk = Self {
             complete: bytes,
+            order,
             partial: 0,
             keep,
             first_order: Vec::new(),
@@ -100,8 +105,7 @@ impl<'a> Chunk<'a> {
             chunk.complete = &bytes[1..];
             if !layout.split {
                 chunk.first_order.extend(
-                    layout
-                        .order
+                    order
                         .iter()
                         .copied()
                         .filter(|&i| matches!(layout.tasks[i], Task::Bit(k) if k < keep)),
@@ -111,14 +115,12 @@ impl<'a> Chunk<'a> {
         chunk
     }
 
-    fn examples<'b>(&'b self, layout: &'b Layout) -> impl Iterator<Item = (u8, &'b [usize])> {
+    fn examples(&self) -> impl Iterator<Item = (u8, &[usize])> {
         let first =
             (!self.first_order.is_empty()).then_some((self.partial, self.first_order.as_slice()));
-        first.into_iter().chain(
-            self.complete
-                .iter()
-                .map(|&byte| (byte, layout.order.as_slice())),
-        )
+        first
+            .into_iter()
+            .chain(self.complete.iter().map(|&byte| (byte, self.order)))
     }
 
     /// Split mode has no independent output for every bit. Use the retained bits
@@ -316,6 +318,8 @@ pub struct Session {
     corpus: Vec<u8>,
     alphabet: Vec<u8>,
     chunks: Rng,
+    // Only visited excerpts need a counter. Generation always uses layout.order.
+    visits: HashMap<(usize, usize), u64>,
     padding: Rng,
     retry_rng: Rng,
     noise: FeedbackNoise,
@@ -432,6 +436,7 @@ impl Session {
             alphabet: alphabet::contexts(&corpus),
             corpus,
             chunks: Rng::new(c.seed ^ 11),
+            visits: HashMap::new(),
             padding: Rng::new(c.seed ^ 37),
             retry_rng: Rng::new(c.seed ^ 17),
             noise: FeedbackNoise::new(c.seed ^ 23, c.training_noise),
@@ -490,7 +495,16 @@ impl Session {
         } else {
             8
         };
-        let chunk = Chunk::new(&chunk, layout, keep);
+        let shuffled;
+        let order = if c.reshuffle_chunks && c.shuffle && layout.float_stream {
+            let visit = self.visits.entry((start, c.bytes)).or_default();
+            shuffled = layout.chunk_order(c.seed, start, *visit);
+            *visit += 1;
+            &shuffled
+        } else {
+            &layout.order
+        };
+        let chunk = Chunk::new(&chunk, layout, keep, order);
         stats.full_bytes += chunk.complete.len();
         let targets = chunk.complete.len() * layout.tasks.len() + chunk.first_order.len();
         let mut t = Training {
@@ -515,7 +529,7 @@ impl Session {
                 let mut h = chunk.prime(layout, &mut self.noise, |h, i| {
                     m.step(layout, h, &mut memory, i, &[], None);
                 });
-                for (byte, order) in chunk.examples(layout) {
+                for (byte, order) in chunk.examples() {
                     h.prefix = 0;
                     t.byte(layout, byte, order, |t, i, hints| {
                         let z = m.step(layout, h, &mut memory, i, hints, Some(t));
@@ -771,13 +785,82 @@ mod tests {
     }
 
     #[test]
+    fn chunk_orders_exhaust_each_permutation_before_repeating() {
+        for (flags, count) in [(FLOAT_STREAM, 40320), (FLOAT_STREAM | 256 | 128, 576)] {
+            let layout = Layout::new(flags, true, 42);
+            let mut seen = std::collections::HashSet::new();
+            for visit in 0..count {
+                let order = layout.chunk_order(42, 17, visit);
+                assert_eq!(order.len(), layout.tasks.len());
+                assert!(order
+                    .iter()
+                    .enumerate()
+                    .all(|(step, &id)| (step < layout.aux) == (id < layout.aux)
+                        && id < layout.tasks.len()));
+                assert!(seen.insert(order));
+            }
+            assert_eq!(
+                layout.chunk_order(42, 17, 0),
+                layout.chunk_order(42, 17, count)
+            );
+            assert_ne!(layout.chunk_order(42, 17, 0), layout.chunk_order(42, 18, 0));
+        }
+    }
+
+    #[test]
+    fn revisits_match_training_with_the_expected_order_and_keep_generation_fixed() {
+        for arch in ALL {
+            for flags in [FLOAT_STREAM | 255, FLOAT_STREAM | 256 | 128] {
+                let c = Config {
+                    arch,
+                    flags,
+                    width: 16,
+                    depth: 1,
+                    bytes: 3,
+                    rope_2d: arch == Looped,
+                    random_padding: true,
+                    predicted_counts: true,
+                    reshuffle_chunks: true,
+                    ..Config::default()
+                };
+                let mut net = Session::new(c, b"abc".to_vec()).unwrap();
+                let mut reference = Session::new(
+                    Config {
+                        reshuffle_chunks: false,
+                        ..c
+                    },
+                    b"abc".to_vec(),
+                )
+                .unwrap();
+                let fixed = net.layout.order.clone();
+                for visit in 0..8 {
+                    reference.layout.order = net.layout.chunk_order(c.seed, 0, visit);
+                    if c.rope_2d {
+                        reference.set_rope_2d(true).unwrap();
+                    }
+                    let mut actual = Stats::default();
+                    let mut expected = Stats::default();
+                    net.train(0.001, &mut actual).unwrap();
+                    reference.train(0.001, &mut expected).unwrap();
+                    assert_eq!(actual.loss, expected.loss);
+                    assert_eq!(actual.errors, expected.errors);
+                    assert_eq!(net.layout.order, fixed);
+                    assert_eq!(net.visits[&(0, 3)], visit + 1);
+                }
+                assert!(net.replace_corpus(b"def".to_vec()));
+                assert!(net.visits.is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn padding_filters_by_bit_number_and_preserves_every_later_byte() {
         let bytes = *b"Example: 16 byte";
         for flags in [0, FLOAT_STREAM | 255] {
             let layout = Layout::new(flags, true, 42);
             for keep in 1..=7 {
-                let chunk = Chunk::new(&bytes, &layout, keep);
-                let mut examples = chunk.examples(&layout);
+                let chunk = Chunk::new(&bytes, &layout, keep, &layout.order);
+                let mut examples = chunk.examples();
                 let (partial, order) = examples.next().unwrap();
                 assert_eq!(partial, bytes[0] & ((1 << keep) - 1));
                 let positions: Vec<_> = order.iter().map(|&i| layout.tasks[i]).collect();

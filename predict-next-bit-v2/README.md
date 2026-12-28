@@ -193,7 +193,11 @@ In default order, enabled extras other than Retry precede the four counts. The w
 
 ## Float stream
 
-Enable **Float stream** under **Prediction mode** for any of the four architectures. **Shuffle execution order** changes the order in which the model receives position IDs during training, prompt warm-up and generation. The model always runs high-level predictions first, including all counts, transitions, bounds and balance fields. It then predicts the individual bits. The seed shuffles each group separately and the same order repeats for every byte. Adding or removing high-level fields leaves the bit order unchanged. Switch it off to run in position ID order.
+Enable **Float stream** under **Prediction mode** for any of the four architectures. **Shuffle execution order** changes the order in which the model receives position IDs during training, prompt warm-up and generation. The model always runs high-level predictions first, including all counts, transitions, bounds and balance fields. It then predicts the individual bits. The seed shuffles each group separately. Switch off **Shuffle execution order** to run in position ID order.
+
+**Generated text → Bit feedback → Reshuffle every training chunk** is on by default when Float stream and Shuffle execution order are enabled. Training shuffles high-level predictions and direct bits within their groups on each visit. All bytes in one chunk use the same order. The text stays in sequence, each task keeps its position ID and Retry follows its bit. Generation and held-out evaluation keep the model’s fixed seeded order. Uncheck the option to train in that fixed order too.
+
+The seed, start offset and visit number determine the order. The trainer counts visits separately for each offset and chunk length. It uses each possible order once before repeating for that excerpt (40,320 orders for eight bits alone, multiplied by the number of ways to arrange the extras). Pausing and switching A/B phases preserve these counters. Replacing the training text or loading weights clears them. The browser remembers the checkbox separately from the weight file.
 
 **Output positions** starts with the byte `A` (`01000001`). The raw value is the training target. The resolved value translates it into bits, counts or a signed balance. For example, T1 has four transitions, so its target is 4 ÷ 8 = 0.500. Ones has two set bits, so its target is 2 ÷ 8 = 0.250. Retry depends on the attempt and has no fixed target for the byte.
 

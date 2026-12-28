@@ -451,7 +451,7 @@ impl Concept {
         if layout.split && chunk.keep < 8 {
             self.finish(&mut plan, layout, h, chunk.keep as usize);
         }
-        let examples: Vec<_> = chunk.examples(layout).collect();
+        let examples: Vec<_> = chunk.examples().collect();
         let mut rest = examples.as_slice();
         while !rest.is_empty() {
             let len = if plan.history.is_empty() {

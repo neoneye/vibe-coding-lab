@@ -194,6 +194,28 @@ impl Layout {
         }
     }
 
+    /// Enumerate Fisher–Yates choices in a seeded, scrambled order. Each swap
+    /// consumes one digit of the visit number (radices n, n-1, ..., 2).
+    /// The random offset depends only on the excerpt and preceding choices,
+    /// so the first digit that differs always produces a different swap.
+    /// No repeat until all bit! × auxiliary! combinations have been used.
+    pub(super) fn chunk_order(&self, seed: u64, start: usize, mut visit: u64) -> Vec<usize> {
+        let mut order = self.order.clone();
+        let (high, bits) = order.split_at_mut(self.aux);
+        let mut rng = Rng::new(seed ^ 43);
+        rng = Rng::new(rng.next_u64() ^ start as u64);
+        for group in [bits, high] {
+            for n in (2..=group.len()).rev() {
+                let digit = (visit % n as u64) as usize;
+                visit /= n as u64;
+                let choice = (rng.below(n) + digit) % n;
+                group.swap(n - 1, choice);
+                rng = Rng::new(rng.next_u64() ^ choice as u64);
+            }
+        }
+        order
+    }
+
     /// Recover the missing member of a pair using only the model's estimates
     /// and the chosen binary output. Keep fractional counts until the last step.
     pub fn partner(&self, hints: &[F], k: u8, chosen: u8) -> u8 {

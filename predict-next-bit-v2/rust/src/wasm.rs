@@ -275,6 +275,7 @@ pub extern "C" fn train(
     cycle: bool,
     feedback: u32,
     predicted_counts: bool,
+    reshuffle_chunks: bool,
 ) -> bool {
     STATE.with_borrow_mut(|s| {
         let Some(net) = &mut s.session else {
@@ -285,6 +286,7 @@ pub extern "C" fn train(
         }
         net.config.training_feedback = bit_feedback(feedback);
         net.config.predicted_counts = predicted_counts;
+        net.config.reshuffle_chunks = reshuffle_chunks;
         net.config.training_noise = noise;
         net.config.cycle_noise = cycle;
         // Capture the starting point after any imported weights have loaded.

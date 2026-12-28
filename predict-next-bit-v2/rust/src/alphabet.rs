@@ -75,6 +75,7 @@ impl Session {
             return false;
         }
         self.alphabet = contexts(&text);
+        self.visits.clear();
         self.corpus = text;
         true
     }

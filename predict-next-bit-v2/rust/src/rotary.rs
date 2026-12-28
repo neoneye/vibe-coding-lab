@@ -1,5 +1,5 @@
 //! Rotation tables shared by every loop and by batch and cached attention.
-use super::{Config, Layout, Task};
+use super::{Chunk, Config, Layout, Task};
 use ncm::ops::Rope;
 use std::rc::Rc;
 
@@ -88,6 +88,43 @@ impl Rotary {
 
     pub fn window(&self, dropped: usize) -> &Rc<Rope> {
         &self.windows[dropped % self.windows.len()]
+    }
+
+    /// Reuse the cached sine/cosine values in the new task order. Standard
+    /// RoPE follows execution steps and needs no reordering.
+    pub fn for_chunk(&self, layout: &Layout, chunk: &Chunk<'_>) -> Rc<Rope> {
+        if self.windows.len() == 1 || chunk.order == layout.order {
+            return self.training(chunk.keep).clone();
+        }
+        let base = &self.windows[0];
+        let stride = self.windows.len();
+        let mut row = vec![0; layout.tasks.len()];
+        for (step, &i) in layout.order.iter().enumerate() {
+            row[i] = step + step.saturating_sub(layout.aux) * layout.retry as usize;
+        }
+        let mut rope = Rope {
+            half: base.half,
+            cos: Vec::with_capacity(base.cos.len()),
+            sin: Vec::with_capacity(base.sin.len()),
+        };
+        let mut append = |byte: usize, i: usize, retry: bool| {
+            let start = (byte * stride + row[i]) * base.half;
+            let range = start..start + (1 + retry as usize) * base.half;
+            rope.cos.extend_from_slice(&base.cos[range.clone()]);
+            rope.sin.extend_from_slice(&base.sin[range]);
+        };
+        let primed = layout.split && chunk.keep < 8;
+        if primed {
+            for k in 0..chunk.keep {
+                append(0, layout.aux + (k / 2) as usize, false);
+            }
+        }
+        for (b, (_, order)) in chunk.examples().enumerate() {
+            for &i in order {
+                append(b + primed as usize, i, layout.retry && i >= layout.aux);
+            }
+        }
+        Rc::new(rope)
     }
 
     pub fn training(&self, keep: u8) -> &Rc<Rope> {

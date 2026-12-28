@@ -270,7 +270,7 @@ impl Transformer {
     fn inputs(layout: &Layout, chunk: &Chunk<'_>, noise: &mut FeedbackNoise) -> Vec<Input> {
         let mut inputs = Vec::new();
         let mut h = chunk.prime(layout, noise, |h, i| inputs.push(Input::new(layout, h, i)));
-        for (byte, order) in chunk.examples(layout) {
+        for (byte, order) in chunk.examples() {
             h.prefix = 0;
             for &i in order {
                 let task = layout.tasks[i];
@@ -291,9 +291,9 @@ impl Transformer {
         chunk: &Chunk<'_>,
         noise: &mut FeedbackNoise,
         t: &mut Training<'_>,
+        rope: &Rope,
     ) -> (Vec<Input>, Vec<F>) {
         let mut caches = self.caches().layers;
-        let rope = self.rope.training(chunk.keep);
         let mut inputs = Vec::with_capacity(self.mask.len());
         let mut h = chunk.prime(layout, noise, |h, i| {
             let input = Input::new(layout, h, i);
@@ -302,7 +302,7 @@ impl Transformer {
         });
         let mut grad = vec![0.; self.mask.len() * self.outputs];
         let mut row = Vec::with_capacity(2 * self.outputs);
-        for (byte, order) in chunk.examples(layout) {
+        for (byte, order) in chunk.examples() {
             h.prefix = 0;
             t.byte(layout, byte, order, |t, i, hints| {
                 let start = inputs.len();
@@ -331,13 +331,13 @@ impl Transformer {
         noise: &mut FeedbackNoise,
         t: &mut Training<'_>,
     ) {
-        let rope = self.rope.training(chunk.keep);
+        let rope = &self.rope.for_chunk(layout, chunk);
         let (mut tape, out, grad) = if t.feedback == BitFeedback::Original && !t.predicted_counts {
             let (tape, out) = self.batch(&Self::inputs(layout, chunk, noise), rope);
             let grad = self.batch_grad(layout, chunk, t, tape.val(out));
             (tape, out, grad)
         } else {
-            let (inputs, grad) = self.predicted_inputs(layout, chunk, noise, t);
+            let (inputs, grad) = self.predicted_inputs(layout, chunk, noise, t, rope);
             let (tape, out) = self.batch(&inputs, rope);
             (tape, out, grad)
         };
@@ -358,7 +358,7 @@ impl Transformer {
         } else {
             0
         };
-        for (byte, order) in chunk.examples(layout) {
+        for (byte, order) in chunk.examples() {
             t.byte(layout, byte, order, |t, i, hints| {
                 let len = if layout.retry && i >= layout.aux {
                     2
@@ -443,7 +443,7 @@ mod tests {
             };
             let m = Transformer::new(&layout, &config, &mut Rng::new(1));
             for keep in 1..=8 {
-                let chunk = Chunk::new(b"abc", &layout, keep);
+                let chunk = Chunk::new(b"abc", &layout, keep, &layout.order);
                 let inputs = Transformer::inputs(&layout, &chunk, &mut FeedbackNoise::new(1, 0.));
                 let rope = m.rope.training(keep);
                 assert_eq!(inputs.len() * rope.half, rope.cos.len());
@@ -489,8 +489,11 @@ mod tests {
                 assert_eq!(m.blocks[0].heads, heads);
                 assert_eq!(m.blocks.len(), if looped { 1 } else { 3 });
                 let mut clean = FeedbackNoise::new(1, 0.);
-                let inputs =
-                    Transformer::inputs(&layout, &Chunk::new(b"one", &layout, 8), &mut clean);
+                let inputs = Transformer::inputs(
+                    &layout,
+                    &Chunk::new(b"one", &layout, 8, &layout.order),
+                    &mut clean,
+                );
                 let rope = m.rope.training(8);
                 let (t, out) = m.batch(&inputs, rope);
                 let mut caches = m.caches().layers;
@@ -520,7 +523,7 @@ mod tests {
                 // Toggle bit 3. No prediction for bits 0..=3 can change.
                 let changed = Transformer::inputs(
                     &layout,
-                    &Chunk::new(&[b'o' ^ 8, b'n', b'e'], &layout, 8),
+                    &Chunk::new(&[b'o' ^ 8, b'n', b'e'], &layout, 8, &layout.order),
                     &mut clean,
                 );
                 let (u, other) = m.batch(&changed, rope);
