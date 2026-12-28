@@ -146,6 +146,20 @@ pub extern "C" fn report() -> *const F {
     STATE.with_borrow(|s| s.report.as_ptr())
 }
 
+/// Report tensor boundaries in exactly the same order as save_weights.
+/// Keep empty tensors so their indices still match the model's parameter list.
+#[no_mangle]
+pub extern "C" fn parameter_sizes() -> usize {
+    STATE.with_borrow_mut(|s| {
+        let Some(net) = &mut s.session else { return 0 };
+        s.report.clear();
+        net.model
+            .params()
+            .visit(&mut |p| s.report.push(p.w.len() as F));
+        s.report.len()
+    })
+}
+
 /// Store parameters in the same visit order used by the optimizer.
 #[no_mangle]
 pub extern "C" fn save_weights() -> usize {

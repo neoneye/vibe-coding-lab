@@ -364,6 +364,28 @@ assert.equal(+learningRateStep(1.5e-7),1e-8);
   assert.equal(jobs[1].timeline.length,1);
   assert.equal(jobs[2].paused,true);
 }
+const {weightGroups,weightRange,heatPixels,weightAt}=runInNewContext(codec+
+  ";({weightGroups,weightRange,heatPixels,weightAt})");
+{
+  const a=Float64Array.of(10,1,1,-1,10),b=Float64Array.of(11,1-Number.EPSILON,1,-1+Number.EPSILON,11);
+  const {values,peak,changed}=weightRange(b,a,1,4);
+  assert.equal(peak,Number.EPSILON);
+  assert.equal(changed,2);
+  assert.deepEqual([...values],[-peak,0,peak]);
+  assert.deepEqual([...weightRange(a,b,1,4).values],[peak,0,-peak]);
+  assert.deepEqual([...weightRange(a,null,1,4).values],[1,1,-1]);
+  assert.equal(weightRange(a,a,0,5).changed,0);
+  const image=new Uint8ClampedArray(16);
+  heatPixels(values,peak,image);
+  assert.deepEqual([...image],[23,101,178,255,244,244,244,255,205,73,14,255,0,0,0,0]);
+  heatPixels([0],0,image);
+  assert.deepEqual([...image.slice(0,4)],[244,244,244,255]);
+  // Fractional column widths, scrolled rows, and empty cells in the last row.
+  assert.equal(weightAt(2.49,0,2.5,4,4,402),0);
+  assert.equal(weightAt(2.5,403,2.5,4,4,402),401);
+  assert.equal(weightAt(5,403,2.5,4,4,402),-1);
+  assert.equal(weightAt(10,1,2.5,4,4,402),-1);
+}
 const snapshots=[];
 for(const id of [0,1,2,3]){
   let now=0,nextTick;
@@ -427,6 +449,18 @@ for(const id of [0,1,2,3]){
   assert.deepEqual(messages.at(-1).weights,saved.weights);
   send({type:"train",sample});
   assert.equal(wasm.train(batch,0.000123,0.05),1);
+  send({type:"save",snapshot:true});
+  const shot=messages.at(-1);
+  assert.equal(shot.type,"weights");
+  assert.equal(shot.steps,4*batch);
+  assert.equal(messages.at(-2).type,"stats");
+  assert.equal(messages.at(-2).steps,shot.steps);
+  assert.equal(wasm.save_weights(),shot.weights.length/4);
+  assert.deepEqual(shot.weights,new Uint8Array(wasm.memory.buffer,wasm.report(),shot.weights.length));
+  send({type:"inspect"});
+  assert.equal(messages.at(-1).type,"inspect");
+  assert.deepEqual(messages.at(-1).weights,shot.weights);
+  assert.deepEqual(messages.at(-1).sizes,shot.sizes);
   send({type:"rate",rate:1e-7});
   send({type:"rate",rate:1e-8});
   send({type:"rate",rate:0.5});
@@ -457,7 +491,18 @@ function restoreWorker({config,weights},train){
     send({type:"generate",sample});
     assert.ok(messages.at(-1).text.length);
   }
+  send({type:"inspect"});
+  const view=messages.at(-1);
+  const groups=weightGroups(config,view.sizes);
+  assert.equal(groups[0].start,0);
+  assert.equal(groups.at(-1).end,view.weights.length/(config.precision/8));
+  assert.equal(new Set(groups.map(g=>g.name)).size,groups.length);
+  for(const [i,g] of groups.entries()){
+    assert.ok(g.name && g.end>g.start);
+    if(i)assert.equal(g.start,groups[i-1].end);
+  }
   send({type:"save"});
+  assert.deepEqual(messages.at(-1).weights,view.weights);
   return messages.at(-1);
 }
 const reloadInWorker=record=>restoreWorker(record,false);

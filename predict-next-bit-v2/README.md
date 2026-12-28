@@ -47,6 +47,18 @@ Open **History** next to **KPIs** at any point in a run. The chart records every
 
 Switching text leaves earlier lines in History and starts a fresh comparison. The chart marks the change and keeps smoothing separate for each text. Pause and resume preserve the run. Reset and reload clear the recorded data. These are training scores. Check **Generated text** for changes in sample quality.
 
+### Compare weights
+
+Click **Snapshot** while training or paused to capture every loaded model, including models with training turned off. Each worker finishes its current batch. A green vertical line in **History** marks the latest active training time among those captures. Snapshots taken during the same pause share a line. Click a numbered time above the chart to compare that snapshot with **Now**.
+
+On **Weights**, select a model and optionally a parameter group. The grid follows the saved weight order from left to right, then top to bottom. Hover, tap or use the arrow keys to see the zero-based file and group indices and the full weight values. **Columns** changes how the grid wraps. Choose fewer columns to enlarge the cells.
+
+* Leave **Compare from** at **No comparison** to inspect the values in **Show**. **Now** refreshes with training reports.
+* Choose a snapshot in **Compare from** to subtract it from **Show**. Choose a second snapshot in **Show** to freeze both sides. The tooltip shows both values and their signed difference. Comparisons require the same model in both states. A newly added model has no earlier weights.
+* Blue cells are negative, orange cells positive and neutral cells zero. Color intensity follows the square root of the magnitude relative to the largest absolute value in the displayed group. The scale updates with the selection.
+
+Snapshots are in-memory copies of the weights for inspection. Use the × beside a snapshot to free it or **Save weights** to download the current models. Snapshots survive training text changes and pauses. Reset, Start from scratch, loading weights, switching precision and reloading the page clear them along with training history.
+
 ## Exact next-byte accuracy
 
 Each model card shows **Held-out next-byte accuracy** next to its training scores. Click the percentage to see the number of exact matches, the number of test positions and the training step in **KPIs**. A one-bit mistake makes the whole byte incorrect. This measures a single prediction given the correct preceding text. Generating a longer passage also tests how well the model handles its own mistakes.
