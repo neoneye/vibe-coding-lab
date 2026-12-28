@@ -144,12 +144,18 @@ body.drop #manageData{color:#106953}
 .top{margin-bottom:15px;flex-wrap:wrap}
 #auto{font-size:13px}
 #learningRates{display:flex;align-items:center;gap:14px;padding:12px 18px;margin-bottom:15px}
-#learningRates .rate{display:flex;align-items:end;gap:6px;flex:1;min-width:0}
-#learningRates label{flex:1;min-width:0}
+#learningRates .rate{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px 6px;flex:1;min-width:0}
+#learningRates label{display:flex;align-items:center;grid-column:1/-1}
+#learningRates label:has(:enabled){color:var(--ink);cursor:pointer}
+#learningRates input[type=checkbox]{flex-shrink:0}
+#learningRates input[type=number]{margin:0}
+#rateHelp{max-width:180px}
+.trainingOff{display:inline-block;font-size:12px;font-weight:550;letter-spacing:normal;color:var(--sub);margin-left:8px}
 #learningRates button{padding:0 8px}
 #learningRates input:disabled{background:#f5f5f5;color:var(--sub)}
 #learningRates input:invalid{border-color:#b02a30}
 @media(max-width:1050px){
+  #rateHelp{max-width:none}
   #learningRates{flex-wrap:wrap;gap:8px 12px;padding:12px 14px}
   #learningRates>div:first-child{width:100%;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 12px}
 }
@@ -160,9 +166,8 @@ body.drop #manageData{color:#106953}
 }
 @media(max-width:860px){#learningRates{order:-2;margin:0}}
 @media(max-width:590px){
-  #learningRates .rate{flex-basis:100%}
-  #learningRates label{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:6px}
-  #learningRates input[type=number]{margin:0}
+  #learningRates .rate{flex-basis:100%;grid-template-columns:1.15fr 1fr auto}
+  #learningRates label{grid-column:auto}
 }
 .generate{display:grid;grid-template-columns:minmax(110px,1fr) 119px 103px auto;align-items:end;gap:12px;margin-bottom:6px}
 .generate label:first-child{min-width:0}
@@ -614,7 +619,8 @@ a{color:var(--accent)}
 <p><b>KPIs</b> highlights the best training score for each metric. Choose an error or accuracy measure in <b>Extra predictions</b> to compare T1–T4 and the other counts. Rounding is for reporting only. The comparison window applies to both tables and all bound panels. The trend chart always shows individual reports. Select a direction to track its frequency or penalty. Changing training text clears the KPI window.</p>
 <p><b>History</b> follows the whole run in active training time. Hover, touch or use the arrow keys to inspect an earlier score. Smoothing weights bit metrics by bits scored and count metrics by complete bytes. Changes of training text break the line and start a fresh comparison. These scores describe training performance. Use generated text to judge the continuations. Reset or reload clears the run.</p>
 <p>Edit <b>Learning rates</b> at any time. Press Enter or leave the field to apply a rate. Training uses it on the next batch without resetting the optimizer.</p>
-<p><b>Add a model</b> while paused, including just after loading weights. Check another architecture and adjust its settings. It starts with fresh weights and shares the current prediction mode, precision and training text. You can uncheck it until you resume. Existing models keep their weights and history.</p>
+<p><b>Choose which models train.</b> While paused, use the checkboxes under <b>Learning rates</b>. Only checked models train on <b>Resume</b>. Unchecked models keep their weights, optimizer state and step counts. You can still generate text and save all models. Pause again to change the selection.</p>
+<p><b>Add a model</b> while paused, including just after loading weights. Check another architecture and adjust its settings. It starts with fresh weights and shares the current prediction mode, precision and training text. You can remove it until its first training step. Existing models keep their weights and history.</p>
 <p><b>Pause</b> to change chunk size, random retry chance, Forward-Forward threshold and memory, or weight decay for Transformers and NCM. <b>Resume</b> applies changes and keeps the learned weights and optimizer state. <b>Reset</b> restores the built-in weights and model settings. <b>Start from scratch</b> unlocks all settings for a new run.</p>
 <p><b>Model settings</b> are independent. Matching seeds and chunk sizes give the same training excerpts at each step. Copy shared fields to set width, layers or loops, chunk size, seed and learning rate on every selected model. Forward-Forward supports up to 16 layers. Copying more than 6 layers leaves Transformer and NCM depths unchanged.</p>
 <p><b>Forward-Forward</b> compares each layer’s goodness with its threshold. Memory α controls how much new activity enters memory after each bit or float. Zero disables memory and one replaces it entirely.</p>
@@ -935,7 +941,7 @@ onmessage=({data})=>{
     started=performance.now();
     tick();
   }
-  if(data.type==="pause"){
+  if(data.type==="pause" && running){
     running=false;
     clearTimeout(timer);
     flush();
@@ -974,6 +980,7 @@ let pendingText=null, saving=null;
 let trainingFiles=[],corpusName;
 let validationExamples=[],validationCorpus,validationToken=0;
 const selected=()=>modelOrder.filter(i=>$("model"+i).checked);
+const trainingIds=()=>selected().filter(i=>$("trainModel"+i).checked);
 for(let pair=0;pair<4;pair++){
   const k=2*pair;
   $("pairBits").insertAdjacentHTML("beforeend",`<select id="branch${3+pair}" aria-label="Direct bit for pair ${k}–${k+1}"><option>Bit ${k}</option><option>Bit ${k+1}</option></select>`);
@@ -1051,7 +1058,8 @@ for(const i of modelOrder){
   const number=(key,label,value,min,max,step="any")=>`<label>${label}<input type="number" id="${key}${i}" required value="${value}" min="${min}" max="${max}" step="${step}"></label>`;
   $("learningRates").insertAdjacentHTML("beforeend",`
     <div class="rate">
-      <label>${m.name}<input type="number" id="rate${i}" aria-label="${m.name} learning rate" aria-describedby="rateHelp" required value="${defaultLearningRate(i)}" min="0.0000001" max="0.1" step="0.0000001"></label>
+      <label><input type="checkbox" class="trainChoice" id="trainModel${i}" aria-label="Train ${m.name}" checked>${m.name}</label>
+      <input type="number" id="rate${i}" aria-label="${m.name} learning rate" aria-describedby="rateHelp" required value="${defaultLearningRate(i)}" min="0.0000001" max="0.1" step="0.0000001">
       <button id="copyRate${i}" aria-label="Copy ${m.name} learning rate to all selected models">
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="5.5" y="5.5" width="9" height="9" rx="1.5"/><path d="M3.5 10.5H3A1.5 1.5 0 0 1 1.5 9V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5"/></svg>
       </button>
@@ -1072,6 +1080,7 @@ for(const i of modelOrder){
     </details>`);
   $("settings"+i).oninput=()=>describeModel(i);
   $("seed"+i).oninput=()=>{if(mode==="ready")layout();};
+  $("trainModel"+i).onchange=()=>{setMode(mode);renderKpis();};
   $("model"+i).onchange=()=>{if(mode==="paused")updateAddition(i);};
   for(const field of shapeFields){
     const input=$(field+i);
@@ -1111,7 +1120,7 @@ $("opt6").closest("label").insertAdjacentHTML("afterend",'<div id="includedOnes"
 
 // Persist controls only. Uploaded text and worker state stay in memory.
 const storageKey="predict-next-bit.settings.v1";
-const controls=document.querySelectorAll("main input:not([type=file]), main select:not(#positionSeed,#precision), #modelSettings details");
+const controls=document.querySelectorAll("main input:not([type=file],.trainChoice), main select:not(#positionSeed,#precision), #modelSettings details");
 const preferences={};
 function storageUnavailable(){
   $("storageNote").textContent="Settings couldn't be saved in this browser. Reloading clears learned weights.";
@@ -1177,11 +1186,13 @@ function setMode(m){
   const fresh=m==="paused" && jobs.some(j=>j.fresh);
   $("chooseModels").hidden=!["paused","running"].includes(m) || (!fresh && jobs.length===models.length);
   $("chooseModels").textContent=m!=="paused"?"Pause to add another model.":
-    fresh?"New models start with fresh weights. You can uncheck them until you resume.":
+    fresh?"You can remove new models until their first training step.":
     "Check another model to add it with fresh weights. Existing weights stay intact.";
   $("learningRates").disabled=m==="loading";
+  const count=trainingIds().length;
   $("rateHelp").textContent=m==="error"?"Start from scratch to use these rates.":
-    m==="running"?"Press Enter or Tab to apply.":m==="paused"?"Changes apply on Resume.":"Set a rate for each model.";
+    m==="running"?(count===jobs.length?"Press Enter or Tab to apply.":"Training "+count+" of "+jobs.length+" models."):
+    m==="paused"?(count?"Only checked models train.":"Check a model to resume."):"Set a rate for each model.";
   if(m==="paused"){
     $("modelSettings").disabled=false;
     $("extraSettings").disabled=false;
@@ -1190,6 +1201,11 @@ function setMode(m){
   for(const i of models.keys()){
     const editable=canChooseModel(m,jobs.find(j=>j.id===i),saving);
     $("model"+i).disabled=!editable;
+    const choice=$("trainModel"+i);
+    choice.hidden=!jobs.length;
+    choice.disabled=m!=="paused" || !$("model"+i).checked;
+    const off=$("trainingOff"+i);
+    if(off)off.hidden=choice.checked;
     $("copy"+i).hidden=m!=="ready" || selected().length<2;
     for(const field of shapeFields){
       const input=$(field+i);
@@ -1200,7 +1216,7 @@ function setMode(m){
   $("tuningHelp").textContent=m==="paused"?"Edit the available fields. Resume applies your changes and keeps the learned weights.":m==="running"?"Pause to change these model settings.":"Expand a model to adjust its settings.";
   $("status").textContent=({loading:"Loading",ready:"Ready",running:"Training",pausing:"Pausing",paused:"Paused",error:"Stopped"})[m];
   $("status").classList.toggle("live",m==="running");
-  $("train").disabled=!corpus || !["ready","running","paused"].includes(m)||!selected().length||(pendingText!==null && m!=="running");
+  $("train").disabled=!corpus || !["ready","running","paused"].includes(m)||!count||(pendingText!==null && m!=="running");
   $("train").innerHTML=m==="running"?pause+"Pause":play+(m==="paused"?"Resume":selected().length===models.length?"Train all":"Train");
   $("reset").disabled=!book || m==="loading";
   $("scratch").disabled=!jobs.length || m==="loading";
@@ -1222,7 +1238,7 @@ function renderCards(keepExisting){
     const m=models[i];
     cards.insertAdjacentHTML("beforeend",`<article class="panel" id="card${i}">
       <div class="row cardhead"><div class="inline"><div class="iconbox"><svg width="44" height="30" viewBox="0 0 48 30" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="${m.path}"/></svg></div>
-      <div><h3>${m.name}</h3><small>${m.desc}</small></div></div><div class="counter" id="steps${i}">0 steps</div></div>
+      <div><h3>${m.name}<span id="trainingOff${i}" class="trainingOff" hidden>Training off</span></h3><small>${m.desc}</small></div></div><div class="counter" id="steps${i}">0 steps</div></div>
       <div class="sample" id="text${i}"><span></span><em>Train to see a continuation.</em></div>
       <div class="metrics"><div>${$("floatStream").checked?"Training bit accuracy":"Bit accuracy"} <b id="acc${i}">—</b></div><div>${$("predictionMode").value==="split"?"Direct loss":"Loss"} <b id="loss${i}">—</b></div>
       <button class="link" id="validationLink${i}">Held-out next-byte accuracy <b id="byteAcc${i}">—</b></button>
@@ -1418,6 +1434,7 @@ function refresh(keepExisting=false){
   $("learningRates").classList.toggle("four",ids.length===4);
   $("modelSettings").hidden=$("learningRates").hidden=$("positions").hidden=!ids.length;
   for(const i of models.keys()){
+    if(!ids.includes(i))$("trainModel"+i).checked=true;
     const panel=$("settings"+i);
     panel.hidden=panel.querySelector("fieldset").disabled=!ids.includes(i);
     const rate=$("rate"+i);
@@ -1483,6 +1500,8 @@ function receive(job,data){
   const i=job.id;
   if(data.type==="checkpoint")return evaluateCheckpoint(job,data);
   if(data.type==="weights" && saving){
+    // Retry chance is shared in the file even when a worker sat out the last run.
+    data.config.random=saving.random;
     saving.records.set(i,data);
     if(saving.records.size===jobs.length){
       saving.resolve(jobs.map(j=>saving.records.get(j.id)));
@@ -1494,10 +1513,11 @@ function receive(job,data){
   if(data.type==="stats"){
     const report=reportMetrics(data.totals,job.plan);
     const acc=report.scores["Bit accuracy"];
-    // A worker can still flush the preceding text after the UI switches.
-    data.time+=job.joined;
+    data.time+=job.joined+job.offset;
+    data.segment=job.segment;
     recordHistory(job.timeline,data);
     if(!$("history").hidden)scheduleHistory();
+    // A worker can still flush the preceding text after the UI switches.
     if(data.version===job.version){
       if(mode==="running" && validationExamples.length)requestValidation(job);
       addReport(job.sum,data.totals);
@@ -1537,13 +1557,29 @@ function receive(job,data){
 }
 function broadcast(type,targets=jobs){
   if(type==="generate" && targets===jobs)clearTimeout(promptTimer);
+  const start=type==="train"?Math.max(0,...jobs.map(j=>j.timeline.at(-1)?.time??0)):0;
   for(const j of targets){
+    if(type==="pause" && j.paused)continue;
+    if(type==="train"){
+      j.random=$("opt7").checked?+$("random").value/100:0;
+      if(!$("trainModel"+j.id).checked){
+        j.skipped=true;
+        continue;
+      }
+    }
     const message={type,sample:sampling(j)};
     if(type==="train" && j.paused){
       const {rate,bytes,threshold,memory,decay}=modelConfig(j.id);
-      const random=$("opt7").checked?+$("random").value/100:0;
-      message.tuning={rate,bytes,threshold,memory,decay,random};
-      j.random=random;
+      message.tuning={rate,bytes,threshold,memory,decay,random:j.random};
+      if(j.skipped){
+        // Keep the worker's own training clock intact. Place its next
+        // report after the time spent training the other models.
+        const last=j.timeline.at(-1);
+        if(last)j.offset+=start-last.time;
+        else j.joined=start;
+        j.segment=start;
+        j.skipped=false;
+      }
       j.fresh=false;
       j.paused=false;
     }
@@ -1563,7 +1599,7 @@ function valid(sel){
 function makeJob(settings,plan,weights){
   const {id,seed}=settings;
   const worker=new Worker(url);
-  const job={id,worker,joined:0,fresh:false,random:settings.random,history:[],timeline:[],texts:[corpusName],seed,plan,reports:[],sum:[],version:0};
+  const job={id,worker,joined:0,offset:0,segment:0,fresh:false,random:settings.random,history:[],timeline:[],texts:[corpusName],seed,plan,reports:[],sum:[],version:0};
   const config=workerConfig(settings,plan);
   worker.onmessage=e=>{if(jobs.includes(job))receive(job,e.data);};
   worker.onerror=e=>{if(jobs.includes(job))fail(models[id].name+" stopped. "+e.message);};
@@ -1593,7 +1629,7 @@ function weightNote(text,error=false){
 }
 function snapshotJobs(){
   return new Promise(resolve=>{
-    saving={records:new Map(),resolve};
+    saving={records:new Map(),resolve,random:jobs[0].random};
     setMode(mode);
     for(const job of jobs)job.worker.postMessage({type:"save"});
   });
@@ -1620,7 +1656,10 @@ function applyWeightSettings(records,plan){
   for(const [i] of extras)$("opt"+i).checked=!!(plan.flags&(1<<i));
   if(plan.split)for(let i=0;i<7;i++)$("branch"+i).selectedIndex=(plan.flags>>(9+i))&1;
   if(plan.retry)$("random").value=Math.round(random*100);
-  for(const id of modelOrder)$("model"+id).checked=false;
+  for(const id of modelOrder){
+    $("model"+id).checked=false;
+    $("trainModel"+id).checked=true;
+  }
   for(const {config} of records){
     $("model"+config.id).checked=true;
     for(const key of modelFields(config.id))$(key+config.id).value=config[key];
@@ -1725,7 +1764,8 @@ $("weightFile").onchange=e=>{
 };
 $("train").onclick=()=>{
   if(mode==="running"){setMode("pausing");broadcast("pause");return;}
-  if(!valid("#settings input[type=number],#learningRates input,#temp"))return;
+  const ids=trainingIds();
+  if(!ids.length || !valid(["#random","#temp",...ids.map(id=>"#settings"+id+" input,#rate"+id)].join(",")))return;
   $("message").hidden=true;
   if(!jobs.length){
     sampleOffset=0;
@@ -1745,6 +1785,7 @@ function clearRun(){
   pendingText=saving=null;
   weightNote("");
   jobs.forEach(stopJob);
+  for(const id of modelOrder)$("trainModel"+id).checked=true;
   jobs=[];$("message").hidden=true;refresh();
 }
 $("scratch").onclick=clearRun;
@@ -2036,14 +2077,14 @@ function leaders(values,direction){
 const isPercent=name=>name.endsWith("accuracy") || name.endsWith(" rate");
 // Retain recent reports at full resolution. At each coarser scale merge
 // the oldest pair, preserving all raw counts and keeping texts separate.
-function recordHistory(timeline,{time,totals,version}){
-  timeline.push({time,totals,version,size:1});
+function recordHistory(timeline,{time,totals,version,segment}){
+  timeline.push({time,totals,version,segment,size:1});
   let end=timeline.length;
   const limit=256;
   while(end>limit){
     const first=end-limit-1, a=timeline[first], b=timeline[first+1];
-    if(a.size!==timeline[end-1].size || a.version!==version)break;
-    timeline.splice(first,2,{time:b.time,totals:addReport(a.totals.slice(),b.totals),version,size:2*a.size});
+    if(a.size!==timeline[end-1].size || a.version!==version || a.segment!==segment)break;
+    timeline.splice(first,2,{time:b.time,totals:addReport(a.totals.slice(),b.totals),version,segment,size:2*a.size});
     end=first+1;
   }
 }
@@ -2061,7 +2102,7 @@ function historySeries(timeline,plan,name,start,seconds){
       r.weight=whole?r.totals.at(-1):r.totals[0];
       r.metric=name;
     }
-    if(!seconds || timeline[i-1]?.version!==r.version){left=i;sum=weight=0;}
+    if(!seconds || timeline[i-1]?.version!==r.version || timeline[i-1]?.segment!==r.segment){left=i;sum=weight=0;}
     while(left<i && timeline[left].time<=r.time-seconds){
       const old=timeline[left++];
       sum-=old.value*old.weight;
@@ -2069,9 +2110,18 @@ function historySeries(timeline,plan,name,start,seconds){
     }
     weight+=r.weight;
     sum+=r.value*r.weight;
-    if(r.time>=start)points.push({time:r.time,value:sum/weight,version:r.version});
+    if(r.time>=start)points.push({time:r.time,value:sum/weight,version:r.version,segment:r.segment});
   }
   return points;
+}
+// Do not show a future score when inspecting a gap in a model's training.
+function historyPointAt(points,time){
+  const next=points.findIndex(p=>p.time>=time);
+  if(next<0)return points.at(-1);
+  const right=points[next],left=points[next-1];
+  if(time<right.segment && (!left || left.segment!==right.segment))return null;
+  if(!left || left.segment!==right.segment)return right;
+  return time-left.time<=right.time-time?left:right;
 }
 // Use disjoint time intervals for the comparison, independent of smoothing.
 function historyWindows(timeline,plan,name,start,end,version){
@@ -2127,7 +2177,7 @@ function displayScore(name,value){
 }
 function comparison(rows,names,labels=names){
   const count=data=>data.bits===8*data.bytes?fmt(data.bytes)+" bytes":fmt(data.bits)+" bits";
-  const header=rows.map(({id,data})=>`<th scope="col"><span class="modelFull">${models[id].name}</span><span class="modelShort" title="${models[id].name}">${["FF","Trans.","Looped","NCM"][id]}</span><small>${data?count(data):"Waiting"}</small></th>`).join("");
+  const header=rows.map(({id,data,off})=>`<th scope="col"><span class="modelFull">${models[id].name}</span><span class="modelShort" title="${models[id].name}">${["FF","Trans.","Looped","NCM"][id]}</span><small>${data?count(data):off?"Training off":"Waiting"}</small></th>`).join("");
   const body=names.map((name,index)=>{
     const direction=metricDirection(name);
     const values=rows.map(r=>r.data?.scores[name]);
@@ -2264,17 +2314,22 @@ function renderHistory(){
     return `<span class="axis" style="left:${100*f}%;transform:translateX(-${100*f}%)">${activeTime(start+f*(end-start))}</span>`;
   }).join("");
   const lines=series.map(({id,points})=>{
-    const d=points.map(({time,value,version},i)=>
-      (points[i-1]?.version===version?"L":"M")+(x(time)*10).toFixed(2)+" "+(y(value)*3).toFixed(2)).join("");
+    const d=points.map(({time,value,version,segment},i)=>
+      (points[i-1]?.version===version && points[i-1].segment===segment?"L":"M")+(x(time)*10).toFixed(2)+" "+(y(value)*3).toFixed(2)).join("");
     return `<path d="${d}" stroke="currentColor" stroke-dasharray="${models[id].dash}" stroke-width="2" fill="none" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
   }).join("");
-  const changes=[];
-  for(const p of jobs[0].timeline){
-    if(p.time>=start && p.version!==changes.at(-1)?.version)changes.push(p);
+  // A model can miss an entire text. Count versions back from the
+  // current text so workers added at different times agree on the key.
+  const byText=new Map();
+  for(const j of jobs)for(const p of j.timeline){
+    if(p.time<start)continue;
+    const key=p.version-j.version;
+    if(!byText.has(key) || p.time<byText.get(key).time)byText.set(key,{time:p.time,name:j.texts[p.version]});
   }
+  const changes=[...byText.values()].sort((a,b)=>a.time-b.time);
   const markers=changes.slice(1).map(p=>`<path d="M${x(p.time)*10} 0v300" stroke="#888" stroke-dasharray="5 5"/>`).join("");
   $("historyChanges").hidden=changes.length<2;
-  $("historyChanges").textContent=changes.map((p,i)=>(i?activeTime(p.time)+" · ":"")+jobs[0].texts[p.version]).join("   →   ");
+  $("historyChanges").textContent=changes.map((p,i)=>(i?activeTime(p.time)+" · ":"")+p.name).join("   →   ");
   plot.innerHTML=`${ticks}<svg aria-hidden="true" viewBox="0 0 1000 300" preserveAspectRatio="none">
     <path d="M0 0H1000 M0 75H1000 M0 150H1000 M0 225H1000 M0 300H1000" stroke="#e2e2e2" stroke-dasharray="4 4"/>${markers}${lines}</svg>${axes}<div class="guide"></div>
     ${series.map(()=>`<span class="point"></span>`).join("")}`;
@@ -2296,8 +2351,7 @@ function inspectHistory(time){
   guide.style.left=x(cursorTime??end)+"%";
   const dots=plot.querySelectorAll(".point");
   const legend=series.map(({id,points,joined},i)=>{
-    const p=cursorTime==null?points.at(-1):cursorTime<joined?null:points.reduce((best,p)=>
-      !best || Math.abs(p.time-cursorTime)<Math.abs(best.time-cursorTime)?p:best,null);
+    const p=cursorTime==null?points.at(-1):cursorTime<joined?null:historyPointAt(points,cursorTime);
     dots[i].hidden=!p;
     if(p){dots[i].style.left=x(p.time)+"%";dots[i].style.top=y(p.value)+"%";}
     return `<span>${lineKey(id)} <b>${historyScore(name,p?.value)}</b></span>`;
@@ -2387,7 +2441,7 @@ function renderKpis(){
       const sum=limit?job.reports.slice(-limit).reduce((a,r)=>addReport(a,r.totals),[]):job.sum;
       data=reportMetrics(sum,plan);
     }
-    return {id,job,data};
+    return {id,job,data,off:!$("trainModel"+id).checked};
   });
   const primary=primaryMetrics(plan);
   const metric=$("extraMetric").value;
@@ -2398,6 +2452,7 @@ function renderKpis(){
   $("extraHelp").textContent=extraDescriptions[metric];
   $("kpiInfo").textContent=!rows.length?"Select an architecture to compare training metrics.":
     !jobs.length?"Start training to see scores for the selected models.":
+    rows.some(r=>r.off)?"Unchecked models keep their last training scores. A dash means there are no reports for this text.":
     rows.some(r=>!r.data)?"Waiting for training reports…":
     plan.randomPadding?"Count and balance targets use complete bytes only. "+(plan.split?"The partial first byte supplies context only.":"Bit accuracy and loss include the retained bits of the first byte."):
     "Each column shows the bytes scored in the selected window. Training accuracy can benefit from earlier correct targets.";
@@ -2470,7 +2525,7 @@ $("about").addEventListener("close",hideTip);
 
 const descriptions={
   train:()=>!corpus?"Choose files or a book on the Training data tab first.":mode==="running"?"Pause all models after the current batch. You can adjust training settings and keep the learned weights.":
-    mode==="paused"?"Apply your edits and continue training with the current weights and optimizer state.":"Start training the selected models on the same text.",
+    mode==="paused"?"Resume only the models checked under Learning rates. All models keep their weights and optimizer state.":"Start training the selected models on the same text.",
   precision:()=>mode==="running"?"Pause to change precision.":"Choose 32-bit or 64-bit for every model. Switching converts the current weights and restarts the optimizer and training history.",
   loadWeights:()=>mode==="running"?"Pause to load saved weights.":"Open a .pnb file. The saved models replace your selection and start paused on the current text.",
   saveWeights:"Download all active models and their settings in one file. Your text and prompt stay on this page.",
@@ -2536,6 +2591,7 @@ for(const [i,m] of models.entries()){
   explain($("depth"+i),["Number of locally trained layers, up to 16.","Number of attention blocks with independent weights.","Number of passes through the same attention block. More loops add computation with shared weights.","Number of attention layers used at each level of the four-byte plan."][i]);
   explain($("bytes"+i),"Bytes per training excerpt and maximum prompt context. Each excerpt starts with fresh context.");
   explain($("seed"+i),"Controls initialization, training excerpts, noise, shuffling and sampling. Match seeds and chunk sizes to train on the same excerpts.");
+  explain($("trainModel"+i),()=>mode==="paused"?"Train "+m.name+" on Resume. Uncheck to keep its weights fixed while other models train. Generation and saving still include it.":"Pause to change which models train.");
   explain($("rate"+i),"Type a rate from 0.0000001 to 0.1 or use the arrows. Press Enter or leave the field to apply. Smaller steps can stabilize training.");
   explain($("copyRate"+i),$("copyRate"+i).getAttribute("aria-label"));
   explain($("copy"+i),()=>$("copy"+i).dataset.help);

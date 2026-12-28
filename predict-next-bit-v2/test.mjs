@@ -289,6 +289,7 @@ assert.equal(+learningRateStep(1.5e-7),1e-8);
     worker:{postMessage(){}}}));
   const jobs=loaded.slice(),checked=new Set([1,2]),stopped=[],sent=[];
   const controls={opt7:{checked:true},random:{value:"25"},temp:{validity:{valid:true}}};
+  for(const id of [0,1,2,3])controls["trainModel"+id]={checked:true};
   const context={jobs,canChooseModel,mode:"paused",saving:null,
     $:key=>controls[key]??{checked:checked.has(+key.slice(5)),remove(){},querySelector(){return {}}},
     newModel:(id,plan,random)=>({id,plan,random,timeline:[],worker:{postMessage:m=>sent.push([id,m])}}),
@@ -325,6 +326,36 @@ assert.equal(+learningRateStep(1.5e-7),1e-8);
   assert.equal(canChooseModel("paused",undefined,null),true);
   assert.equal(canChooseModel("ready",loaded[0],null),true);
 }
+// Pausing, resuming and switching the training subset must leave the
+// other workers untouched and keep all of them available for generation.
+{
+  const log=[];
+  const jobs=[1,2,3].map(id=>({id,paused:true,timeline:[{time:5}],joined:0,offset:0,
+    worker:{postMessage:m=>log.push([id,m.type])}}));
+  const checked=new Set([3]);
+  const context={jobs,sampling:()=>({}),modelConfig:()=>({rate:0.001,bytes:16}),
+    $:key=>({checked:checked.has(+key.replace("trainModel",""))}),
+    clearTimeout(){},promptTimer:null};
+  runInNewContext(html.slice(html.indexOf("function broadcast("),html.indexOf("function valid(")),context);
+  context.broadcast("train");
+  assert.deepEqual(jobs.map(j=>j.paused),[true,true,false]);
+  context.broadcast("pause");
+  assert.deepEqual(log,[[3,"train"],[3,"pause"]]);
+  jobs[2].timeline.push({time:15});
+  jobs[2].paused=true;
+  log.length=0;
+  context.broadcast("generate");
+  assert.deepEqual(log,[[1,"generate"],[2,"generate"],[3,"generate"]]);
+  log.length=0;
+  checked.clear();
+  checked.add(1);
+  context.broadcast("train");
+  assert.deepEqual(log,[[1,"train"]]);
+  assert.equal(jobs[0].offset,10);
+  assert.equal(jobs[0].segment,15);
+  assert.equal(jobs[1].timeline.length,1);
+  assert.equal(jobs[2].paused,true);
+}
 const snapshots=[];
 for(const id of [0,1,2,3]){
   let now=0,nextTick;
@@ -345,6 +376,8 @@ for(const id of [0,1,2,3]){
   send({type:"train",sample});
   send({type:"pause"});
   now+=60000; // A minute spent paused must stay off the active clock.
+  send({type:"pause"}); // A worker that already stopped must ignore a repeated pause.
+  assert.equal(messages.filter(m=>m.type==="paused").length,1);
   send({type:"train",sample,tuning});
   send({type:"pause"});
   const batch=id===0?8:1;
@@ -838,8 +871,8 @@ for(const arch of [0,1,2,3]){
 console.log("Passed KPI aggregation, ranking, rounded counts and directional penalty reports.");
 
 // History keeps the run while the short-term KPI buffer rolls over.
-const {recordHistory,historySeries,historyWindows,historyChange}=runInNewContext(core+
-  '\n({recordHistory,historySeries,historyWindows,historyChange})');
+const {recordHistory,historySeries,historyPointAt,historyWindows,historyChange}=runInNewContext(core+
+  '\n({recordHistory,historySeries,historyPointAt,historyWindows,historyChange})');
 const timeline=[];
 for(let i=1;i<=20000;i++){
   recordHistory(timeline,{time:i/2,version:i<=10000?0:1,totals:i%2?short:long});
@@ -865,6 +898,15 @@ assert.equal(full.at(-1).value,28/32);
 const recent=historySeries(timeline,plan,"Min ones penalty",9940,1);
 assert.equal(recent.length,121);
 assert.ok(recent.every(p=>p.value===2/64));
+// Do not smooth across a period when only other models trained.
+const gap=[];
+recordHistory(gap,{time:1,version:0,segment:0,totals:long});
+recordHistory(gap,{time:11,version:0,segment:10,totals:short});
+const resumed=historySeries(gap,plan,"Bit accuracy",0,60);
+assert.equal(resumed[1].value,0.5);
+assert.equal(resumed[1].segment,10);
+assert.equal(historyPointAt(resumed,5),null);
+assert.equal(historyPointAt(resumed,11),resumed[1]);
 const change=[];
 for(let i=1;i<=10;i++)recordHistory(change,{time:i,version:i>5?1:0,totals:i>5?short:long});
 assert.equal(historySeries(change,plan,"Bit accuracy",0,60)[5].value,0.5);

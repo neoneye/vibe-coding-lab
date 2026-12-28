@@ -22,7 +22,7 @@ You can also open [index.html](index.html) directly in a modern browser. It incl
 
 1. Transformer, Looped Transformer and NCM start paused with built-in weights. Click **Generate** to compare continuations of your prompt. **Live samples** uses a fixed sampling seed so you can see the effect of training. **Generate** changes that seed.
 2. Start with **Frankenstein** or open **Training data** to choose your own files. On localhost you can also choose **Use Shakespeare**. When opening the HTML directly, pick [shakespeare.txt](train/shakespeare.txt) using the file picker.
-3. Check **Forward-Forward** under **Architectures** to add a fourth model with fresh weights. Click **Resume** to train the selected models together. Use **Start from scratch** only when you want to discard all current weights and begin a new run.
+3. Check **Forward-Forward** under **Architectures** to add a fourth model with fresh weights. Under **Learning rates**, check the models you want to train and click **Resume**. Use **Start from scratch** only when you want to discard all current weights and begin a new run.
 4. Edit a model's value under **Learning rates** at the top of any tab. Press **Enter** or leave the field to apply the new rate. You can do this while training or paused.
 
 At temperature zero the highest scoring byte wins with **Use training alphabet** enabled. Turn that option off to choose the more likely bit at each step.
@@ -37,7 +37,7 @@ Hover over a control or focus it with the keyboard for help. Press **Escape** to
 
 ## Inspect a training run
 
-Open **History** next to **KPIs** at any point in a run. The chart records every selected model even when another tab is open. The horizontal axis measures active training time, excluding pauses. A model added mid-run starts its line when it joins. Models can process different numbers of bytes in the same time.
+Open **History** next to **KPIs** at any point in a run. The chart records every selected model even when another tab is open. The horizontal axis measures active training time, excluding pauses. A model added mid-run starts its line when it joins. A gap marks a period when that model sat out while others trained. Models can process different numbers of bytes in the same time.
 
 * **Metric** includes bit accuracy, direct loss and the enabled extra predictions, penalties and retries. Hover, touch or focus the chart and use the arrow keys to inspect earlier scores. **Home** and **End** jump to the beginning and latest values.
 * **Time range** defaults to **Full run**. Zoom in on the last minute, 5 minutes, 30 minutes or hour.
@@ -184,11 +184,11 @@ You can also change **Precision** while paused without downloading a file. This 
 
 ## Save and load weights
 
-**Save weights** downloads a single `.pnb` file for all active models. You can save while training or paused. Each model finishes its current batch before saving. The file includes the model settings in effect at that point, including the seed, prediction mode, extra predictions and shuffle settings. You can save an edited learning rate while paused. Other paused edits take effect on **Resume**.
+**Save weights** downloads a single `.pnb` file for all loaded models, including those with training turned off. You can save while training or paused. Each model finishes its current batch before saving. The file includes the model settings in effect at that point, including the seed, prediction mode, extra predictions and shuffle settings. You can save an edited learning rate while paused. Other paused edits take effect on **Resume**.
 
 Choose **Load weights** or drop a `.pnb` file on the page before training or while paused. The page replaces the current models only after every new model has loaded successfully. Loading restores the models paused. Click **Generate** to sample immediately or **Resume** to train from those weights. The optimizer, random sequences, counters and history start fresh.
 
-While paused, check any missing architecture to add it with fresh weights. It shares the current precision, prediction mode, extra predictions and training data. Existing models keep their weights, optimizer state and history. You can configure or uncheck a new model until you resume. **Generate** and **Save weights** include it immediately. Once you resume or load the combined file, all included models stay selected.
+While paused, check any missing architecture to add it with fresh weights. It shares the current precision, prediction mode, extra predictions and training data. Existing models keep their weights, optimizer state and history. You can configure or remove a new model until its first training step. **Generate** and **Save weights** include it immediately. Once a model trains or you load its weights, it stays selected under **Architectures**.
 
 The page keeps your current training text, prompt, feedback, noise and sampling controls. To reproduce a sample, use the same text, prompt and generation settings. **Live samples** uses the model seed. The file contains no training text or prompt.
 
@@ -214,6 +214,10 @@ Open the **Training data** tab or click the current source in the sidebar. **Cho
 Training continues on the current text while the new one loads. Each model finishes its current batch and starts a fresh reporting interval when it switches. Weights, optimizer state, step counts, total bytes processed and accuracy history carry over. A paused model waits for **Resume**. Use **Start from scratch** for fresh weights on the selected text.
 
 ## Pause and adjust training
+
+To train only NCM, pause and uncheck **Transformer** and **Looped Transformer** under **Learning rates**. Leave **NCM** checked and click **Resume**. Pause again to change which models train. At least one model must be checked to resume.
+
+Unchecked models still generate text. Their weights, optimizer state and step counts stay fixed. The checkboxes keep their state across pauses in this run. **Reset**, **Start from scratch**, loading a weights file or reloading the page enables training for all included models again.
 
 **Learning rates** are editable before, during and after training. Type a rate from 0.0000001 to 0.1 and press **Enter** or **Tab**. The arrows adjust by 0.0000001, or by a finer increment for values with more decimal places. The next batch uses the new rate. If an error stopped training, **Start from scratch** keeps your edited rates for the new run.
 
