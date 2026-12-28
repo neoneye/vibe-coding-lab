@@ -264,7 +264,7 @@ const {splitCorpus,alphabetCorpus}=runInNewContext(codec+";({splitCorpus,alphabe
   }
   assert.deepEqual([...alphabetCorpus(Uint8Array.of(7,7,5,7,9))],[7,5,9]);
 }
-assert.deepEqual([0,1,2,3].map(defaultLearningRate),[0.003,0.000001,0.000001,0.002]);
+assert.deepEqual([0,1,2,3].map(id=>defaultLearningRate(id)),[0.003,0.000001,0.000001,0.002]);
 assert.equal(+learningRateStep(0.001),1e-7);
 assert.equal(+learningRateStep(1e-7),1e-7);
 assert.equal(+learningRateStep(1.5e-7),1e-8);
@@ -501,15 +501,12 @@ for(const precision of [32,64]){
   records[0].config.rate=1e-8;
   assert.throws(()=>decodeWeights(encodeWeights(records).buffer),/Invalid or damaged/);
 }
-// Both bundled models must load and save unchanged before any training.
+// Round-trip the original snapshot before applying the startup rates.
 {
   const file=binary("startupWeights");
   const loaded=decodeWeights(Uint8Array.from(file).buffer);
-  assert.deepEqual(Array.from(loaded,r=>r.config.id),[1,2]);
-  for(const {config} of loaded){
-    assert.equal(config.precision,64);
-    assert.equal(config.rate,defaultLearningRate(config.id));
-  }
+  assert.deepEqual(Array.from(loaded,({config:c})=>[c.id,c.precision,defaultLearningRate(c.id,c.rate)]),
+    [[1,64,0.000001],[2,64,0.000001],[3,64,0.0002]]);
   assert.deepEqual(Buffer.from(encodeWeights(loaded.map(reloadInWorker))),file);
   const narrow=convertWeights(loaded,32);
   assert.deepEqual(encodeWeights(narrow.map(reloadInWorker)),encodeWeights(narrow));

@@ -20,9 +20,9 @@ You can also open [index.html](index.html) directly in a modern browser. It incl
 
 ## First run
 
-1. The Transformer and Looped Transformer start paused with built-in weights. Click **Generate** to compare continuations of your prompt. **Live samples** uses a fixed sampling seed so you can see the effect of training. **Generate** changes that seed.
+1. Transformer, Looped Transformer and NCM start paused with built-in weights. Click **Generate** to compare continuations of your prompt. **Live samples** uses a fixed sampling seed so you can see the effect of training. **Generate** changes that seed.
 2. Start with **Frankenstein** or open **Training data** to choose your own files. On localhost you can also choose **Use Shakespeare**. When opening the HTML directly, pick [shakespeare.txt](train/shakespeare.txt) using the file picker.
-3. Check **Forward-Forward** or **NCM** under **Architectures** to add either or both to the paused models. Click **Resume** to train the selected models together. Use **Start from scratch** only when you want to discard all current weights and begin a new run.
+3. Check **Forward-Forward** under **Architectures** to add a fourth model with fresh weights. Click **Resume** to train the selected models together. Use **Start from scratch** only when you want to discard all current weights and begin a new run.
 4. Edit a model's value under **Learning rates** at the top of any tab. Press **Enter** or leave the field to apply the new rate. You can do this while training or paused.
 
 At temperature zero the highest scoring byte wins with **Use training alphabet** enabled. Turn that option off to choose the more likely bit at each step.
@@ -200,7 +200,7 @@ The browser remembers your prompt, generation controls, noise levels and expande
 
 Use **Save weights** before resetting or reloading to keep a copy of your trained models. Training progress, generated samples and uploaded files stay in memory only. If you used your own files, select them again after reloading.
 
-**Reset** stops training, clears the run history and reloads the built-in Transformer and Looped Transformer in a paused state. It keeps your current text, prompt, temperature and other sampling controls. **Start from scratch** clears the weights and history and unlocks all model settings.
+**Reset** stops training, clears the run history and reloads the built-in Transformer, Looped Transformer and NCM in a paused state. It keeps your current text, prompt, temperature and other sampling controls. **Start from scratch** clears the weights and history and unlocks all model settings.
 
 ## Training data
 
@@ -239,7 +239,7 @@ The seed controls padding lengths independently of chunk selection, noise and sa
 
 ## Model settings
 
-The built-in Transformer has width 32 and the Looped Transformer has width 48. Both default to a learning rate of 0.000001 and use four heads, two layers or loops, 16-byte chunks and seed 42. **Reset** restores these settings and the built-in weights. Loading your own weights restores the rates saved in the file.
+The built-in Transformer has width 32 and the Looped Transformer has width 48. Both use four heads and a default learning rate of 0.000001. The built-in NCM has width 32, two heads and a learning rate of 0.0002. All three use two layers or loops, 16-byte chunks and seed 42. **Reset** restores these settings and the built-in weights. Loading your own weights restores the rates saved in the file.
 
 **Weights** in each model heading shows the number of trainable parameters, including biases, before training. It updates as you edit the settings and extra predictions. Adding a layer increases the count for Forward-Forward, Transformer and NCM. Increasing Loops keeps the count fixed because the Looped Transformer reuses one block.
 
@@ -300,7 +300,7 @@ With **Float stream** off, both prediction modes use the partial byte as an inpu
 
 ### NCM (next concept modeling)
 
-Check **NCM** under **Architectures** while paused to keep your current models. To train NCM alone, choose **Start from scratch** and select only **NCM**. Start with a learning rate of **0.002**, width 32, two layers and 16-byte chunks. NCM starts with random weights. Save a trained NCM with **Save weights** to use it again.
+NCM starts with trained weights. If you load a file without NCM, check **NCM** under **Architectures** while paused to add a fresh model. To train NCM alone, choose **Start from scratch** and select only **NCM**. For a fresh NCM, try a learning rate of **0.002**, width 32, two layers and 16-byte chunks. Save a trained NCM with **Save weights** to use it again.
 
 This is a small byte-level adaptation of [Next-Concept Modeling](https://arxiv.org/abs/2610.14162). A concept here is a learned code for a recurring bit pattern. Four bytes can cross word boundaries or even split a UTF-8 character. The codes have no prescribed linguistic meaning.
 
