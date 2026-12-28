@@ -361,7 +361,15 @@ a{color:var(--accent)}
 #weightView .row,#historyShots,#snapshotList{flex-wrap:wrap}
 #mapSteps{font:12px var(--mono);color:var(--sub)}
 .mapFilters{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1.6fr) 100px;gap:12px;margin:15px 0}
-.mapFilters.compare{grid-template-columns:repeat(2,minmax(0,1fr))}
+.mapFilters.compare{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:590px){
+ .mapFilters.compare{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .mapFilters.compare label:last-child{grid-column:1/-1}
+}
+#rankScale{display:flex;flex-wrap:wrap;gap:6px 12px;color:var(--sub);font-size:12px}
+#rankScale span{display:inline-flex;align-items:center;gap:5px}
+#rankScale i{width:13px;height:13px;border-radius:3px;border:1px solid #0002}
+#mapScroll.ranked{box-shadow:0 0 0 1px var(--line)}
 .mapFilters select{font-size:13px;height:34px;padding:5px 8px}
 #mapLegend{padding:14px 0;border-top:1px solid var(--line)}
 #sortWeights{height:34px}
@@ -629,6 +637,7 @@ a{color:var(--accent)}
 <div class="mapFilters compare">
 <label>Compare from<select id="mapFrom"></select></label>
 <label>Show<select id="mapTo"></select></label>
+<label>Visualization<select id="mapMode" disabled><option value="signed">Signed values</option><option value="absolute">Absolute difference</option></select></label>
 </div>
 <p class="help" id="mapEmpty"></p>
 <div id="mapDisplay" hidden>
@@ -636,13 +645,14 @@ a{color:var(--accent)}
 <div><strong id="mapTitle"></strong><p id="mapSummary" class="help"></p>
 <p id="mapDirections" hidden><span id="mapNegative"></span> · <span id="mapZero"></span> · <span id="mapPositive"></span></p></div>
 <button id="sortWeights" aria-controls="mapScroll">Sort weights</button>
+<div id="rankScale" hidden></div>
 <div id="mapScale"><div></div><div class="row"><span id="mapLow"></span><span>0</span><span id="mapHigh"></span></div></div>
 </div>
 <div id="mapScroll" tabindex="0" role="slider" aria-label="Inspect heatmap cells" aria-describedby="mapHelp">
 <div id="mapSpace"><canvas id="heatmap" aria-hidden="true"></canvas><i id="mapCell" hidden></i></div>
 </div>
 <div id="mapTip" role="tooltip" hidden></div>
-<p class="help" id="mapHelp">Hover, tap or use the arrow keys to inspect a weight. Choose fewer columns to zoom in. Blue shows negative values and orange shows positive values. The scale adjusts to the largest magnitude in view.</p>
+<p class="help" id="mapHelp">Hover, tap or use the arrow keys to inspect a weight. Choose fewer columns to zoom in. <span id="signedHelp">Blue shows negative values and orange shows positive values. The scale adjusts to the largest magnitude in view.</span><span id="rankHelp" hidden>Ranks use the size of each change within the selection, in either direction. Unchanged weights stay white.</span></p>
 </div>
 <div id="snapshotList"></div>
 <p class="help">Snapshot captures all loaded models for this run. Loading weights, switching precision, starting from scratch, resetting or reloading clears snapshots.</p>
@@ -777,7 +787,7 @@ function weightGroups({id,depth},sizes){
   }).filter(g=>g.end>g.start);
 }
 // Always subtract at JS number precision. Never modify a frozen snapshot.
-function weightRange(to,from,start,end,sorted=false){
+function weightRange(to,from,start,end,sorted=false,absolute=false){
   const values=from?new Float64Array(end-start):to.subarray(start,end);
   let peak=0,changed=0,negative=0;
   for(let i=start;i<end;i++){
@@ -787,14 +797,31 @@ function weightRange(to,from,start,end,sorted=false){
     if(v<0)negative++;
     peak=Math.max(peak,Math.abs(v));
   }
-  if(!sorted)return {values,peak,changed};
+  if(!sorted && !absolute)return {values,peak,changed};
   // Sort a permutation, never the parameter buffer. Equal values retain file order.
   const order=new Uint32Array(values.length);
   for(let i=0;i<order.length;i++)order[i]=i;
-  order.sort((a,b)=>values[a]-values[b]);
-  return {values:values.map((_,i)=>values[order[i]]),order,peak,changed,negative};
+  let ranks;
+  if(absolute){
+    order.sort((a,b)=>Math.abs(values[b])-Math.abs(values[a]));
+    // Store ranks by display cell. Zero means no change.
+    ranks=new Uint32Array(values.length);
+    for(let i=0;i<changed;i++)ranks[sorted?i:order[i]]=i+1;
+    if(!sorted)return {values,ranks,peak,changed};
+  }else order.sort((a,b)=>values[a]-values[b]);
+  return {values:values.map((_,i)=>values[order[i]]),order,ranks,peak,changed,negative};
 }
-function heatPixels(values,peak,pixels){
+const rankColors=[[13,48,116],[41,116,205],[154,207,255],[255,255,255]];
+function heatPixels(values,peak,pixels,ranks){
+  if(ranks){
+    for(let i=0;i<ranks.length;i++){
+      const rank=ranks[i];
+      const color=rankColors[!rank || rank>1000?3:rank<=10?0:rank<=100?1:2];
+      pixels.set(color,i*4);
+      pixels[i*4+3]=255;
+    }
+    return;
+  }
   for(let i=0;i<values.length;i++){
     const v=values[i], t=peak?Math.sqrt(Math.abs(v)/peak):0;
     pixels[i*4]=244-(v<0?221:39)*t;
@@ -2583,10 +2610,16 @@ function selectedRecord(id){
   if(id==="now")return liveWeights?.key===job?.key?liveWeights:null;
   return snapshots.find(s=>s.id===+id)?.records.find(r=>r.id===+mapModel.value);
 }
+const mapMode=$("mapMode");
+$("rankScale").innerHTML=["1–10","11–100","101–1,000","Remaining"].map((label,i)=>
+  `<span><i style="background:rgb(${rankColors[i]})"></i>${label}</span>`).join("");
 const shortWeight=n=>String(Number(n.toPrecision(3)));
 function drawWeights(){
   const to=selectedRecord(mapTo.value),from=selectedRecord(mapFrom.value);
   const compare=!!mapFrom.value;
+  mapMode.disabled=!compare;
+  if(!compare)mapMode.value="signed";
+  const absolute=mapMode.value==="absolute";
   const message=!jobs.length?"Load weights or start training to inspect a model.":
     !to && mapTo.value==="now" && jobs.some(j=>j.id===+mapModel.value)?"Reading weights…":
     !to || (compare && !from)?"This model is missing from one of the selected states. Choose another model or snapshot.":
@@ -2606,16 +2639,19 @@ function drawWeights(){
     if(to.groups.some(g=>g.name===previous))mapGroup.value=previous;
   }
   const {start,end}=to.groups.find(g=>g.name===mapGroup.value)??{start:0,end:to.values.length};
-  const {values,order,peak,changed,negative}=weightRange(to.values,from?.values,start,end,sortWeights);
+  const {values,order,ranks,peak,changed,negative}=weightRange(to.values,from?.values,start,end,sortWeights,absolute);
+  $("rankScale").hidden=$("rankHelp").hidden=!absolute;
+  $("mapScale").hidden=$("signedHelp").hidden=absolute;
+  mapScroll.classList.toggle("ranked",absolute);
   $("sortWeights").textContent=sortWeights?"Original order":"Sort weights";
-  $("mapDirections").hidden=!sortWeights;
-  if(sortWeights){
+  $("mapDirections").hidden=!sortWeights || absolute;
+  if(sortWeights && !absolute){
     $("mapNegative").textContent=fmt(negative)+(compare?" decreased":" negative");
     $("mapZero").textContent=fmt(values.length-changed)+(compare?" unchanged":" zero");
     $("mapPositive").textContent=fmt(changed-negative)+(compare?" increased":" positive");
   }
   $("mapSteps").textContent=(from?fmt(from.steps)+" → ":"")+fmt(to.steps)+" steps · FP"+precision;
-  $("mapTitle").textContent=compare?"Weight change":"Weight values";
+  $("mapTitle").textContent=absolute?"Absolute difference rank":compare?"Weight change":"Weight values";
   const target=mapTo.value==="now"?"Now":"#"+mapTo.value;
   $("mapSummary").textContent=compare?target+" − #"+mapFrom.value+" · "+fmt(changed)+" of "+fmt(values.length)+" changed":fmt(values.length)+" parameters";
   $("mapLow").textContent=peak?"−"+shortWeight(peak):"";
@@ -2629,9 +2665,9 @@ function drawWeights(){
   raster.width=cols;
   raster.height=rows;
   const ctx=raster.getContext("2d"),image=ctx.createImageData(cols,rows);
-  heatPixels(values,peak,image.data);
+  heatPixels(values,peak,image.data,ranks);
   ctx.putImageData(image,0,0);
-  heat={from,to,values,order,start,cols,rows,raster,index:keep?heat.index:-1,keyboard:keep && heat.keyboard};
+  heat={from,to,values,order,ranks,start,cols,rows,raster,index:keep?heat.index:-1,keyboard:keep && heat.keyboard};
   mapScroll.setAttribute("aria-valuemin",start);
   mapScroll.setAttribute("aria-valuemax",end-1);
   if(!keep){
@@ -2648,7 +2684,7 @@ $("sortWeights").onclick=()=>{
 };
 mapModel.onchange=()=>{mapGroup.value="";showWeights();};
 mapFrom.onchange=mapTo.onchange=showWeights;
-mapGroup.onchange=$("mapColumns").onchange=drawWeights;
+mapMode.onchange=mapGroup.onchange=$("mapColumns").onchange=drawWeights;
 // Paint just the visible rows at device resolution, even at maximum zoom.
 function resizeHeatmap(){
   if(!heat || $("weightView").hidden)return;
@@ -2697,6 +2733,10 @@ function inspectWeight(i,keyboard=false){
   if(from)lines.push("#"+mapFrom.value+"   "+from.values[index]);
   lines.push((mapTo.value==="now"?"Now":"#"+mapTo.value)+"   "+to.values[index]);
   if(from)lines.push("Change   "+(values[i]>0?"+":"")+values[i]);
+  if(heat.ranks){
+    lines.push("Absolute difference   "+Math.abs(values[i]));
+    lines.push(heat.ranks[i]?"Rank   #"+fmt(heat.ranks[i]):"Unchanged");
+  }
   mapScroll.setAttribute("aria-valuenow",start+i);
   mapScroll.setAttribute("aria-valuetext",lines.join(", "));
   mapTip.textContent=lines.join("\n");
@@ -3048,7 +3088,9 @@ const descriptions={
   positionSeed:"Choose a training seed to see its order again. This only changes the preview.",
   textTab:"Compare continuations of a shared prompt and inspect the output positions.",
   snapshot:"Capture every loaded model’s weights for this run. Compare snapshots in Weights or find their times in History.",
-  sortWeights:()=>sortWeights?"Restore saved weight order in the heatmap.":mapFrom.value?
+  mapMode:"Choose a snapshot under Compare from to highlight the 1,000 largest absolute changes.",
+  sortWeights:()=>sortWeights?"Restore saved weight order in the heatmap.":mapMode.value==="absolute"?
+    "Show the largest absolute changes first. Equal changes keep their original order.":mapFrom.value?
     "Group weights from the largest decrease to the largest increase. Now updates the order as training continues.":
     "Sort the heatmap from lowest to highest value. Select a snapshot under Compare from to sort by change.",
   weightsTab:"Inspect individual parameters or compare two sets of weights.",

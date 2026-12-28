@@ -397,6 +397,33 @@ const {weightGroups,weightRange,heatPixels,weightAt}=runInNewContext(codec+
     assert.deepEqual([...weightRange(before,before,1,8,true).order],[0,1,2,3,4,5,6]);
   }
   assert.deepEqual([...weightRange(a,b,1,4,true).order],[2,1,0]);
+  // Rank decreases and increases together. Resolve ties by original index,
+  // even when a tie straddles the tenth, hundredth or thousandth cell.
+  const changes=Float64Array.from({length:1004},(_,i)=>i===0?0:i%2?i:-i);
+  const zero=new Float64Array(changes.length);
+  const ranked=weightRange(changes,zero,0,changes.length,false,true);
+  assert.deepEqual([...ranked.values],[...changes]);
+  const pixels=new Uint8ClampedArray(4*changes.length);
+  heatPixels(ranked.values,ranked.peak,pixels,ranked.ranks);
+  for(let i=0;i<changes.length;i++){
+    const rank=i===0?0:1004-i;
+    assert.equal(ranked.ranks[i],rank);
+    const color=!i || rank>1000?[255,255,255]:rank<=10?[13,48,116]:rank<=100?[41,116,205]:[154,207,255];
+    assert.deepEqual([...pixels.slice(i*4,i*4+4)],[...color,255]);
+  }
+  const ties=Float64Array.from(changes,v=>Math.sign(v));
+  const sortedRanks=weightRange(zero,ties,0,ties.length,true,true);
+  assert.equal(sortedRanks.ranks.at(-1),0);
+  for(let i=0;i<1003;i++){
+    assert.equal(sortedRanks.order[i],i+1);
+    assert.equal(sortedRanks.ranks[i],i+1);
+    assert.equal(sortedRanks.values[i],-ties[i+1]);
+  }
+  const groupRanks=weightRange(changes,zero,1,6,true,true);
+  assert.deepEqual([...groupRanks.values],[5,-4,3,-2,1]);
+  assert.deepEqual([...groupRanks.ranks],[1,2,3,4,5]);
+  assert.deepEqual([...weightRange(a,b,1,4,false,true).ranks],[1,0,2]);
+  assert.deepEqual([...weightRange(a,a,0,5,false,true).ranks],[0,0,0,0,0]);
   // Fractional column widths, scrolled rows, and empty cells in the last row.
   assert.equal(weightAt(2.49,0,2.5,4,4,402),0);
   assert.equal(weightAt(2.5,403,2.5,4,4,402),401);
