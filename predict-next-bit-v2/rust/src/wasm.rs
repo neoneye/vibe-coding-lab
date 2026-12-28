@@ -233,6 +233,9 @@ pub extern "C" fn train(
             s.report
                 .extend([stats.errors[i] * task.scale(), low as F, high as F]);
         }
+        for interval in &stats.intervals[..net.layout.intervals.len()] {
+            s.report.extend([interval.width_sum, interval.covered as F]);
+        }
         if net.config.random_padding {
             s.report.push(stats.full_bytes as F);
         }

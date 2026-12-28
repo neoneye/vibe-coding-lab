@@ -107,6 +107,8 @@ pub struct Layout {
     /// Indices into the canonical tasks and metrics, in execution order.
     pub order: Vec<usize>,
     pub tasks: Vec<Task>,
+    /// Canonical Min and Max slots, in T1, ones, balance order when enabled.
+    pub intervals: Vec<(usize, usize)>,
     /// Input ID for each task in display order, followed by optional Retry.
     pub positions: Vec<usize>,
     pub aux: usize,
@@ -147,6 +149,11 @@ impl Layout {
             ]);
         }
         let aux = tasks.len();
+        let slot = |task| tasks.iter().position(|&t| t == task);
+        let intervals = [(MinT1, MaxT1), (Min, Max), (MinBalance, MaxBalance)]
+            .into_iter()
+            .filter_map(|(min, max)| Some((slot(min)?, slot(max)?)))
+            .collect();
         if split {
             tasks.extend((0..4).map(|pair| Bit(2 * pair + side(3 + pair))));
         } else {
@@ -179,6 +186,7 @@ impl Layout {
             float_stream,
             order,
             tasks,
+            intervals,
             positions,
             aux,
             retry,
@@ -372,6 +380,12 @@ pub struct Misses {
 }
 
 #[derive(Default)]
+pub struct Interval {
+    pub width_sum: F,
+    pub covered: usize,
+}
+
+#[derive(Default)]
 pub struct Stats {
     pub full_bytes: usize,
     pub bits: usize,
@@ -383,11 +397,22 @@ pub struct Stats {
     pub rounded_misses: [[usize; 2]; MAX_AUX],
     /// Canonical output index × undershoot, overshoot. Exact predictions add no loss.
     pub bounds: [[Misses; 2]; MAX_AUX],
+    pub intervals: [Interval; 3],
     pub retries: usize,
     pub random: usize,
 }
 
 impl Stats {
+    pub(super) fn record_intervals(&mut self, layout: &Layout, byte: u8, hints: &[F]) {
+        for (&(i, j), interval) in layout.intervals.iter().zip(&mut self.intervals) {
+            let (a, b) = (hints[i], hints[j]);
+            let task = layout.tasks[i];
+            let target = task.target(byte);
+            interval.width_sum += (a - b).abs() * task.scale();
+            interval.covered += (a.min(b) <= target && target <= a.max(b)) as usize;
+        }
+    }
+
     pub fn record(&mut self, layout: &Layout, i: usize, logit: F, byte: u8, hints: &[F]) {
         let target = layout.tasks[i].target(byte);
         if let Task::Bit(k) = layout.tasks[i] {
@@ -425,6 +450,23 @@ impl Stats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn intervals_use_unrounded_predictions_in_either_order() {
+        let flags = MIN_T1 | MAX_T1 | 16 | 32 | MIN_BALANCE | MAX_BALANCE;
+        let layout = Layout::new(FLOAT_STREAM | flags, true, 42);
+        let mut stats = Stats::default();
+        // 0x33 has four transitions, four ones and zero balance, all normalized to 0.5.
+        stats.record_intervals(&layout, 0x33, &[0.625, 0.375, 0.5, 0.5, 0.51, 0.54]);
+        stats.record_intervals(&layout, 0x33, &[0.75, 0.5, 0.125, 0.25, 0.5, 0.625]);
+        let [t1, ones, balance] = stats.intervals;
+        assert_eq!((t1.width_sum, t1.covered), (4., 2));
+        assert_eq!((ones.width_sum, ones.covered), (1., 1));
+        assert_eq!(balance.covered, 1);
+        assert!((balance.width_sum - 1.24).abs() < 1e-6);
+        let sparse = Layout::new(MIN_T1 | 32 | MIN_BALANCE | MAX_BALANCE, false, 42);
+        assert_eq!(sparse.intervals, [(2, 3)]);
+    }
 
     #[test]
     fn rounded_counts_use_the_output_scale() {

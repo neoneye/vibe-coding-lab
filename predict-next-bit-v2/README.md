@@ -76,6 +76,15 @@ Enable any of **T1–T4**, **Min T1**, **Max T1**, **Ones**, **Min ones**, **Max
 
 For example, if T1 has a target of 4 transitions and the model predicts 0.56, its estimate is 4.48 transitions. That counts as a rounded hit with an absolute error of 0.48 transitions, or 0.06 normalized. Rounding only affects reporting. **Retry** has separate model and random retry counts per 100 direct bits.
 
+### Prediction intervals
+
+Enable both Min and Max for T1, ones or balance to see that pair in **KPIs → Prediction intervals**, **Recent trend** and **History**. The base prediction can be off. Each complete training byte contributes one pair of unrounded estimates, even when execution order is shuffled.
+
+* **Width** averages the absolute difference between the estimates in transitions, set bits or units of A − B. Smaller values mean the endpoints are closer together.
+* **Coverage** is the percentage of targets between the two estimates, including either endpoint. Larger values mean the interval contains the true count more often.
+
+For example, if Min ones predicts 4.6 and Max ones predicts 3.2, the width is 1.4 bits. A byte with four set bits is covered. A byte with three is outside the interval. Compare widths at similar coverage, since two identical predictions have zero width even when both are wrong.
+
 ### Nibble balance
 
 The three **Balance**, **Min balance** and **Max balance** checkboxes each add a separate prediction. For a byte written in binary, A counts the ones in the left nibble (bits 7–4) and B counts the ones in the right nibble (bits 3–0). The nibble labels stay fixed when execution order is shuffled.

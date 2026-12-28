@@ -372,7 +372,7 @@ for(const id of [0,1,2,3]){
   runInNewContext(workerCode,worker);
   const send=data=>worker.onmessage({data});
   const config={id,width:16,depth:2,bytes:4,seed:42,flags:0,shuffle:true,random:0,randomPadding:false,
-    threshold:2.5,memory:0.3,heads:2,decay:0.01,rate:0.003,aux:0,boundCount:0,split:false};
+    threshold:2.5,memory:0.3,heads:2,decay:0.01,rate:0.003,aux:0,boundCount:0,intervalCount:0,split:false};
   const sample={trainNoise:0.05,cycleNoise:false,live:false};
   const tuning={bytes:8,random:0,threshold:2.2,memory:0.5,decay:0.02,rate:0.0007};
   send({type:"init",config:{...config},module,corpus:book});
@@ -633,7 +633,7 @@ console.log("Passed weight files, invalid input, identical samples and resumed t
 for (const id of [0,1,2,3]) {
   const flags=floats|0x81; // T1 and Retry
   const config={id,width:16,depth:2,bytes:4,seed:42,flags,shuffle:true,random:1,
-    threshold:2.5,memory:0.3,heads:2,decay:0.01,rate:0.003,aux:1,boundCount:0,split:false};
+    threshold:2.5,memory:0.3,heads:2,decay:0.01,rate:0.003,aux:1,boundCount:0,intervalCount:0,split:false};
   const sample={trainNoise:0,cycleNoise:false,live:false,genNoise:0,prompt:"A",length:32,temp:0.8,seed:42};
   const messages=[];
   let now=0;
@@ -696,7 +696,7 @@ for(const arch of [0,1,2,3]){
     assert.ok(keep>=1 && keep<=7);
     lengths.push(keep);
     assert.equal(totals.at(-1),15);
-    const result=reportMetrics(totals,{hints:["Min ones"],bounds:["Min ones"],randomPadding:true});
+    const result=reportMetrics(totals,planFromFlags(floats|16,true));
     assert.equal(result.bytes,15);
     assert.equal(result.scores["Min ones MAE"],totals[5]/15);
     assert.equal(result.scores["Direct loss"],totals[2]/(120+keep));
@@ -714,6 +714,7 @@ for(const mode of ["bits","split"]){
   const groups=mode==="split"?["Count 0–3","Count 0–1","Count 4–5"]:[];
   assert.deepEqual([...layout.hints],["Min ones","Max ones","Balance","Ones",...groups]);
   assert.deepEqual([...layout.metricHints],["Ones","Min ones","Max ones","Balance",...groups]);
+  assert.deepEqual([...layout.intervals],["Ones"]);
 }
 // The position table uses the same IDs and example targets as training.
 const {positionRows,positionExampleBytes}=runInNewContext(
@@ -817,7 +818,7 @@ for(const floatsEnabled of [true,false]){
 }
 console.log("Passed position examples, seeded execution, encoding order and split counts with Retry.");
 
-const plan={hints:["Min ones"],bounds:["Min ones"]};
+const plan=planFromFlags(16,false);
 const short=[8,4,2,0,0,0.125,1,1,4/64,0,0,0,1,1,0];
 const long=[24,24,1,0,0,0.25,0,0,0,1,2,4/64,2,0,1];
 const combined=reportMetrics([short,long].reduce(addReport,[]),plan);
@@ -852,9 +853,15 @@ for(const arch of [0,1,2,3]){
     write(book);
     assert.ok(init(arch,16,2,4,42,flags,true,0.1));
     assert.equal(wasm.train(5,0.003,0.05),1);
-    const row=read(5+4*hints.length+Number(split)+6*bounds.length);
-    const result=reportMetrics(row,{split,hints,bounds});
+    const {intervals}=planFromFlags(flags,false);
+    const row=read(5+4*hints.length+Number(split)+6*bounds.length+2*intervals.length);
+    const result=reportMetrics(row,{split,hints,bounds,intervals});
     assert.equal(result.bytes,20);
+    for(const name of intervals){
+      const width=result.scores[name+" interval width"], coverage=result.scores[name+" interval coverage"];
+      assert.ok(width>0 && width<=8);
+      assert.ok(coverage>=0 && coverage<=1 && Number.isInteger(coverage*20));
+    }
     for(const name of hints){
       const scale=name==="half"?4:["left","right"].includes(name)?2:8;
       assert.equal(result.scores[name+" count MAE"],scale*result.scores[name+" MAE"]);
@@ -894,9 +901,24 @@ for(const version of [0,1]){
 }
 // Two partial chunks can have the same number of full bytes but different bit counts.
 const paddedHistory=[{time:1,totals:[25,20,1,0,0,0,0,0,0,3]},{time:2,totals:[31,15,2,0,0,3,12,0,3,3]}];
-const paddedPlan={hints:["T1"],bounds:[],randomPadding:true};
+const paddedPlan=planFromFlags(1,true);
 assert.equal(historySeries(paddedHistory,paddedPlan,"T1 MAE",0,10).at(-1).value,0.5);
 assert.equal(historySeries(paddedHistory,paddedPlan,"Bit accuracy",0,10).at(-1).value,35/56);
+{
+  // Two bounds without the base prediction. Padding bits must not affect the weights.
+  const pair=planFromFlags(minBalance|maxBalance,true);
+  assert.deepEqual([...pair.intervals],["Balance"]);
+  assert.deepEqual([...planFromFlags(minT1|32|balance,false).intervals],[]);
+  const totals=(bits,width,hits,bytes)=>[bits,...Array(24).fill(0),width,hits,bytes];
+  const points=[{time:1,totals:totals(15,1,1,1)},{time:2,totals:totals(25,6,1,3)}];
+  const result=reportMetrics(points.map(p=>p.totals).reduce(addReport,[]),pair);
+  for(const [metric,expected] of [["Balance interval width",1.75],["Balance interval coverage",0.5]]){
+    assert.equal(result.scores[metric],expected);
+    assert.equal(historySeries(points,pair,metric,0,10).at(-1).value,expected);
+  }
+  assert.equal(historyChange("Balance interval width",2,1).label,"Better");
+  assert.equal(historyChange("Balance interval coverage",0.5,0.75).text,"+25.00 pp");
+}
 const full=historySeries(timeline,plan,"Bit accuracy",0,20000);
 assert.equal(full.at(-1).value,28/32);
 const recent=historySeries(timeline,plan,"Min ones penalty",9940,1);

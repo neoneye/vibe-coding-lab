@@ -187,6 +187,9 @@ impl Training<'_> {
         for &i in order {
             self.stats.record(layout, i, logits[i], byte, &hints);
         }
+        if order.len() == layout.tasks.len() {
+            self.stats.record_intervals(layout, byte, &hints);
+        }
     }
 
     fn accept(&mut self, again: bool) -> bool {
