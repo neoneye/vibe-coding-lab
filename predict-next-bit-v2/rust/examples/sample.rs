@@ -12,7 +12,7 @@ fn main() {
         .map(|s| s.parse().unwrap())
         .unwrap_or(0);
     let book = include_bytes!("../../train/frankenstein.txt");
-    for arch in [Forward, Transformer, Looped] {
+    for arch in [Forward, Transformer, Looped, Ncm] {
         let config = Config {
             arch,
             flags,

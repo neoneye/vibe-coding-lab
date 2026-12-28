@@ -30,7 +30,7 @@ for (let flags = 0; flags < 256; flags++) {
   assert.deepEqual(read(n).sort((a,b) => a-b), ordered);
 }
 
-for (const [arch,limit] of [[0,16],[1,6],[2,6]]) {
+for (const [arch,limit] of [[0,16],[1,6],[2,6],[3,6]]) {
   for (const depth of [0,limit+1]) {
     write(book);
     assert.equal(init(arch,32,depth,16,42,0,true,0.1),0);
@@ -75,7 +75,7 @@ const balance=1<<19,minBalance=1<<20,maxBalance=1<<21;
 const allBalance=balance|minBalance|maxBalance;
 const allBits=255|t1Bounds|allBalance,allSplit=0xffff|t1Bounds|allBalance;
 // Preview and training must agree even when the seed, shuffle and chunk differ.
-for(const arch of [0,1,2]){
+for(const arch of [0,1,2,3]){
   for(const [width,depth,heads,flags] of [[16,1,1,0],[32,2,2,floats|allBits],
     [48,3,4,allSplit],[64,arch===0?16:6,8,floats|allSplit]]){
     const expected=wasm.parameter_count(arch,width,depth,heads,flags);
@@ -100,7 +100,7 @@ for(const [flags,n] of [[balance,9],[minBalance,9],[maxBalance,9],[allBalance,11
 }
 
 const weights = [];
-for (const arch of [0,1,2]) {
+for (const arch of [0,1,2,3]) {
   // Four normalized counts, then four direct bits. The optional whole-byte
   // count must not duplicate the first split output.
   for (const flags of [256,0xff00,0xffff,floats|256,floats|0x1bf,floats|0xffff]) {
@@ -264,7 +264,7 @@ const {splitCorpus,alphabetCorpus}=runInNewContext(codec+";({splitCorpus,alphabe
   }
   assert.deepEqual([...alphabetCorpus(Uint8Array.of(7,7,5,7,9))],[7,5,9]);
 }
-assert.deepEqual([0,1,2].map(defaultLearningRate),[0.003,0.000001,0.000001]);
+assert.deepEqual([0,1,2,3].map(defaultLearningRate),[0.003,0.000001,0.000001,0.002]);
 assert.equal(+learningRateStep(0.001),1e-7);
 assert.equal(+learningRateStep(1e-7),1e-7);
 assert.equal(+learningRateStep(1.5e-7),1e-8);
@@ -281,7 +281,7 @@ assert.equal(+learningRateStep(1.5e-7),1e-8);
   assert.deepEqual(Buffer.from(await trainingBatch([],[third,second]).read()),Buffer.from([101,110,100,32,169,10]));
 }
 const snapshots=[];
-for(const id of [0,1,2]){
+for(const id of [0,1,2,3]){
   let now=0,nextTick;
   const messages=[];
   const worker={
@@ -393,6 +393,25 @@ for(const precision of [32,64]){
   }
 }
 console.log("Passed held-out file splits and exact next-byte accuracy on raw bytes for all models.");
+// Multiple continuations require conditioning on the prompt. Score on
+// untouched suffixes and also generate across several four-byte plans.
+{
+  const {training,examples}=splitCorpus(Buffer.from("one two three! ".repeat(120)));
+  const flags=floats|t1Bounds|allBalance|1|16|32|64;
+  write(training);
+  assert.ok(wasm.init(3,32,2,16,42,flags,true,0,0,0,2,0.01,true));
+  const continuation=(prompt,n)=>{
+    write(prompt);
+    const ptr=wasm.sample(n,0,42,0,0,true);
+    return Buffer.from(new Uint8Array(wasm.memory.buffer,ptr,n));
+  };
+  const correct=()=>examples.filter(e=>continuation(e.prompt,1)[0]===e.target).length;
+  const before=correct();
+  assert.equal(wasm.train(500,defaultLearningRate(3),0.05,false,0,true),1);
+  const after=correct();
+  assert.ok(after>=60 && after>before, `NCM next-byte matches: ${before} → ${after}`);
+  assert.equal(continuation(Buffer.from("one "),11).toString(),"two three! ");
+}
 // Replacing data cancels an outstanding score. Neither a late snapshot nor a
 // queued result from the old text may overwrite the replacement's score.
 {
@@ -481,11 +500,11 @@ for(const precision of [32,64]){
   assert.throws(()=>encodeWeights(loaded),/invalid weights/);
 }
 console.log("Passed FP32 ↔ FP64 conversion, resumed training and lossless FP64 snapshots for all models.");
-// Round-trip all three workers in one file. Failures must leave every weight intact.
+// Round-trip all four workers in one file. Failures must leave every weight intact.
 {
   const file=encodeWeights(snapshots);
   const loaded=decodeWeights(file.buffer);
-  assert.equal(loaded.length,3);
+  assert.equal(loaded.length,4);
   assert.throws(()=>decodeWeights(file.slice(0,-1).buffer));
   const corrupt=file.slice();
   corrupt[corrupt.length-1]^=1;
@@ -507,7 +526,7 @@ console.log("Passed FP32 ↔ FP64 conversion, resumed training and lossless FP64
     assert.deepEqual(before(),initial);
   }
 }
-for(const arch of [0,1,2]){
+for(const arch of [0,1,2,3]){
   for(const flags of [0,allBits,floats|allSplit]){
     const fresh=()=>{write(book);return init(arch,16,2,4,42,flags,true,0.1)};
     const count=fresh();
@@ -532,7 +551,7 @@ for(const arch of [0,1,2]){
 }
 console.log("Passed weight files, invalid input, identical samples and resumed training for all models.");
 // Live feedback controls reach the worker independently of temperature and noise.
-for (const id of [0,1,2]) {
+for (const id of [0,1,2,3]) {
   const flags=floats|0x81; // T1 and Retry
   const config={id,width:16,depth:2,bytes:4,seed:42,flags,shuffle:true,random:1,
     threshold:2.5,memory:0.3,heads:2,decay:0.01,rate:0.003,aux:1,boundCount:0,split:false};
@@ -579,7 +598,7 @@ for (const id of [0,1,2]) {
   send({type:"pause"});
   assert.equal(messages.filter(m=>m.type==="stats").at(-1).version,2);
 }
-console.log("Embedded WASM passed layouts, training, pause and resume, corpus changes, retries and generation for all three models.");
+console.log("Embedded WASM passed layouts, training, pause and resume, corpus changes, retries and generation for all four models.");
 
 // Run the page's actual arithmetic on uneven reporting intervals.
 const core=html.slice(html.indexOf("// Add raw counts"),html.indexOf("const tabs="));
@@ -587,7 +606,7 @@ const {reportMetrics,addReport,leaders}=runInNewContext(core+"\n({reportMetrics,
 // A partial byte contributes 1–7 bit targets but no count or bound targets.
 // All architectures must draw the same lengths, even with separate retry RNGs.
 let expectedLengths;
-for(const arch of [0,1,2]){
+for(const arch of [0,1,2,3]){
   const lengths=[];
   write(book);
   assert.ok(wasm.init(arch,8,1,16,42,floats|16,true,0,2.5,0.3,2,0.01,true));
@@ -739,7 +758,7 @@ assert.deepEqual([...leaders([1,0,2],"down")],[1]);
 assert.deepEqual([...leaders([1],"up")],[]);
 assert.deepEqual([...leaders([1,undefined],"down")],[]);
 
-for(const arch of [0,1,2]){
+for(const arch of [0,1,2,3]){
   for(const flags of [2,16,32,127,floats|0x1bf,minT1,maxT1,255|t1Bounds,floats|255|t1Bounds,0xffff|t1Bounds,floats|0xffff|t1Bounds,
     balance,minBalance,maxBalance,minBalance|maxBalance,allBalance,allBits,allSplit,floats|allBits,floats|allSplit]){
     const split=!!(flags&256);

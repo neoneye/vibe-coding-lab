@@ -1,10 +1,10 @@
 # Predict Next Bit v2
 
-Train a Forward-Forward network, a Transformer and a Looped Transformer on the same text. Compare predicting eight individual bits with predicting four counts and four bits. Watch how the models’ continuations of a shared prompt change as they learn.
+Train a Transformer, a Looped Transformer, a Forward-Forward network and a next-concept model (NCM) on the same text. Compare predicting eight individual bits with predicting four counts and four bits. Watch how the models’ continuations of a shared prompt change as they learn.
 
 Rust handles training and sampling. The page runs the compiled WebAssembly in a separate browser worker for each model. The browser handles the controls and live display. Your files stay on your machine.
 
-Use [Predict Next Bit v1 (Forward-Forward Goodness)](../predict-next-bit-v1/) as the reference when investigating differences. Predict Next Bit keeps sequential bit prediction for all three architectures. The reference predicts multiple outputs from a shared previous byte. The Rust tests check candidate scores against its **8 bits** and **4 counts + 4 bits** modes at revision `68b5db0`. The reference’s Triangle mode, whole-byte retries and Muon optimizer are separate experiments.
+Use [Predict Next Bit v1 (Forward-Forward Goodness)](../predict-next-bit-v1/) as the reference when investigating differences. Predict Next Bit keeps sequential bit prediction for all four architectures. The reference predicts multiple outputs from a shared previous byte. The Rust tests check candidate scores against its **8 bits** and **4 counts + 4 bits** modes at revision `68b5db0`. The reference’s Triangle mode, whole-byte retries and Muon optimizer are separate experiments.
 
 ## Run on localhost
 
@@ -22,12 +22,12 @@ You can also open [index.html](index.html) directly in a modern browser. It incl
 
 1. The Transformer and Looped Transformer start paused with built-in weights. Click **Generate** to compare continuations of your prompt. **Live samples** uses a fixed sampling seed so you can see the effect of training. **Generate** changes that seed.
 2. Start with **Frankenstein** or open **Training data** to choose your own files. On localhost you can also choose **Use Shakespeare**. When opening the HTML directly, pick [shakespeare.txt](train/shakespeare.txt) using the file picker.
-3. Click **Resume** to continue training both models. To train from scratch or include Forward-Forward, click **Start from scratch**, select the architectures and click **Train** or **Train all**.
+3. Click **Resume** to continue training both models. To train from scratch or include Forward-Forward or NCM, click **Start from scratch**, select the architectures and click **Train** or **Train all**.
 4. Edit a model's value under **Learning rates** at the top of any tab. Press **Enter** or leave the field to apply the new rate. You can do this while training or paused.
 
 At temperature zero the highest scoring byte wins with **Use training alphabet** enabled. Turn that option off to choose the more likely bit at each step.
 
-Edit **Prompt** to update both continuations as you type, even with **Live samples** off. Press **Enter** to refresh immediately without adding a character. The monospaced field marks each space with a dot (`·`), tabs with `⇥` and zero-width spaces with a red dot below the text. These marks are for display only. Leading, repeated and trailing spaces all reach the models unchanged.
+Edit **Prompt** to update all continuations as you type, even with **Live samples** off. Press **Enter** to refresh immediately without adding a character. The monospaced field marks each space with a dot (`·`), tabs with `⇥` and zero-width spaces with a red dot below the text. These marks are for display only. Leading, repeated and trailing spaces all reach the models unchanged.
 
 Regular spaces appear normally in **Generated text**. Each newline appears inline as a single `↵` in the regular text color, including Windows line endings. Red symbols reveal tabs (`⇥`) and other invisible characters. Hover over a symbol to see its Unicode code point. A red `�` can also indicate invalid UTF-8. These markers appear only in the displayed continuation. The model still receives the original bytes.
 
@@ -140,7 +140,7 @@ In default order, enabled extras other than Retry precede the four counts. The w
 
 ## Float stream
 
-Enable **Float stream** under **Prediction mode** for any of the three architectures. **Shuffle execution order** changes the order in which the model receives position IDs during training, prompt warm-up and generation. The model always runs high-level predictions first, including all counts, transitions, bounds and balance fields. It then predicts the individual bits. The seed shuffles each group separately and the same order repeats for every byte. Adding or removing high-level fields leaves the bit order unchanged. Switch it off to run in position ID order.
+Enable **Float stream** under **Prediction mode** for any of the four architectures. **Shuffle execution order** changes the order in which the model receives position IDs during training, prompt warm-up and generation. The model always runs high-level predictions first, including all counts, transitions, bounds and balance fields. It then predicts the individual bits. The seed shuffles each group separately and the same order repeats for every byte. Adding or removing high-level fields leaves the bit order unchanged. Switch it off to run in position ID order.
 
 **Output positions** starts with the byte `A` (`01000001`). The raw value is the training target. The resolved value translates it into bits, counts or a signed balance. For example, T1 has four transitions, so its target is 4 ÷ 8 = 0.500. Ones has two set bits, so its target is 2 ÷ 8 = 0.250. Retry depends on the attempt and has no fixed target for the byte.
 
@@ -152,7 +152,7 @@ For example, use the default split groups, enable T1–T4, both ones bounds and 
 
 * Prompt warm-up uses the source values in execution order. The page defaults to ground truth for bits and the model’s estimates for counts, transitions, balance and bounds. Turn off **Use predicted counts during training** to supply true counts again. Those values can reveal information about later bits that the model will have to predict for itself during generation. The loss target stays the same in both cases.
 * While drafting a byte, generation feeds back the model’s continuous estimates and sampled 0/1 bits by default. Split mode reconstructs the missing bits after the full set of predictions. Those inferred bits never become additional inputs.
-* Forward-Forward uses a rolling window of one byte’s worth of values and updates recurrent memory after every item. The Transformers project the previous scalar into a learned vector and add the current position embedding. Both center values using `2x − 1`.
+* Forward-Forward uses a rolling window of one byte’s worth of values and updates recurrent memory after every item. The Transformers project the previous scalar into a learned vector and add the current position embedding. NCM groups the feedback into byte slots and uses earlier values of the current byte to refine its prediction. All four models center floats using `2x − 1`.
 * Training accuracy can benefit from earlier correct counts in the same byte. Use the held-out comparison below to judge what happens when the model supplies all its own values.
 
 ### Bit feedback
@@ -167,7 +167,7 @@ With **Float stream** enabled, open **Generated text → Bit feedback**. The two
 
 For example, after Retry the model might predict 0.73 and temperature sampling might pick 0. The next step within the byte receives 0 with sampled feedback, 0.73 with **Predicted probability** or 1 with **Predicted bit**. The probability is taken before temperature. Feedback noise applies last. Set both noise sliders to zero and turn off noise shuffling to isolate the effect.
 
-Training always scores against the true targets. With predicted feedback, each Transformer makes a sequential pass to collect the inputs, then replays them for the gradient update. Feedback values are held constant during that update. This costs extra training time. Forward-Forward already predicts sequentially.
+Training always scores against the true targets. With predicted feedback, each Transformer makes a sequential pass to collect the inputs, then replays them for the gradient update. Feedback values are held constant during that update. This costs extra training time. Forward-Forward and the NCM decoder already predict sequentially.
 
 ## Choose training precision
 
@@ -221,7 +221,7 @@ Training continues on the current text while the new one loads. Each model finis
 | --- | --- |
 | All models | Edit each model under **Learning rates**, or use the copy button beside a rate to apply it to all selected models. Adjust chunk size in bytes under **Model settings**. |
 | Forward-Forward | Goodness threshold and memory α |
-| Both Transformers | Weight decay |
+| Both Transformers and NCM | Weight decay |
 | Retry enabled | Random retry chance for all selected models |
 
 A new chunk size changes the training excerpt length and the amount of prompt used for generation. The Transformers also resize their attention window. The byte counter keeps the actual total across all chunk sizes. Changing the architecture, width, depth, heads, seed or output layout requires **Start from scratch**. Training text and noise controls remain available while running.
@@ -239,15 +239,16 @@ The seed controls padding lengths independently of chunk selection, noise and sa
 
 The built-in Transformer has width 32 and the Looped Transformer has width 48. Both default to a learning rate of 0.000001 and use four heads, two layers or loops, 16-byte chunks and seed 42. **Reset** restores these settings and the built-in weights. Loading your own weights restores the rates saved in the file.
 
-**Weights** in each model heading shows the number of trainable parameters, including biases, before training. It updates as you edit the settings and extra predictions. Adding a layer increases the count for Forward-Forward and Transformer. Increasing Loops keeps the count fixed because the Looped Transformer reuses one block.
+**Weights** in each model heading shows the number of trainable parameters, including biases, before training. It updates as you edit the settings and extra predictions. Adding a layer increases the count for Forward-Forward, Transformer and NCM. Increasing Loops keeps the count fixed because the Looped Transformer reuses one block.
 
-Forward-Forward supports **1–16 layers**. Transformer supports 1–6 layers and Looped Transformer supports 1–6 loops. **Copy shared fields to selected** copies the five common settings. When Forward-Forward has more than six layers, copying preserves each Transformer’s depth and copies the other four settings.
+Forward-Forward supports **1–16 layers**. Transformer and NCM support 1–6 layers and Looped Transformer supports 1–6 loops. **Copy shared fields to selected** copies the five common settings. When Forward-Forward has more than six layers, copying preserves the other models’ depths and copies the other four settings.
 
 | Model | Additional settings | What they control |
 | --- | --- | --- |
 | Forward-Forward | Threshold θ (2.5), Memory α (0.3) | Each layer compares its goodness with θ. After each bit or float, α sets the fraction of memory replaced with current activity. Zero disables this memory, and one replaces it entirely. |
 | Transformer | Heads (4), Weight decay (0.01) | Attention splits the width among heads. Each layer has separate weights. AdamW shrinks weights during training, with zero disabling decay. |
 | Looped Transformer | Heads (4), Weight decay (0.01) | The same controls apply to a single block that runs once per loop with shared weights. |
+| NCM | Heads (2), Weight decay (0.01) | Each attention head mixes positions at the same resolution. The model reuses its stack at each resolution. |
 
 Use the same seed and chunk size for matching training excerpts at each step. The seed also controls model initialization, noise, shuffled position labels and sampling. When the selected architectures have different seeds, choose a seed in the **Shuffle** preview to inspect its order. The corpus, extra predictions, noise controls and generation controls stay shared.
 
@@ -295,6 +296,18 @@ With **Float stream** off, both prediction modes use the partial byte as an inpu
 * Forward-Forward uses a rolling eight-bit lookup, position input, partial byte, and leaky recurrent activations. ReLU layers train locally on squared activation norms. The summed goodness margins give the bit logit. This bit-stream adaptation uses Adam.
 * The causal Transformer embeds the preceding bit (or completed pair), position and partial byte. It uses rotary attention, pre-normalization, GELU and AdamW. Both Transformer variants keep independent key/value caches per depth and use their own chunk length for the attention window.
 
+### NCM (next concept modeling)
+
+Choose **Start from scratch**, check **NCM** and uncheck any models you want to leave out. Start with a learning rate of **0.002**, width 32, two layers and 16-byte chunks. NCM starts with random weights. Save a trained NCM with **Save weights** to use it again.
+
+This is a small byte-level adaptation of [Next-Concept Modeling](https://arxiv.org/abs/2610.14162). A concept here is a learned code for a recurring bit pattern. Four bytes can cross word boundaries or even split a UTF-8 character. The codes have no prescribed linguistic meaning.
+
+* **Learn the codes.** Represent each byte as eight values of −1 or +1. Pick the closest of 32 learned vectors to the mean of the four bytes. Subtract that vector from each byte and repeat for each pair, then for each individual byte. Each resolution has its own codebook. Training adjusts the selected vectors toward their targets alongside the predictor.
+* **Predict a plan.** From completed feedback, predict one code for the group, two for its pairs and four for its bytes. At each level the attention layers see the same past and the coarser predicted reconstruction. Positions at that level attend to each other in parallel. The tokenizer supplies training targets only. Each new prompt starts a fresh plan with its available history.
+* **Read out the plan.** The model proposes the next four bytes’ bit and auxiliary scores together. A small decoder refines each score using the two most recent bytes and earlier fields in the current byte. The first byte primes the history. With four-byte chunks the model replans after three more bytes, matching the available training span.
+
+The reported loss measures the same direct bits as for the other models. The code prediction and codebook updates are additional training objectives. To try a simple learning check, repeat `one two three! ` in a training file, set temperature to zero and prompt with `one `. Compare the continuation with `two three! ` and check held-out accuracy. Success on repeated text says little about generating new prose.
+
 ## Optional predictions
 
 **T1–T4** compare each bit with the bit one to four places ahead, wrapping around the byte. Both 0 → 1 and 1 → 0 count. Divide the changes by 8 to get the normalized target. For `00001111`, T1 counts one change in the middle and one at wraparound, giving 2 ÷ 8 = 0.250. For `01010101`, T1 counts all eight changes and T2 counts none.
@@ -303,11 +316,11 @@ With **Float stream** off, both prediction modes use the partial byte as an inpu
 
 In **8 bits** mode with all extra predictions enabled, the 21 position labels are T1–T4, Min T1, Max T1, Min ones, Max ones, Balance, Min balance, Max balance, Ones, bits 0–7 and Retry. With **Float stream** off, Shuffle permutes input IDs within each group once using the seed and preserves prediction order. Each model sees earlier predicted hints, with no gradients through those estimates. The true counts are only loss targets.
 
-**Retry** is a shared decision position reused per bit. Forward-Forward recomputes goodness with the proposed probability and attempt index as feedback. Transformers insert one causal Retry token per bit before revealing that bit. Its outputs supply three successive corrections to the bit logit and their gates. Gates learn from the reduction in squared error and a cost of 0.02 times the retry number. Only training can randomly override a stop. A retried bit counts once for accuracy and loss.
+**Retry** is a shared decision position reused per bit. Forward-Forward recomputes goodness with the proposed probability and attempt index as feedback. Transformers insert one causal Retry token per bit before revealing that bit. Each token supplies three successive corrections to the bit logit and their gates. NCM predicts these corrections and gates alongside its byte proposals. Gates learn from the reduction in squared error and a cost of 0.02 times the retry number. Only training can randomly override a stop. A retried bit counts once for accuracy and loss.
 
 ## Build and test
 
-Run from this directory. The only Rust dependency is the repository's [NCM crate](../ncm/rust/).
+Run from this directory. The existing [NCM crate](../ncm/rust/) supplies numerical operations, automatic differentiation, random numbers and optimizer utilities. The byte-level tokenizer, predictor and decoder live in [concept.rs](rust/src/concept.rs).
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -318,7 +331,7 @@ cargo test --manifest-path rust/Cargo.toml --features f64
 cargo run --release --manifest-path rust/Cargo.toml --example sample -- 10000
 ```
 
-The example trains all three models on Frankenstein, then prints samples and cumulative training statistics. Its first argument sets the number of updates per model. The optional second argument is a decimal mask. Bits 0 to 7 enable T1, T2, T3, T4, Min ones, Max ones, Ones and Retry respectively. Set bit 8 (mask 256) for **4 counts + 4 bits**. Bits 9–11 select the alternate half and pairs. Bits 12–15 select the odd bit in each pair. For example, use `10000 256` for the split layout above.
+The example trains all four models on Frankenstein, then prints samples and cumulative training statistics. Its first argument sets the number of updates per model. The optional second argument is a decimal mask. Bits 0 to 7 enable T1, T2, T3, T4, Min ones, Max ones, Ones and Retry respectively. Set bit 8 (mask 256) for **4 counts + 4 bits**. Bits 9–11 select the alternate half and pairs. Bits 12–15 select the odd bit in each pair. For example, use `10000 256` for the split layout above.
 
 If the macOS linker reports an unknown `arm64e.x1` architecture in the macOS 27.2 SDK, these native checks also work with the installed 26.5 SDK. Set `export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk` in the current terminal before the native Cargo commands. The browser build runs independently of that SDK.
 

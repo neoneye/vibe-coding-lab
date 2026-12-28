@@ -25,6 +25,7 @@ fn architecture(id: u32) -> Option<Architecture> {
         0 => Some(Architecture::Forward),
         1 => Some(Architecture::Transformer),
         2 => Some(Architecture::Looped),
+        3 => Some(Architecture::Ncm),
         _ => None,
     }
 }

@@ -96,6 +96,7 @@ impl Session {
         for &b in &prompt[prompt.len().saturating_sub(self.config.bytes)..] {
             self.advance(&mut state, Some(b), |k, _| (b >> k) & 1, |_, v| v);
         }
+        state.plan.restart();
         let mut out = Vec::with_capacity(len);
         let mut weights = vec![0.; self.alphabet.len()];
         for _ in 0..len {
@@ -168,7 +169,7 @@ mod tests {
     #[test]
     fn alphabet_tracks_corpus_without_affecting_training() {
         assert_eq!(contexts(b"BBAC"), b"AB");
-        for arch in [Forward, Transformer, Looped] {
+        for arch in [Forward, Transformer, Looped, Ncm] {
             for flags in [0, FLOAT_STREAM | 0x1ffff] {
                 let config = Config {
                     arch,

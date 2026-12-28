@@ -1,4 +1,5 @@
 mod alphabet;
+mod concept;
 mod forward;
 mod stream;
 mod transformer;
@@ -14,11 +15,15 @@ use stream::{sigmoid, FeedbackNoise, History, NoiseCycle};
 pub use stream::{BitFeedback, Layout, Stats, Task, FLOAT_STREAM};
 use transformer::Transformer;
 
+const MAX_WIDTH: usize = 96;
+const MAX_BYTES: usize = 32;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Architecture {
     Forward,
     Transformer,
     Looped,
+    Ncm,
 }
 
 #[derive(Clone, Copy)]
@@ -197,12 +202,16 @@ impl Training<'_> {
 enum Model {
     Forward(Forward),
     Attention(Box<Transformer>),
+    Concept(Box<concept::Concept>),
 }
 impl Model {
     fn new(layout: &Layout, c: &Config) -> Self {
         let mut rng = Rng::new(c.seed);
         match c.arch {
             Architecture::Forward => Self::Forward(Forward::new(layout, c, &mut rng)),
+            Architecture::Ncm => {
+                Self::Concept(Box::new(concept::Concept::new(layout, c, &mut rng)))
+            }
             _ => Self::Attention(Box::new(Transformer::new(layout, c, &mut rng))),
         }
     }
@@ -211,12 +220,14 @@ impl Model {
         match self {
             Self::Forward(m) => m,
             Self::Attention(m) => m.as_mut(),
+            Self::Concept(m) => m.as_mut(),
         }
     }
 }
 
 #[derive(Clone, Default)]
 struct Context {
+    plan: concept::Plan,
     h: History,
     memory: Vec<F>,
     caches: Vec<ncm::block::incremental::Cache>,
@@ -244,12 +255,12 @@ impl Session {
         }
         let max_depth = match c.arch {
             Architecture::Forward => 16,
-            Architecture::Transformer | Architecture::Looped => 6,
+            Architecture::Transformer | Architecture::Looped | Architecture::Ncm => 6,
         };
-        if !(8..=96).contains(&c.width)
+        if !(8..=MAX_WIDTH).contains(&c.width)
             || !c.width.is_multiple_of(4)
             || !(1..=max_depth).contains(&c.depth)
-            || !(1..=32).contains(&c.bytes)
+            || !(1..=MAX_BYTES).contains(&c.bytes)
             || !(0.0..=1.0).contains(&c.explore)
             || !(0.0..=1.0).contains(&c.training_noise)
             || !(0.0..=1.0).contains(&c.generation_noise)
@@ -290,6 +301,10 @@ impl Session {
         Self::validate(c)?;
         match &mut self.model {
             Model::Forward(m) => m.tune(threshold, memory_rate),
+            Model::Concept(m) => {
+                self.optimizer.weight_decay = weight_decay;
+                m.resize(bytes);
+            }
             Model::Attention(m) => {
                 self.optimizer.weight_decay = weight_decay;
                 if c.bytes != self.config.bytes {
@@ -371,6 +386,7 @@ impl Session {
         zero_grad(self.model.params());
         match &mut self.model {
             Model::Attention(m) => m.train(layout, &chunk, &mut self.noise, &mut t),
+            Model::Concept(m) => m.train(layout, &chunk, &mut self.noise, &mut t),
             Model::Forward(m) => {
                 let mut memory = m.memory();
                 let mut h = chunk.prime(layout, &mut self.noise, |h, i| {
@@ -414,6 +430,9 @@ impl Session {
     ) {
         let mut state = self.new_context();
         for b in 0..bytes {
+            if b == prompt.len() {
+                state.plan.restart();
+            }
             self.advance(
                 &mut state,
                 prompt.get(b).copied(),
@@ -428,6 +447,7 @@ impl Session {
         match &self.model {
             Model::Forward(m) => state.memory = m.memory(),
             Model::Attention(m) => state.caches = m.caches(),
+            Model::Concept(_) => {}
         }
         state
     }
@@ -445,9 +465,21 @@ impl Session {
         let mut known = 0;
         let mut values = [0.; stream::MAX_ITEMS];
         let mut forecasts = [0.; stream::MAX_ITEMS];
-        for &i in &layout.order {
+        if let Model::Concept(m) = &self.model {
+            m.prepare(&mut state.plan);
+        }
+        for (seen, &i) in layout.order.iter().enumerate() {
             let task = layout.tasks[i];
             let z = match &mut self.model {
+                Model::Concept(m) => m.step(
+                    &state.plan,
+                    layout,
+                    state.h,
+                    seen,
+                    i,
+                    &forecasts[..known],
+                    None,
+                ),
                 Model::Forward(m) => m.step(
                     layout,
                     state.h,
@@ -513,6 +545,9 @@ impl Session {
                 );
             }
         }
+        if let Model::Concept(m) = &self.model {
+            m.finish(&mut state.plan, layout, state.h, layout.tasks.len());
+        }
         forecasts
     }
 
@@ -554,7 +589,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::{Architecture::*, *};
-    const ALL: [Architecture; 3] = [Forward, Transformer, Looped];
+    const ALL: [Architecture; 4] = [Forward, Transformer, Looped, Ncm];
 
     #[test]
     fn padding_filters_by_bit_number_and_preserves_every_later_byte() {
