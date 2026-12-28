@@ -154,19 +154,19 @@ body.drop #manageData{color:#106953}
 #learningRates button{padding:0 8px}
 #learningRates input:disabled{background:#f5f5f5;color:var(--sub)}
 #learningRates input:invalid{border-color:#b02a30}
-@media(max-width:1050px){
+@media(max-width:1150px){
   #rateHelp{max-width:none}
   #learningRates{flex-wrap:wrap;gap:8px 12px;padding:12px 14px}
   #learningRates>div:first-child{width:100%;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 12px}
 }
-@media(min-width:591px) and (max-width:1250px){
+@media(min-width:591px) and (max-width:1330px){
   #learningRates.four{flex-wrap:wrap}
   #learningRates.four>div:first-child{width:100%}
   #learningRates.four .rate{flex-basis:40%}
 }
 @media(max-width:860px){#learningRates{order:-2;margin:0}}
 @media(max-width:590px){
-  #learningRates .rate{flex-basis:100%;grid-template-columns:1.15fr 1fr auto}
+  #learningRates .rate{flex-basis:100%;grid-template-columns:1.15fr minmax(124px,1fr) auto}
   #learningRates label{grid-column:auto}
 }
 .generate{display:grid;grid-template-columns:minmax(110px,1fr) 119px 103px auto;align-items:end;gap:12px;margin-bottom:6px}
@@ -655,10 +655,14 @@ function defaultLearningRate(id,snapshotRate){
   if(id===1 || id===2)return 0.000001;
   return snapshotRate??(id===0?0.003:0.002);
 }
+// Expand small positive rates without rounding away digits from imported weights.
+function learningRateText(rate){
+  const [digits,places]=String(rate).split("e-");
+  return places?"0."+"0".repeat(places-1)+digits.replace(".",""):digits;
+}
 // Keep finer typed or imported values on the step grid, including rates like 1.5e-7.
 function learningRateStep(rate){
-  const [mantissa,exponent=0]=String(rate).split("e");
-  const decimals=(mantissa.split(".")[1]?.length??0)-exponent;
+  const decimals=learningRateText(rate).split(".")[1]?.length??0;
   return "1e-"+Math.max(7,decimals);
 }
 // PNB2, header length and checksum, UTF-8 JSON, then little-endian weights.
@@ -1028,6 +1032,12 @@ const modelFields=i=>[...commonFields,...(i===0?["threshold","memory"]:["heads",
 function modelConfig(i){
   return Object.fromEntries(modelFields(i).map(key=>[key,+$(key+i).value]));
 }
+function updateRateField(input){
+  const rate=input.valueAsNumber;
+  input.step=learningRateStep(rate);
+  // Native steppers can emit "5e-7". Leave ordinary edits and incomplete input alone.
+  if(/[eE]/.test(input.value) && rate>=+input.min && rate<=+input.max)input.value=learningRateText(rate);
+}
 function applyRate(i){
   const input=$("rate"+i);
   if(!input.validity.valid || mode==="error")return;
@@ -1087,7 +1097,7 @@ for(const i of modelOrder){
     if(input)input.onchange=()=>{if(mode==="paused" && input.validity.valid)updateAddition(i);};
   }
   const rate=$("rate"+i);
-  rate.oninput=()=>{rate.step=learningRateStep(rate.valueAsNumber);};
+  rate.oninput=()=>updateRateField(rate);
   // Commit only finished edits so training never sees a partially typed rate.
   rate.onchange=()=>applyRate(i);
   rate.onkeydown=e=>{
@@ -1438,7 +1448,7 @@ function refresh(keepExisting=false){
     const panel=$("settings"+i);
     panel.hidden=panel.querySelector("fieldset").disabled=!ids.includes(i);
     const rate=$("rate"+i);
-    rate.step=learningRateStep(rate.valueAsNumber);
+    updateRateField(rate);
     rate.closest(".rate").hidden=rate.disabled=!ids.includes(i);
     $("copyRate"+i).hidden=ids.length<2;
   }
