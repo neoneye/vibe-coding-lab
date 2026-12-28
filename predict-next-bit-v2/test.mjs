@@ -264,7 +264,7 @@ const {splitCorpus,alphabetCorpus}=runInNewContext(codec+";({splitCorpus,alphabe
   }
   assert.deepEqual([...alphabetCorpus(Uint8Array.of(7,7,5,7,9))],[7,5,9]);
 }
-assert.deepEqual([0,1,2,3].map(id=>defaultLearningRate(id)),[0.003,0.000001,0.000001,0.002]);
+assert.deepEqual([0,1,2,3].map(id=>defaultLearningRate(id)),[0.003,0.000003,0.000003,0.000002]);
 for(const text of ["0.0000001","0.0000005","0.00000015","0.0000005123456789123456","0.000001","0.003","0.1"]){
   assert.equal(learningRateText(Number(text)),text);
 }
@@ -488,7 +488,8 @@ console.log("Passed held-out file splits and exact next-byte accuracy on raw byt
   };
   const correct=()=>examples.filter(e=>continuation(e.prompt,1)[0]===e.target).length;
   const before=correct();
-  assert.equal(wasm.train(500,defaultLearningRate(3),0.05,false,0,true),1);
+  // Use the documented rate for training a fresh NCM from scratch.
+  assert.equal(wasm.train(500,0.002,0.05,false,0,true),1);
   const after=correct();
   assert.ok(after>=60 && after>before, `NCM next-byte matches: ${before} → ${after}`);
   assert.equal(continuation(Buffer.from("one "),11).toString(),"two three! ");
@@ -541,8 +542,8 @@ for(const precision of [32,64]){
 {
   const file=binary("startupWeights");
   const loaded=decodeWeights(Uint8Array.from(file).buffer);
-  assert.deepEqual(Array.from(loaded,({config:c})=>[c.id,c.precision,defaultLearningRate(c.id,c.rate)]),
-    [[1,64,0.000001],[2,64,0.000001],[3,64,0.000002]]);
+  assert.deepEqual(Array.from(loaded,({config:c})=>[c.id,c.precision,defaultLearningRate(c.id)]),
+    [[1,64,0.000003],[2,64,0.000003],[3,64,0.000002]]);
   assert.deepEqual(Buffer.from(encodeWeights(loaded.map(reloadInWorker))),file);
   const narrow=convertWeights(loaded,32);
   assert.deepEqual(encodeWeights(narrow.map(reloadInWorker)),encodeWeights(narrow));
