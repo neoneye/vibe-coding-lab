@@ -395,7 +395,7 @@ const {frequencyRange,activeMask,trainingGroups,nextPhase}=runInNewContext(codec
   assert.equal(range.repeated,4);
   assert.deepEqual([...range.values],[0,1,2,10,9,20]);
   const pixels=new Uint8ClampedArray(24);
-  heatPixels(range.values,null,pixels,null,range.windows);
+  heatPixels(range,pixels);
   assert.deepEqual([...pixels.filter((_,i)=>i%4===0)],[255,154,41,13,41,13]);
   const reverse=frequencyRange(from,to,1,5,true);
   assert.deepEqual([...reverse.order],[2,3,1,0]);
@@ -416,21 +416,22 @@ const {frequencyRange,activeMask,trainingGroups,nextPhase}=runInNewContext(codec
   const to={steps:1099,hits:Uint32Array.of(2,1,1,0,0,0),secondaryHits:Uint32Array.of(1,2,8,2,6,0)};
   const colors=range=>{
     const pixels=new Uint8ClampedArray(range.values.length*4);
-    heatPixels(range.values,null,pixels,null,range.windows,range.bands);
-    return [...pixels.filter((_,i)=>i%4===0)];
+    heatPixels(range,pixels);
+    return Array.from({length:range.values.length},(_,i)=>[...pixels.slice(i*4,i*4+4)]);
   };
+  const blue=[13,48,116,255],yellow=[255,206,0,255],white=[255,255,255,255];
   const only=frequencyRange(to,from,0,6,false,"secondary");
   assert.deepEqual([...only.values],[0,2,0,0,6,0]);
-  assert.deepEqual(colors(only),[255,41,255,255,13,255]);
+  assert.deepEqual(colors(only),[white,yellow,white,white,[214,166,0,255],white]);
   const both=frequencyRange(to,from,0,6,false,"both");
   assert.equal(both.seen,2);
   assert.equal(both.secondary,2);
-  assert.deepEqual(colors(both),[13,41,13,255,41,255]);
+  assert.deepEqual(colors(both),[blue,yellow,blue,white,yellow,white]);
   const sorted=frequencyRange(from,to,1,6,true,"both");
   assert.deepEqual([...sorted.order],[1,3,0,2,4]);
   assert.deepEqual([...sorted.values],[1,6,2,0,0]);
-  assert.deepEqual(colors(sorted),[13,41,41,255,255]);
-  assert.deepEqual(colors(frequencyRange(to,to,0,6,false,"both")),Array(6).fill(255));
+  assert.deepEqual(colors(sorted),[blue,yellow,yellow,white,white]);
+  assert.deepEqual(colors(frequencyRange(to,to,0,6,false,"both")),Array(6).fill(white));
 }
 // Check independent 100-step windows against saved weights, including a
 // batch straddling a boundary and a nonzero AdamW decay while frozen.
@@ -521,9 +522,9 @@ console.log("Passed frequency, primary-only, alternating and unrestricted traini
   assert.deepEqual([...weightRange(a,null,1,4).values],[1,1,-1]);
   assert.equal(weightRange(a,a,0,5).changed,0);
   const image=new Uint8ClampedArray(16);
-  heatPixels(values,peak,image);
+  heatPixels({values,peak},image);
   assert.deepEqual([...image],[23,101,178,255,244,244,244,255,205,73,14,255,0,0,0,0]);
-  heatPixels([0],0,image);
+  heatPixels({values:[0],peak:0},image);
   assert.deepEqual([...image.slice(0,4)],[244,244,244,255]);
   // Sort the selected group by signed change and retain original indices,
   // even when different weights have identical changes or FP64-only differences.
@@ -549,7 +550,7 @@ console.log("Passed frequency, primary-only, alternating and unrestricted traini
   const ranked=weightRange(changes,zero,0,changes.length,false,true);
   assert.deepEqual([...ranked.values],[...changes]);
   const pixels=new Uint8ClampedArray(4*changes.length);
-  heatPixels(ranked.values,ranked.peak,pixels,ranked.ranks);
+  heatPixels(ranked,pixels);
   for(let i=0;i<changes.length;i++){
     const rank=i===0?0:1004-i;
     assert.equal(ranked.ranks[i],rank);

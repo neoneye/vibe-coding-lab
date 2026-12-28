@@ -71,9 +71,9 @@ By default the heatmap covers the run so far. Use **Compare from** and **Show** 
 
 * **Primary only** shows every weight that reached the top 100 at least once in the selected range.
 * **Secondary only** shows weights that reached ranks 101–1,000 in at least two intervals and never made the top 100 in that range. A weight can move from secondary to primary as you extend the range.
-* **Primary + secondary** shows primary weights in dark blue, secondary weights in medium blue and everything else in white. **Sort weights** puts primary weights first, then secondary weights, most frequent first within each group.
+* **Primary + secondary** shows primary weights in blue, secondary weights in yellow and everything else in white. **Sort weights** puts primary weights first, then secondary weights, most frequent first within each group.
 
-In either single view, dark blue means the weight reached the corresponding band in at least 50% of intervals, medium blue from 10% up to 50% and light blue below 10%. Weights outside the selected group stay white. Hover for exact counts or use **Sort weights** to see the most frequent first.
+The single views use shades of blue for primary and yellow for secondary. The darkest shade means the weight reached its band in at least 50% of intervals, the middle shade from 10% up to 50% and the lightest shade below 10%. Weights outside the selected group stay white. Hover for exact counts or use **Sort weights** to see the most frequent first.
 
 ### Alternate primary and secondary training
 

@@ -381,7 +381,8 @@ a{color:var(--accent)}
 }
 #rankScale{display:flex;flex-wrap:wrap;gap:6px 12px;color:var(--sub);font-size:12px}
 #rankScale span{display:inline-flex;align-items:center;gap:5px}
-#rankScale i{width:13px;height:13px;border-radius:3px;border:1px solid #0002}
+#rankScale i,#phaseStatus::before{width:13px;height:13px;border-radius:3px;border:1px solid #0002}
+#phaseStatus::before{content:"";display:inline-block;background:var(--phase-color);margin-right:5px;vertical-align:-2px}
 #activityControls{display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap;background:#f4f7fb;padding:10px 12px;border-radius:6px;margin-bottom:12px}
 #activityControls label{font-size:12px;max-width:100%}
 #activityControls select{font-size:13px;height:34px;padding:4px 8px}
@@ -850,6 +851,12 @@ function weightRange(to,from,start,end,sorted=false,absolute=false){
   return {values:values.map((_,i)=>values[order[i]]),order,ranks,peak,changed,negative};
 }
 const rankColors=[[13,48,116],[41,116,205],[154,207,255],[255,255,255]];
+const yellowScale=[[214,166,0],[255,206,0],[255,234,128],rankColors[3]];
+const frequencyColors={
+  primary:rankColors,
+  secondary:yellowScale,
+  both:[rankColors[0],yellowScale[1],rankColors[3]]
+};
 // Endpoints refer to the last completed 100-step interval at each snapshot.
 function intervalHits(to,from,key,i){
   return Math.abs(to[key][i]-(from?.[key][i]??0));
@@ -881,7 +888,7 @@ function frequencyRange(to,from,start,end,sorted,view="primary"){
     return hits[b]-hits[a];
   }):null;
   return {values:order?order.map(i=>hits[i]):hits,order,bands:order && bands?bands.map((_,i)=>bands[order[i]]):bands,
-    windows,seen,repeated,secondary,first,last};
+    windows,seen,repeated,secondary,first,last,view};
 }
 const activeCount=length=>Math.max(1,Math.round(length/100));
 function activeMask(hits){
@@ -906,12 +913,13 @@ function nextPhase({phaseSteps,phaseStart,latestStep=0}){
   if(!phaseSteps)return 1;
   return 1+Math.floor((latestStep-phaseStart)/phaseSteps)%2;
 }
-function heatPixels(values,peak,pixels,ranks,windows,bands){
+function heatPixels({values,peak,ranks,windows,bands,view},pixels){
   if(windows!==undefined){
+    const colors=frequencyColors[view];
     for(let i=0;i<values.length;i++){
       const n=values[i];
-      const color=!n?3:bands?bands[i]-1:n*2>=windows?0:n*10>=windows?1:2;
-      pixels.set(rankColors[color],i*4);
+      const color=!n?colors.length-1:bands?bands[i]-1:n*2>=windows?0:n*10>=windows?1:2;
+      pixels.set(colors[color],i*4);
       pixels[i*4+3]=255;
     }
     return;
@@ -2812,7 +2820,9 @@ function updateActivityControls(){
     phaseSteps.disabled=mode!=="paused";
     phaseSteps.value=job.phaseSteps;
     const step=job.latestStep??0;
-    const phase=nextPhase(job)===1?"A · Primary":"B · Secondary";
+    const group=nextPhase(job);
+    const phase=group===1?"A · Primary":"B · Secondary";
+    $("phaseStatus").style.setProperty("--phase-color","rgb("+frequencyColors.both[group-1]+")");
     $("phaseStatus").textContent="Step "+fmt(step+1)+" · "+phase+" · "+fmt(n)+" weights";
   }
   const shortfall="Alternating needs "+fmt(n)+" weights per group. This range has "+fmt(heat.seen)+" primary and "+fmt(heat.secondary)+" secondary.";
@@ -2845,15 +2855,15 @@ phaseSteps.onchange=()=>{
   const job=jobs.find(j=>j.key===heat?.to.key);
   if(job?.phaseSteps && mode==="paused")applyTrainingGroups(job,job.mask,+phaseSteps.value);
 };
-function colorLegend(labels){
-  return labels.map((label,i)=>label &&
-    `<span><i style="background:rgb(${rankColors[i]})"></i>${label}</span>`).join("");
+function colorLegend(labels,colors=rankColors){
+  return labels.map((label,i)=>
+    `<span><i style="background:rgb(${colors[i]})"></i>${label}</span>`).join("");
 }
 const differenceLegend=colorLegend(["1–10","11–100","101–1,000","Remaining"]);
 const frequencyLegends={
-  primary:colorLegend(["≥50%","10% to &lt;50%","&lt;10%","Never"]),
-  secondary:colorLegend(["≥50%","10% to &lt;50%","&lt;10%","Other"]),
-  both:colorLegend(["Primary","Secondary","","Other"])
+  primary:colorLegend(["≥50%","10% to &lt;50%","&lt;10%","Never"],frequencyColors.primary),
+  secondary:colorLegend(["≥50%","10% to &lt;50%","&lt;10%","Other"],frequencyColors.secondary),
+  both:colorLegend(["Primary","Secondary","Other"],frequencyColors.both)
 };
 const shortWeight=n=>String(Number(n.toPrecision(3)));
 function drawWeights(){
@@ -2882,8 +2892,9 @@ function drawWeights(){
     if(to.groups.some(g=>g.name===previous))mapGroup.value=previous;
   }
   const {start,end}=to.groups.find(g=>g.name===mapGroup.value)??{start:0,end:to.values.length};
-  const {values,order,ranks,peak,changed,negative,windows,seen,repeated,secondary,bands,first,last}=frequency?
+  const range=frequency?
     frequencyRange(to,from,start,end,sortWeights,frequencyView):weightRange(to.values,from?.values,start,end,sortWeights,absolute);
+  const {values,order,ranks,peak,changed,negative,windows,seen,repeated,secondary,first,last}=range;
   $("rankScale").hidden=signed;
   $("frequencyViews").hidden=!frequency;
   $("rankScale").innerHTML=frequency?frequencyLegends[frequencyView]:differenceLegend;
@@ -2919,7 +2930,7 @@ function drawWeights(){
   raster.width=cols;
   raster.height=rows;
   const ctx=raster.getContext("2d"),image=ctx.createImageData(cols,rows);
-  heatPixels(values,peak,image.data,ranks,windows,bands);
+  heatPixels(range,image.data);
   ctx.putImageData(image,0,0);
   heat={from,to,values,order,ranks,windows,seen,secondary,start,cols,rows,raster,index:keep?heat.index:-1,keyboard:keep && heat.keyboard};
   updateActivityControls();
