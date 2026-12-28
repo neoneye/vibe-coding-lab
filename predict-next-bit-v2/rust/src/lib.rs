@@ -14,7 +14,7 @@ use ncm::{
 };
 use std::collections::HashMap;
 use stream::{sigmoid, FeedbackNoise, History, NoiseCycle};
-pub use stream::{BitFeedback, Layout, Stats, Task, FLOAT_STREAM};
+pub use stream::{BitFeedback, BitOrder, ExtraOrder, Layout, Stats, Task, FLOAT_STREAM};
 use transformer::Transformer;
 
 const MAX_WIDTH: usize = 96;
@@ -42,7 +42,8 @@ pub struct Config {
     pub seed: u64,
     pub flags: u32,
     pub shuffle: bool,
-    pub reshuffle_chunks: bool,
+    pub extra_order: ExtraOrder,
+    pub bit_order: BitOrder,
     pub explore: F,
     pub training_feedback: BitFeedback,
     pub predicted_counts: bool,
@@ -68,7 +69,8 @@ impl Default for Config {
             seed: 42,
             flags: 0,
             shuffle: true,
-            reshuffle_chunks: false,
+            extra_order: ExtraOrder::Pool(1),
+            bit_order: BitOrder::Seeded,
             explore: 0.1,
             training_feedback: BitFeedback::Original,
             predicted_counts: false,
@@ -319,7 +321,10 @@ pub struct Session {
     alphabet: Vec<u8>,
     chunks: Rng,
     // Only visited excerpts need a counter. Generation always uses layout.order.
-    visits: HashMap<(usize, usize), u64>,
+    visits: HashMap<(usize, usize, bool, bool), u64>,
+    extra_orders: Vec<Vec<usize>>,
+    extra_rng: Rng,
+    direction_rng: Rng,
     padding: Rng,
     retry_rng: Rng,
     noise: FeedbackNoise,
@@ -430,6 +435,9 @@ impl Session {
             model,
             optimizer,
             selection: None,
+            extra_orders: layout.extra_orders(c.seed),
+            extra_rng: Rng::new(c.seed ^ 53),
+            direction_rng: Rng::new(c.seed ^ 59),
             layout,
             params,
             config: c,
@@ -473,6 +481,44 @@ impl Session {
         true
     }
 
+    fn training_order(&mut self, start: usize) -> Vec<usize> {
+        let c = self.config;
+        let layout = &self.layout;
+        let extra = c.extra_order == ExtraOrder::Reshuffle && layout.aux > 1;
+        let bits = c.bit_order == BitOrder::Reshuffle;
+        let mut order = if extra || bits {
+            let visit = self
+                .visits
+                .entry((start, c.bytes, extra, bits))
+                .or_default();
+            let order = layout.chunk_order(c.seed, start, *visit, extra, bits);
+            *visit += 1;
+            order
+        } else {
+            layout.order.clone()
+        };
+        let (high, direct) = order.split_at_mut(layout.aux);
+        match c.extra_order {
+            ExtraOrder::Disabled => high.sort_unstable(),
+            ExtraOrder::Pool(n) if n > 1 => {
+                let index = self.extra_rng.below(n.min(self.extra_orders.len()));
+                high.copy_from_slice(&self.extra_orders[index]);
+            }
+            _ => {}
+        }
+        match c.bit_order {
+            BitOrder::Ascending => direct.sort_unstable(),
+            BitOrder::EitherDirection => {
+                direct.sort_unstable();
+                if self.direction_rng.below(2) == 1 {
+                    direct.reverse();
+                }
+            }
+            _ => {}
+        }
+        order
+    }
+
     pub fn train(&mut self, lr: F, stats: &mut Stats) -> Result<(), &'static str> {
         let c = self.config;
         if !(0.0000001..=0.1).contains(&lr) {
@@ -489,20 +535,18 @@ impl Session {
         let chunk = (0..c.bytes)
             .map(|i| self.corpus[(start + i) % self.corpus.len()])
             .collect::<Vec<_>>();
+        let shuffled;
+        let order = if c.shuffle && self.layout.float_stream {
+            shuffled = self.training_order(start);
+            &shuffled
+        } else {
+            &self.layout.order
+        };
         let layout = &self.layout;
         let keep = if c.random_padding {
             1 + self.padding.below(7) as u8
         } else {
             8
-        };
-        let shuffled;
-        let order = if c.reshuffle_chunks && c.shuffle && layout.float_stream {
-            let visit = self.visits.entry((start, c.bytes)).or_default();
-            shuffled = layout.chunk_order(c.seed, start, *visit);
-            *visit += 1;
-            &shuffled
-        } else {
-            &layout.order
         };
         let chunk = Chunk::new(&chunk, layout, keep, order);
         stats.full_bytes += chunk.complete.len();
@@ -790,7 +834,7 @@ mod tests {
             let layout = Layout::new(flags, true, 42);
             let mut seen = std::collections::HashSet::new();
             for visit in 0..count {
-                let order = layout.chunk_order(42, 17, visit);
+                let order = layout.chunk_order(42, 17, visit, true, true);
                 assert_eq!(order.len(), layout.tasks.len());
                 assert!(order
                     .iter()
@@ -800,10 +844,94 @@ mod tests {
                 assert!(seen.insert(order));
             }
             assert_eq!(
-                layout.chunk_order(42, 17, 0),
-                layout.chunk_order(42, 17, count)
+                layout.chunk_order(42, 17, 0, true, true),
+                layout.chunk_order(42, 17, count, true, true)
             );
-            assert_ne!(layout.chunk_order(42, 17, 0), layout.chunk_order(42, 18, 0));
+            assert_ne!(
+                layout.chunk_order(42, 17, 0, true, true),
+                layout.chunk_order(42, 18, 0, true, true)
+            );
+        }
+    }
+
+    #[test]
+    fn extra_pools_and_bit_directions_are_independent() {
+        for flags in [FLOAT_STREAM | 255, FLOAT_STREAM | 256 | 128 | (5 << 12)] {
+            let config = Config {
+                arch: Looped,
+                flags,
+                bit_order: BitOrder::EitherDirection,
+                ..Config::default()
+            };
+            let mut reference = Session::new(config, b"abc".to_vec()).unwrap();
+            let split = reference.layout.aux;
+            let up: Vec<_> = (split..reference.layout.tasks.len()).collect();
+            let down: Vec<_> = up.iter().rev().copied().collect();
+            let directions: Vec<_> = (0..4096)
+                .map(|_| {
+                    let order = reference.training_order(0);
+                    assert_eq!(order[..split], reference.layout.order[..split]);
+                    assert!(order[split..] == up || order[split..] == down);
+                    order[split..] == up
+                })
+                .collect();
+            assert!((1900..2200).contains(&directions.iter().filter(|&&b| b).count()));
+            for n in 1..=4 {
+                let mut net = Session::new(
+                    Config {
+                        extra_order: ExtraOrder::Pool(n),
+                        ..config
+                    },
+                    b"abc".to_vec(),
+                )
+                .unwrap();
+                let mut counts = vec![0; n];
+                for &ascending in &directions {
+                    let order = net.training_order(0);
+                    assert_eq!(order[split..] == up, ascending);
+                    let index = net
+                        .extra_orders
+                        .iter()
+                        .position(|v| *v == order[..split])
+                        .unwrap();
+                    counts[index] += 1;
+                }
+                assert!(counts
+                    .into_iter()
+                    .all(|count: usize| count.abs_diff(4096 / n) < 150));
+            }
+            reference.config.extra_order = ExtraOrder::Disabled;
+            reference.config.bit_order = BitOrder::Ascending;
+            let numeric: Vec<_> = (0..reference.layout.tasks.len()).collect();
+            for _ in 0..10 {
+                assert_eq!(reference.training_order(0), numeric);
+            }
+        }
+        for (flags, available) in [(0, 1), (1, 1), (3, 2), (7, 4)] {
+            let layout = Layout::new(FLOAT_STREAM | flags, true, 42);
+            assert_eq!(layout.extra_orders(42).len(), available);
+        }
+    }
+
+    #[test]
+    fn reshuffling_one_group_leaves_the_other_in_numeric_order() {
+        let c = Config {
+            flags: FLOAT_STREAM | 256,
+            ..Config::default()
+        };
+        let mut net = Session::new(c, b"abc".to_vec()).unwrap();
+        for (extra, bits, fixed) in [
+            (ExtraOrder::Reshuffle, BitOrder::Ascending, 4..8),
+            (ExtraOrder::Disabled, BitOrder::Reshuffle, 0..4),
+        ] {
+            net.config.extra_order = extra;
+            net.config.bit_order = bits;
+            let mut seen = std::collections::HashSet::new();
+            for _ in 0..24 {
+                let order = net.training_order(0);
+                assert_eq!(order[fixed.clone()], fixed.clone().collect::<Vec<_>>());
+                assert!(seen.insert(order));
+            }
         }
     }
 
@@ -820,13 +948,15 @@ mod tests {
                     rope_2d: arch == Looped,
                     random_padding: true,
                     predicted_counts: true,
-                    reshuffle_chunks: true,
+                    extra_order: ExtraOrder::Reshuffle,
+                    bit_order: BitOrder::Reshuffle,
                     ..Config::default()
                 };
                 let mut net = Session::new(c, b"abc".to_vec()).unwrap();
                 let mut reference = Session::new(
                     Config {
-                        reshuffle_chunks: false,
+                        extra_order: ExtraOrder::Pool(1),
+                        bit_order: BitOrder::Seeded,
                         ..c
                     },
                     b"abc".to_vec(),
@@ -834,7 +964,7 @@ mod tests {
                 .unwrap();
                 let fixed = net.layout.order.clone();
                 for visit in 0..8 {
-                    reference.layout.order = net.layout.chunk_order(c.seed, 0, visit);
+                    reference.layout.order = net.layout.chunk_order(c.seed, 0, visit, true, true);
                     if c.rope_2d {
                         reference.set_rope_2d(true).unwrap();
                     }
@@ -845,7 +975,7 @@ mod tests {
                     assert_eq!(actual.loss, expected.loss);
                     assert_eq!(actual.errors, expected.errors);
                     assert_eq!(net.layout.order, fixed);
-                    assert_eq!(net.visits[&(0, 3)], visit + 1);
+                    assert_eq!(net.visits[&(0, 3, true, true)], visit + 1);
                 }
                 assert!(net.replace_corpus(b"def".to_vec()));
                 assert!(net.visits.is_empty());

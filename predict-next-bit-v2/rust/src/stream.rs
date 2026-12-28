@@ -102,6 +102,21 @@ const OPTIONAL_COUNTS: usize = 4 + 1 + 6; // T1–T4, balance and six bounds
 pub const MAX_AUX: usize = OPTIONAL_COUNTS + 4; // split counts
 pub const MAX_ITEMS: usize = OPTIONAL_COUNTS + 1 + 8; // Count and eight bits
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ExtraOrder {
+    Disabled,
+    Pool(usize),
+    Reshuffle,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BitOrder {
+    Ascending,
+    EitherDirection,
+    Seeded,
+    Reshuffle,
+}
+
 pub struct Layout {
     pub float_stream: bool,
     /// Indices into the canonical tasks and metrics, in execution order.
@@ -194,17 +209,49 @@ impl Layout {
         }
     }
 
+    /// The first choice is the model's seeded order. Keep the same choices
+    /// when the pool grows, and cap it at the number of possible permutations.
+    pub(super) fn extra_orders(&self, seed: u64) -> Vec<Vec<usize>> {
+        let mut pool = vec![self.order[..self.aux].to_vec()];
+        let limit = match self.aux {
+            0 | 1 => 1,
+            2 => 2,
+            _ => 4,
+        };
+        let mut rng = Rng::new(seed ^ 47);
+        while pool.len() < limit {
+            let mut next = pool[0].clone();
+            for i in (1..next.len()).rev() {
+                next.swap(i, rng.below(i + 1));
+            }
+            if !pool.contains(&next) {
+                pool.push(next);
+            }
+        }
+        pool
+    }
+
     /// Enumerate Fisher–Yates choices in a seeded, scrambled order. Each swap
     /// consumes one digit of the visit number (radices n, n-1, ..., 2).
     /// The random offset depends only on the excerpt and preceding choices,
     /// so the first digit that differs always produces a different swap.
-    /// No repeat until all bit! × auxiliary! combinations have been used.
-    pub(super) fn chunk_order(&self, seed: u64, start: usize, mut visit: u64) -> Vec<usize> {
+    /// Only groups set to Reshuffle participate in the permutation cycle.
+    pub(super) fn chunk_order(
+        &self,
+        seed: u64,
+        start: usize,
+        mut visit: u64,
+        shuffle_extras: bool,
+        shuffle_bits: bool,
+    ) -> Vec<usize> {
         let mut order = self.order.clone();
         let (high, bits) = order.split_at_mut(self.aux);
         let mut rng = Rng::new(seed ^ 43);
         rng = Rng::new(rng.next_u64() ^ start as u64);
-        for group in [bits, high] {
+        for (group, enabled) in [(bits, shuffle_bits), (high, shuffle_extras)] {
+            if !enabled {
+                continue;
+            }
             for n in (2..=group.len()).rev() {
                 let digit = (visit % n as u64) as usize;
                 visit /= n as u64;

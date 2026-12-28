@@ -195,9 +195,17 @@ In default order, enabled extras other than Retry precede the four counts. The w
 
 Enable **Float stream** under **Prediction mode** for any of the four architectures. **Shuffle execution order** changes the order in which the model receives position IDs during training, prompt warm-up and generation. The model always runs high-level predictions first, including all counts, transitions, bounds and balance fields. It then predicts the individual bits. The seed shuffles each group separately. Switch off **Shuffle execution order** to run in position ID order.
 
-**Generated text → Bit feedback → Reshuffle every training chunk** is on by default when Float stream and Shuffle execution order are enabled. Training shuffles high-level predictions and direct bits within their groups on each visit. All bytes in one chunk use the same order. The text stays in sequence, each task keeps its position ID and Retry follows its bit. Generation and held-out evaluation keep the model’s fixed seeded order. Uncheck the option to train in that fixed order too.
+### Training order
 
-The seed, start offset and visit number determine the order. The trainer counts visits separately for each offset and chunk length. It uses each possible order once before repeating for that excerpt (40,320 orders for eight bits alone, multiplied by the number of ways to arrange the extras). Pausing and switching A/B phases preserve these counters. Replacing the training text or loading weights clears them. The browser remembers the checkbox separately from the weight file.
+Under **Generated text → Training order**, set the order for each group independently while Float stream and Shuffle execution order are enabled. All bytes in one chunk use the same order. The text stays in sequence, each task keeps its position ID and Retry follows its bit. You can change these settings during training. Generation and held-out evaluation keep the model’s fixed seeded order.
+
+* **Extra predictions** includes the split counts when enabled. **Disabled** uses position ID order. **1 randomized order** uses the model’s fixed seeded order. For **2**, **3** or **4 randomized orders**, each chunk picks uniformly from a fixed set of distinct orders that includes the seeded one. Two extra predictions allow only two orders.
+* **Bits** set to **Disabled** runs from bit 0 to bit 7. **50% ↑ / 50% ↓** chooses 0 to 7 or 7 to 0 with equal probability for each chunk, independently of the extra predictions. The same direction can occur several times in a row. In split mode only the four direct bits participate. **1 randomized order** uses the fixed seeded order.
+* **Reshuffle every chunk** is the default for both groups. The seed, start offset and visit number determine the order. The trainer exhausts the possible permutations of the groups using this setting before repeating for that excerpt. It counts visits separately for each offset, chunk length and combination of groups being reshuffled.
+
+Pausing and switching A/B phases preserve these counters and random streams. Replacing the training text clears visit counts. Loading weights restarts all random streams and counters. The browser remembers both controls separately from the weight file.
+
+### Output positions
 
 **Output positions** starts with the byte `A` (`01000001`). The raw value is the training target. The resolved value translates it into bits, counts or a signed balance. For example, T1 has four transitions, so its target is 4 ÷ 8 = 0.500. Ones has two set bits, so its target is 2 ÷ 8 = 0.250. Retry depends on the attempt and has no fixed target for the byte.
 

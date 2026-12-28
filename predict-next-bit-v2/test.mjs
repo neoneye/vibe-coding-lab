@@ -810,20 +810,24 @@ for(const precision of [32,64]){
 // survive worker boundaries. Fixed-order and non-float controls stay intact.
 for(const engine of [module,module64]){
   const w=new WebAssembly.Instance(engine).exports;
-  const run=(batches,reshuffle,shuffle=true,flags=floats|255)=>{
+  const run=(batches,extra,bit,shuffle=true,flags=floats|255)=>{
     const text=Buffer.from("abcd");
     const ptr=w.input(text.length);
     new Uint8Array(w.memory.buffer,ptr,text.length).set(text);
     assert.ok(w.init(2,16,2,4,42,flags,shuffle,0,0,0,2,0.01,true,true));
-    for(const n of batches)assert.ok(w.train(n,0.003,0,false,0,false,reshuffle));
+    for(const n of batches)assert.ok(w.train(n,0.003,0,false,0,false,extra,bit));
     const size=w.save_weights()*(engine===module?4:8);
     return Buffer.from(new Uint8Array(w.memory.buffer,w.report(),size));
   };
-  const changed=run([12],true);
-  assert.deepEqual(run([3,5,4],true),changed);
-  assert.notDeepEqual(run([12],false),changed);
-  assert.deepEqual(run([3],true,false),run([3],false,false));
-  assert.deepEqual(run([3],true,true,255),run([3],false,true,255));
+  const changed=run([12],-1,-1);
+  assert.deepEqual(run([3,5,4],-1,-1),changed);
+  assert.notDeepEqual(run([12],1,1),changed);
+  assert.deepEqual(run([3],-1,-1,false),run([3],1,1,false));
+  assert.deepEqual(run([3],-1,-1,true,255),run([3],1,1,true,255));
+  assert.deepEqual(run([12],4,2),run([3,5,4],4,2));
+  assert.notDeepEqual(run([12],4,2),run([12],4,-2));
+  assert.notDeepEqual(run([12],4,2),run([12],-2,2));
+  assert.deepEqual(run([3],-2,-2),run([3],1,1,false));
 }
 // Learn a byte cycle with shuffled slots and partial first bytes. Generate
 // past the eight-byte attention window to exercise sliding 2D coordinates.
@@ -938,11 +942,11 @@ for (const id of [0,1,2,3]) {
   send({type:"init",config,module,corpus:book});
   write(book);
   assert.ok(init(id,16,2,4,42,flags,true,1));
-  for (const [trainFeedback,predictedCounts,reshuffleChunks] of [[1,false,true],[2,false,false],[0,false,true],[0,true,true]]) {
-    send({type:"train",sample:{...sample,trainFeedback,predictedCounts,reshuffleChunks}});
+  for (const [trainFeedback,predictedCounts,extraOrder,bitOrder] of [[1,false,4,2],[2,false,1,1],[0,false,-2,-2],[0,true,-1,-1]]) {
+    send({type:"train",sample:{...sample,trainFeedback,predictedCounts,extraOrder,bitOrder}});
     send({type:"pause"});
     const batch=id===0?8:1;
-    assert.equal(wasm.train(batch,config.rate,0,false,trainFeedback,predictedCounts,reshuffleChunks),1);
+    assert.equal(wasm.train(batch,config.rate,0,false,trainFeedback,predictedCounts,extraOrder,bitOrder),1);
     const totals=messages.filter(m=>m.type==="stats").at(-1).totals;
     assert.deepEqual(totals,read(9));
     assert.equal(totals[3],3*8*4*batch); // each forced retry counted once
@@ -1094,7 +1098,7 @@ for(const floatsEnabled of [true,false]){
   // Seeds 42 and 551 give the same split order. A click must still change it.
   const button=()=>({setAttribute(k,v){this[k]=String(v)},getAttribute(k){return this[k]}});
   const ui={positionDefault:button(),positionShuffle:button(),seed0:{value:"42"},
-    positionSeed:{replaceChildren(){},add(){}},seedChoice:{},total:{},layout:{},positionHelp:{},exampleByte:{},exampleRange:{},shuffle:{checked:true},reshuffleChunks:{checked:true}};
+    positionSeed:{replaceChildren(){},add(){}},seedChoice:{},total:{},layout:{},positionHelp:{},exampleByte:{},exampleRange:{},shuffle:{checked:true}};
   const context={positionRows,positionExampleBytes,preview:wasm,predictionPlan:()=>layout,selected:()=>[0],
     $:id=>ui[id],Option:class {},Math:{floor:Math.floor,random:()=>551/2**32}};
   runInNewContext(html.slice(html.indexOf("let exampleSeed="),html.indexOf("function refresh(")),context);
@@ -1102,7 +1106,7 @@ for(const floatsEnabled of [true,false]){
   const click=button=>{button.onclick();return orderIds()};
   const numeric=click(ui.positionDefault);
   const first=click(ui.positionShuffle);
-  assert.match(ui.positionHelp.textContent,/Training reshuffles each chunk/);
+  assert.match(ui.positionHelp.textContent,/Training order controls/);
   const firstByte=ui.exampleByte.textContent;
   const next=click(ui.positionShuffle);
   assert.notEqual(ui.exampleByte.textContent,firstByte);

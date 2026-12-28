@@ -275,7 +275,8 @@ pub extern "C" fn train(
     cycle: bool,
     feedback: u32,
     predicted_counts: bool,
-    reshuffle_chunks: bool,
+    extra_order: i32,
+    bit_order: i32,
 ) -> bool {
     STATE.with_borrow_mut(|s| {
         let Some(net) = &mut s.session else {
@@ -286,7 +287,21 @@ pub extern "C" fn train(
         }
         net.config.training_feedback = bit_feedback(feedback);
         net.config.predicted_counts = predicted_counts;
-        net.config.reshuffle_chunks = reshuffle_chunks;
+        // Omitted arguments from the native JS examples arrive as zero
+        // and keep the original fixed seeded order.
+        net.config.extra_order = match extra_order {
+            -2 => ExtraOrder::Disabled,
+            -1 => ExtraOrder::Reshuffle,
+            0..=4 => ExtraOrder::Pool(extra_order.max(1) as usize),
+            _ => return false,
+        };
+        net.config.bit_order = match bit_order {
+            -2 => BitOrder::Ascending,
+            -1 => BitOrder::Reshuffle,
+            0 | 1 => BitOrder::Seeded,
+            2 => BitOrder::EitherDirection,
+            _ => return false,
+        };
         net.config.training_noise = noise;
         net.config.cycle_noise = cycle;
         // Capture the starting point after any imported weights have loaded.
