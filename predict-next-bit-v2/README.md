@@ -51,10 +51,11 @@ Switching text leaves earlier lines in History and starts a fresh comparison. Th
 
 Click **Snapshot** while training or paused to capture every loaded model, including models with training turned off. Each worker finishes its current batch. A green vertical line in **History** marks the latest active training time among those captures. Snapshots taken during the same pause share a line. Click a numbered time above the chart to compare that snapshot with **Now**.
 
-On **Weights**, select a model and optionally a parameter group. The grid follows the saved weight order from left to right, then top to bottom. Hover, tap or use the arrow keys to see the zero-based file and group indices and the full weight values. **Columns** changes how the grid wraps. Choose fewer columns to enlarge the cells.
+On **Weights**, select a model and optionally a parameter group. By default, the grid follows the saved weight order from left to right, then top to bottom. Hover, tap or use the arrow keys to see the zero-based file and group indices and the full weight values. **Columns** changes how the grid wraps. Choose fewer columns to enlarge the cells.
 
 * Leave **Compare from** at **No comparison** to inspect the values in **Show**. **Now** refreshes with training reports.
 * Choose a snapshot in **Compare from** to subtract it from **Show**. Choose a second snapshot in **Show** to freeze both sides. The tooltip shows both values and their signed difference. Comparisons require the same model in both states. A newly added model has no earlier weights.
+* **Sort weights** orders the displayed cells from the largest decrease through unchanged weights to the largest increase. With **No comparison**, it sorts by raw value. **Now** re-sorts on each update, so the weight under the pointer can change. Tooltips keep the original parameter indices. Click **Original order** to restore the layout. Sorting only affects the display.
 * Blue cells are negative, orange cells positive and neutral cells zero. Color intensity follows the square root of the magnitude relative to the largest absolute value in the displayed group. The scale updates with the selection.
 
 Snapshots are in-memory copies of the weights for inspection. Use the × beside a snapshot to free it or **Save weights** to download the current models. Snapshots survive training text changes and pauses. Reset, Start from scratch, loading weights, switching precision and reloading the page clear them along with training history.

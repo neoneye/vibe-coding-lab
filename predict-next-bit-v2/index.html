@@ -364,6 +364,10 @@ a{color:var(--accent)}
 .mapFilters.compare{grid-template-columns:repeat(2,minmax(0,1fr))}
 .mapFilters select{font-size:13px;height:34px;padding:5px 8px}
 #mapLegend{padding:14px 0;border-top:1px solid var(--line)}
+#sortWeights{height:34px}
+#mapDirections{font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums}
+#mapNegative{color:#175b9d}
+#mapPositive{color:#af3e0c}
 #mapScale{width:218px;max-width:100%;font:11px var(--mono)}
 #mapScale div:first-child{background:linear-gradient(90deg,#1765b2,#f4f4f4,#cd490e);height:9px;border-radius:4px;margin-bottom:4px}
 #mapScale span{flex:1}
@@ -629,10 +633,12 @@ a{color:var(--accent)}
 <p class="help" id="mapEmpty"></p>
 <div id="mapDisplay" hidden>
 <div class="row" id="mapLegend">
-<div><strong id="mapTitle"></strong><p id="mapSummary" class="help"></p></div>
+<div><strong id="mapTitle"></strong><p id="mapSummary" class="help"></p>
+<p id="mapDirections" hidden><span id="mapNegative"></span> · <span id="mapZero"></span> · <span id="mapPositive"></span></p></div>
+<button id="sortWeights" aria-controls="mapScroll">Sort weights</button>
 <div id="mapScale"><div></div><div class="row"><span id="mapLow"></span><span>0</span><span id="mapHigh"></span></div></div>
 </div>
-<div id="mapScroll" tabindex="0" role="slider" aria-label="Inspect weight by index" aria-describedby="mapHelp">
+<div id="mapScroll" tabindex="0" role="slider" aria-label="Inspect heatmap cells" aria-describedby="mapHelp">
 <div id="mapSpace"><canvas id="heatmap" aria-hidden="true"></canvas><i id="mapCell" hidden></i></div>
 </div>
 <div id="mapTip" role="tooltip" hidden></div>
@@ -771,16 +777,22 @@ function weightGroups({id,depth},sizes){
   }).filter(g=>g.end>g.start);
 }
 // Always subtract at JS number precision. Never modify a frozen snapshot.
-function weightRange(to,from,start,end){
+function weightRange(to,from,start,end,sorted=false){
   const values=from?new Float64Array(end-start):to.subarray(start,end);
-  let peak=0,changed=0;
+  let peak=0,changed=0,negative=0;
   for(let i=start;i<end;i++){
     if(from)values[i-start]=to[i]-from[i];
     const v=values[i-start];
     if(v!==0)changed++;
+    if(v<0)negative++;
     peak=Math.max(peak,Math.abs(v));
   }
-  return {values,peak,changed};
+  if(!sorted)return {values,peak,changed};
+  // Sort a permutation, never the parameter buffer. Equal values retain file order.
+  const order=new Uint32Array(values.length);
+  for(let i=0;i<order.length;i++)order[i]=i;
+  order.sort((a,b)=>values[a]-values[b]);
+  return {values:values.map((_,i)=>values[order[i]]),order,peak,changed,negative};
 }
 function heatPixels(values,peak,pixels){
   for(let i=0;i<values.length;i++){
@@ -2486,7 +2498,7 @@ function activeTime(seconds){
 // A snapshot contains a copy of each worker's parameters at its own batch
 // boundary. A fresh model rebuilt in the same slot gets a different key.
 const snapshots=[];
-let nextSnapshot=1,liveWeights=null,heat=null;
+let nextSnapshot=1,liveWeights=null,heat=null,sortWeights=false;
 const mapModel=$("mapModel"),mapGroup=$("mapGroup"),mapFrom=$("mapFrom"),mapTo=$("mapTo");
 const mapScroll=$("mapScroll"),mapSpace=$("mapSpace"),canvas=$("heatmap"),mapTip=$("mapTip");
 function weightRecord(job,{config,weights,sizes,steps}){
@@ -2504,6 +2516,7 @@ function requestLiveWeights(job){
 function clearSnapshots(){
   snapshots.length=0;
   nextSnapshot=1;
+  sortWeights=false;
   liveWeights=heat=null;
   mapGroup.replaceChildren();
   mapModel.replaceChildren();
@@ -2593,7 +2606,14 @@ function drawWeights(){
     if(to.groups.some(g=>g.name===previous))mapGroup.value=previous;
   }
   const {start,end}=to.groups.find(g=>g.name===mapGroup.value)??{start:0,end:to.values.length};
-  const {values,peak,changed}=weightRange(to.values,from?.values,start,end);
+  const {values,order,peak,changed,negative}=weightRange(to.values,from?.values,start,end,sortWeights);
+  $("sortWeights").textContent=sortWeights?"Original order":"Sort weights";
+  $("mapDirections").hidden=!sortWeights;
+  if(sortWeights){
+    $("mapNegative").textContent=fmt(negative)+(compare?" decreased":" negative");
+    $("mapZero").textContent=fmt(values.length-changed)+(compare?" unchanged":" zero");
+    $("mapPositive").textContent=fmt(changed-negative)+(compare?" increased":" positive");
+  }
   $("mapSteps").textContent=(from?fmt(from.steps)+" → ":"")+fmt(to.steps)+" steps · FP"+precision;
   $("mapTitle").textContent=compare?"Weight change":"Weight values";
   const target=mapTo.value==="now"?"Now":"#"+mapTo.value;
@@ -2604,14 +2624,14 @@ function drawWeights(){
   const auto=mapGroup.value?to.width:mapScroll.clientWidth>=550?256:128;
   const cols=Math.min(values.length,+$("mapColumns").value || auto);
   const rows=Math.ceil(values.length/cols);
-  const keep=heat?.to.key===to.key && heat.start===start && heat.values.length===values.length && heat.cols===cols;
+  const keep=heat?.to.key===to.key && heat.start===start && heat.values.length===values.length && heat.cols===cols && !!heat.order===sortWeights;
   const raster=document.createElement("canvas");
   raster.width=cols;
   raster.height=rows;
   const ctx=raster.getContext("2d"),image=ctx.createImageData(cols,rows);
   heatPixels(values,peak,image.data);
   ctx.putImageData(image,0,0);
-  heat={from,to,values,start,cols,rows,raster,index:keep?heat.index:-1,keyboard:keep && heat.keyboard};
+  heat={from,to,values,order,start,cols,rows,raster,index:keep?heat.index:-1,keyboard:keep && heat.keyboard};
   mapScroll.setAttribute("aria-valuemin",start);
   mapScroll.setAttribute("aria-valuemax",end-1);
   if(!keep){
@@ -2622,6 +2642,10 @@ function drawWeights(){
   if(heat.index>=0)inspectWeight(heat.index,heat.keyboard);
   else hideWeight();
 }
+$("sortWeights").onclick=()=>{
+  sortWeights=!sortWeights;
+  drawWeights();
+};
 mapModel.onchange=()=>{mapGroup.value="";showWeights();};
 mapFrom.onchange=mapTo.onchange=showWeights;
 mapGroup.onchange=$("mapColumns").onchange=drawWeights;
@@ -2659,7 +2683,7 @@ function inspectWeight(i,keyboard=false){
   const {from,to,values,start,cols,cellWidth,cellHeight}=heat;
   heat.index=i;
   heat.keyboard=keyboard;
-  const index=start+i, group=to.groups.find(g=>index<g.end);
+  const index=start+(heat.order?.[i]??i), group=to.groups.find(g=>index<g.end);
   const cell=$("mapCell"),x=i%cols*cellWidth,y=Math.floor(i/cols)*cellHeight;
   if(keyboard){
     if(y<mapScroll.scrollTop)mapScroll.scrollTop=y;
@@ -2673,7 +2697,7 @@ function inspectWeight(i,keyboard=false){
   if(from)lines.push("#"+mapFrom.value+"   "+from.values[index]);
   lines.push((mapTo.value==="now"?"Now":"#"+mapTo.value)+"   "+to.values[index]);
   if(from)lines.push("Change   "+(values[i]>0?"+":"")+values[i]);
-  mapScroll.setAttribute("aria-valuenow",index);
+  mapScroll.setAttribute("aria-valuenow",start+i);
   mapScroll.setAttribute("aria-valuetext",lines.join(", "));
   mapTip.textContent=lines.join("\n");
   mapTip.hidden=false;
@@ -3024,6 +3048,9 @@ const descriptions={
   positionSeed:"Choose a training seed to see its order again. This only changes the preview.",
   textTab:"Compare continuations of a shared prompt and inspect the output positions.",
   snapshot:"Capture every loaded model’s weights for this run. Compare snapshots in Weights or find their times in History.",
+  sortWeights:()=>sortWeights?"Restore saved weight order in the heatmap.":mapFrom.value?
+    "Group weights from the largest decrease to the largest increase. Now updates the order as training continues.":
+    "Sort the heatmap from lowest to highest value. Select a snapshot under Compare from to sort by change.",
   weightsTab:"Inspect individual parameters or compare two sets of weights.",
   historyTab:"Inspect the whole training run, including earlier training texts, until Reset or reload.",
   historyMetric:"Choose a training score for the chart and the comparison below.",

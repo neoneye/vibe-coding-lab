@@ -380,6 +380,23 @@ const {weightGroups,weightRange,heatPixels,weightAt}=runInNewContext(codec+
   assert.deepEqual([...image],[23,101,178,255,244,244,244,255,205,73,14,255,0,0,0,0]);
   heatPixels([0],0,image);
   assert.deepEqual([...image.slice(0,4)],[244,244,244,255]);
+  // Sort the selected group by signed change and retain original indices,
+  // even when different weights have identical changes or FP64-only differences.
+  for(const Float of [Float32Array,Float64Array]){
+    const before=Float.of(9,1,1,2,4,0,2,10,9);
+    const after=Float.of(0,4,1,0,5,0,0,7,0);
+    const sorted=weightRange(after,before,1,8,true);
+    assert.deepEqual([...sorted.order],[6,2,5,1,4,3,0]);
+    assert.deepEqual([...sorted.values],[-3,-2,-2,0,0,1,3]);
+    assert.equal(sorted.negative,3);
+    assert.equal(sorted.changed,5);
+    for(const [cell,offset] of sorted.order.entries())
+      assert.equal(sorted.values[cell],after[1+offset]-before[1+offset]);
+    assert.deepEqual([...weightRange(after,null,1,8,true).values],[0,0,0,1,4,5,7]);
+    assert.deepEqual([...weightRange(after,before,1,8).values],[3,0,-2,1,0,-2,-3]);
+    assert.deepEqual([...weightRange(before,before,1,8,true).order],[0,1,2,3,4,5,6]);
+  }
+  assert.deepEqual([...weightRange(a,b,1,4,true).order],[2,1,0]);
   // Fractional column widths, scrolled rows, and empty cells in the last row.
   assert.equal(weightAt(2.49,0,2.5,4,4,402),0);
   assert.equal(weightAt(2.5,403,2.5,4,4,402),401);
