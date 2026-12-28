@@ -269,7 +269,7 @@ const {splitCorpus,alphabetCorpus}=runInNewContext(codec+";({splitCorpus,alphabe
   }
   assert.deepEqual([...alphabetCorpus(Uint8Array.of(7,7,5,7,9))],[7,5,9]);
 }
-assert.deepEqual([0,1,2,3].map(id=>defaultLearningRate(id)),[0.003,0.000003,0.000003,0.000002]);
+assert.deepEqual([0,1,2,3].map(id=>defaultLearningRate(id)),[0.003,0.000003,0.000001,0.000002]);
 for(const text of ["0.0000001","0.0000005","0.00000015","0.0000005123456789123456","0.000001","0.003","0.1"]){
   assert.equal(learningRateText(Number(text)),text);
 }
@@ -706,7 +706,7 @@ for(const precision of [32,64]){
   const file=binary("startupWeights");
   const loaded=decodeWeights(Uint8Array.from(file).buffer);
   assert.deepEqual(Array.from(loaded,({config:c})=>[c.id,c.precision,defaultLearningRate(c.id)]),
-    [[1,64,0.000003],[2,64,0.000003],[3,64,0.000002]]);
+    [[1,64,0.000003],[2,64,0.000001],[3,64,0.000002]]);
   assert.deepEqual(Buffer.from(encodeWeights(loaded.map(reloadInWorker))),file);
   const narrow=convertWeights(loaded,32);
   assert.deepEqual(encodeWeights(narrow.map(reloadInWorker)),encodeWeights(narrow));
