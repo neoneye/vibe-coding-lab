@@ -542,7 +542,7 @@ for(const precision of [32,64]){
   const file=binary("startupWeights");
   const loaded=decodeWeights(Uint8Array.from(file).buffer);
   assert.deepEqual(Array.from(loaded,({config:c})=>[c.id,c.precision,defaultLearningRate(c.id,c.rate)]),
-    [[1,64,0.000001],[2,64,0.000001],[3,64,0.0002]]);
+    [[1,64,0.000001],[2,64,0.000001],[3,64,0.000002]]);
   assert.deepEqual(Buffer.from(encodeWeights(loaded.map(reloadInWorker))),file);
   const narrow=convertWeights(loaded,32);
   assert.deepEqual(encodeWeights(narrow.map(reloadInWorker)),encodeWeights(narrow));

@@ -243,7 +243,7 @@ The seed controls padding lengths independently of chunk selection, noise and sa
 
 ## Model settings
 
-The built-in Transformer has width 32 and the Looped Transformer has width 48. Both use four heads and a default learning rate of 0.000001. The built-in NCM has width 32, two heads and a learning rate of 0.0002. All three use two layers or loops, 16-byte chunks and seed 42. **Reset** restores these settings and the built-in weights. Loading your own weights restores the rates saved in the file.
+The built-in Transformer has width 32 and the Looped Transformer has width 48. Both use four heads and a default learning rate of 0.000001. The built-in NCM has width 32, two heads and a learning rate of 0.000002. All three use two layers or loops, 16-byte chunks and seed 42. **Reset** restores these settings and the built-in weights. Loading your own weights restores the rates saved in the file.
 
 **Weights** in each model heading shows the number of trainable parameters, including biases, before training. It updates as you edit the settings and extra predictions. Adding a layer increases the count for Forward-Forward, Transformer and NCM. Increasing Loops keeps the count fixed because the Looped Transformer reuses one block.
 
