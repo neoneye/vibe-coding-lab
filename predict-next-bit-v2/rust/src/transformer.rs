@@ -1,6 +1,6 @@
 //! Causal decoder. The looped variant reuses one block's parameters at
 //! every depth, with a distinct KV cache for each application.
-use super::{stream::*, Architecture, Chunk, Config, Training};
+use super::{rotary::Rotary, stream::*, Architecture, Chunk, Config, Training};
 use ncm::{
     block::{incremental::Cache, Block},
     ops::{layernorm_fwd, linear_fwd, Rope, Seg},
@@ -23,7 +23,13 @@ pub struct Transformer {
     head: Param,
     outputs: usize,
     mask: Rc<Vec<Seg>>,
-    rope: Rc<Rope>,
+    rope: Rotary,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct DecoderCache {
+    layers: Vec<Cache>,
+    steps: usize,
 }
 
 impl Params for Transformer {
@@ -94,7 +100,7 @@ impl Transformer {
         }
     }
 
-    fn context(layout: &Layout, config: &Config) -> (Rc<Vec<Seg>>, Rc<Rope>) {
+    fn context(layout: &Layout, config: &Config) -> (Rc<Vec<Seg>>, Rotary) {
         let direct = layout.tasks.len() - layout.aux;
         let steps = config.bytes * (layout.tasks.len() + direct * layout.retry as usize);
         let mask = Rc::new(
@@ -106,19 +112,14 @@ impl Transformer {
                 })
                 .collect(),
         );
-        let rope = Rc::new(Rope::new(
-            &(0..steps).collect::<Vec<_>>(),
-            config.width / config.heads,
-            10000.,
-        ));
-        (mask, rope)
+        (mask, Rotary::new(layout, config, steps))
     }
 
     pub fn resize_context(&mut self, layout: &Layout, config: &Config) {
         (self.mask, self.rope) = Self::context(layout, config);
     }
 
-    fn batch(&self, inputs: &[Input]) -> (Tape, Id) {
+    fn batch(&self, inputs: &[Input], rope: &Rc<Rope>) -> (Tape, Id) {
         let w = self.width;
         let mut t = Tape::new();
         let mut lookup = |p: &Param, field: fn(&Input) -> u32| {
@@ -150,7 +151,7 @@ impl Transformer {
                 1,
                 inputs.len(),
                 &mask,
-                Some(&self.rope),
+                Some(rope),
             );
         }
         let gain = t.param(&self.gain);
@@ -160,11 +161,14 @@ impl Transformer {
         (t, out)
     }
 
-    pub fn caches(&self) -> Vec<Cache> {
-        (0..self.depth).map(|_| Cache::default()).collect()
+    pub fn caches(&self) -> DecoderCache {
+        DecoderCache {
+            layers: vec![Cache::default(); self.depth],
+            steps: 0,
+        }
     }
 
-    fn incremental(&self, input: Input, caches: &mut [Cache]) -> Vec<F> {
+    fn incremental(&self, input: Input, caches: &mut [Cache], rope: &Rope) -> Vec<F> {
         let w = self.width;
         let mut x: Vec<_> = (0..w)
             .map(|i| {
@@ -178,7 +182,7 @@ impl Transformer {
             })
             .collect();
         for (l, cache) in caches.iter_mut().enumerate() {
-            self.blocks[l % self.blocks.len()].step(&mut x, cache, self.mask.len(), &self.rope);
+            self.blocks[l % self.blocks.len()].step(&mut x, cache, self.mask.len(), rope);
         }
         let x = layernorm_fwd(&x, &self.gain.w, None, w);
         linear_fwd(&x, &self.head.w, None, w, self.outputs)
@@ -188,13 +192,20 @@ impl Transformer {
         &self,
         layout: &Layout,
         h: History,
-        caches: &mut [Cache],
+        caches: &mut DecoderCache,
         i: usize,
         hints: &[F],
     ) -> F {
-        let mut row = self.incremental(Input::new(layout, h, i), caches);
+        let mut next = |index| {
+            caches.steps += 1;
+            let rope = self
+                .rope
+                .window(caches.steps.saturating_sub(self.mask.len()));
+            self.incremental(Input::new(layout, h, index), &mut caches.layers, rope)
+        };
+        let mut row = next(i);
         if layout.retry && i >= layout.aux {
-            row.extend(self.incremental(Input::new(layout, h, layout.tasks.len()), caches));
+            row.extend(next(layout.tasks.len()));
         }
         self.decode(layout, i, &row, hints, None)
     }
@@ -281,11 +292,12 @@ impl Transformer {
         noise: &mut FeedbackNoise,
         t: &mut Training<'_>,
     ) -> (Vec<Input>, Vec<F>) {
-        let mut caches = self.caches();
+        let mut caches = self.caches().layers;
+        let rope = self.rope.training(chunk.keep);
         let mut inputs = Vec::with_capacity(self.mask.len());
         let mut h = chunk.prime(layout, noise, |h, i| {
             let input = Input::new(layout, h, i);
-            self.incremental(input, &mut caches);
+            self.incremental(input, &mut caches, rope);
             inputs.push(input);
         });
         let mut grad = vec![0.; self.mask.len() * self.outputs];
@@ -297,7 +309,7 @@ impl Transformer {
                 Self::append_inputs(&mut inputs, layout, h, i);
                 row.clear();
                 for &input in &inputs[start..] {
-                    row.extend(self.incremental(input, &mut caches));
+                    row.extend(self.incremental(input, &mut caches, rope));
                 }
                 let offset = start * self.outputs;
                 let d = &mut grad[offset..offset + row.len()];
@@ -319,13 +331,14 @@ impl Transformer {
         noise: &mut FeedbackNoise,
         t: &mut Training<'_>,
     ) {
+        let rope = self.rope.training(chunk.keep);
         let (mut tape, out, grad) = if t.feedback == BitFeedback::Original && !t.predicted_counts {
-            let (tape, out) = self.batch(&Self::inputs(layout, chunk, noise));
+            let (tape, out) = self.batch(&Self::inputs(layout, chunk, noise), rope);
             let grad = self.batch_grad(layout, chunk, t, tape.val(out));
             (tape, out, grad)
         } else {
             let (inputs, grad) = self.predicted_inputs(layout, chunk, noise, t);
-            let (tape, out) = self.batch(&inputs);
+            let (tape, out) = self.batch(&inputs, rope);
             (tape, out, grad)
         };
         tape.backward_with_grad(out, grad);
@@ -371,6 +384,81 @@ impl Transformer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_axes_follow_bytes_and_prediction_slots_across_window_shifts() {
+        let flags = FLOAT_STREAM | 1 | 128;
+        let layout = Layout::new(flags, true, 42);
+        let config = Config {
+            arch: Architecture::Looped,
+            rope_2d: true,
+            width: 48,
+            heads: 4,
+            bytes: 2,
+            flags,
+            random_padding: true,
+            ..Config::default()
+        };
+        let (_, rope) = Transformer::context(&layout, &config);
+        let mut slots = Vec::new();
+        for &i in &layout.order {
+            match layout.tasks[i] {
+                Task::Bit(k) => slots.extend([1 + 2 * k, 2 + 2 * k]),
+                _ => slots.push(0),
+            }
+        }
+        assert_eq!(slots.len(), 17);
+        for start in 0..34 {
+            let r = rope.window(start);
+            assert_eq!(r.half, 6);
+            for row in 0..34 {
+                let n = start % 17 + row;
+                let byte = (n / 17) as F;
+                let slot = slots[n % 17] as F;
+                assert!((r.sin[row * 6] - byte.sin()).abs() < 1e-6);
+                assert!((r.sin[row * 6 + 3] - slot.sin()).abs() < 1e-6);
+            }
+        }
+        for keep in 1..8 {
+            let r = rope.training(keep);
+            let first = 2 * keep as usize * r.half;
+            assert_eq!(&r.cos[first..], &rope.window(0).cos[17 * r.half..]);
+            assert_eq!(&r.sin[first..], &rope.window(0).sin[17 * r.half..]);
+        }
+    }
+
+    #[test]
+    fn padded_two_axis_batches_match_cached_predictions() {
+        for flags in [0, 255, FLOAT_STREAM | 0x1bf, FLOAT_STREAM | 4128881] {
+            let layout = Layout::new(flags, true, 42);
+            let config = Config {
+                arch: Architecture::Looped,
+                rope_2d: true,
+                width: 48,
+                heads: 8,
+                bytes: 3,
+                flags,
+                random_padding: true,
+                ..Config::default()
+            };
+            let m = Transformer::new(&layout, &config, &mut Rng::new(1));
+            for keep in 1..=8 {
+                let chunk = Chunk::new(b"abc", &layout, keep);
+                let inputs = Transformer::inputs(&layout, &chunk, &mut FeedbackNoise::new(1, 0.));
+                let rope = m.rope.training(keep);
+                assert_eq!(inputs.len() * rope.half, rope.cos.len());
+                let (t, out) = m.batch(&inputs, rope);
+                let mut caches = m.caches().layers;
+                for (&input, expected) in inputs.iter().zip(t.val(out).chunks_exact(m.outputs)) {
+                    let actual = m.incremental(input, &mut caches, rope);
+                    for (&a, &b) in actual.iter().zip(expected) {
+                        assert!((a - b).abs() < 1e-5);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn causal_batch_matches_cached_inference_including_retry_positions() {
         for looped in [false, true] {
@@ -403,10 +491,11 @@ mod tests {
                 let mut clean = FeedbackNoise::new(1, 0.);
                 let inputs =
                     Transformer::inputs(&layout, &Chunk::new(b"one", &layout, 8), &mut clean);
-                let (t, out) = m.batch(&inputs);
-                let mut caches = m.caches();
+                let rope = m.rope.training(8);
+                let (t, out) = m.batch(&inputs, rope);
+                let mut caches = m.caches().layers;
                 for (&input, expected) in inputs.iter().zip(t.val(out).chunks_exact(m.outputs)) {
-                    let actual = m.incremental(input, &mut caches);
+                    let actual = m.incremental(input, &mut caches, rope);
                     for (&a, &b) in actual.iter().zip(expected) {
                         assert!((a - b).abs() < 1e-5);
                     }
@@ -434,7 +523,7 @@ mod tests {
                     &Chunk::new(&[b'o' ^ 8, b'n', b'e'], &layout, 8),
                     &mut clean,
                 );
-                let (u, other) = m.batch(&changed);
+                let (u, other) = m.batch(&changed, rope);
                 let decisions = if layout.split { 2 } else { 4 };
                 let n = (layout.aux + decisions * (1 + layout.retry as usize)) * m.outputs;
                 assert_eq!(&t.val(out)[..n], &u.val(other)[..n]);

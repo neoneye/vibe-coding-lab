@@ -1,6 +1,7 @@
 mod alphabet;
 mod concept;
 mod forward;
+mod rotary;
 mod stream;
 mod transformer;
 #[cfg(target_arch = "wasm32")]
@@ -35,6 +36,7 @@ pub struct Config {
     pub threshold: F,
     pub memory_rate: F,
     pub heads: usize,
+    pub rope_2d: bool,
     pub weight_decay: F,
     pub seed: u64,
     pub flags: u32,
@@ -59,6 +61,7 @@ impl Default for Config {
             threshold: 2.5,
             memory_rate: 0.3,
             heads: 2,
+            rope_2d: false,
             weight_decay: 0.01,
             seed: 42,
             flags: 0,
@@ -233,7 +236,7 @@ struct Context {
     plan: concept::Plan,
     h: History,
     memory: Vec<F>,
-    caches: Vec<ncm::block::incremental::Cache>,
+    caches: transformer::DecoderCache,
 }
 
 pub struct Session {
@@ -280,6 +283,25 @@ impl Session {
         {
             return Err("Each head needs an even width. Weight decay must be between 0 and 1.");
         }
+        if c.rope_2d && (c.arch != Architecture::Looped || c.width / c.heads < 4) {
+            return Err(
+                "2D RoPE needs a Looped Transformer with at least four dimensions per head.",
+            );
+        }
+        Ok(())
+    }
+
+    /// Only the fixed rotation tables change. All learned parameters stay in place.
+    pub fn set_rope_2d(&mut self, rope_2d: bool) -> Result<(), &'static str> {
+        let c = Config {
+            rope_2d,
+            ..self.config
+        };
+        Self::validate(c)?;
+        if let Model::Attention(m) = &mut self.model {
+            m.resize_context(&self.layout, &c);
+        }
+        self.config = c;
         Ok(())
     }
 

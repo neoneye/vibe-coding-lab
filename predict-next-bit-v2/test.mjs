@@ -169,6 +169,11 @@ for (const arch of [0,1,2,3]) {
   };
   const uninterrupted=resume(()=>{});
   assert.deepEqual(resume(()=>{
+    assert.equal(wasm.set_rope_2d(true),Number(arch===2));
+    if(arch===2)assert.equal(wasm.set_rope_2d(false),1);
+  }),uninterrupted);
+  if(arch===2)assert.notDeepEqual(resume(()=>wasm.set_rope_2d(true)),uninterrupted);
+  assert.deepEqual(resume(()=>{
     assert.equal(wasm.tune(8,1,1.5,0.6,0.25),1);
     assert.equal(wasm.tune(4,0.1,2.5,0.3,0.01),1);
     assert.equal(wasm.tune(0,0,1.5,0.6,0.25),0);
@@ -548,6 +553,39 @@ for(const precision of [32,64]){
   const narrow=convertWeights(loaded,32);
   assert.deepEqual(encodeWeights(narrow.map(reloadInWorker)),encodeWeights(narrow));
   assert.notDeepEqual(Buffer.from(encodeWeights(convertWeights(narrow,64))),file);
+  // 2D RoPE is metadata only. Both engines can open the same learned parameters.
+  for(const records of [loaded,narrow]){
+    const looped=records.find(r=>r.config.id===2);
+    const variant={...looped,config:{...looped.config,rope2d:true}};
+    const [restored]=decodeWeights(encodeWeights([variant]).buffer);
+    assert.equal(restored.config.rope2d,true);
+    assert.deepEqual(Buffer.from(reloadInWorker(restored).weights),Buffer.from(looped.weights));
+    const trained=restoreWorker(restored,true);
+    assert.equal(trained.config.rope2d,true);
+    assert.notDeepEqual(Buffer.from(trained.weights),Buffer.from(looped.weights));
+    for(const invalid of [{id:1},{width:16,heads:8},{rope2d:"false"}]){
+      const bad={...variant,config:{...variant.config,...invalid}};
+      assert.throws(()=>decodeWeights(encodeWeights([bad]).buffer),/Invalid or damaged/);
+    }
+  }
+}
+// Learn a byte cycle with shuffled slots and partial first bytes. Generate
+// past the eight-byte attention window to exercise sliding 2D coordinates.
+for(const engine of [module,module64]){
+  const w=new WebAssembly.Instance(engine).exports;
+  const put=text=>{
+    const ptr=w.input(text.length);
+    new Uint8Array(w.memory.buffer,ptr,text.length).set(Buffer.from(text));
+  };
+  const flags=floats|t1Bounds|allBalance|1|16|32|64;
+  put("abc".repeat(128));
+  assert.equal(w.init(2,16,2,8,42,flags,true,0,0,0,8,0.01,true,true),0);
+  put("abc".repeat(128));
+  assert.ok(w.init(2,16,2,8,42,flags,true,0,0,0,2,0.01,true,true));
+  assert.equal(w.train(300,0.003,0,false,0,true),1);
+  put("abc");
+  const ptr=w.sample(18,0,42,0,0,true);
+  assert.equal(Buffer.from(w.memory.buffer,ptr,18).toString(),"abc".repeat(6));
 }
 // Exercise the real workers in both directions, including FP64-only low bits.
 {

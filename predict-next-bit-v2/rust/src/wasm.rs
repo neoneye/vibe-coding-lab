@@ -73,6 +73,7 @@ pub extern "C" fn init(
     heads: usize,
     weight_decay: F,
     random_padding: bool,
+    rope_2d: bool,
 ) -> usize {
     STATE.with_borrow_mut(|s| {
         let Some(arch) = architecture(arch) else {
@@ -92,6 +93,7 @@ pub extern "C" fn init(
             heads,
             weight_decay,
             random_padding,
+            rope_2d,
             ..Config::default()
         };
         let Ok(net) = Session::new(c, std::mem::take(&mut s.input)) else {
@@ -101,6 +103,15 @@ pub extern "C" fn init(
         s.report = net.layout.positions.iter().map(|&p| p as F).collect();
         s.session = Some(net);
         params
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn set_rope_2d(enabled: bool) -> bool {
+    STATE.with_borrow_mut(|s| {
+        s.session
+            .as_mut()
+            .is_some_and(|net| net.set_rope_2d(enabled).is_ok())
     })
 }
 

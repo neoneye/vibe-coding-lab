@@ -193,7 +193,7 @@ You can also change **Precision** while paused without downloading a file. This 
 
 ## Save and load weights
 
-**Save weights** downloads a single `.pnb` file for all loaded models, including those with training turned off. You can save while training or paused. Each model finishes its current batch before saving. The file includes the model settings in effect at that point, including the seed, prediction mode, extra predictions and shuffle settings. You can save an edited learning rate while paused. Other paused edits take effect on **Resume**.
+**Save weights** downloads a single `.pnb` file for all loaded models, including those with training turned off. You can save while training or paused. Each model finishes its current batch before saving. The file includes the model settings in effect at that point, including the seed, prediction mode, extra predictions and shuffle settings. You can save an edited learning rate or Looped Transformer position encoding while paused. Other paused edits take effect on **Resume**.
 
 Choose **Load weights** or drop a `.pnb` file on the page before training or while paused. The page replaces the current models only after every new model has loaded successfully. Loading restores the models paused. Click **Generate** to sample immediately or **Resume** to train from those weights. The optimizer, random sequences, counters and history start fresh.
 
@@ -237,6 +237,7 @@ Unchecked models still generate text. Their weights, optimizer state and step co
 | All models | Edit each model under **Learning rates**, or use the copy button beside a rate to apply it to all selected models. Adjust chunk size in bytes under **Model settings**. |
 | Forward-Forward | Goodness threshold and memory α |
 | Both Transformers and NCM | Weight decay |
+| Looped Transformer | Standard RoPE or 2D RoPE, applied immediately |
 | Retry enabled | Random retry chance for all selected models |
 
 A new chunk size changes the training excerpt length and the amount of prompt used for generation. The Transformers also resize their attention window. The byte counter keeps the actual total across all chunk sizes. Removing a loaded or trained model, changing its width, depth, heads or seed, or changing the output layout requires **Start from scratch**. Training text and noise controls remain available while running.
@@ -262,10 +263,19 @@ Forward-Forward supports **1–16 layers**. Transformer and NCM support 1–6 la
 | --- | --- | --- |
 | Forward-Forward | Threshold θ (2.5), Memory α (0.3) | Each layer compares its goodness with θ. After each bit or float, α sets the fraction of memory replaced with current activity. Zero disables this memory, and one replaces it entirely. |
 | Transformer | Heads (4), Weight decay (0.01) | Attention splits the width among heads. Each layer has separate weights. AdamW shrinks weights during training, with zero disabling decay. |
-| Looped Transformer | Heads (4), Weight decay (0.01) | The same controls apply to a single block that runs once per loop with shared weights. |
+| Looped Transformer | Heads (4), Weight decay (0.01), Position encoding (Standard RoPE) | The same controls apply to a single block that runs once per loop with shared weights. |
 | NCM | Heads (2), Weight decay (0.01) | Each attention head mixes positions at the same resolution. The model reuses its stack at each resolution. |
 
 Use the same seed and chunk size for matching training excerpts at each step. The seed also controls model initialization, noise, shuffled position labels and sampling. When the selected architectures have different seeds, choose a seed in the **Shuffle** preview to inspect its order. The corpus, extra predictions, noise controls and generation controls stay shared.
+
+### Looped Transformer position encoding
+
+While paused, open **Model settings → Looped Transformer → Position encoding**. Switching refreshes the sample and held-out score immediately. It preserves the weights, optimizer state and training history. To compare the two encodings on identical weights, switch back before resuming training.
+
+* **Standard RoPE** advances one position per prediction step. The built-in snapshot and older weight files use this setting.
+* **2D RoPE** uses separate rotations for the byte index and the prediction slot within that byte. The slot stays attached to its prediction when execution order is shuffled. Each direct bit has a separate retry slot when Retry is enabled. Both axes use a frequency base of 10,000. Each attention head needs at least four dimensions. When the number of rotary pairs is odd, the byte axis gets the extra pair.
+
+Both encodings use the same learned parameters. Switching changes attention immediately, so accuracy can drop sharply on a model trained with a different encoding. Save a copy before fine-tuning. **Save weights** records the encoding, and **Reset** returns to the built-in Standard RoPE model.
 
 ## Choosing the next byte
 
