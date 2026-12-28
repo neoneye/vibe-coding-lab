@@ -80,10 +80,41 @@ impl Session {
     }
 
     pub fn generate_alphabet(&mut self, prompt: &[u8], len: usize, temp: F, seed: u64) -> Vec<u8> {
+        self.generate_scored(prompt, len, seed, &self.alphabet.clone(), Some(temp))
+    }
+
+    /// Return up to three complete rows in first-byte rank order.
+    pub fn generate_ranked(
+        &mut self,
+        prompt: &[u8],
+        len: usize,
+        seed: u64,
+        training_alphabet: bool,
+    ) -> Vec<u8> {
+        let candidates = if training_alphabet {
+            self.alphabet.clone()
+        } else {
+            (0..=255).collect()
+        };
+        self.generate_scored(prompt, len, seed, &candidates, None)
+    }
+
+    fn generate_scored(
+        &mut self,
+        prompt: &[u8],
+        len: usize,
+        seed: u64,
+        candidates: &[u8],
+        temperature: Option<F>,
+    ) -> Vec<u8> {
+        if len == 0 {
+            return Vec::new();
+        }
+        let temp = temperature.unwrap_or(0.);
         let mut state = self.new_context();
         let mut rng = Rng::new(seed);
         let mut draft_rng = Rng::new(seed ^ 13);
-        let mut noise = FeedbackNoise::new(seed ^ 29, self.config.generation_noise);
+        let initial_noise = FeedbackNoise::new(seed ^ 29, self.config.generation_noise);
         let floats = self.layout.float_stream;
         let corrupt = |noise: &mut FeedbackNoise, task, value| {
             if floats {
@@ -97,34 +128,62 @@ impl Session {
             self.advance(&mut state, Some(b), |k, _| (b >> k) & 1, |_, v| v);
         }
         state.plan.restart();
-        let mut out = Vec::with_capacity(len);
-        let mut weights = vec![0.; self.alphabet.len()];
-        for _ in 0..len {
-            // The original has no within-byte bit dependencies. Here collect
-            // one causal forecast, then commit the chosen byte to the real
-            // context. Never leave draft bits in the recurrent or KV state.
-            let mut draft_noise = noise.clone();
-            let predictions = self.advance(
-                &mut state.clone(),
-                None,
-                |_, z| {
-                    if temp == 0. || z.is_infinite() {
-                        (z > 0.) as u8
-                    } else {
-                        (draft_rng.uniform() < super::sigmoid(z / temp)) as u8
-                    }
-                },
-                |task, v| corrupt(&mut draft_noise, task, v),
-            );
-            scores(&self.layout, &predictions, &self.alphabet, &mut weights);
-            let b = pick(&self.alphabet, &mut weights, temp, rng.uniform());
-            out.push(b);
-            self.advance(
-                &mut state,
-                Some(b),
-                |k, _| (b >> k) & 1,
-                |task, v| corrupt(&mut noise, task, v),
-            );
+        let mut weights = vec![0.; candidates.len()];
+        let mut forecast =
+            |net: &mut Self, state: &super::Context, noise: &FeedbackNoise, weights: &mut [F]| {
+                // The original has no within-byte bit dependencies. Here collect
+                // one causal forecast, then commit the chosen byte to the real
+                // context. Never leave draft bits in the recurrent or KV state.
+                let mut draft_noise = noise.clone();
+                let predictions = net.advance(
+                    &mut state.clone(),
+                    None,
+                    |_, z| {
+                        if temp == 0. || z.is_infinite() {
+                            (z > 0.) as u8
+                        } else {
+                            (draft_rng.uniform() < super::sigmoid(z / temp)) as u8
+                        }
+                    },
+                    |task, v| corrupt(&mut draft_noise, task, v),
+                );
+                scores(&net.layout, &predictions, candidates, weights);
+            };
+        // Rank once from the same draft. Stable ties favor the lower byte,
+        // matching pick at temperature zero.
+        forecast(self, &state, &initial_noise, &mut weights);
+        let starts = if temperature.is_none() {
+            let mut indices: Vec<_> = (0..candidates.len()).collect();
+            indices.sort_by(|&a, &b| weights[b].total_cmp(&weights[a]));
+            indices
+                .iter()
+                .take(3)
+                .map(|&i| candidates[i])
+                .collect::<Vec<_>>()
+        } else {
+            vec![pick(candidates, &mut weights, temp, rng.uniform())]
+        };
+        let mut out = Vec::with_capacity(len * starts.len());
+        for first in starts {
+            let mut branch = state.clone();
+            let mut noise = initial_noise.clone();
+            for step in 0..len {
+                let b = if step == 0 {
+                    first
+                } else {
+                    forecast(self, &branch, &noise, &mut weights);
+                    pick(candidates, &mut weights, temp, rng.uniform())
+                };
+                out.push(b);
+                if step + 1 < len {
+                    self.advance(
+                        &mut branch,
+                        Some(b),
+                        |k, _| (b >> k) & 1,
+                        |task, v| corrupt(&mut noise, task, v),
+                    );
+                }
+            }
         }
         out
     }
@@ -134,6 +193,62 @@ impl Session {
 mod tests {
     use super::*;
     use crate::{Architecture::*, BitFeedback, Config, Stats, FLOAT_STREAM};
+
+    #[test]
+    fn ranked_rows_choose_once_then_follow_their_own_best_bytes() {
+        for arch in [Forward, Transformer, Looped, Ncm] {
+            for flags in [0, FLOAT_STREAM | 0x1ffff] {
+                let config = Config {
+                    arch,
+                    flags,
+                    width: 16,
+                    bytes: 4,
+                    generation_feedback: BitFeedback::Probability,
+                    ..Config::default()
+                };
+                let mut net = Session::new(config, b"abcde ".to_vec()).unwrap();
+                let prompt = b"To ";
+                for restricted in [true, false] {
+                    let candidates: Vec<u8> = if restricted {
+                        b"abcde".to_vec()
+                    } else {
+                        (0..=255).collect()
+                    };
+                    let rows = net.generate_ranked(prompt, 8, 42, restricted);
+                    assert_eq!(rows.len(), 24);
+                    if restricted {
+                        assert_eq!(&rows[..8], net.generate_alphabet(prompt, 8, 0., 42));
+                    }
+                    for (rank, row) in rows.chunks_exact(8).enumerate() {
+                        let mut state = net.new_context();
+                        for &b in prompt {
+                            net.advance(&mut state, Some(b), |k, _| (b >> k) & 1, |_, v| v);
+                        }
+                        state.plan.restart();
+                        for (step, &b) in row.iter().enumerate() {
+                            let draft = net.advance(
+                                &mut state.clone(),
+                                None,
+                                |_, z| (z > 0.) as u8,
+                                |_, v| v,
+                            );
+                            let mut logits = vec![0.; candidates.len()];
+                            scores(&net.layout, &draft, &candidates, &mut logits);
+                            // Count better choices independently of the sampler's sort.
+                            let score = logits[candidates.iter().position(|&x| x == b).unwrap()];
+                            let better = candidates
+                                .iter()
+                                .zip(logits)
+                                .filter(|&(&x, s)| s > score || (s == score && x < b))
+                                .count();
+                            assert_eq!(better, if step == 0 { rank } else { 0 });
+                            net.advance(&mut state, Some(b), |k, _| (b >> k) & 1, |_, v| v);
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn matches_goodness_bit_and_tree_candidate_scores() {

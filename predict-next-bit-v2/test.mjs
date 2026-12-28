@@ -864,9 +864,17 @@ for (const id of [0,1,2,3]) {
   assert.throws(()=>send({type:"train",sample}),/Choose training data/);
   send({type:"generate",sample:{...sample,alphabet:true}});
   assert.equal(messages.at(-1).text,direct);
+  send({type:"generate",sample:{...sample,alphabet:true,ranked:true}});
+  const rows=messages.at(-1).variants;
+  assert.equal(rows.length,3);
+  assert.equal(new Set(rows.map(r=>r.first)).size,3);
+  send({type:"generate",sample:{...sample,alphabet:false,ranked:true,temp:0,seed:123}});
+  assert.deepEqual(messages.at(-1).variants,rows);
   send({type:"corpus",version:2,corpus:Buffer.from("AAAA")});
   send({type:"generate",sample:{...sample,alphabet:true}});
   assert.equal(messages.at(-1).text,"A".repeat(sample.length));
+  send({type:"generate",sample:{...sample,alphabet:true,ranked:true}});
+  assert.deepEqual(messages.at(-1).variants,[{first:65,text:"A".repeat(sample.length)}]);
   send({type:"save"});
   assert.deepEqual(messages.at(-1).weights,before);
   send({type:"train",sample});

@@ -336,6 +336,7 @@ pub extern "C" fn sample(
     noise: F,
     feedback: u32,
     alphabet: bool,
+    ranked: bool,
 ) -> *const u8 {
     STATE.with_borrow_mut(|s| {
         let Some(net) = &mut s.session else {
@@ -346,13 +347,20 @@ pub extern "C" fn sample(
         }
         net.config.generation_feedback = bit_feedback(feedback);
         net.config.generation_noise = noise;
-        s.sample = if alphabet {
+        s.sample = if ranked {
+            net.generate_ranked(&s.input, len, seed as u64, alphabet)
+        } else if alphabet {
             net.generate_alphabet(&s.input, len, temp, seed as u64)
         } else {
             net.generate(&s.input, len, temp, seed as u64)
         };
         s.sample.as_ptr()
     })
+}
+
+#[no_mangle]
+pub extern "C" fn sample_len() -> usize {
+    STATE.with_borrow(|s| s.sample.len())
 }
 
 #[no_mangle]

@@ -25,7 +25,9 @@ You can also open [index.html](index.html) directly in a modern browser. It incl
 3. Check **Forward-Forward** under **Architectures** to add a fourth model with fresh weights. Under **Learning rates**, check the models you want to train and click **Resume**. Use **Start from scratch** only when you want to discard all current weights and begin a new run.
 4. Edit a model's value under **Learning rates** at the top of any tab. Press **Enter** or leave the field to apply the new rate. You can do this while training or paused.
 
-At temperature zero the highest scoring byte wins with **Use training alphabet** enabled. Turn that option off to choose the more likely bit at each step.
+**Three variants** is on by default. Move the cursor in **Prompt** to compare continuations of the text before it. A starts with the highest scoring byte, B with the second and C with the third. Each row then takes the best byte at every step given its own previous choices. The first generated character is highlighted. Hover over the row letter for the exact first byte in hexadecimal.
+
+Turn off **Three variants** to generate one sample at the selected temperature. At temperature zero the highest scoring byte wins with **Use training alphabet** enabled. Turn the alphabet off for direct bit sampling.
 
 Edit **Prompt** to update all continuations as you type, even with **Live samples** off. Press **Enter** to refresh immediately without adding a character. The monospaced field marks each space with a dot (`·`), tabs with `⇥` and zero-width spaces with a red dot below the text. These marks are for display only. Leading, repeated and trailing spaces all reach the models unchanged.
 
@@ -309,9 +311,9 @@ Both encodings use the same learned parameters. Switching changes attention imme
 
 1. Draft a byte one position at a time using the selected bit feedback, Retry and execution order. Save the probability for each bit. In split mode, infer the partner probability by subtracting the direct bit probability from the predicted pair count and clipping to 0–1.
 2. As in the reference, consider each distinct byte that has a successor in the training text. For a one-byte file, use that single byte. Sum the eight log probabilities for each candidate and subtract squared errors for transitions, bounds and balance, including the 4× directional penalties. The structural counts already inform the bits. Changing the training text updates the alphabet immediately.
-3. Draw a byte from these scores using temperature. Replay that chosen byte through the original context in execution order with generation noise. The next prediction then sees the selected byte even with **Predicted probability** feedback. The draft used a temporary copy of memory. This costs a second pass during generation and approximates candidate probabilities using one draft shared by all candidates.
+3. Rank bytes for the three variants or draw a single byte using temperature. Replay that chosen byte through the original context in execution order with generation noise. The next prediction then sees the selected byte even with **Predicted probability** feedback. The draft used a temporary copy of memory. This costs a second pass during generation and approximates candidate probabilities using one draft shared by all candidates.
 
-Turn off the alphabet to write individual bits directly and keep the original feedback across byte boundaries. Both methods work on bytes, so a sequence can still have invalid UTF-8.
+The ranked rows share the first draft at temperature zero and break score ties by lower byte value. Each branch has separate memory and the same initial noise seed. If the training alphabet has fewer than three choices, the missing rows say so. Turn off the alphabet to score all 256 bytes in ranked mode, or to write individual bits directly in single-sample mode. Both methods work on bytes, so a sequence can still have invalid UTF-8.
 
 ### Forward-Forward comparison
 
