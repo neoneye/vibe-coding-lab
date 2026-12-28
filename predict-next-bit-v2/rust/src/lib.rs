@@ -8,7 +8,7 @@ mod transformer;
 mod wasm;
 use forward::Forward;
 use ncm::{
-    param::{clip_grad_norm, count, zero_grad, AdamW, Params},
+    param::{clip_grad_norm, count, zero_grad, AdamW, Param, Params},
     rng::Rng,
     F,
 };
@@ -239,9 +239,59 @@ struct Context {
     caches: transformer::DecoderCache,
 }
 
+// A compact copy lets the existing clipping and AdamW code operate on just
+// the selected weights. Frozen weights and both of their moments stay intact.
+struct Selection {
+    indices: Vec<Vec<usize>>,
+    tensors: Vec<Param>,
+}
+
+impl Selection {
+    fn new(model: &mut dyn Params, mut mask: &[u8]) -> Self {
+        let mut indices = Vec::new();
+        let mut tensors = Vec::new();
+        model.visit(&mut |p| {
+            let (flags, rest) = mask.split_at(p.w.len());
+            mask = rest;
+            let active: Vec<_> = (0..flags.len()).filter(|&i| flags[i] != 0).collect();
+            tensors.push(Param::from_vec(vec![0.; active.len()], p.decay));
+            indices.push(active);
+        });
+        Self { indices, tensors }
+    }
+
+    fn step(&mut self, model: &mut dyn Params, optimizer: &mut AdamW, lr: F) -> bool {
+        let mut parts = self.indices.iter().zip(&mut self.tensors);
+        model.visit(&mut |p| {
+            let (indices, t) = parts.next().unwrap();
+            for (j, &i) in indices.iter().enumerate() {
+                t.w[j] = p.w[i];
+                t.g[j] = p.g[i];
+                t.m[j] = p.m[i];
+                t.v[j] = p.v[i];
+            }
+        });
+        if !clip_grad_norm(&mut self.tensors, 1.).is_finite() {
+            return false;
+        }
+        optimizer.step(&mut self.tensors, lr);
+        let mut parts = self.indices.iter().zip(&self.tensors);
+        model.visit(&mut |p| {
+            let (indices, t) = parts.next().unwrap();
+            for (j, &i) in indices.iter().enumerate() {
+                p.w[i] = t.w[j];
+                p.m[i] = t.m[j];
+                p.v[i] = t.v[j];
+            }
+        });
+        true
+    }
+}
+
 pub struct Session {
     model: Model,
     optimizer: AdamW,
+    selection: Option<Selection>,
     pub layout: Layout,
     pub params: usize,
     config: Config,
@@ -357,6 +407,7 @@ impl Session {
         Ok(Self {
             model,
             optimizer,
+            selection: None,
             layout,
             params,
             config: c,
@@ -368,6 +419,18 @@ impl Session {
             noise: FeedbackNoise::new(c.seed ^ 23, c.training_noise),
             cycle: NoiseCycle::new(c.seed ^ 31),
         })
+    }
+
+    /// One flag per saved weight. An empty slice restores full training.
+    pub fn set_training_mask(&mut self, mask: &[u8]) -> bool {
+        if mask.is_empty() {
+            self.selection = None;
+        } else if mask.len() == self.params && mask.contains(&1) && mask.iter().all(|&x| x <= 1) {
+            self.selection = Some(Selection::new(self.model.params(), mask));
+        } else {
+            return false;
+        }
+        true
     }
 
     pub fn train(&mut self, lr: F, stats: &mut Stats) -> Result<(), &'static str> {
@@ -430,10 +493,20 @@ impl Session {
             }
         }
         let params = self.model.params();
-        if !clip_grad_norm(params, 1.).is_finite() || !stats.loss.is_finite() {
-            return Err("Training became unstable. Reset and lower the learning rate.");
+        let unstable = "Training became unstable. Reset and lower the learning rate.";
+        if !stats.loss.is_finite() {
+            return Err(unstable);
         }
-        self.optimizer.step(params, lr);
+        if let Some(selected) = &mut self.selection {
+            if !selected.step(params, &mut self.optimizer, lr) {
+                return Err(unstable);
+            }
+        } else {
+            if !clip_grad_norm(params, 1.).is_finite() {
+                return Err(unstable);
+            }
+            self.optimizer.step(params, lr);
+        }
         Ok(())
     }
 

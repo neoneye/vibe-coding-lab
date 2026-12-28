@@ -9,8 +9,41 @@ struct State {
     input: Vec<u8>,
     sample: Vec<u8>,
     report: Vec<F>,
+    activity: Activity,
 }
 thread_local! { static STATE: RefCell<State> = RefCell::default(); }
+
+#[derive(Default)]
+struct Activity {
+    baseline: Vec<F>,
+    hits: Vec<u32>,
+    changes: Vec<(usize, f64)>,
+}
+
+impl Activity {
+    fn measure(&mut self, model: &mut dyn Params) {
+        self.changes.clear();
+        let mut i = 0;
+        model.visit(&mut |p| {
+            for &w in &p.w {
+                let delta = (w as f64 - self.baseline[i] as f64).abs();
+                if delta > 0. {
+                    self.changes.push((i, delta));
+                }
+                self.baseline[i] = w;
+                i += 1;
+            }
+        });
+        // Partition in linear time. File position breaks ties at the cutoff.
+        if self.changes.len() > 100 {
+            self.changes
+                .select_nth_unstable_by(100, |a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        }
+        for &(index, _) in self.changes.iter().take(100) {
+            self.hits[index] += 1;
+        }
+    }
+}
 
 #[no_mangle]
 pub extern "C" fn input(len: usize) -> *mut u8 {
@@ -100,6 +133,10 @@ pub extern "C" fn init(
             return 0;
         };
         let params = net.params;
+        s.activity = Activity {
+            hits: vec![0; params],
+            ..Activity::default()
+        };
         s.report = net.layout.positions.iter().map(|&p| p as F).collect();
         s.session = Some(net);
         params
@@ -144,6 +181,20 @@ pub extern "C" fn replace_corpus() -> bool {
 #[no_mangle]
 pub extern "C" fn report() -> *const F {
     STATE.with_borrow(|s| s.report.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn activity_counts() -> *const u32 {
+    STATE.with_borrow(|s| s.activity.hits.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn training_mask() -> bool {
+    STATE.with_borrow_mut(|s| {
+        s.session
+            .as_mut()
+            .is_some_and(|net| net.set_training_mask(&s.input))
+    })
 }
 
 /// Report tensor boundaries in exactly the same order as save_weights.
@@ -225,10 +276,19 @@ pub extern "C" fn train(
         net.config.predicted_counts = predicted_counts;
         net.config.training_noise = noise;
         net.config.cycle_noise = cycle;
+        // Capture the starting point after any imported weights have loaded.
+        if s.activity.baseline.is_empty() {
+            net.model
+                .params()
+                .visit(&mut |p| s.activity.baseline.extend_from_slice(&p.w));
+        }
         let mut stats = Stats::default();
         for _ in 0..steps {
             if net.train(lr, &mut stats).is_err() {
                 return false;
+            }
+            if net.optimizer.t % 100 == 0 {
+                s.activity.measure(net.model.params());
             }
         }
         s.report.clear();

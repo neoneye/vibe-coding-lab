@@ -366,6 +366,75 @@ assert.equal(+learningRateStep(1.5e-7),1e-8);
 }
 const {weightGroups,weightRange,heatPixels,weightAt}=runInNewContext(codec+
   ";({weightGroups,weightRange,heatPixels,weightAt})");
+const {frequencyRange,activeMask}=runInNewContext(codec+";({frequencyRange,activeMask})");
+{
+  const from={steps:178,hits:Uint32Array.of(1,1,1,1,0,0)};
+  const to={steps:2103,hits:Uint32Array.of(1,2,3,11,9,20)};
+  const range=frequencyRange(to,from,0,6,false);
+  assert.equal(range.windows,20);
+  assert.equal(range.seen,5);
+  assert.equal(range.repeated,4);
+  assert.deepEqual([...range.values],[0,1,2,10,9,20]);
+  const pixels=new Uint8ClampedArray(24);
+  heatPixels(range.values,null,pixels,null,range.windows);
+  assert.deepEqual([...pixels.filter((_,i)=>i%4===0)],[255,154,41,13,41,13]);
+  const reverse=frequencyRange(from,to,1,5,true);
+  assert.deepEqual([...reverse.order],[2,3,1,0]);
+  assert.deepEqual([...reverse.values],[10,9,2,1]);
+  assert.deepEqual([...frequencyRange(to,null,0,6,false).values],[...to.hits]);
+  const hits=new Uint32Array(29256);
+  hits.fill(1,0,292);
+  assert.equal(activeMask(hits),null);
+  hits.fill(2,500,502);
+  const mask=activeMask(hits);
+  assert.equal(mask.reduce((a,b)=>a+b),293);
+  assert.ok(mask[500] && mask[501] && mask[290] && !mask[291]);
+}
+// Check independent 100-step windows against saved weights, including a
+// batch straddling a boundary and a nonzero AdamW decay while frozen.
+for(const [engine,Float] of [[module,Float32Array],[module64,Float64Array]]){
+  for(const id of [0,1,2,3]){
+    const w=new WebAssembly.Instance(engine).exports;
+    const put=a=>{const ptr=w.input(a.length);new Uint8Array(w.memory.buffer,ptr,a.length).set(a);};
+    put(book.subarray(0,512));
+    const n=w.init(id,16,1,4,42,0,false,0,2.5,0.3,2,0.1);
+    assert.ok(n);
+    const weights=()=>{assert.equal(w.save_weights(),n);return new Float(w.memory.buffer,w.report(),n).slice();};
+    const hits=()=>new Uint32Array(w.memory.buffer,w.activity_counts(),n).slice();
+    const train=k=>assert.ok(w.train(k,0.001,0));
+    const expected=new Uint32Array(n);
+    let before=weights();
+    for(let i=0;i<2;i++){
+      train(99);
+      assert.deepEqual(hits(),expected);
+      train(1);
+      const after=weights();
+      const {ranks}=weightRange(after,before,0,n,false,true);
+      ranks.forEach((rank,j)=>{if(rank && rank<=100)expected[j]++;});
+      assert.deepEqual(hits(),expected);
+      before=after;
+    }
+    const mask=activeMask(expected);
+    assert.ok(mask);
+    put(mask);
+    assert.ok(w.training_mask());
+    put(new Uint8Array(n));
+    assert.equal(w.training_mask(),0);
+    train(104);
+    const limited=weights();
+    assert.ok(limited.some((v,i)=>v!==before[i]));
+    const current=hits();
+    for(let i=0;i<n;i++)if(!mask[i]){
+      assert.equal(limited[i],before[i]);
+      assert.equal(current[i],expected[i]);
+    }
+    put(new Uint8Array());
+    assert.ok(w.training_mask());
+    train(1);
+    assert.ok(weights().some((v,i)=>!mask[i] && v!==limited[i]));
+  }
+}
+console.log("Passed update frequency, top 1% training and unfreezing for all models at both precisions.");
 {
   const a=Float64Array.of(10,1,1,-1,10),b=Float64Array.of(11,1-Number.EPSILON,1,-1+Number.EPSILON,11);
   const {values,peak,changed}=weightRange(b,a,1,4);

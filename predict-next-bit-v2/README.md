@@ -61,6 +61,18 @@ On **Weights**, select a model and optionally a parameter group. By default, the
 
 Snapshots are in-memory copies of the weights for inspection. Use the × beside a snapshot to free it or **Save weights** to download the current models. Snapshots survive training text changes and pauses. Reset, Start from scratch, loading weights, switching precision and reloading the page clear them along with training history.
 
+### Which weights keep changing?
+
+Choose **Weights → Visualization → Update frequency**. Each model records its 100 largest nonzero absolute weight changes from step 0 to 100, 100 to 200 and so on, even with another tab open. Each interval compares its two endpoints. Changes that cancel out within the interval can go undetected. A top 100 appearance measures movement and says nothing on its own about how much the weight improves predictions.
+
+By default the heatmap covers the run so far. Use **Compare from** and **Show** to narrow the range. Each endpoint rounds down to the last completed 100 steps. Filtering a parameter group keeps the model-wide ranking. **Distinct** counts weights that made the top 100 at least once and **repeated** counts those that did so at least twice.
+
+Dark blue means a weight made the top 100 in at least 50% of intervals, medium blue from 10% up to 50%, light blue below 10% and white never. Hover to see exact counts or **Sort weights** to see the most frequent first.
+
+To try restricted training, pause, choose **All weights**, and check **Train only the most active 1%**. The selected range needs enough distinct weights to fill 1% of the model, rounded to the nearest weight. Ties use file order, so longer observations help distinguish weights. The selection stays fixed until you uncheck it while paused. Other models keep their own training settings. A snapshot before resuming lets you verify the changes with **Absolute difference**.
+
+Only selected weights participate in gradient clipping, Adam updates and decay. The other weights and their optimizer moments stay fixed while the shared step counter advances. Frequency tracking continues, so subsequent intervals reflect the restriction. Activity counts and selections last for the current run and are omitted from saved weight files.
+
 ## Exact next-byte accuracy
 
 Each model card shows **Held-out next-byte accuracy** next to its training scores. Click the percentage to see the number of exact matches, the number of test positions and the training step in **KPIs**. A one-bit mistake makes the whole byte incorrect. This measures a single prediction given the correct preceding text. Generating a longer passage also tests how well the model handles its own mistakes.
