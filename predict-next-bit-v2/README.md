@@ -25,7 +25,7 @@ You can also open [index.html](index.html) directly in a modern browser. It incl
 3. Check **Forward-Forward** under **Architectures** to add a fourth model with fresh weights. Under **Learning rates**, check the models you want to train and click **Resume**. Use **Start from scratch** only when you want to discard all current weights and begin a new run.
 4. Edit a model's value under **Learning rates** at the top of any tab. Press **Enter** or leave the field to apply the new rate. You can do this while training or paused.
 
-**Three variants** is on by default. Move the cursor in **Prompt** to compare continuations of the text before it. A starts with the highest scoring byte, B with the second and C with the third. Each row then takes the best byte at every step given its own previous choices. The first generated character is highlighted. Hover over the row letter for the exact first byte in hexadecimal.
+**Three variants** is on by default. All three continuations start at the end of **Prompt**, wherever the cursor is. A starts with the highest scoring byte, B with the second and C with the third. Each row then takes the best byte at every step given its own previous choices. The first generated character is highlighted. Hover over the row letter for the exact first byte in hexadecimal.
 
 Turn off **Three variants** to generate one sample at the selected temperature. At temperature zero the highest scoring byte wins with **Use training alphabet** enabled. Turn the alphabet off for direct bit sampling.
 

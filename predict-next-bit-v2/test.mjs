@@ -1148,6 +1148,24 @@ assert.equal(historyChange("Model retries",2,3).label,"");
 assert.equal(historyChange("Bit accuracy",null,.7),null);
 console.log("Passed long-run history, weighted smoothing, training text changes and improvement directions.");
 
+// Moving the caret or selecting text must preserve the entire prompt in both modes.
+{
+  const code=html.slice(html.indexOf("function sampling("),html.indexOf("function cancelValidation("));
+  const promptInput={value:"hello worl 👋  "};
+  const ranked={checked:true};
+  const sampling=runInNewContext(code+";sampling",{
+    promptInput,sampleOffset:0,$:id=>id==="ranked"?ranked:{checked:false,value:"0"}
+  });
+  for(const enabled of [true,false]){
+    ranked.checked=enabled;
+    for(const [start,end] of [[0,0],[8,8],[4,9]]){
+      promptInput.selectionStart=start;
+      promptInput.selectionEnd=end;
+      assert.equal(sampling({seed:42}).prompt,promptInput.value);
+    }
+  }
+}
+
 // Live and manual samples share the same rendering path.
 const shown=(text,showSpaces=false)=>sampleParts(text,showSpaces).map(part=>part.symbol??part).join("");
 assert.equal(shown("To be ",true),"To·be·");

@@ -736,7 +736,7 @@ a{color:var(--accent)}
 <p><b>Transformers</b> split the width across attention heads. Weight decay shrinks weights during training. Layers use separate blocks, while loops reuse one block.</p>
 <p><b>Looped Transformer → Position encoding.</b> Standard RoPE counts prediction steps. 2D RoPE tracks the byte and the prediction within it separately. Switch while paused to resample and check held-out accuracy with the same weights. The new positions can change predictions immediately and may need fine-tuning. Save weights to keep the selection.</p>
 <p><b>NCM (next concept modeling)</b> learns to plan four upcoming bytes. It chooses one code for the whole group, two for the pairs and four for individual bytes. Each level refines the last. The model learns the codes from bit patterns as it trains. A code can capture a common spelling pattern and need not correspond to a word or meaning. This adaptation of <a href="https://arxiv.org/abs/2610.14162" target="_blank" rel="noopener">Next-Concept Modeling</a> learns the codes and predictor together. The built-in snapshot includes a trained NCM.</p>
-<p><b>Three variants</b> uses the prompt up to the cursor. Each model scores the next byte once and starts A, B and C with the top three different bytes. It feeds each choice back into a separate copy of the context and chooses the highest scoring byte for every following step. Highlighted characters show the first choice. Hover over the row letter for its byte value. Uncheck Three variants to use temperature sampling.</p>
+<p><b>Three variants</b> uses the full prompt. Each model scores the next byte once and starts A, B and C with the top three different bytes. It feeds each choice back into a separate copy of the context and chooses the highest scoring byte for every following step. Highlighted characters show the first choice. Hover over the row letter for its byte value. Uncheck Three variants to use temperature sampling.</p>
 <p><b>Use training alphabet</b> follows Forward-Forward Goodness when choosing a byte. Each model drafts one bit at a time using the selected feedback. It scores bytes seen as contexts in the current text using the bit probabilities and extra predictions. Temperature controls the draw for a single sample. The selected byte replaces the draft in memory before the next prediction. This extra pass takes more time. Turn it off to rank all 256 bytes for three variants or write each bit directly for a single sample.</p>
 <p><b>Bit feedback</b> works with Float stream. Training defaults to <b>Ground truth</b>, the bit from the training text. Generation defaults to the chosen draft bit when scoring bytes or the written bit when sampling bits directly. <b>Predicted probability</b> uses the model’s probability after Retry and before temperature. <b>Predicted bit</b> uses 1 for probabilities of 0.5 or higher and 0 otherwise. These settings affect only the history of directly predicted bits. Training always scores against the true bits. Training either Transformer on predicted feedback takes an extra pass.</p>
 <p><b>Feedback noise</b> applies once when each bit or float enters the history. Training keeps the correct targets. Generation keeps the prompt and the bits already written to the sample intact. At 5%, about 2.5% of the feedback bits change. Both sliders work during training.</p>
@@ -1738,14 +1738,10 @@ function fail(msg){
   jobs.forEach(stopJob);
   setMode("error");showError(msg);
 }
-function generationPrompt(){
-  const input=$("prompt");
-  return $("ranked").checked?input.value.slice(0,input.selectionEnd):input.value;
-}
 function sampling(job){
   return {alphabet:$("alphabet").checked,predictedCounts:$("predictedCounts").checked,trainFeedback:+$("trainFeedback").value,genFeedback:+$("genFeedback").value,
     cycleNoise:$("cycleNoise").checked,trainNoise:+$("trainNoise").value/100,genNoise:+$("genNoise").value/100,
-    prompt:generationPrompt(),ranked:$("ranked").checked,temp:Math.min(3,Math.max(0,+$("temp").value)),length:+$("length").value,live:$("live").checked,seed:(job.seed+sampleOffset)>>>0};
+    prompt:promptInput.value,ranked:$("ranked").checked,temp:Math.min(3,Math.max(0,+$("temp").value)),length:+$("length").value,live:$("live").checked,seed:(job.seed+sampleOffset)>>>0};
 }
 function cancelValidation(job){
   job.validator?.terminate();
@@ -1869,7 +1865,7 @@ function receive(job,data){
         return;
       }
     }
-    if(data.prompt!==generationPrompt() || !!data.variants!==$("ranked").checked)return;
+    if(data.prompt!==promptInput.value || !!data.variants!==$("ranked").checked)return;
     const el=$("text"+i);
     if(data.variants){
       el.replaceChildren(...["A","B","C"].map((letter,index)=>{
@@ -2205,7 +2201,7 @@ function describeSampler(){
   const ranked=$("ranked").checked;
   $("temp").disabled=ranked;
   $("tempHelp").textContent=ranked?
-    "A, B and C start with the first, second and third choices at the cursor. Each then takes the best byte"+(corpus && $("alphabet").checked?" from the training alphabet.":" from all 256 bytes."):
+    "A, B and C start with the first, second and third choices after the full prompt. Each then takes the best byte"+(corpus && $("alphabet").checked?" from the training alphabet.":" from all 256 bytes."):
     !corpus?"Generating individual bits. Choose training data to use its alphabet.":$("alphabet").checked
     ?"Score bytes from the training text and feed the chosen byte back. At temperature 0 the highest score wins."
     :"Write each bit directly. At temperature 0 the more likely bit wins. All 256 bytes are possible in 8-bit mode.";
@@ -2214,8 +2210,7 @@ function describeSampler(){
 describeSampler();
 // Keep editing, selection and clipboard text native. Only the overlay draws marks.
 const promptInput=$("prompt"),promptMarks=$("promptMarks");
-promptInput.setSelectionRange(promptInput.value.length,promptInput.value.length);
-let promptTimer,lastCursor=promptInput.selectionEnd;
+let promptTimer;
 function alignPromptMarks(){
   promptMarks.scrollLeft=promptInput.scrollLeft;
 }
@@ -2235,17 +2230,10 @@ function refreshPrompt(){
   if(jobs.length && $("temp").validity.valid)broadcast("generate");
 }
 function editPrompt(e){
-  lastCursor=promptInput.selectionEnd;
   renderPromptMarks();
   clearTimeout(promptTimer);
   if(!e.isComposing && jobs.length)promptTimer=setTimeout(refreshPrompt,100);
 }
-promptInput.addEventListener("selectionchange",()=>{
-  if(!$("ranked").checked || lastCursor===promptInput.selectionEnd)return;
-  lastCursor=promptInput.selectionEnd;
-  clearTimeout(promptTimer);
-  if(jobs.length)promptTimer=setTimeout(refreshPrompt,100);
-});
 promptInput.addEventListener("scroll",alignPromptMarks);
 promptInput.addEventListener("input",editPrompt);
 promptInput.addEventListener("compositionend",editPrompt);
@@ -3276,12 +3264,12 @@ const descriptions={
   live:"Refresh continuations automatically with a fixed sampling seed so you can see how training changes the text.",
   guide:"Open the guide to training, feedback, prediction modes and metrics.",
   close:"Close the guide and return to the experiment.",
-  prompt:"Three variants predicts from the cursor. A dot marks each space. Samples update as you type. Enter refreshes immediately without changing the prompt. Only the last chunk warms each model’s memory.",
-  ranked:"Compare three first bytes at the cursor, followed by the highest scoring byte at each step. Turn off for a single temperature-based sample.",
+  prompt:"Predictions start at the end of the prompt. A dot marks each space. Samples update as you type. Enter refreshes immediately without changing the prompt. Only the last chunk warms each model’s memory.",
+  ranked:"Compare three first bytes after the full prompt, followed by the highest scoring byte at each step. Turn off for a single temperature-based sample.",
   alphabet:"Limit byte choices to the training alphabet. Turn off for all 256 ranked candidates or direct bit sampling.",
   temp:()=>$("ranked").checked?"Turn off Three variants to use temperature sampling.":"Higher values allow more variety. Zero chooses the highest scoring byte with the training alphabet, or the most likely bit when sampling directly.",
   length:"How many bytes each model generates after the prompt. A character can take several bytes.",
-  sample:()=>$("ranked").checked?"Refresh the three predictions at the cursor. With noise off, the same weights give the same choices.":"Generate a new continuation with a fresh sampling seed.",
+  sample:()=>$("ranked").checked?"Refresh the three predictions after the full prompt. With noise off, the same weights give the same choices.":"Generate a new continuation with a fresh sampling seed.",
   predictedCounts:"Feed the model’s own count and bound estimates into later positions. Turn off to supply the correct counts from the text. Predicted counts add a sequential pass for Transformers.",
   trainFeedback:"Ground truth uses the bit from the text. Predicted probability uses the model’s estimate. Predicted bit rounds it to 0 or 1 at 0.5. Predicted feedback adds a training pass for Transformers.",
   genFeedback:"Use the chosen bit within the draft or direct output. Predicted probability uses the estimate before temperature. Predicted bit rounds that estimate at 0.5. The prompt stays intact. Noise applies afterward.",
