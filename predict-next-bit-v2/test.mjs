@@ -243,6 +243,27 @@ const workerCode=html.split('<script id="worker" type="text/plain">')[1].split('
 const codec=html.split('<script id="shared-code">')[1].split('</script>')[0];
 const {encodeWeights,decodeWeights,convertWeights,sampleParts,trainingBatch,learningRateStep,defaultLearningRate}=runInNewContext(
   codec+";({encodeWeights,decodeWeights,convertWeights,sampleParts,trainingBatch,learningRateStep,defaultLearningRate})",{TextEncoder,TextDecoder,Blob});
+const {splitCorpus,alphabetCorpus}=runInNewContext(codec+";({splitCorpus,alphabetCorpus})");
+{
+  assert.equal(splitCorpus(null).examples.length,0);
+  assert.equal(splitCorpus(new Uint8Array(19)).heldOut,0);
+  const files=[0,20,3,40,1].map(size=>({size}));
+  const data=Uint8Array.from({length:64},(_,i)=>i);
+  const {training,heldOut,examples}=splitCorpus(data,files);
+  assert.equal(heldOut,6);
+  assert.deepEqual([...training],[...data.slice(0,18),...data.slice(20,59),63]);
+  assert.deepEqual(Array.from(examples,e=>[...e.prompt,e.target]),[[18,19],[59,60,61],[60,61,62]]);
+  const large=splitCorpus(book);
+  assert.equal(large.examples.length,64);
+  assert.equal(large.training.length,book.length-Math.floor(book.length/10));
+  assert.deepEqual(Buffer.from(large.training),book.subarray(0,large.training.length));
+  for(const [i,{prompt,target}] of large.examples.entries()){
+    const at=large.training.length+16+Math.floor((i+0.5)*(large.heldOut-16)/64);
+    assert.deepEqual(Buffer.from(prompt),book.subarray(at-16,at));
+    assert.equal(target,book[at]);
+  }
+  assert.deepEqual([...alphabetCorpus(Uint8Array.of(7,7,5,7,9))],[7,5,9]);
+}
 assert.deepEqual([0,1,2].map(defaultLearningRate),[0.003,0.000001,0.000001]);
 assert.equal(+learningRateStep(0.001),1e-7);
 assert.equal(+learningRateStep(1e-7),1e-7);
@@ -306,6 +327,13 @@ for(const id of [0,1,2]){
   assert.equal(wasm.save_weights(),saved.weights.length/4);
   assert.deepEqual(saved.weights,new Uint8Array(wasm.memory.buffer,wasm.report(),saved.weights.length));
   snapshots.push(saved);
+  // A checkpoint is a read-only copy and never satisfies a user save request.
+  send({type:"checkpoint",token:17});
+  const checkpoint=messages.at(-1);
+  assert.equal(checkpoint.type,"checkpoint");
+  assert.equal(checkpoint.token,17);
+  assert.equal(checkpoint.steps,3*batch);
+  assert.deepEqual(checkpoint.weights,saved.weights);
   // Save an edit without training, then change the rate between running batches.
   send({type:"rate",rate:0.000123});
   send({type:"save"});
@@ -347,6 +375,56 @@ function restoreWorker({config,weights},train){
   return messages.at(-1);
 }
 const reloadInWorker=record=>restoreWorker(record,false);
+// Only 0xff is possible from this training alphabet. A one-bit miss (0xfe)
+// decodes to the same replacement character, but must count as incorrect.
+for(const precision of [32,64]){
+  const data=new Uint8Array(100).fill(255);
+  data.set([254,255,254,254,255],95);
+  const {training,examples}=splitCorpus(data);
+  assert.deepEqual([...alphabetCorpus(training)],[255,255]);
+  const records=convertWeights(decodeWeights(encodeWeights(snapshots).buffer),precision);
+  for(const {config,weights} of records){
+    const messages=[];
+    const worker={onmessage:null,postMessage:r=>messages.push(structuredClone(r))};
+    runInNewContext(workerCode,worker);
+    worker.onmessage({data:{type:"evaluate",config,module:precision===64?module64:module,
+      weights,corpus:alphabetCorpus(training),examples}});
+    assert.deepEqual(messages,[{correct:2,total:5}]);
+  }
+}
+console.log("Passed held-out file splits and exact next-byte accuracy on raw bytes for all models.");
+// Replacing data cancels an outstanding score. Neither a late snapshot nor a
+// queued result from the old text may overwrite the replacement's score.
+{
+  let now=0;
+  const requests=[];
+  const job={worker:{postMessage:m=>requests.push(m)}};
+  class Validator {
+    postMessage(){}
+    terminate(){this.stopped=true;}
+  }
+  const scheduling=html.slice(html.indexOf("function cancelValidation("),html.indexOf("function receive("));
+  const {requestValidation,evaluateCheckpoint}=runInNewContext(scheduling+";({requestValidation,evaluateCheckpoint})",{
+    validationToken:0,validationExamples:[{}],validationCorpus:book,url:"",Worker:Validator,
+    performance:{now:()=>now},renderValidation:()=>{},engines:{}
+  });
+  const deliver=request=>evaluateCheckpoint(job,{...request,steps:12,config:{precision:32},weights:new Uint8Array(4)});
+  requestValidation(job);
+  deliver(requests[0]);
+  const previous=job.validator;
+  requestValidation(job,true);
+  assert.ok(previous.stopped);
+  deliver(requests[0]);
+  assert.equal(job.validator,null);
+  deliver(requests[1]);
+  job.validator.onmessage({data:{correct:2,total:5}});
+  previous.onmessage({data:{correct:5,total:5}});
+  assert.equal(job.validation.correct,2);
+  now=29999;requestValidation(job);
+  assert.equal(requests.length,2);
+  now=30000;requestValidation(job);
+  assert.equal(requests.length,3);
+}
 // The minimum must survive saving, loading and training in both engines.
 for(const precision of [32,64]){
   const records=convertWeights(decodeWeights(encodeWeights(snapshots).buffer),precision);

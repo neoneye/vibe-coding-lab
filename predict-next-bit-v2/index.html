@@ -189,7 +189,12 @@ article small{font-weight:400}
 .sample .invisible{color:#c52232;cursor:help;font-weight:700}
 .sample .newline{display:inline-block;width:1ch;text-align:center;font:inherit;color:inherit;cursor:help}
 .sample em{color:var(--sub);font-family:inherit;font-style:normal;font-size:14px}
-.metrics{border-top:1px solid #e8e8e8;display:flex;align-items:center;gap:22px;padding-top:11px;font-size:12px;color:var(--sub);flex-wrap:wrap}
+.metrics{border-top:1px solid #e8e8e8;display:flex;align-items:center;gap:8px 20px;padding-top:11px;font-size:12px;color:var(--sub);flex-wrap:wrap}
+.metrics .link{font-size:12px;font-weight:400;gap:0}
+#validationScores{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}
+#validationScores>div{flex:1 1 155px;border-left:3px solid var(--accent);padding-left:12px}
+#validationScores b{font:600 19px var(--mono);display:block;margin:4px 0}
+#validationScores small{font-weight:400}
 .metrics b{font:600 13px var(--mono);margin-left:5px;color:var(--ink)}
 .spark{width:130px;height:26px;margin-left:auto;color:var(--ink)}
 #positions{padding:18px 21px;margin-top:15px;container-type:inline-size}
@@ -491,6 +496,9 @@ a{color:var(--accent)}
 </button>
 <ol id="trainingFiles" aria-label="Files in training order" hidden></ol>
 <p class="help" id="textHelp" role="status"></p>
+<div class="caption" style="margin-top:16px">Training and validation</div>
+<p id="splitSummary"></p>
+<p class="help">Each file or book of at least 20 bytes reserves its last 10% for next-byte accuracy. Smaller files are used entirely for training. See KPIs for results.</p>
 </fieldset>
 <fieldset id="books" class="panel books" disabled aria-label="Built-in books">
 <h3>Built-in books</h3>
@@ -499,6 +507,13 @@ a{color:var(--accent)}
 </fieldset>
 </section>
 <section id="kpis" role="tabpanel" aria-labelledby="kpiTab" hidden>
+<section class="panel">
+<h2 id="validationTitle" tabindex="-1">Exact next-byte accuracy</h2>
+<p class="help" id="validationInfo"></p>
+<div id="validationScores"></div>
+<p class="help">Each model predicts one byte from the preceding held-out text. All eight bits must match. The test uses the training alphabet, temperature 0 and no noise. Scores update on load, about every 30 seconds during training and on pause.</p>
+<p class="help">Training skips the last 10% of each eligible file. Previously trained weights may already have seen this text.</p>
+</section>
 <section class="panel">
 <div class="row"><h2>Training KPIs</h2>
 <select id="windowSize" aria-label="Comparison window">
@@ -710,6 +725,52 @@ function decodeWeights(buffer){
   return records;
 }
 
+// Split each file independently so appending or removing another file never
+// moves the boundary. Keep evaluation prompts entirely inside one held-out tail.
+function splitCorpus(data,files=[]){
+  if(!data)return {training:null,heldOut:0,examples:[]};
+  const sizes=files.length?files.map(f=>f.size):[data.length];
+  let heldOut=0,available=0;
+  const parts=sizes.map(size=>{
+    const tail=size>=20?Math.floor(size/10):0;
+    const context=Math.min(16,Math.floor(tail/2));
+    heldOut+=tail;
+    available+=tail-context;
+    return {size,tail,context};
+  });
+  if(!heldOut)return {training:data,heldOut,examples:[]};
+  const training=new Uint8Array(data.length-heldOut);
+  // Sample the centers of equal intervals without replacement, shared by every model.
+  const count=Math.min(64,available),examples=[];
+  let start=0,written=0,offset=0;
+  for(const {size,tail,context} of parts){
+    const end=start+size;
+    training.set(data.subarray(start,end-tail),written);
+    written+=size-tail;
+    start=end;
+    offset+=tail-context;
+    while(examples.length<count){
+      const rank=Math.floor((examples.length+0.5)*available/count);
+      if(rank>=offset)break;
+      const target=end-(offset-rank);
+      examples.push({prompt:data.slice(target-context,target),target:data[target]});
+    }
+  }
+  return {training,heldOut,examples};
+}
+
+// Validation only needs the training alphabet. Match alphabet::contexts by
+// retaining each byte with a successor, then appending the original last byte.
+function alphabetCorpus(training){
+  const seen=new Uint8Array(256),bytes=[];
+  for(let i=0;i<training.length-1;i++){
+    const b=training[i];
+    if(!seen[b]){seen[b]=1;bytes.push(b);}
+  }
+  bytes.push(training.at(-1));
+  return Uint8Array.from(bytes);
+}
+
 // Preserve the bytes at file boundaries, including spaces and partial UTF-8 sequences.
 function trainingBatch(existing,additions){
   const files=[...existing,...additions];
@@ -799,7 +860,7 @@ function tick(){
   timer=setTimeout(tick,0);
 }
 onmessage=({data})=>{
-  if(data.type==="init"){
+  if(data.type==="init" || data.type==="evaluate"){
     config=data.config;
     Float=config.precision===64?Float64Array:Float32Array;
     wasm=new WebAssembly.Instance(data.module).exports;
@@ -811,15 +872,27 @@ onmessage=({data})=>{
       copy(data.weights);
       if(!wasm.load_weights())throw Error("Invalid weight values or wrong model size.");
     }
+    if(data.type==="evaluate"){
+      // Separate worker, frozen weights and fresh context for every target.
+      // Compare raw bytes before UTF-8 decoding. Never supply target bits.
+      let correct=0;
+      for(const {prompt,target} of data.examples){
+        copy(prompt);
+        const ptr=wasm.sample(1,0,42,0,0,true);
+        if(new Uint8Array(wasm.memory.buffer,ptr,1)[0]===target)correct++;
+      }
+      postMessage({correct,total:data.examples.length});
+      return;
+    }
     // Each count reports normalized error, count error and two rounded miss counts.
     totals=Array(5+4*config.aux+Number(config.split)+6*config.boundCount+Number(!!config.randomPadding)).fill(0);
     if(data.weights)postMessage({type:"loaded"});
   }
   if(data.type==="rate" && data.rate>=0.0000001 && data.rate<=0.1)config.rate=data.rate;
-  if(data.type==="save"){
+  if(data.type==="save" || data.type==="checkpoint"){
     const count=wasm.save_weights();
     const weights=new Uint8Array(wasm.memory.buffer,wasm.report(),count*Float.BYTES_PER_ELEMENT).slice();
-    postMessage({type:"weights",config,weights},[weights.buffer]);
+    postMessage({type:data.type==="save"?"weights":"checkpoint",config,weights,steps,token:data.token},[weights.buffer]);
   }
   if(data.type==="corpus"){
     // Finish the old reporting interval before training on the new text.
@@ -877,6 +950,7 @@ const engines={};
 let precision=64, preview, book, corpus, jobs=[], mode="loading", sampleOffset=0;
 let pendingText=null, saving=null;
 let trainingFiles=[],corpusName;
+let validationExamples=[],validationCorpus,validationToken=0;
 const selected=()=>modelOrder.filter(i=>$("model"+i).checked);
 for(let pair=0;pair<4;pair++){
   const k=2*pair;
@@ -1108,9 +1182,15 @@ function renderCards(){
       <div><h3>${m.name}</h3><small>${m.desc}</small></div></div><div class="counter" id="steps${i}">0 steps</div></div>
       <div class="sample" id="text${i}"><span></span><em>Train to see a continuation.</em></div>
       <div class="metrics"><div>${$("floatStream").checked?"Training bit accuracy":"Bit accuracy"} <b id="acc${i}">—</b></div><div>${$("predictionMode").value==="split"?"Direct loss":"Loss"} <b id="loss${i}">—</b></div>
+      <button class="link" id="validationLink${i}">Held-out next-byte accuracy <b id="byteAcc${i}">—</b></button>
       <svg class="spark" viewBox="0 0 140 26" preserveAspectRatio="none" role="img" aria-label="Recent training bit accuracy, from 50% to 100%"><path d="M0 24h140M0 13h140M0 2h140" stroke="#e5e5e5" stroke-dasharray="3 3"/><polyline id="line${i}" stroke="currentColor" fill="none" stroke-width="1.8"/></svg></div>
     </article>`;
   }).join("")||'<p class="help">Choose at least one architecture to train.</p>';
+  for(const id of selected())$("validationLink"+id).onclick=()=>{
+    showTab($("kpiTab"));
+    $("validationTitle").focus({preventScroll:true});
+    $("kpiTab").scrollIntoView({block:"start"});
+  };
 }
 function layout(){
   const {split,retry,hints,bits,floats}=predictionPlan();
@@ -1309,7 +1389,7 @@ function showError(msg){
 function fail(msg){
   pendingText=saving=null;
   weightNote("");
-  jobs.forEach(j=>j.worker.terminate());
+  jobs.forEach(stopJob);
   setMode("error");showError(msg);
 }
 function sampling(job){
@@ -1317,8 +1397,46 @@ function sampling(job){
     cycleNoise:$("cycleNoise").checked,trainNoise:+$("trainNoise").value/100,genNoise:+$("genNoise").value/100,
     prompt:$("prompt").value,temp:Math.min(3,Math.max(0,+$("temp").value)),length:+$("length").value,live:$("live").checked,seed:(job.seed+sampleOffset)>>>0};
 }
+function cancelValidation(job){
+  job.validator?.terminate();
+  job.validator=null;
+  job.token=null;
+}
+function stopJob(job){
+  cancelValidation(job);
+  job.worker.terminate();
+}
+function requestValidation(job,force=false){
+  const now=performance.now();
+  if(!force && (job.token || now<job.nextCheck))return;
+  cancelValidation(job);
+  if(validationExamples.length){
+    job.nextCheck=now+30000;
+    job.token=++validationToken;
+    job.worker.postMessage({type:"checkpoint",token:job.token});
+  }
+  renderValidation();
+}
+function evaluateCheckpoint(job,{token,config,weights,steps}){
+  if(job.token!==token)return;
+  const finish=result=>{
+    if(job.token!==token)return;
+    cancelValidation(job);
+    job.validation=result?{...result,steps}:{error:true};
+    renderValidation();
+  };
+  // Don't stall training, generation or Pause during the independent test.
+  try{
+    const worker=job.validator=new Worker(url);
+    worker.onmessage=e=>finish(e.data);
+    worker.onerror=()=>finish(null);
+    worker.postMessage({type:"evaluate",config,module:engines[config.precision],corpus:validationCorpus,
+      weights,examples:validationExamples},[weights.buffer]);
+  }catch{finish(null);}
+}
 function receive(job,data){
   const i=job.id;
+  if(data.type==="checkpoint")return evaluateCheckpoint(job,data);
   if(data.type==="weights" && saving){
     saving.records.set(i,data);
     if(saving.records.size===jobs.length){
@@ -1335,6 +1453,7 @@ function receive(job,data){
     recordHistory(job.timeline,data);
     if(!$("history").hidden)scheduleHistory();
     if(data.version===job.version){
+      if(mode==="running" && validationExamples.length)requestValidation(job);
       addReport(job.sum,data.totals);
       job.reports.push({totals:data.totals,scores:report.scores});
       if(job.reports.length>60)job.reports.shift();
@@ -1366,6 +1485,7 @@ function receive(job,data){
   }
   if(data.type==="paused"){
     job.paused=true;
+    requestValidation(job,true);
     if(jobs.every(j=>j.paused))setMode("paused");
   }
 }
@@ -1517,7 +1637,7 @@ async function installWeights(read,source){
     for(const {config,weights} of records)staged.push(makeJob(config,plan,weights));
     // Keep every original worker until all converted models have loaded successfully.
     await Promise.all(staged.map(job=>job.ready));
-    for(const job of jobs)job.worker.terminate();
+    jobs.forEach(stopJob);
     jobs=staged;
     precision=records[0].config.precision;
     if(source!=="switch"){
@@ -1535,6 +1655,7 @@ async function installWeights(read,source){
     }
     if($("live").checked && $("temp").validity.valid)broadcast("generate");
     else broadcast("options");
+    for(const job of jobs)requestValidation(job,true);
     weightNote(source==="bundled"?"Built-in weights loaded.":
       "Loaded "+jobs.length+(jobs.length===1?" model":" models")+" at "+precision+"-bit. Training history and optimizer start fresh.");
   }catch(e){
@@ -1572,7 +1693,7 @@ function clearRun(){
   clearTimeout(promptTimer);
   pendingText=saving=null;
   weightNote("");
-  jobs.forEach(j=>j.worker.terminate());
+  jobs.forEach(stopJob);
   jobs=[];$("message").hidden=true;refresh();
 }
 $("scratch").onclick=clearRun;
@@ -1678,12 +1799,18 @@ function renderTrainingFiles(){
   });
 }
 function use(data,{name,isShakespeare=false,files=[]}){
-  corpus=data;
+  const {training,heldOut,examples}=splitCorpus(data,files);
+  corpus=training;
+  validationExamples=examples;
+  validationCorpus=examples.length?alphabetCorpus(training):null;
+  $("splitSummary").textContent=corpus?fmt(corpus.length)+" training bytes · "+fmt(heldOut)+" held out":"No data selected";
   corpusName=name;
   trainingFiles=files;
   for(const job of jobs){
     job.sum=[];job.reports=[];job.texts.push(name);
+    job.validation=null;
     job.worker.postMessage({type:"corpus",corpus,version:++job.version});
+    requestValidation(job,true);
   }
   renderKpis();
   $("filename").textContent=files.length>1?fmt(files.length)+" training files":name;
@@ -2136,9 +2263,31 @@ for(const id of ["historyMetric","historySmooth","historyRange"])$(id).onchange=
 };
 window.addEventListener("resize",()=>{if(!$("history").hidden)scheduleHistory();});
 
+function renderValidation(){
+  const count=validationExamples.length;
+  const results=selected().map(id=>{
+    const job=jobs.find(j=>j.id===id);
+    const score=job?.validation;
+    const value=score?.total?percent(score.correct/score.total):score?.error?"Failed":job?.token?"…":"—";
+    const detail=score?.total?score.correct+" / "+score.total+" correct · step "+fmt(score.steps):
+      score?.error?"Could not score this model":job?.token?"Checking…":"No score yet";
+    const cell=$("byteAcc"+id);
+    if(cell){
+      cell.textContent=value;
+      $("validationLink"+id).title=detail+" · View validation details in KPIs";
+    }
+    return `<div><span>${models[id].name}</span><b>${value}</b><small>${detail}${job?.token && score?" · Updating…":""}</small></div>`;
+  });
+  if($("kpis").hidden)return;
+  $("validationInfo").textContent=!count?"Choose a book or a file of at least 20 bytes to test held-out text.":
+    !jobs.length?"Train a model or load weights to see its score.":
+    fmt(count)+(count===1?" fixed test position":" fixed test positions")+" · Up to 16 preceding bytes per prediction · Independent of the training report window";
+  $("validationScores").innerHTML=count && jobs.length?results.join(""):"";
+}
 function renderKpis(){
   if(!$("history").hidden){renderHistory();return;}
   if($("kpis").hidden)return;
+  renderValidation();
   const plan=predictionPlan(),limit=+$("windowSize").value;
   const rows=selected().map(id=>{
     const job=jobs.find(j=>j.id===id);
@@ -2265,7 +2414,7 @@ const descriptions={
   historyMetric:"Choose a training score for the chart and the comparison below.",
   historyRange:"Show the full run or zoom in on the latest active training time. Pauses are excluded.",
   historySmooth:"Average the preceding interval, weighted by bits scored or complete bytes for count metrics. Auto adjusts as the run grows. Off shows the recorded points.",
-  kpiTab:"Compare training scores, extra predictions, bound penalties and trends without interrupting training.",
+  kpiTab:"Compare exact next-byte accuracy on held-out text, training scores, penalties and trends.",
   live:"Refresh continuations automatically with a fixed sampling seed so you can see how training changes the text.",
   guide:"Open the guide to training, feedback, prediction modes and metrics.",
   close:"Close the guide and return to the experiment.",

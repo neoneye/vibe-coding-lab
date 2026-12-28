@@ -47,6 +47,16 @@ Open **History** next to **KPIs** at any point in a run. The chart records every
 
 Switching text leaves earlier lines in History and starts a fresh comparison. The chart marks the change and keeps smoothing separate for each text. Pause and resume preserve the run. Reset and reload clear the recorded data. These are training scores. Check **Generated text** for changes in sample quality.
 
+## Exact next-byte accuracy
+
+Each model card shows **Held-out next-byte accuracy** next to its training scores. Click the percentage to see the number of exact matches, the number of test positions and the training step in **KPIs**. A one-bit mistake makes the whole byte incorrect. This measures a single prediction given the correct preceding text. Generating a longer passage also tests how well the model handles its own mistakes.
+
+The page reserves the last 10% of each file or book, rounded down to whole bytes. Files shorter than 20 bytes go entirely to training. Each split stays fixed when other files are added or removed. **Training data** shows the byte totals. A loaded model may already have seen the text during earlier training. For a fresh evaluation, use new text or start from scratch with no duplicate passages across the split.
+
+All models predict the same **up to 64 evenly spaced targets** from the reserved portions. Each prompt stays within its file and uses the preceding 16 bytes, limited to half the reserved portion for short files and to the model's chunk size. Each prediction starts with a fresh context. The sampler uses the training alphabet, temperature zero, sampled draft bits and no noise. It compares raw bytes before UTF-8 decoding. Changing the generation controls leaves this test unchanged.
+
+A separate worker scores a copy of the weights after loading weights or changing data, about every 30 seconds during training and when training pauses. The score is independent of the training report window. Each match out of 64 changes the score by about 1.6 percentage points, so small differences deserve caution.
+
 ## Compare training KPIs
 
 Open **KPIs** next to **Generated text** while training or paused. Switching tabs keeps the current models running or paused. The tables highlight the best value for each metric once all selected models have reported. Accuracy favors higher values. Direct loss, penalties and mean absolute errors favor lower values. Retries are descriptive and have no winner.
@@ -192,7 +202,7 @@ Use **Save weights** before resetting or reloading to keep a copy of your traine
 
 ## Training data
 
-Open the **Training data** tab or click the current source in the sidebar. **Choose files** replaces the built-in book. The numbered list shows the order and size of each file. All models train on the same stream of bytes, with no added spaces or newlines between files.
+Open the **Training data** tab or click the current source in the sidebar. **Choose files** replaces the built-in book. The numbered list shows the order and size of each file. All models train on the same stream of bytes. The page joins the training portions in file order with no added spaces or newlines. The [validation split](#exact-next-byte-accuracy) also keeps reserved bytes out of the training alphabet.
 
 - **Replace all** swaps the entire list in one selection. Canceling the picker or choosing unreadable or entirely empty files keeps the current data.
 - **Add files** or drop more files onto the page to append them. Load a `.pnb` weights file separately.
