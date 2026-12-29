@@ -819,6 +819,13 @@ for(const engine of [module,module64]){
     const size=w.save_weights()*(engine===module?4:8);
     return Buffer.from(new Uint8Array(w.memory.buffer,w.report(),size));
   };
+  // Startup training must match the model's seeded generation order.
+  const defaults=["extraOrder","bitOrder"].map(id=>{
+    const options=html.split('<select id="'+id+'"')[1].split('</select>')[0];
+    return Number(options.match(/<option value="(-?\d+)" selected>/)[1]);
+  });
+  assert.deepEqual(defaults,[1,1]);
+  assert.deepEqual(run([12],...defaults),run([12]));
   const changed=run([12],-1,-1);
   assert.deepEqual(run([3,5,4],-1,-1),changed);
   assert.notDeepEqual(run([12],1,1),changed);

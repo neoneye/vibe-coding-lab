@@ -199,9 +199,11 @@ Enable **Float stream** under **Prediction mode** for any of the four architectu
 
 Under **Generated text → Training order**, set the order for each group independently while Float stream and Shuffle execution order are enabled. All bytes in one chunk use the same order. The text stays in sequence, each task keeps its position ID and Retry follows its bit. You can change these settings during training. Generation and held-out evaluation keep the model’s fixed seeded order.
 
+Both groups default to **1 randomized order**. The seed fixes the order once, so every training chunk uses the same order as generation. Choose **Restore model order** to return to these defaults during training without changing weights or restarting the optimizer. **Reset** also restores both defaults when it reloads the built-in weights.
+
 * **Extra predictions** includes the split counts when enabled. **Disabled** uses position ID order. **1 randomized order** uses the model’s fixed seeded order. For **2**, **3** or **4 randomized orders**, each chunk picks uniformly from a fixed set of distinct orders that includes the seeded one. Two extra predictions allow only two orders.
 * **Bits** set to **Disabled** runs from bit 0 to bit 7. **50% ↑ / 50% ↓** chooses 0 to 7 or 7 to 0 with equal probability for each chunk, independently of the extra predictions. The same direction can occur several times in a row. In split mode only the four direct bits participate. **1 randomized order** uses the fixed seeded order.
-* **Reshuffle every chunk** is the default for both groups. The seed, start offset and visit number determine the order. The trainer exhausts the possible permutations of the groups using this setting before repeating for that excerpt. It counts visits separately for each offset, chunk length and combination of groups being reshuffled.
+* With **Reshuffle every chunk**, the seed, start offset and visit number determine the order. The trainer exhausts the possible permutations of the groups using this setting before repeating for that excerpt. It counts visits separately for each offset, chunk length and combination of groups being reshuffled.
 
 Pausing and switching A/B phases preserve these counters and random streams. Replacing the training text clears visit counts. Loading weights restarts all random streams and counters. The browser remembers both controls separately from the weight file.
 

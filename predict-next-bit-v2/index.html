@@ -527,20 +527,21 @@ a{color:var(--accent)}
 </section>
 <section class="panel feedback" id="trainingOrder" aria-labelledby="orderTitle" hidden>
 <div><h3 id="orderTitle">Training order</h3>
-<p class="help" id="orderHelp"></p></div>
+<p class="help" id="orderHelp"></p>
+<button type="button" class="link" id="restoreOrder" hidden>Restore model order</button></div>
 <label>Extra predictions<select id="extraOrder" aria-describedby="orderHelp">
 <option value="-2">Disabled</option>
-<option value="1">1 randomized order</option>
+<option value="1" selected>1 randomized order</option>
 <option value="2">2 randomized orders</option>
 <option value="3">3 randomized orders</option>
 <option value="4">4 randomized orders</option>
-<option value="-1" selected>Reshuffle every chunk</option>
+<option value="-1">Reshuffle every chunk</option>
 </select></label>
 <label>Bits<select id="bitOrder" aria-describedby="orderHelp">
 <option value="-2">Disabled · 0 → 7</option>
 <option value="2">50% ↑ / 50% ↓</option>
-<option value="1">1 randomized order</option>
-<option value="-1" selected>Reshuffle every chunk</option>
+<option value="1" selected>1 randomized order</option>
+<option value="-1">Reshuffle every chunk</option>
 </select></label>
 </section>
 <section class="panel feedback" id="noise" aria-labelledby="noiseTitle">
@@ -765,7 +766,7 @@ a{color:var(--accent)}
 <p>With <b>Float stream</b> off, <b>8 bits</b> predicts one bit at a time, starting with bit 0 (least significant). Training supplies the true bit after each prediction. Generation feeds back the sampled bit.</p>
 <p>In <b>4 counts + 4 bits</b> mode four values estimate the fraction of ones in the whole byte, one half and one pair from each half. Subtracting a group’s count from its parent gives the other group’s count. Each pair gets one direct bit. If its estimated count minus that bit is at least 0.5, the inferred bit is 1. With Float stream off, both bits enter history together.</p>
 <p><b>Random padding</b> picks a new length from 1 to 7 for the first byte of each training chunk. For a length of 3, only bits 2, 1 and 0 remain. The other bytes stay aligned. In <b>8 bits</b> mode the retained bits are scored, with whole-byte predictions skipped. In <b>4 counts + 4 bits</b> mode they supply context only. Generation always uses whole bytes.</p>
-<p><b>Float stream</b> runs high-level predictions first, followed by individual bits. <b>Shuffle execution order</b> shuffles each group separately using the seed. <b>Training order</b> controls each group independently. Disabled uses position ID order. One randomized order matches the seeded order used for generation and evaluation. With two to four orders, each chunk draws one of those orders at random. The 50% bit setting chooses ascending or descending with equal probability per chunk. <b>Reshuffle every chunk</b> uses a new order on each visit until all available orders have been used. Each byte in a chunk uses the same order. Position IDs and the byte sequence stay fixed.</p>
+<p><b>Float stream</b> runs high-level predictions first, followed by individual bits. <b>Shuffle execution order</b> shuffles each group separately using the seed. <b>Training order</b> controls each group independently. Disabled uses position ID order. Both groups default to <b>1 randomized order</b>. The model seed sets this order once for training, generation and evaluation. <b>Restore model order</b> returns both groups to this setting without changing the weights. With two to four orders, each chunk draws one of those orders at random. The 50% bit setting chooses ascending or descending with equal probability per chunk. <b>Reshuffle every chunk</b> uses a new order on each visit until all available orders have been used. Each byte in a chunk uses the same order. Position IDs and the byte sequence stay fixed.</p>
 <p>In <b>Output positions</b>, choose <b>Default</b> for numeric order or <b>Shuffle</b> for a new order and example byte. Each set of examples covers every possible raw value for every field with a byte target. Select a model seed to see its order again. These controls only change the preview. With Float stream off, <b>Shuffle position encodings</b> shuffles IDs within each group and keeps the execution order fixed. The prompt supplies source values. With <b>Use predicted counts during training</b> enabled, training feeds back the model’s estimates for counts, transitions, balance and bounds. Turn it off to supply the true values. Generation always predicts them. The decoder infers missing bits after the last value. Retry stays a separate control. Training accuracy can be high because earlier targets reveal information about later ones.</p>
 <p><b>KPIs</b> highlights the best training score for each metric. Choose an error or accuracy measure in <b>Extra predictions</b> to compare T1–T4 and the other counts. Rounding is for reporting only. Enable both Min and Max to compare interval width and coverage for T1, ones or balance. The comparison window applies to all tables and bound panels. The trend chart always shows individual reports. Select a direction to track its frequency or penalty. Changing training text clears the KPI window.</p>
 <p><b>Snapshot</b> records every model’s weights and marks active training time in History. Choose a marker in the snapshot list to compare with Now. On the <b>Weights</b> tab, choose two snapshots to see their difference. Blue means a decrease, orange an increase. Choose No comparison to see the weights themselves. Use Save weights for a permanent copy.</p>
@@ -1488,7 +1489,7 @@ $("opt6").closest("label").insertAdjacentHTML("afterend",'<div id="includedOnes"
 // Persist controls only. Uploaded text and worker state stay in memory.
 const storageKey="predict-next-bit.settings.v1";
 const controls=document.querySelectorAll("main input:not([type=file],.trainChoice), main select:not(#positionSeed,#precision,#weightView select), #modelSettings details");
-const preferences={};
+const preferences={trainingOrderVersion:2};
 function storageUnavailable(){
   $("storageNote").textContent="Settings couldn't be saved in this browser. Reloading clears learned weights.";
 }
@@ -1506,9 +1507,10 @@ function restoreSettings(){
     preferences.trendMetric=saved.trendMetric.replace(/^Count(?: 0–7)? (?=MAE|count MAE|rounded )/,"Ones ");
   }
   preferences.shakespeare=saved.shakespeare===true;
-  if(saved.reshuffleChunks===false){
-    saved.extraOrder??="1";
-    saved.bitOrder??="1";
+  // Start existing browsers on the model order once, keeping unrelated preferences.
+  if(saved.trainingOrderVersion!==preferences.trainingOrderVersion){
+    delete saved.extraOrder;
+    delete saved.bitOrder;
   }
   for(const el of controls){
     const value=saved[el.id];
@@ -1631,9 +1633,11 @@ function renderCards(keepExisting){
 function describeOrder(count,bits){
   $("extraOrder").disabled=count<2;
   $("bitOrder").options[0].textContent=bits.length===8?"Disabled · 0 → 7":"Disabled · ascending";
+  const usingModelOrder=$("extraOrder").value==="1" && $("bitOrder").value==="1";
+  $("restoreOrder").hidden=usingModelOrder;
   const directions=$("bitOrder").value==="2";
   const first=bits[0],last=bits.at(-1);
-  const help=directions
+  const help=usingModelOrder?"The model seed fixes both orders. Training and generation use the same order for every chunk.":directions
     ?`Each chunk has equal chances of running bits ${first} → ${last} or ${last} → ${first}.`
     :"Each chunk uses one order for all its bytes. Generation keeps its fixed order.";
   const limit=count<2?" At least two extra predictions are needed to shuffle them.":
@@ -2246,6 +2250,7 @@ function clearRun(){
 $("scratch").onclick=clearRun;
 $("reset").onclick=()=>{
   clearRun();
+  restoreModelOrder();
   return loadDefaultWeights();
 };
 function newModel(id,plan,random){
@@ -2304,11 +2309,18 @@ for(const kind of ["train","gen"]){
   if(kind==="train")$("cycleNoise").onchange=update;
   update();
 }
-$("extraOrder").onchange=$("bitOrder").onchange=()=>{
+function restoreModelOrder(){
+  $("extraOrder").value=$("bitOrder").value="1";
+  saveSettings();
+  updateTrainingOrder();
+}
+$("restoreOrder").onclick=restoreModelOrder;
+$("extraOrder").onchange=$("bitOrder").onchange=updateTrainingOrder;
+function updateTrainingOrder(){
   const {hints,bits}=predictionPlan();
   describeOrder(hints.length,bits);
   if(jobs.length)broadcast("options");
-};
+}
 $("predictedCounts").onchange=$("trainFeedback").onchange=()=>{if(jobs.length)broadcast("options");};
 function describeSampler(){
   $("alphabet").disabled=!corpus;
