@@ -211,6 +211,11 @@ article small{font-weight:400}
 .sample em{color:var(--sub);font-family:inherit;font-style:normal;font-size:14px}
 .metrics{border-top:1px solid #e8e8e8;display:flex;align-items:center;gap:8px 20px;padding-top:11px;font-size:12px;color:var(--sub);flex-wrap:wrap}
 .metrics .link{font-size:12px;font-weight:400;gap:0}
+.repetition{display:flex;flex-wrap:wrap;gap:6px 24px;color:var(--sub);font-size:12px;margin-bottom:12px}
+.repetition:empty{display:none}
+.repetition div{display:flex;align-items:baseline;gap:6px 12px;flex-wrap:wrap}
+.repetition b{font:600 13px var(--mono);color:var(--ink)}
+.repetition i{font:600 11px var(--mono);color:#106953;margin-right:4px}
 #validationScores{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}
 #validationScores>div{flex:1 1 155px;border-left:3px solid var(--accent);padding-left:12px}
 #validationScores b{font:600 19px var(--mono);display:block;margin:4px 0}
@@ -282,6 +287,7 @@ a{color:var(--accent)}
 #kpis tbody th{color:var(--ink);font-size:13px}
 #kpis td{font:13px var(--mono)}
 #kpis thead small{display:block;font-weight:400;margin-top:3px}
+#loopResults small{display:block;color:var(--sub);font-weight:400}
 #kpis .best{background:#eee;color:var(--ink);font-weight:700}
 #kpis .best small{font:600 11px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:inherit;margin-right:8px}
 @media(max-width:1050px){
@@ -628,6 +634,13 @@ a{color:var(--accent)}
 <div id="validationScores"></div>
 <p class="help">Each model predicts one byte from the preceding held-out text. All eight bits must match. The test uses the training alphabet, temperature 0 and no noise. Scores update on load, about every 30 seconds during training and on pause.</p>
 <p class="help">Training skips the last 10% of each eligible file. Previously trained weights may already have seen this text.</p>
+</section>
+<section class="panel">
+<div class="row"><h2>Repetition in generated text</h2>
+<button id="testLoops" disabled>Test repetition</button></div>
+<p class="help" id="loopInfo"></p>
+<div class="table" id="loopResults"></div>
+<p class="help">A loop repeats exactly through the end of the sample for at least three cycles spanning at least 24 bytes. <b>Bytes before repetition</b> counts the bytes before the first cycle. <b>Repetition period</b> is the shortest cycle in bytes. Both averages include only samples with a detected loop.</p>
 </section>
 <section class="panel">
 <div class="row"><h2>Training KPIs</h2>
@@ -1115,6 +1128,18 @@ function trainingBatch(existing,additions){
   };
 }
 
+// Work backwards so an incomplete final cycle counts, but a repeat the
+// model escaped earlier in the sample doesn't. Try the shortest period first.
+function repetitionMetrics(bytes){
+  const n=bytes.length;
+  for(let period=1;period*3<=n;period++){
+    let before=n-period;
+    while(before>0 && bytes[before-1]===bytes[before-1+period])before--;
+    if(n-before>=Math.max(3*period,Math.min(24,n)))return {before,period};
+  }
+  return null;
+}
+
 const graphemes=new Intl.Segmenter(undefined,{granularity:"grapheme"});
 const lineEndings={
   "\n":"Line feed (U+000A)", "\r":"Carriage return (U+000D)",
@@ -1175,10 +1200,11 @@ function generate(requested=false){
   if(ranked){
     const variants=[];
     for(let i=0;i<bytes.length;i+=length){
-      variants.push({first:bytes[i],text:decoder.decode(bytes.subarray(i,i+length))});
+      const row=bytes.subarray(i,i+length);
+      variants.push({first:row[0],text:decoder.decode(row),loop:repetitionMetrics(row)});
     }
     postMessage({type:"sample",prompt,variants,steps,requested});
-  }else postMessage({type:"sample",prompt,text:decoder.decode(bytes),steps,requested});
+  }else postMessage({type:"sample",prompt,text:decoder.decode(bytes),loop:repetitionMetrics(bytes),steps,requested});
   lastSample=performance.now();
 }
 function flush(){
@@ -1217,6 +1243,21 @@ onmessage=({data})=>{
     if(data.type==="evaluate"){
       // Separate worker, frozen weights and fresh context for every target.
       // Compare raw bytes before UTF-8 decoding. Never supply target bits.
+      if(data.testLoops){
+        let done=0,loops=0,before=0,period=0;
+        for(const {prompt} of data.examples){
+          copy(prompt);
+          const ptr=wasm.sample(64,0,42,0,0,true);
+          const loop=repetitionMetrics(new Uint8Array(wasm.memory.buffer,ptr,64));
+          if(loop){
+            loops++;
+            before+=loop.before;
+            period+=loop.period;
+          }
+          postMessage({done:++done,loops,before,period});
+        }
+        return;
+      }
       let correct=0;
       for(const {prompt,target} of data.examples){
         copy(prompt);
@@ -1308,7 +1349,7 @@ const extras=[
   [19,"Balance"],[20,"Min balance"],[21,"Max balance"],
   [7,"Retry"]
 ];
-const url=URL.createObjectURL(new Blob([$("worker").textContent],{type:"text/javascript"}));
+const url=URL.createObjectURL(new Blob([$("worker").textContent,"\n",repetitionMetrics.toString()],{type:"text/javascript"}));
 const engines={};
 let precision=64, preview, book, corpus, jobs=[], mode="loading", sampleOffset=0;
 let pendingText=null, saving=null;
@@ -1475,6 +1516,7 @@ $("rope2").onchange=()=>{
   const job=jobs.find(j=>j.id===2);
   if(!job || mode!=="paused")return;
   job.worker.postMessage({type:"rope",enabled:$("rope2").value==="2d"});
+  clearLoopTest(job);
   job.validation=null;
   requestValidation(job,true);
   if($("temp").validity.valid)broadcast("generate",[job]);
@@ -1618,6 +1660,7 @@ function renderCards(keepExisting){
       <div class="row cardhead"><div class="inline"><div class="iconbox"><svg width="44" height="30" viewBox="0 0 48 30" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="${m.path}"/></svg></div>
       <div><h3>${m.name}<span id="trainingOff${i}" class="trainingOff" hidden>Training off</span></h3><small>${m.desc}</small></div></div><div class="counter" id="steps${i}">0 steps</div></div>
       <div class="sample" id="text${i}"><span></span><em>Train to see a continuation.</em></div>
+      <div class="repetition" id="repetition${i}" title="Only generated bytes count. A loop must repeat at least three times through the end, covering 24 bytes or the entire 16-byte sample. A dash means no loop detected."></div>
       <div class="metrics"><div>${$("floatStream").checked?"Training bit accuracy":"Bit accuracy"} <b id="acc${i}">—</b></div><div>${$("predictionMode").value==="split"?"Direct loss":"Loss"} <b id="loss${i}">—</b></div>
       <button class="link" id="validationLink${i}">Held-out next-byte accuracy <b id="byteAcc${i}">—</b></button>
       <svg class="spark" viewBox="0 0 140 26" preserveAspectRatio="none" role="img" aria-label="Recent training bit accuracy, from 50% to 100%"><path d="M0 24h140M0 13h140M0 2h140" stroke="#e5e5e5" stroke-dasharray="3 3"/><polyline id="line${i}" stroke="currentColor" fill="none" stroke-width="1.8"/></svg></div>
@@ -1860,8 +1903,13 @@ function cancelValidation(job){
   job.validator=null;
   job.token=null;
 }
+function clearLoopTest(job){
+  job.loopTest?.worker?.terminate();
+  job.loopTest=null;
+}
 function stopJob(job){
   cancelValidation(job);
+  clearLoopTest(job);
   job.worker.terminate();
 }
 function requestValidation(job,force=false){
@@ -1876,8 +1924,21 @@ function requestValidation(job,force=false){
   renderValidation();
 }
 function evaluateCheckpoint(job,{token,config,weights,steps}){
-  if(job.token!==token)return;
+  // The on-demand test can span several automatic validation checks.
+  const test=job.loopTest?.token===token?job.loopTest:null;
+  if(!test && job.token!==token)return;
   const finish=result=>{
+    if(test){
+      if(job.loopTest!==test || !test.token)return;
+      test.result=result;
+      if(!result || result.done===validationExamples.length){
+        test.worker?.terminate();
+        test.worker=null;
+        test.token=null;
+      }
+      renderLoopTest();
+      return;
+    }
     if(job.token!==token)return;
     cancelValidation(job);
     job.validation=result?{...result,steps}:{error:true};
@@ -1885,12 +1946,37 @@ function evaluateCheckpoint(job,{token,config,weights,steps}){
   };
   // Don't stall training, generation or Pause during the independent test.
   try{
-    const worker=job.validator=new Worker(url);
+    const worker=new Worker(url);
+    if(test){
+      test.worker=worker;
+      test.steps=steps;
+    }else job.validator=worker;
     worker.onmessage=e=>finish(e.data);
     worker.onerror=()=>finish(null);
     worker.postMessage({type:"evaluate",config,module:engines[config.precision],corpus:validationCorpus,
-      weights,examples:validationExamples},[weights.buffer]);
+      weights,examples:validationExamples,testLoops:!!test},[weights.buffer]);
   }catch{finish(null);}
+}
+function renderRepetition(el,rows,ranked){
+  if(!rows.some(row=>row.loop)){
+    el.textContent="No repeating ending detected";
+    return;
+  }
+  el.replaceChildren(...[["Bytes before repetition","before"],["Repetition period (bytes)","period"]].map(([label,key])=>{
+    const group=document.createElement("div");
+    group.append(label);
+    rows.forEach(({loop},i)=>{
+      const value=document.createElement("b");
+      if(ranked){
+        const letter=document.createElement("i");
+        letter.textContent="ABC"[i];
+        value.append(letter);
+      }
+      value.append(loop?.[key]??"—");
+      group.append(value);
+    });
+    return group;
+  }));
 }
 function renderContinuation(el,prefix,text,choice){
   const prompt=document.createElement("span");
@@ -1998,6 +2084,7 @@ function receive(job,data){
         return row;
       }));
     }else renderContinuation(el,data.prompt,data.text);
+    renderRepetition($("repetition"+i),data.variants??[data],!!data.variants);
     el.title="Generated at "+fmt(data.steps)+" steps";
   }
   if(data.type==="paused"){
@@ -2416,6 +2503,7 @@ function use(data,{name,isShakespeare=false,files=[]}){
   trainingFiles=files;
   for(const job of jobs){
     job.sum=[];job.reports=[];job.texts.push(name);
+    clearLoopTest(job);
     job.validation=null;
     job.worker.postMessage({type:"corpus",corpus,version:++job.version});
     requestValidation(job,true);
@@ -2657,9 +2745,12 @@ function displayScore(name,value){
   if(isPercent(name))return percent(value);
   return value.toFixed(name.endsWith("retries")?2:4);
 }
+function kpiModelName(id){
+  return `<span class="modelFull">${models[id].name}</span><span class="modelShort" title="${models[id].name}">${["FF","Trans.","Looped","NCM"][id]}</span>`;
+}
 function comparison(rows,names,labels=names,wholeBytes=false){
   const count=data=>wholeBytes || data.bits===8*data.bytes?fmt(data.bytes)+" bytes":fmt(data.bits)+" bits";
-  const header=rows.map(({id,data,off})=>`<th scope="col"><span class="modelFull">${models[id].name}</span><span class="modelShort" title="${models[id].name}">${["FF","Trans.","Looped","NCM"][id]}</span><small>${data?count(data):off?"Training off":"Waiting"}</small></th>`).join("");
+  const header=rows.map(({id,data,off})=>`<th scope="col">${kpiModelName(id)}<small>${data?count(data):off?"Training off":"Waiting"}</small></th>`).join("");
   const body=names.map((name,index)=>{
     const direction=metricDirection(name);
     const values=rows.map(r=>r.data?.scores[name]);
@@ -3274,6 +3365,41 @@ for(const id of ["historyMetric","historySmooth","historyRange"])$(id).onchange=
 };
 window.addEventListener("resize",()=>{if(!$("history").hidden)scheduleHistory();});
 
+$("testLoops").onclick=()=>{
+  const cancel=jobs.some(job=>job.loopTest?.token);
+  for(const job of jobs){
+    clearLoopTest(job);
+    if(cancel)continue;
+    const token=++validationToken;
+    job.loopTest={token};
+    job.worker.postMessage({type:"checkpoint",token});
+  }
+  renderLoopTest();
+};
+function renderLoopTest(){
+  if($("kpis").hidden)return;
+  const count=validationExamples.length;
+  const running=jobs.some(job=>job.loopTest?.token);
+  $("testLoops").disabled=!count || !jobs.length || mode==="error";
+  $("testLoops").textContent=running?"Cancel test":"Test repetition";
+  $("loopInfo").textContent=!count?"Choose training data with at least 20 bytes in one file.":
+    !jobs.length?"Train a model or load weights to test repetition.":
+    "Generate 64 bytes for each held-out prompt ("+count+" total) using a copy of each model’s weights, the training alphabet, temperature 0 and no noise.";
+  if(!jobs.some(job=>job.loopTest)){
+    $("loopResults").replaceChildren();
+    return;
+  }
+  const rows=inModelOrder(jobs).map(({id,loopTest:test})=>{
+    const result=test?.result;
+    const label=test?.token?`${result?.done??0} / ${count} tested`:
+      result?"Step "+fmt(test.steps):test?"Test failed":"Untested";
+    const average=key=>result?.loops?(result[key]/result.loops).toFixed(1):"—";
+    return `<tr><th scope="row">${kpiModelName(id)}<small>${label}</small></th>
+      <td>${result?result.loops+" / "+result.done:"—"}</td><td>${average("before")}</td><td>${average("period")}</td></tr>`;
+  });
+  $("loopResults").innerHTML=`<table><thead><tr><th scope="col">Model</th><th scope="col">Samples with loops</th>
+    <th scope="col">Avg. bytes before repetition</th><th scope="col">Avg. repetition period (bytes)</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
+}
 function renderValidation(){
   const count=validationExamples.length;
   const results=selected().map(id=>{
@@ -3290,6 +3416,7 @@ function renderValidation(){
     return `<div><span>${models[id].name}</span><b>${value}</b><small>${detail}${job?.token && score?" · Updating…":""}</small></div>`;
   });
   if($("kpis").hidden)return;
+  renderLoopTest();
   $("validationInfo").textContent=!count?"Choose a book or a file of at least 20 bytes to test held-out text.":
     !jobs.length?"Train a model or load weights to see its score.":
     fmt(count)+(count===1?" fixed test position":" fixed test positions")+" · Up to 16 preceding bytes per prediction · Independent of the training report window";
@@ -3442,7 +3569,8 @@ const descriptions={
   historyMetric:"Choose a training score for the chart and the comparison below.",
   historyRange:"Show the full run or zoom in on the latest active training time. Pauses are excluded.",
   historySmooth:"Average the preceding interval, weighted by bits scored or complete bytes for count metrics. Auto adjusts as the run grows. Off shows the recorded points.",
-  kpiTab:"Compare exact next-byte accuracy on held-out text, training scores, penalties and trends.",
+  kpiTab:"Compare next-byte accuracy, repetition, training scores, penalties and trends.",
+  testLoops:"Test the same held-out prompts on each model. The test runs separately from training and ignores the generation controls.",
   live:"Refresh continuations automatically with a fixed sampling seed so you can see how training changes the text.",
   guide:"Open the guide to training, feedback, prediction modes and metrics.",
   close:"Close the guide and return to the experiment.",

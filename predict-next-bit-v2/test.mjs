@@ -244,8 +244,22 @@ assert.ok(weights[2]<weights[1]);
 const layoutCode=html.slice(html.indexOf("const extras="),html.indexOf("const url="))+
   html.slice(html.indexOf("function predictionPlan()"),html.indexOf("const formatBytes="));
 const {planFromFlags,workerConfig}=runInNewContext(layoutCode+";({planFromFlags,workerConfig})");
-const workerCode=html.split('<script id="worker" type="text/plain">')[1].split('</script>')[0];
 const codec=html.split('<script id="shared-code">')[1].split('</script>')[0];
+const repetitionMetrics=runInNewContext(codec+";repetitionMetrics");
+const workerCode=html.split('<script id="worker" type="text/plain">')[1].split('</script>')[0]+"\n"+repetitionMetrics.toString();
+{
+  const measure=text=>structuredClone(repetitionMetrics(Buffer.from(text)));
+  assert.deepEqual(measure("and vist the cconting all the cconting all the cconting all the "),{before:8,period:17});
+  assert.deepEqual(measure("e dish"+" have".repeat(11)+" ha"),{before:6,period:5});
+  assert.deepEqual(measure("é"+"ø".repeat(12)),{before:2,period:2});
+  assert.deepEqual(measure("ab".repeat(8)),{before:0,period:2});
+  assert.deepEqual(measure("x".repeat(640)),{before:0,period:1});
+  assert.equal(measure(""),null);
+  assert.equal(measure(" have".repeat(10)+" left"),null);
+  assert.equal(measure("start"+"x".repeat(23)),null);
+  assert.equal(measure(" all the cconting".repeat(2)),null);
+  assert.equal(repetitionMetrics(Uint8Array.from({length:64},(_,i)=>128+i)),null);
+}
 const {encodeWeights,decodeWeights,convertWeights,sampleParts,trainingBatch,learningRateText,learningRateStep,defaultLearningRate}=runInNewContext(
   codec+";({encodeWeights,decodeWeights,convertWeights,sampleParts,trainingBatch,learningRateText,learningRateStep,defaultLearningRate})",{TextEncoder,TextDecoder,Blob});
 const {splitCorpus,alphabetCorpus}=runInNewContext(codec+";({splitCorpus,alphabetCorpus})");
@@ -713,6 +727,10 @@ for(const precision of [32,64]){
     worker.onmessage({data:{type:"evaluate",config,module:precision===64?module64:module,
       weights,corpus:alphabetCorpus(training),examples}});
     assert.deepEqual(messages,[{correct:2,total:5}]);
+    messages.length=0;
+    worker.onmessage({data:{type:"evaluate",config,module:precision===64?module64:module,
+      weights,corpus:alphabetCorpus(training),examples,testLoops:true}});
+    assert.deepEqual(messages,Array.from(examples,(_,i)=>({done:i+1,loops:i+1,before:0,period:i+1})));
   }
 }
 console.log("Passed held-out file splits and exact next-byte accuracy on raw bytes for all models.");
@@ -747,9 +765,9 @@ console.log("Passed held-out file splits and exact next-byte accuracy on raw byt
     terminate(){this.stopped=true;}
   }
   const scheduling=html.slice(html.indexOf("function cancelValidation("),html.indexOf("function receive("));
-  const {requestValidation,evaluateCheckpoint}=runInNewContext(scheduling+";({requestValidation,evaluateCheckpoint})",{
+  const {requestValidation,evaluateCheckpoint,clearLoopTest}=runInNewContext(scheduling+";({requestValidation,evaluateCheckpoint,clearLoopTest})",{
     validationToken:0,validationExamples:[{}],validationCorpus:book,url:"",Worker:Validator,
-    performance:{now:()=>now},renderValidation:()=>{},engines:{}
+    performance:{now:()=>now},renderValidation:()=>{},renderLoopTest:()=>{},engines:{}
   });
   const deliver=request=>evaluateCheckpoint(job,{...request,steps:12,config:{precision:32},weights:new Uint8Array(4)});
   requestValidation(job);
@@ -767,6 +785,16 @@ console.log("Passed held-out file splits and exact next-byte accuracy on raw byt
   assert.equal(requests.length,2);
   now=30000;requestValidation(job);
   assert.equal(requests.length,3);
+  const test=job.loopTest={token:10};
+  deliver(test);
+  const separate=test.worker;
+  deliver(requests[2]);
+  assert.notEqual(job.validator,separate);
+  clearLoopTest(job);
+  assert.ok(separate.stopped);
+  separate.onmessage({data:{done:1,loops:1,before:0,period:1}});
+  assert.equal(test.result,undefined);
+  assert.equal(job.validation.correct,2);
 }
 // The minimum must survive saving, loading and training in both engines.
 for(const precision of [32,64]){
@@ -982,8 +1010,9 @@ for (const id of [0,1,2,3]) {
   send({type:"corpus",version:2,corpus:Buffer.from("AAAA")});
   send({type:"generate",sample:{...sample,alphabet:true}});
   assert.equal(messages.at(-1).text,"A".repeat(sample.length));
+  assert.deepEqual(messages.at(-1).loop,{before:0,period:1});
   send({type:"generate",sample:{...sample,alphabet:true,ranked:true}});
-  assert.deepEqual(messages.at(-1).variants,[{first:65,text:"A".repeat(sample.length)}]);
+  assert.deepEqual(messages.at(-1).variants,[{first:65,text:"A".repeat(sample.length),loop:{before:0,period:1}}]);
   send({type:"save"});
   assert.deepEqual(messages.at(-1).weights,before);
   send({type:"train",sample});
