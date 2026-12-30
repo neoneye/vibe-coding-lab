@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 
 const page = readFileSync(new URL('index.html', import.meta.url), 'utf8');
 const code = page.match(/<script id="shared-code">([\s\S]+?)<\/script>/)[1];
-const { direction, vectors, Swipe, keysDirection, route } =
-  Function(code + '\nreturn {direction,vectors,Swipe,keysDirection,route}')();
+const { direction, vectors, Swipe, keysDirection, courses, route } =
+  Function(code + '\nreturn {direction,vectors,Swipe,keysDirection,courses,route}')();
 const settings = { gain:1, threshold:10, angle:22.5, delay:180 };
 
 test('neutral and eight digital directions agree for swipes and key combinations', () => {
@@ -57,21 +57,37 @@ test('small deltas accumulate in a short window and the course uses the stronges
   assert.equal(swipe.current,-1);
 });
 
-test('the outward and return routes cover all eight directions and enabled buttons', () => {
-  for (const two of [false,true]) {
-    const seen = new Set();
-    for (const reverse of [false,true]) {
-      const steps = route(two,reverse);
-      assert.equal(steps[0].dir,-1);
-      const buttons = [];
-      for (let i=1;i<steps.length;i++) {
-        const {x,y,dir} = steps[i];
-        if (typeof dir==='string') { buttons.push(dir); continue; }
-        seen.add(dir);
-        assert.equal(direction(x-steps[i-1].x,y-steps[i-1].y,settings),dir);
+courses.forEach(({name},index)=>{
+  test(name+' covers all eight directions and enabled buttons on each trip', () => {
+    for (const two of [false,true]) {
+      for (const reverse of [false,true]) {
+        const steps=route(two,reverse,index);
+        assert.equal(steps[0].dir,-1);
+        const seen=new Set(), buttons=new Set();
+        for (let i=1;i<steps.length;i++) {
+          const {x,y,dir}=steps[i];
+          const dx=x-steps[i-1].x, dy=y-steps[i-1].y;
+          for(const prior of steps.slice(0,i)){
+            assert.ok(Math.hypot(x-prior.x,y-prior.y)>=30, 'targets too close');
+          }
+          if (typeof dir==='string') {
+            assert.equal(dy,0);
+            buttons.add(dir);
+          } else {
+            assert.equal(direction(dx,dy,settings),dir);
+            if(dx && dy)assert.equal(Math.abs(dx),Math.abs(dy));
+            seen.add(dir);
+          }
+        }
+        assert.deepEqual(buttons,new Set(two?['A','B']:['A']));
+        assert.deepEqual(seen,new Set(vectors.keys()));
       }
-      assert.deepEqual(buttons,two?['A','B']:['A']);
     }
-    assert.equal(seen.size,8);
-  }
+  });
+});
+
+test('each course has a distinct sequence of turns',()=>{
+  const paths=courses.map((_,i)=>route(true,false,i).map(p=>p.dir).join(','));
+  assert.ok(paths.length>=4);
+  assert.equal(new Set(paths).size,paths.length);
 });
