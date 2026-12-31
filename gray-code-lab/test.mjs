@@ -4,8 +4,8 @@ import vm from 'node:vm';
 
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const code = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
-const {words, gray, inverseGray, hamming, stats, boundary, actuator, similarity} =
-  vm.runInNewContext(code + '\n({words, gray, inverseGray, hamming, stats, boundary, actuator, similarity})');
+const {words, gray, inverseGray, hamming, stats, boundary, actuator, similarity, randomLayout, lengths, fiveCycles, flipCounts, flipScore} =
+  vm.runInNewContext(code + '\n({words, gray, inverseGray, hamming, stats, boundary, actuator, similarity, randomLayout, lengths, fiveCycles, flipCounts, flipScore})');
 
 for(let n=3;n<=6;n++){
   for(let k=0;k<2**n;k++) assert.equal(inverseGray(gray(k)),k);
@@ -70,4 +70,52 @@ for(let delta=0;delta<32;delta++){
 }
 assert.equal(similarity(0,3).d,1);
 assert.equal(similarity(1,4).d,3);
-console.log('Passed all encoder, current, boundary, actuator and positional similarity checks.');
+assert.deepEqual(Object.keys(fiveCycles).map(Number),[6,8,10,12,14,16,18,20]);
+assert.deepEqual(Object.values(fiveCycles).map(group=>group.length),[12,24,132,180,588,576,576,48]);
+for(const [size,tours] of Object.entries(fiveCycles)){
+  assert.equal(new Set(tours.map(path=>path.join(','))).size,tours.length);
+  for(const path of tours){
+    assert.equal(path[0],3);
+    assert.equal(new Set(path).size,+size);
+    const seq=path.map(v=>v.toString(2).padStart(5,'0').split('').map(Number));
+    for(let i=0;i<seq.length;i++){
+      assert.equal(seq[i].reduce((a,b)=>a+b),2+i%2);
+      assert.equal(hamming(seq[i],seq[(i+1)%seq.length]),1);
+    }
+    if(+size===20)assert.deepEqual(Array.from(flipCounts(seq,true)),[4,4,4,4,4]);
+  }
+}
+let tested=0;
+for(let n=3;n<=6;n++){
+  for(const loop of [true,false]){
+    const all=Array.from(lengths(n,0,n,loop));
+    assert.deepEqual(all,Array.from({length:loop?2**(n-1)-1:2**n},(_,i)=>loop?4+2*i:i+1));
+    for(let lo=0;lo<n;lo++)for(let hi=lo+1;hi<=n;hi++){
+      for(const size of lengths(n,lo,hi,loop)){
+        const cfg={lo,hi,size,seed:0,balance:false};
+        const seq=randomLayout(n,loop,cfg);
+        assert.equal(seq.length,size);
+        assert.equal(new Set(seq.map(w=>w.join(''))).size,size);
+        for(let i=0;i<size;i++){
+          const w=seq[i],high=w.reduce((x,y)=>x+y);
+          assert.equal(w.length,n);
+          assert.ok(high>=lo&&high<=hi);
+          if(i||loop)assert.equal(hamming(seq[(i+size-1)%size],w),1);
+        }
+        assert.equal(flipCounts(seq,loop).reduce((a,b)=>a+b),size-Number(!loop));
+        tested++;
+      }
+    }
+  }
+}
+assert.equal(tested,1669);
+for(const [n,lo,hi,size,loop] of [[5,2,3,14,true],[6,0,6,64,true],[5,1,3,15,false],[6,2,3,30,true]]){
+  const cfg={lo,hi,size,seed:13,balance:true};
+  const result=randomLayout(n,loop,cfg);
+  assert.deepEqual(result,randomLayout(n,loop,cfg));
+  const first=randomLayout(n,loop,{...cfg,balance:false});
+  assert.ok(flipScore(flipCounts(result,loop))<=flipScore(flipCounts(first,loop)));
+  assert.equal(stats(result,2,loop,1).worst,1);
+}
+assert.notDeepEqual(...[0,1].map(seed=>randomLayout(5,true,{lo:2,hi:3,size:20,seed,balance:true})));
+console.log('Passed encoder, power, positional similarity and '+tested+' randomized layout checks.');
