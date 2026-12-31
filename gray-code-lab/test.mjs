@@ -7,11 +7,9 @@ const code = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
 const {words, gray, inverseGray, hamming, stats, boundary, actuator, similarity} =
   vm.runInNewContext(code + '\n({words, gray, inverseGray, hamming, stats, boundary, actuator, similarity})');
 
-const rim = [0,16,24,8,28,12,4,20,30,14,6,22,2,18,26,10,31,15,7,23,3,19,27,11,1,17,25,9,29,13,5,21];
-assert.deepEqual(Array.from(words('folded',5), w=>parseInt(w.join(''),2)),rim);
 for(let n=3;n<=6;n++){
   for(let k=0;k<2**n;k++) assert.equal(inverseGray(gray(k)),k);
-  for(const mode of ['binary','gray','fixed','limited','ternary','reflected','folded']){
+  for(const mode of ['binary','gray','fixed','limited','ternary','reflected','parity']){
     const seq=words(mode,n);
     const base=mode==='reflected'||mode==='ternary'?3:2;
     const size=mode==='fixed'?[3,6,10,20][n-3]:mode==='limited'?[6,8,20,30][n-3]:base**n;
@@ -26,7 +24,12 @@ for(let n=3;n<=6;n++){
         assert.equal(hamming(a,b),2);
         assert.equal(s.load[i],2*Math.floor(n/2));
       }
-      if(['gray','ternary','limited'].includes(mode))assert.equal(hamming(a,b),1);
+      if(mode==='parity'){
+        const label=parseInt(a.join(''),2);
+        assert.equal(label%2,+(i>=size/2));
+        assert.equal(inverseGray(parseInt([...a].reverse().join(''),2)),i);
+      }
+      if(['gray','parity','ternary','limited'].includes(mode))assert.equal(hamming(a,b),1);
       if(mode==='ternary'){
         let prev=0;
         const decoded=a.map(v=>prev=(prev+v)%3);
