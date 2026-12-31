@@ -4,8 +4,8 @@ import vm from 'node:vm';
 
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const code = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
-const {words, gray, inverseGray, hamming, stats, boundary, actuator, similarity, randomLayout, lengths, fiveCycles, flipCounts, flipScore} =
-  vm.runInNewContext(code + '\n({words, gray, inverseGray, hamming, stats, boundary, actuator, similarity, randomLayout, lengths, fiveCycles, flipCounts, flipScore})');
+const {words, gray, inverseGray, hamming, stats, boundary, actuator, similarity, randomLayout, lengths, fiveCycles, flipCounts, flipScore, neuronValues, swapPair, bestWeightSwap, neuronHistogram} =
+  vm.runInNewContext(code + '\n({words, gray, inverseGray, hamming, stats, boundary, actuator, similarity, randomLayout, lengths, fiveCycles, flipCounts, flipScore, neuronValues, swapPair, bestWeightSwap, neuronHistogram})');
 
 for(let n=3;n<=6;n++){
   for(let k=0;k<2**n;k++) assert.equal(inverseGray(gray(k)),k);
@@ -118,4 +118,41 @@ for(const [n,lo,hi,size,loop] of [[5,2,3,14,true],[6,0,6,64,true],[5,1,3,15,fals
   assert.equal(stats(result,2,loop,1).worst,1);
 }
 assert.notDeepEqual(...[0,1].map(seed=>randomLayout(5,true,{lo:2,hi:3,size:20,seed,balance:true})));
-console.log('Passed encoder, power, positional similarity and '+tested+' randomized layout checks.');
+for(const a of [8,4]){
+  const w=Array.from({length:16},(_,i)=>i<a?1:i<2*a?-1:0);
+  const bins=neuronHistogram(w);
+  assert.equal(bins.length,9);
+  assert.equal(bins.reduce((sum,b)=>sum+b.count,0),12870);
+  assert.equal(bins[0].count,a===8?1:70);
+  assert.equal(bins[4].count,a===8?4900:2+2*16*28+36*70);
+  const counts=new Map();
+  for(let mask=0;mask<65536;mask++){
+    const x=Array.from({length:16},(_,i)=>(mask>>i)&1?1:-1);
+    if(x.reduce((s,v)=>s+v,0)!==0)continue;
+    const r=neuronValues(x,w);
+    assert.equal(r.dot,r.active-2*r.mismatches);
+    if(a===8)assert.equal(r.dot,16-2*hamming(x,w));
+    counts.set(r.dot,(counts.get(r.dot)||0)+1);
+  }
+  for(const {example:x,sum,count} of bins){
+    assert.equal(counts.get(sum),count);
+    assert.equal(neuronValues(x,w).dot,sum);
+    assert.equal(neuronValues(x.map(v=>-v),w).dot,0-sum);
+    let current=w;
+    for(let i=0;i<16;i++){
+      const before=neuronValues(x,current).dot;
+      const pair=bestWeightSwap(x,current);
+      if(!pair)break;
+      const next=swapPair(current,...pair);
+      assert.equal(hamming(current,next),2);
+      assert.deepEqual([...next].sort(),[...w].sort());
+      const score=neuronValues(x,next).dot;
+      assert.ok(score>before);
+      for(let j=0;j<16;j++)for(let k=0;k<j;k++)
+        assert.ok(neuronValues(x,swapPair(current,k,j)).dot<=score);
+      current=next;
+    }
+    assert.equal(neuronValues(x,current).dot,a*2);
+  }
+}
+console.log('Passed encoder, power, positional similarity, balanced neuron and '+tested+' randomized layout checks.');
