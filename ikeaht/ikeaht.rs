@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Adapted for this demo: u32 keys, u16 values, power-of-two front yard,
 // synchronous overflow growth, fixed seeds and a single WebAssembly thread.
+use rustc_hash::FxBuildHasher;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hasher};
+use std::hash::{BuildHasher, DefaultHasher, Hasher};
 
 const fn scatter(mut x: u64) -> u64 {
     x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
@@ -277,18 +278,31 @@ fn standard(k: u32) -> u32 {
     hasher.write_u32(k);
     hasher.finish() as u32
 }
+// All three baselines use std::collections::HashMap with identical inputs
+// and reservations. Reuse each custom builder for its hash-only benchmark.
+struct Maps {
+    standard: HashMap<u32, u16>,
+    fx: HashMap<u32, u16, FxBuildHasher>,
+    ah: HashMap<u32, u16, ahash::RandomState>,
+}
+fn lookup_sum<S: BuildHasher>(map: &HashMap<u32, u16, S>, keys: &[u32]) -> u32 {
+    keys.iter().fold(0u32, |acc, k| {
+        acc.wrapping_add(map.get(k).copied().unwrap_or(0) as u32)
+    })
+}
+
 #[derive(Default)]
 struct State {
     keys: Vec<u32>,
     table: Option<Table>,
-    map: HashMap<u32, u16>,
+    maps: Option<Maps>,
 }
 thread_local! { static STATE:RefCell<State> = RefCell::new(State::default()); }
 #[no_mangle]
 pub extern "C" fn init(bits: u32, n: usize) -> *mut u32 {
     STATE.with_borrow_mut(|s| {
         s.table = Some(Table::new(bits));
-        s.map = HashMap::new();
+        s.maps = None;
         s.keys.resize(n, 0);
         s.keys.as_mut_ptr()
     })
@@ -296,12 +310,20 @@ pub extern "C" fn init(bits: u32, n: usize) -> *mut u32 {
 #[no_mangle]
 pub extern "C" fn build_maps() {
     STATE.with_borrow_mut(|s| {
-        s.map.reserve(s.keys.len());
+        let n = s.keys.len();
+        let mut maps = Maps {
+            standard: HashMap::with_capacity(n),
+            fx: HashMap::with_capacity_and_hasher(n, FxBuildHasher),
+            ah: HashMap::with_capacity_and_hasher(n, ahash::RandomState::with_seeds(1, 2, 3, 4)),
+        };
         for (i, &k) in s.keys.iter().enumerate() {
             let v = (i % 65535 + 1) as u16;
             s.table.as_mut().unwrap().insert(k, v);
-            s.map.insert(k, v);
+            maps.standard.insert(k, v);
+            maps.fx.insert(k, v);
+            maps.ah.insert(k, v);
         }
+        s.maps = Some(maps);
     })
 }
 #[no_mangle]
@@ -333,16 +355,24 @@ pub extern "C" fn slots(b: usize) -> *const u8 {
 pub extern "C" fn batch(which: u32) -> u32 {
     STATE.with_borrow(|s| {
         let t = s.table.as_ref().unwrap();
+        let maps = s.maps.as_ref().unwrap();
         let sum = |f: fn(u32) -> u32| s.keys.iter().fold(0u32, |acc, &k| acc.wrapping_add(f(k)));
         match which {
             0 => sum(standard),
             1 => sum(|k| fnv(k)),
             2 => sum(|k| permute(k)),
-            3 => s.keys.iter().fold(0u32, |acc, k| {
-                acc.wrapping_add(s.map.get(k).copied().unwrap_or(0) as u32)
-            }),
+            3 => lookup_sum(&maps.standard, &s.keys),
             4 => t.read_wave(&s.keys),
+            5 => hash_sum(maps.fx.hasher(), &s.keys),
+            6 => hash_sum(maps.ah.hasher(), &s.keys),
+            7 => lookup_sum(&maps.fx, &s.keys),
+            8 => lookup_sum(&maps.ah, &s.keys),
             _ => unreachable!(),
         }
     })
+}
+
+fn hash_sum<S: BuildHasher>(builder: &S, keys: &[u32]) -> u32 {
+    keys.iter()
+        .fold(0u32, |acc, &k| acc.wrapping_add(builder.hash_one(k) as u32))
 }

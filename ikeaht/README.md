@@ -14,7 +14,14 @@ Overflow grows synchronously with deterministic seeds. Adaptive packing,
 worker coordination, incremental migration and the general C++ API are
 outside this demo. The JavaScript table uses a Map for overflow.
 
-To rebuild with Rust (tested with 1.100.0), Python 3 and Node.js 22 or later,
+The benchmark compares three standard Rust HashMaps with the same keys,
+values and requested capacity. One uses the default hasher. The others use
+[FxHash](https://crates.io/crates/rustc-hash/2.1.5) and
+[AHash](https://crates.io/crates/ahash/0.8.12). The hash-only loops reuse the
+custom maps’ hash builders. AHash uses fixed seeds (1, 2, 3, 4) and its
+portable implementation. FxHash uses its 32-bit implementation on wasm32.
+
+To rebuild with Rust and Cargo (tested with 1.100.0), Python 3 and Node.js 22 or later,
 run these commands from the repository root.
 
 ```sh

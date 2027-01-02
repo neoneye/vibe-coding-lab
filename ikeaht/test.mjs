@@ -4,8 +4,8 @@ import { test } from 'node:test';
 
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const code = html.match(/<script id="shared-code">([\s\S]*?)<\/script>/)[1];
-const {permute,fnv,IkeaHT,parseKey,split,combine,populate,restoreExample,inspect,workload,jobs} =
-  Function(code+'\nreturn {permute,fnv,IkeaHT,parseKey,split,combine,populate,restoreExample,inspect,workload,jobs}')();
+const {permute,fnv,IkeaHT,parseKey,split,combine,populate,restoreExample,inspect,workload,jobs,hashRows,lookupRows} =
+  Function(code+'\nreturn {permute,fnv,IkeaHT,parseKey,split,combine,populate,restoreExample,inspect,workload,jobs,hashRows,lookupRows}')();
 const bytes = Buffer.from(html.match(/id="engine">([^<]+)/)[1], 'base64');
 const {instance} = await WebAssembly.instantiate(bytes);
 const w = instance.exports;
@@ -90,6 +90,24 @@ test('overflow growth, updates and erasures preserve probe chains and summary bi
   }
 });
 
+test('FxHash and fixed-seed AHash use the pinned wasm32 implementations',()=>{
+  // Low words for single u32 inputs, including the high bit and zero.
+  for (const [k,fx,ah] of [
+    [0,0,0x50be00f6], [1,0x2139ac36,0xa1ad26ef],
+    [42,0x1a7796e9,0x9a9d9308], [0xffffffff,0x21392c37,0x22b0ac03]
+  ]) {
+    const ptr=w.init(10,1);
+    new Uint32Array(w.memory.buffer,ptr,1)[0]=k;
+    w.build_maps();
+    assert.equal(w.batch(5)>>>0,fx);
+    assert.equal(w.batch(6)>>>0,ah);
+  }
+  for (const [name,hashId,lookupId] of [['FxHash',5,7],['AHash',6,8]]) {
+    assert.equal(hashRows.find(([label])=>label===name)[1],hashId);
+    assert.equal(lookupRows.find(([label])=>label==='HashMap · '+name)[1],lookupId);
+  }
+});
+
 test('each workload has the requested hit rate and matching batched checksums',()=>{
   for (const [bits,hits] of [[10,0],[10,100],[12,50],[15,100]]) {
     const {tests,sums,n}=jobs(w,bits,hits);
@@ -102,7 +120,8 @@ test('each workload has the requested hit rate and matching batched checksums',(
       sum=(sum+(expected.get(k)??0))|0;
     }
     assert.equal(count,n*hits/100);
-    assert.deepEqual(sums.slice(5),[sum,sum,sum,sum]);
+    assert.equal(lookupRows.length,6);
+    assert.deepEqual(sums.slice(hashRows.length),Array(lookupRows.length).fill(sum));
     assert.deepEqual(tests.map(f=>f()),sums);
   }
 });
